@@ -63,7 +63,7 @@ Useful commands:
 ```bash
 APP_ID=com.samples.passthroughcamera
 REMOTE=/sdcard/Android/data/$APP_ID/files/ArucoCalibrationCaptures
-LOCAL=/Users/sungmincho-kor/Git/Unity-PassthroughCameraApiSamples/ArucoCalibrationCaptures
+LOCAL=/Users/sungmincho-kor/Git/Unity-PassthroughCameraApiSamples/VR_Unity/ArucoCalibrationCaptures
 ```
 
 List sessions on the Quest, newest first:
@@ -76,8 +76,8 @@ Pull only the newest session:
 
 ```bash
 LATEST=$(adb shell "ls -1t /sdcard/Android/data/com.samples.passthroughcamera/files/ArucoCalibrationCaptures | head -n 1" | tr -d '\r')
-mkdir -p /Users/sungmincho-kor/Git/Unity-PassthroughCameraApiSamples/ArucoCalibrationCaptures
-adb pull "/sdcard/Android/data/com.samples.passthroughcamera/files/ArucoCalibrationCaptures/$LATEST" "/Users/sungmincho-kor/Git/Unity-PassthroughCameraApiSamples/ArucoCalibrationCaptures/$LATEST"
+mkdir -p /Users/sungmincho-kor/Git/Unity-PassthroughCameraApiSamples/VR_Unity/ArucoCalibrationCaptures
+adb pull "/sdcard/Android/data/com.samples.passthroughcamera/files/ArucoCalibrationCaptures/$LATEST" "/Users/sungmincho-kor/Git/Unity-PassthroughCameraApiSamples/VR_Unity/ArucoCalibrationCaptures/$LATEST"
 ```
 
 Delete one old Quest session:

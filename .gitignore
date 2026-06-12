@@ -9,18 +9,18 @@ Builds/
 .vsconfig
 *.csproj
 *.sln
-/.utmp
+**/.utmp/
 *.zip
 *.apk
 RuntimeActionBindings.json
 RuntimeActionBindings.json.meta
-ProjectSettings\Packages\com.unity.testtools.codecoverage\Settings.json
+**/ProjectSettings/Packages/com.unity.testtools.codecoverage/Settings.json
 PerformanceTestRun*.*
 StreamingAssets*
 buildInfo.txt
 Packages/packages-lock.json
-ArucoCalibrationCaptures/
-ArucoTrajectoryCaptures/
+**/ArucoCalibrationCaptures/
+**/ArucoTrajectoryCaptures/
 test1.app/
 .DS_Store
 .vscode/
@@ -28,7 +28,7 @@ test1.app/
 __pycache__/
 *.pyc
 unity-*-compile.log
-passthroughcamera_BurstDebugInformation_DoNotShip/
+**/passthroughcamera_BurstDebugInformation_DoNotShip/
 
 # Local IDE / agent tool configuration
 .idea/
@@ -44,7 +44,7 @@ passthroughcamera_BurstDebugInformation_DoNotShip/
 opencode.jsonc
 
 # Local Quest / helper tooling
-Tools/HzdbMcpCodexWrapper/
+**/Tools/HzdbMcpCodexWrapper/
 
 # Local capture media and build artifacts
 *.mp4
