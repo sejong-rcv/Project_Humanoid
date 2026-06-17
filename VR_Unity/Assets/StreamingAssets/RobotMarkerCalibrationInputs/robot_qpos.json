@@ -1,0 +1,86 @@
+{
+  "schema": "robot_qpos_v1",
+  "robot": "my_yor",
+  "urdf": "Assets/Robots/my_yor/rcv_yor.urdf",
+  "runtime_robot_source": "Unity Robotics URDF Importer",
+  "unit": "radian",
+  "source": "editable_in_vscode",
+  "joint_order": [
+    "left_joint1",
+    "left_joint2",
+    "left_joint3",
+    "left_joint4",
+    "left_joint5",
+    "left_joint6",
+    "right_joint1",
+    "right_joint2",
+    "right_joint3",
+    "right_joint4",
+    "right_joint5",
+    "right_joint6"
+  ],
+  "qpos": {
+    "left_joint1": 0.0,
+    "left_joint2": 0.0,
+    "left_joint3": 0.0,
+    "left_joint4": 0.0,
+    "left_joint5": 0.0,
+    "left_joint6": 0.0,
+    "right_joint1": 1.143,
+    "right_joint2": 1.722,
+    "right_joint3": -1.938,
+    "right_joint4": 0.984,
+    "right_joint5": 0.6511,
+    "right_joint6": -1.629
+  },
+  "joint_limits": {
+    "left_joint1": {
+      "lower": -2.618,
+      "upper": 2.168
+    },
+    "left_joint2": {
+      "lower": 0.0,
+      "upper": 3.14
+    },
+    "left_joint3": {
+      "lower": -2.967,
+      "upper": 0.0
+    },
+    "left_joint4": {
+      "lower": -1.745,
+      "upper": 1.745
+    },
+    "left_joint5": {
+      "lower": -1.22,
+      "upper": 1.22
+    },
+    "left_joint6": {
+      "lower": -2.0944,
+      "upper": 2.0944
+    },
+    "right_joint1": {
+      "lower": -2.618,
+      "upper": 2.168
+    },
+    "right_joint2": {
+      "lower": 0.0,
+      "upper": 3.14
+    },
+    "right_joint3": {
+      "lower": -2.967,
+      "upper": 0.0
+    },
+    "right_joint4": {
+      "lower": -1.745,
+      "upper": 1.745
+    },
+    "right_joint5": {
+      "lower": -1.22,
+      "upper": 1.22
+    },
+    "right_joint6": {
+      "lower": -2.0944,
+      "upper": 2.0944
+    }
+  }
+}

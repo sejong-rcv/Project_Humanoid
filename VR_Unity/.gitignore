@@ -17,6 +17,15 @@ RuntimeActionBindings.json.meta
 ProjectSettings\Packages\com.unity.testtools.codecoverage\Settings.json
 PerformanceTestRun*.*
 StreamingAssets*
+!Assets/StreamingAssets/
+!Assets/StreamingAssets/RobotMarkerCalibrationInputs.meta
+!Assets/StreamingAssets/RobotMarkerCalibrationInputs/
+!Assets/StreamingAssets/RobotMarkerCalibrationInputs/robot_qpos.json
+!Assets/StreamingAssets/RobotMarkerCalibrationInputs/robot_qpos.json.meta
+!Assets/StreamingAssets/Robots/
+!Assets/StreamingAssets/Robots.meta
+!Assets/StreamingAssets/Robots/my_yor/
+!Assets/StreamingAssets/Robots/my_yor/**
 buildInfo.txt
 Packages/packages-lock.json
 ArucoCalibrationCaptures/
@@ -45,6 +54,8 @@ opencode.jsonc
 
 # Local Quest / helper tooling
 Tools/HzdbMcpCodexWrapper/
+OpenCV_for_Unity/
+Tools/OpenCVUnity/Build/
 
 # Local capture media and build artifacts
 *.mp4
