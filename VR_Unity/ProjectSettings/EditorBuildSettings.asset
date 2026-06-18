@@ -18,10 +18,13 @@ EditorBuildSettings:
     path: Assets/PassthroughCameraApiSamples/ArucoCalibration/ArucoCalibration.unity
     guid: d68af8c7d6f4462ba45df6398125a0e3
   - enabled: 1
+    path: Assets/PassthroughCameraApiSamples/UMICalibration/UMICalibration.unity
+    guid: f0a1c4e6bb424cda81ea73c59fb8a6d2
+  - enabled: 1
     path: Assets/PassthroughCameraApiSamples/ArucoTrajectoryCapture/ArucoTrajectoryCapture.unity
     guid: 915e9f91043748da916ff1775ac37f47
   - enabled: 1
-    path: Assets/PassthroughCameraApiSamples/BaseCalibration/BaseCalibration.unity
+    path: Assets/PassthroughCameraApiSamples/BaseCalibration/TableCalibration.unity
     guid: 83b7a8f17d6c4559ad764fda8b0f571a
   - enabled: 1
     path: Assets/PassthroughCameraApiSamples/RobotMarkerCalibration/RobotMarkerCalibration.unity
@@ -32,6 +35,9 @@ EditorBuildSettings:
   - enabled: 1
     path: Assets/PassthroughCameraApiSamples/RobotPlacement/RobotPlacement.unity
     guid: db3128cc5f7d4d89b80a0de2b6a21961
+  - enabled: 1
+    path: Assets/PassthroughCameraApiSamples/RealTrajectorySend/RealTrajectorySend.unity
+    guid: fc6a9ca3089d4fa6a47e85277982d15f
   - enabled: 1
     path: Assets/PassthroughCameraApiSamples/PoseLogger/PoseLogger.unity
     guid: ea6cfa55f0ce4600a679ab30053d9763

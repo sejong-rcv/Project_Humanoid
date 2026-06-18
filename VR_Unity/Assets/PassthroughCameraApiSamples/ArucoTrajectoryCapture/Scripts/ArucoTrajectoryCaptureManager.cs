@@ -9,6 +9,7 @@ using System.Reflection;
 using System.Threading;
 using Meta.XR;
 using Meta.XR.Samples;
+using PassthroughCameraSamples.ArucoDetection;
 using Unity.Collections;
 using UnityEngine;
 using UnityEngine.SceneManagement;
@@ -43,6 +44,7 @@ namespace PassthroughCameraSamples.ArucoTrajectoryCapture
         [SerializeField] private Vector2Int m_requestedResolution = new(1280, 960);
         [SerializeField] private int m_maxFramerate = 60;
         [SerializeField] private string m_captureDirectoryName = "ArucoTrajectoryCaptures";
+        [SerializeField] private string m_umiCalibrationDirectoryName = "UMICalibrationCaptures";
         [SerializeField] private ArucoTrajectoryTargetMode m_targetMode = ArucoTrajectoryTargetMode.Right;
         [SerializeField] private bool m_captureBothReferenceCameras = true;
         [SerializeField] private PassthroughCameraAccess.CameraPositionType m_referenceCamera = PassthroughCameraAccess.CameraPositionType.Left;
@@ -58,6 +60,9 @@ namespace PassthroughCameraSamples.ArucoTrajectoryCapture
         [SerializeField] private float m_trimTailSeconds = 3f;
         [SerializeField] private float m_rayMaxDistance = 5f;
         [SerializeField] private Vector3 m_controlPanelLocalPosition = new(0f, 0.12f, 1.2f);
+        [SerializeField] private bool m_detectArucoMarkers = true;
+        [SerializeField] private ArucoDictionary m_arucoDictionary = ArucoDictionary.Dict6X6_100;
+        [SerializeField] private int m_maxDetectedArucoMarkers = 32;
 
         private Transform m_head;
         private Transform m_trackingSpace;
@@ -121,6 +126,12 @@ namespace PassthroughCameraSamples.ArucoTrajectoryCapture
         private Thread m_pngWriterThread;
         private bool m_pngWriterRunning;
         private int m_pendingPngWriteCount;
+        private bool m_hasLeftControllerToTcp;
+        private bool m_hasRightControllerToTcp;
+        private PoseValue m_leftControllerToTcp = PoseValue.Identity;
+        private PoseValue m_rightControllerToTcp = PoseValue.Identity;
+        private string m_leftControllerToTcpPath;
+        private string m_rightControllerToTcpPath;
 
         public static void SetNextTargetMode(ArucoTrajectoryTargetMode targetMode)
         {
@@ -154,6 +165,7 @@ namespace PassthroughCameraSamples.ArucoTrajectoryCapture
             m_sessionId = DateTime.UtcNow.ToString("yyyyMMdd_HHmmss", CultureInfo.InvariantCulture);
             m_sessionDir = Path.Combine(Application.persistentDataPath, m_captureDirectoryName, m_sessionId);
             Directory.CreateDirectory(m_sessionDir);
+            LoadUmiControllerTcpCalibrations();
             m_sessionMetadata = new SessionMetadata
             {
                 session_id = m_sessionId,
@@ -161,6 +173,11 @@ namespace PassthroughCameraSamples.ArucoTrajectoryCapture
                 target_controller = TargetModeLabel(m_targetMode),
                 control_controller = "ray_hover",
                 sample_rate_hz = m_sampleRateHz,
+                tcp_pose_source = "UMICalibration mean_controller_marker",
+                left_controller_tcp_calibration_json = m_leftControllerToTcpPath,
+                right_controller_tcp_calibration_json = m_rightControllerToTcpPath,
+                left_controller_tcp_calibration_loaded = m_hasLeftControllerToTcp,
+                right_controller_tcp_calibration_loaded = m_hasRightControllerToTcp,
                 references = new List<ReferenceImageMetadata>(),
                 recordings = new List<RecordingSegmentMetadata>(),
                 trajectory = new List<TrajectorySampleMetadata>()
@@ -171,6 +188,89 @@ namespace PassthroughCameraSamples.ArucoTrajectoryCapture
             CreateHoverControls();
             WriteSessionFile();
             Debug.Log($"Aruco trajectory capture will be saved to: {m_sessionDir}");
+        }
+
+        private void LoadUmiControllerTcpCalibrations()
+        {
+            m_hasLeftControllerToTcp = TryLoadUmiControllerTcpCalibration(
+                "left_controller",
+                out m_leftControllerToTcp,
+                out m_leftControllerToTcpPath);
+            m_hasRightControllerToTcp = TryLoadUmiControllerTcpCalibration(
+                "right_controller",
+                out m_rightControllerToTcp,
+                out m_rightControllerToTcpPath);
+
+            Debug.Log(
+                $"ArucoTrajectoryCapture UMI TCP calibration: " +
+                $"left={(m_hasLeftControllerToTcp ? m_leftControllerToTcpPath : "missing")}, " +
+                $"right={(m_hasRightControllerToTcp ? m_rightControllerToTcpPath : "missing")}");
+        }
+
+        private bool TryLoadUmiControllerTcpCalibration(string controllerName, out PoseValue controllerToTcp, out string path)
+        {
+            controllerToTcp = PoseValue.Identity;
+            path = "";
+            var fileName = $"controller_marker_calibration_{controllerName}.json";
+            string bestPath = null;
+            var bestWriteTime = DateTime.MinValue;
+            foreach (var root in UmiCalibrationRoots())
+            {
+                if (!Directory.Exists(root))
+                {
+                    continue;
+                }
+
+                foreach (var candidate in Directory.GetFiles(root, fileName, SearchOption.AllDirectories))
+                {
+                    var writeTime = File.GetLastWriteTimeUtc(candidate);
+                    if (bestPath != null && writeTime <= bestWriteTime)
+                    {
+                        continue;
+                    }
+
+                    bestPath = candidate;
+                    bestWriteTime = writeTime;
+                }
+            }
+
+            if (string.IsNullOrEmpty(bestPath))
+            {
+                return false;
+            }
+
+            try
+            {
+                var calibration = JsonUtility.FromJson<UmiControllerMarkerCalibrationFile>(File.ReadAllText(bestPath));
+                if (!string.IsNullOrEmpty(calibration?.target_controller) && calibration.target_controller != controllerName)
+                {
+                    Debug.LogWarning(
+                        $"UMI calibration target mismatch: expected {controllerName}, " +
+                        $"file says {calibration.target_controller}: {bestPath}");
+                    return false;
+                }
+
+                if (calibration?.summary?.mean_controller_marker == null || !calibration.summary.mean_controller_marker.valid)
+                {
+                    Debug.LogWarning($"UMI calibration has no valid mean_controller_marker: {bestPath}");
+                    return false;
+                }
+
+                controllerToTcp = calibration.summary.mean_controller_marker.ToPoseValue();
+                path = bestPath;
+                return true;
+            }
+            catch (Exception e)
+            {
+                Debug.LogWarning($"Failed to load UMI calibration from {bestPath}: {e}");
+                return false;
+            }
+        }
+
+        private IEnumerable<string> UmiCalibrationRoots()
+        {
+            yield return Path.Combine(Application.persistentDataPath, m_umiCalibrationDirectoryName);
+            yield return Path.Combine(Application.dataPath, "..", "ArucoCalibrationCaptures", m_umiCalibrationDirectoryName);
         }
 
         private void Update()
@@ -396,6 +496,9 @@ namespace PassthroughCameraSamples.ArucoTrajectoryCapture
                 controllerPoseQueryTime,
                 hasControllerPoseQueryTime);
             var targetPose = TargetPoseForMode(leftController, rightController);
+            var leftTcp = TcpPoseFromController(leftController, m_hasLeftControllerToTcp, m_leftControllerToTcp);
+            var rightTcp = TcpPoseFromController(rightController, m_hasRightControllerToTcp, m_rightControllerToTcp);
+            var targetTcp = TargetTcpPoseForMode(leftTcp, rightTcp);
 
             var sample = new TrajectorySampleMetadata
             {
@@ -406,14 +509,43 @@ namespace PassthroughCameraSamples.ArucoTrajectoryCapture
                 recording_time_since_start = recordingTime,
                 saved_utc = sampleUtc,
                 target_controller = targetPose,
+                target_tcp = targetTcp,
                 left_controller = leftController,
                 right_controller = rightController,
+                left_tcp = leftTcp,
+                right_tcp = rightTcp,
                 head = ReadTransformPose(m_head, sampleUnityTime, sampleRealtime, sampleUtc, recordingTime),
                 left_camera = leftCamera,
                 right_camera = rightCamera,
                 saved_camera_image = cameraImage
             };
             m_sessionMetadata.trajectory.Add(sample);
+        }
+
+        private static PoseMetadata TcpPoseFromController(ControllerPoseMetadata controller, bool hasControllerToTcp, PoseValue controllerToTcp)
+        {
+            if (controller == null)
+            {
+                return PoseMetadata.Invalid(0f, 0f, "", 0f);
+            }
+
+            if (!controller.valid || !hasControllerToTcp)
+            {
+                return PoseMetadata.Invalid(
+                    controller.unity_time,
+                    controller.realtime_since_startup,
+                    controller.sample_utc,
+                    controller.recording_time_since_start);
+            }
+
+            var worldTcp = Compose(controller.ToPoseValue(), controllerToTcp);
+            return PoseMetadata.Valid(
+                worldTcp.position,
+                worldTcp.rotation,
+                controller.unity_time,
+                controller.realtime_since_startup,
+                controller.sample_utc,
+                controller.recording_time_since_start);
         }
 
         private PassthroughCameraAccess CameraAccessFor(PassthroughCameraAccess.CameraPositionType cameraPosition)
@@ -428,6 +560,16 @@ namespace PassthroughCameraSamples.ArucoTrajectoryCapture
                 ArucoTrajectoryTargetMode.Left => leftController,
                 ArucoTrajectoryTargetMode.Right => rightController,
                 _ => new ControllerPoseMetadata { valid = false }
+            };
+        }
+
+        private PoseMetadata TargetTcpPoseForMode(PoseMetadata leftTcp, PoseMetadata rightTcp)
+        {
+            return m_targetMode switch
+            {
+                ArucoTrajectoryTargetMode.Left => leftTcp,
+                ArucoTrajectoryTargetMode.Right => rightTcp,
+                _ => new PoseMetadata { valid = false }
             };
         }
 
@@ -698,6 +840,7 @@ namespace PassthroughCameraSamples.ArucoTrajectoryCapture
             QueuePngWrite(imagePath, pixels, pixelCount, resolution.x, resolution.y);
             var hasMonotonicTimestamp = TryGetCameraTimestampNsMonotonic(cameraAccess, out var timestampNsMonotonic);
             var timestampSecondsMonotonic = hasMonotonicTimestamp ? timestampNsMonotonic * 1e-9 : 0.0;
+            var arucoMarkers = DetectArucoMarkers(pixels, pixelCount, resolution.x, resolution.y);
 
             return new CameraImageMetadata
             {
@@ -715,7 +858,45 @@ namespace PassthroughCameraSamples.ArucoTrajectoryCapture
                 has_timestamp_ns_monotonic = hasMonotonicTimestamp,
                 timestamp_ns_monotonic = timestampNsMonotonic,
                 timestamp_seconds_monotonic = timestampSecondsMonotonic,
-                is_updated_this_frame = cameraAccess.IsUpdatedThisFrame
+                is_updated_this_frame = cameraAccess.IsUpdatedThisFrame,
+                aruco = arucoMarkers
+            };
+        }
+
+        private ArucoDetectionMetadata DetectArucoMarkers(NativeArray<Color32> pixels, int pixelCount, int width, int height)
+        {
+            if (!m_detectArucoMarkers)
+            {
+                return ArucoDetectionMetadata.NotAttempted();
+            }
+
+            var maxMarkers = Mathf.Max(1, m_maxDetectedArucoMarkers);
+            var markerIds = new int[maxMarkers];
+            var markerCorners = new float[maxMarkers * ArucoNative.CornerFloatsPerMarker];
+            var rgbaPixels = CopyPixels(pixels, pixelCount);
+            var succeeded = ArucoNative.TryDetectMarkers(
+                rgbaPixels,
+                width,
+                height,
+                m_arucoDictionary,
+                markerIds,
+                markerCorners,
+                out var markerCount);
+
+            markerCount = Mathf.Clamp(markerCount, 0, maxMarkers);
+            var detectedIds = new int[markerCount];
+            var detectedCorners = new float[markerCount * ArucoNative.CornerFloatsPerMarker];
+            Array.Copy(markerIds, detectedIds, detectedIds.Length);
+            Array.Copy(markerCorners, detectedCorners, detectedCorners.Length);
+
+            return new ArucoDetectionMetadata
+            {
+                attempted = true,
+                succeeded = succeeded,
+                dictionary = m_arucoDictionary.ToString(),
+                marker_count = markerCount,
+                marker_ids = detectedIds,
+                marker_corners = detectedCorners
             };
         }
 
@@ -1195,8 +1376,8 @@ namespace PassthroughCameraSamples.ArucoTrajectoryCapture
             m_buttonMaterial = CreateMaterial(new Color(0.08f, 0.08f, 0.08f, 0.92f));
             m_buttonHoverMaterial = CreateMaterial(new Color(0.2f, 0.5f, 1f, 0.95f));
             m_buttonActiveMaterial = CreateMaterial(new Color(0.1f, 0.7f, 0.25f, 0.95f));
-            m_leftTargetLine = CreateLineRenderer("LeftTargetControllerTrajectory", m_targetMarkerMaterial);
-            m_rightTargetLine = CreateLineRenderer("RightTargetControllerTrajectory", m_targetMarkerMaterial);
+            m_leftTargetLine = CreateLineRenderer("LeftTargetTcpTrajectory", m_targetMarkerMaterial);
+            m_rightTargetLine = CreateLineRenderer("RightTargetTcpTrajectory", m_targetMarkerMaterial);
             m_cameraLine = CreateLineRenderer("HeadCameraTrajectory", m_cameraMarkerMaterial);
             m_leftRayLine = CreateLineRenderer("LeftHoverRay", CreateMaterial(new Color(1f, 0.2f, 1f, 0.95f)), 0.004f);
             m_rightRayLine = CreateLineRenderer("RightHoverRay", CreateMaterial(new Color(0.1f, 0.85f, 1f, 0.95f)), 0.004f);
@@ -1360,18 +1541,18 @@ namespace PassthroughCameraSamples.ArucoTrajectoryCapture
 
         private void DrawTrajectorySample(TrajectorySampleMetadata sample)
         {
-            if (ShouldRecordLeft() && sample.left_controller.valid)
+            if (ShouldRecordLeft() && sample.left_tcp.valid)
             {
-                AddTrajectoryPoint(m_leftTargetLine, m_leftTargetLinePoints, sample.left_controller.position.ToVector3());
-                CreateRecordingWorldMarker(sample.left_controller.position.ToVector3(), m_targetMarkerMaterial, m_markerSizeMeters, "left_target_controller");
-                CreateRecordingPoseAxes(sample.left_controller, "left_target_controller_axes");
+                AddTrajectoryPoint(m_leftTargetLine, m_leftTargetLinePoints, sample.left_tcp.position.ToVector3());
+                CreateRecordingWorldMarker(sample.left_tcp.position.ToVector3(), m_targetMarkerMaterial, m_markerSizeMeters, "left_target_tcp");
+                CreateRecordingPoseAxes(sample.left_tcp, "left_target_tcp_axes");
             }
 
-            if (ShouldRecordRight() && sample.right_controller.valid)
+            if (ShouldRecordRight() && sample.right_tcp.valid)
             {
-                AddTrajectoryPoint(m_rightTargetLine, m_rightTargetLinePoints, sample.right_controller.position.ToVector3());
-                CreateRecordingWorldMarker(sample.right_controller.position.ToVector3(), m_targetMarkerMaterial, m_markerSizeMeters, "right_target_controller");
-                CreateRecordingPoseAxes(sample.right_controller, "right_target_controller_axes");
+                AddTrajectoryPoint(m_rightTargetLine, m_rightTargetLinePoints, sample.right_tcp.position.ToVector3());
+                CreateRecordingWorldMarker(sample.right_tcp.position.ToVector3(), m_targetMarkerMaterial, m_markerSizeMeters, "right_target_tcp");
+                CreateRecordingPoseAxes(sample.right_tcp, "right_target_tcp_axes");
             }
 
             var visualizedCamera = m_visualizedHeadCamera == PassthroughCameraAccess.CameraPositionType.Left ? sample.left_camera : sample.right_camera;
@@ -1515,7 +1696,8 @@ namespace PassthroughCameraSamples.ArucoTrajectoryCapture
         {
             var recording = m_recording ? "REC" : "idle";
             var pendingPngWrites = m_pendingPngWriteCount;
-            return $"{recording}\nTarget: {TargetModeLabel(m_targetMode)}\nRay 2s: reference / record toggle\nrefs={m_sessionMetadata?.references?.Count ?? 0} samples={m_sessionMetadata?.trajectory?.Count ?? 0} png_queue={pendingPngWrites}";
+            var tcp = $"tcp L/R: {(m_hasLeftControllerToTcp ? "ok" : "missing")}/{(m_hasRightControllerToTcp ? "ok" : "missing")}";
+            return $"{recording}\nTarget: {TargetModeLabel(m_targetMode)}\n{tcp}\nRay 2s: reference / record toggle\nrefs={m_sessionMetadata?.references?.Count ?? 0} samples={m_sessionMetadata?.trajectory?.Count ?? 0} png_queue={pendingPngWrites}";
         }
 
         private void WriteSessionFile()
@@ -1569,6 +1751,11 @@ namespace PassthroughCameraSamples.ArucoTrajectoryCapture
             return cameraPosition == PassthroughCameraAccess.CameraPositionType.Left ? "left" : "right";
         }
 
+        private static PoseValue Compose(PoseValue a, PoseValue b)
+        {
+            return new PoseValue(a.position + a.rotation * b.position, a.rotation * b.rotation);
+        }
+
         [Serializable]
         private class SessionMetadata
         {
@@ -1577,6 +1764,11 @@ namespace PassthroughCameraSamples.ArucoTrajectoryCapture
             public string target_controller;
             public string control_controller;
             public float sample_rate_hz;
+            public string tcp_pose_source;
+            public string left_controller_tcp_calibration_json;
+            public string right_controller_tcp_calibration_json;
+            public bool left_controller_tcp_calibration_loaded;
+            public bool right_controller_tcp_calibration_loaded;
             public List<ReferenceImageMetadata> references;
             public List<RecordingSegmentMetadata> recordings;
             public List<TrajectorySampleMetadata> trajectory;
@@ -1636,8 +1828,11 @@ namespace PassthroughCameraSamples.ArucoTrajectoryCapture
             public float recording_time_since_start;
             public string saved_utc;
             public ControllerPoseMetadata target_controller;
+            public PoseMetadata target_tcp;
             public ControllerPoseMetadata left_controller;
             public ControllerPoseMetadata right_controller;
+            public PoseMetadata left_tcp;
+            public PoseMetadata right_tcp;
             public PoseMetadata head;
             public CameraPoseMetadata left_camera;
             public CameraPoseMetadata right_camera;
@@ -1684,6 +1879,35 @@ namespace PassthroughCameraSamples.ArucoTrajectoryCapture
                 recording_time_since_start = recordingTime,
                 sample_utc = sampleUtc
             };
+
+            public PoseValue ToPoseValue() => new(position.ToVector3(), rotation_xyzw.ToQuaternion());
+        }
+
+        [Serializable]
+        private class UmiControllerMarkerCalibrationFile
+        {
+            public string target_controller;
+            public UmiControllerMarkerCalibrationSummary summary;
+        }
+
+        [Serializable]
+        private class UmiControllerMarkerCalibrationSummary
+        {
+            public PoseMetadata mean_controller_marker;
+        }
+
+        private readonly struct PoseValue
+        {
+            public static readonly PoseValue Identity = new(Vector3.zero, Quaternion.identity);
+
+            public readonly Vector3 position;
+            public readonly Quaternion rotation;
+
+            public PoseValue(Vector3 position, Quaternion rotation)
+            {
+                this.position = position;
+                this.rotation = rotation;
+            }
         }
 
         [Serializable]
@@ -1725,6 +1949,7 @@ namespace PassthroughCameraSamples.ArucoTrajectoryCapture
             public long timestamp_ns_monotonic;
             public double timestamp_seconds_monotonic;
             public bool is_updated_this_frame;
+            public ArucoDetectionMetadata aruco;
 
             public static CameraImageMetadata InvalidImage(float sampleUnityTime, float sampleRealtime, string sampleUtc, float recordingTime) => new()
             {
@@ -1733,6 +1958,27 @@ namespace PassthroughCameraSamples.ArucoTrajectoryCapture
                 realtime_since_startup = sampleRealtime,
                 recording_time_since_start = recordingTime,
                 sample_utc = sampleUtc
+            };
+        }
+
+        [Serializable]
+        private class ArucoDetectionMetadata
+        {
+            public bool attempted;
+            public bool succeeded;
+            public string dictionary;
+            public int marker_count;
+            public int[] marker_ids;
+            public float[] marker_corners;
+
+            public static ArucoDetectionMetadata NotAttempted() => new()
+            {
+                attempted = false,
+                succeeded = false,
+                dictionary = "",
+                marker_count = 0,
+                marker_ids = Array.Empty<int>(),
+                marker_corners = Array.Empty<float>()
             };
         }
 

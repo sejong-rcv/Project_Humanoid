@@ -24451,7 +24451,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: 
   m_robotMarkerCaptureDirectoryName: RobotMarkerCalibrationCaptures
   m_baseCalibrationCaptureDirectoryName: BaseCalibrationCaptures
-  m_tableMarkerToRobotBaseSessionFileName: T_TableMarker_RobotBase.json
+  m_tableMarkerToRobotMarkerSessionFileName: T_TableMarker_RobotMarker.json
   m_meanVrTableMarkerSessionFileName: T_VR_TableMarker.json
   m_robotQposStreamingRelativePath: RobotMarkerCalibrationInputs/robot_qpos.json
   m_robotBaseToRobotMarkerOutputRelativePath: RobotMarkerCalibrationInputs/robot_base_to_robot_marker.json

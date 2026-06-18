@@ -8501,7 +8501,7 @@ MonoBehaviour:
   useRotationTracking: 1
   useIPDInPositionTracking: 1
   resetTrackerOnLoad: 0
-  AllowRecenter: 0
+  AllowRecenter: 1
   LateControllerUpdate: 1
   LateLatching: 0
   controllerDrivenHandPosesType: 0
@@ -14534,7 +14534,7 @@ GameObject:
   - component: {fileID: 782307910003}
   - component: {fileID: 782307910002}
   m_Layer: 0
-  m_Name: BaseCalibrationManager
+  m_Name: UMICalibrationManager
   m_TagString: Untagged
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
@@ -14549,32 +14549,21 @@ MonoBehaviour:
   m_GameObject: {fileID: 782307910001}
   m_Enabled: 1
   m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: 0b43d9cf60a54a97becbb826ce05ce88, type: 3}
+  m_Script: {fileID: 11500000, guid: 1b6d0137188849dfab9871488c1e2d54, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
-  m_cameraAccess: {fileID: 59405327}
+  m_leftCameraAccess: {fileID: 59405327}
+  m_rightCameraAccess: {fileID: 0}
   m_requestedResolution: {x: 1280, y: 960}
   m_maxFramerate: 30
   m_arucoDictionary: 1
-  m_targetMarkerId: 1
-  m_markerSizeMeters: 0.08
-  m_axisLengthMeters: 0.04
-  m_detectionIntervalSeconds: 0.05
-  m_overlayLocalPosition: {x: 0, y: 0, z: 1.1}
-  m_overlaySize: {x: 960, y: 720}
-  m_overlayScale: 0.001
-  m_overlayFlipX: 0
-  m_overlayFlipY: 0
-  m_lineThickness: 2
-  m_hoverActivationSeconds: 2
-  m_rayMaxDistance: 5
-  m_saveButtonLocalPosition: {x: 0, y: -0.15, z: 1.2}
-  m_captureDirectoryName: BaseCalibrationCaptures
-  m_meanVrTableMarkerOutputFileName: T_VR_TableMarker.json
-  m_detectionDownsampleFactor: 2
-  m_performanceLogIntervalSeconds: 1
-  m_debugImageSaveCount: 0
-  m_debugImageSaveIntervalSeconds: 1
+  m_markerId: 0
+  m_markerSizeMeters: 0.04
+  m_axisLengthMeters: 0.02
+  m_targetController: 1
+  m_captureDirectoryName: UMICalibrationCaptures
+  m_saveDebugComparisonPacket: 1
+  m_debugComparisonDirectoryName: debug_compare
 --- !u!4 &782307910003
 Transform:
   m_ObjectHideFlags: 0

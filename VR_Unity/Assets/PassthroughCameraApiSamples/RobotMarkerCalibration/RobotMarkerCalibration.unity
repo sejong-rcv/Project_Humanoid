@@ -14573,7 +14573,7 @@ MonoBehaviour:
   m_saveButtonLocalPosition: {x: 0, y: -0.15, z: 1.2}
   m_captureDirectoryName: RobotMarkerCalibrationCaptures
   m_robotBaseToRobotMarkerRelativePath: RobotMarkerCalibrationInputs/robot_base_to_robot_marker.json
-  m_tableMarkerToRobotBaseOutputFileName: T_TableMarker_RobotBase.json
+  m_tableMarkerToRobotMarkerOutputFileName: T_TableMarker_RobotMarker.json
   m_robotBasePreviewAxisLengthMeters: 0.12
   m_showTcpMarkerAxisDiagnostic: 1
   m_detectedRobotMarkerAxisLengthMeters: 0.06

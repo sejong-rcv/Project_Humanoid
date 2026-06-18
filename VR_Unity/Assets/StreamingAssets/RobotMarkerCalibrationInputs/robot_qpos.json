@@ -26,12 +26,12 @@
     "left_joint4": 0.0,
     "left_joint5": 0.0,
     "left_joint6": 0.0,
-    "right_joint1": 1.143,
-    "right_joint2": 1.722,
-    "right_joint3": -1.938,
+    "right_joint1": 1.134,
+    "right_joint2": 1.72,
+    "right_joint3": -1.944,
     "right_joint4": 0.984,
-    "right_joint5": 0.6511,
-    "right_joint6": -1.629
+    "right_joint5": 0.618,
+    "right_joint6": -1.63
   },
   "joint_limits": {
     "left_joint1": {

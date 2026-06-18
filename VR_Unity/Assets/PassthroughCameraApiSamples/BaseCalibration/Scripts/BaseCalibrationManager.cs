@@ -18,8 +18,6 @@ namespace PassthroughCameraSamples.BaseCalibration
     [MetaCodeSample("PassthroughCameraApiSamples-BaseCalibration")]
     public class BaseCalibrationManager : MonoBehaviour
     {
-        private const int DebugMarkerCapacity = 16;
-
         [SerializeField] private PassthroughCameraAccess m_cameraAccess;
         [SerializeField] private Vector2Int m_requestedResolution = new(1280, 960);
         [SerializeField] private int m_maxFramerate = 30;
@@ -36,13 +34,15 @@ namespace PassthroughCameraSamples.BaseCalibration
         [SerializeField] private float m_lineThickness = 2f;
         [SerializeField] private float m_hoverActivationSeconds = 2f;
         [SerializeField] private float m_rayMaxDistance = 5f;
-        [SerializeField] private Vector3 m_saveButtonLocalPosition = new(0f, -0.15f, 1.2f);
+        [SerializeField] private Vector3 m_saveButtonLocalPosition = new(0f, 0.05f, 1.2f);
         [SerializeField] private string m_captureDirectoryName = "BaseCalibrationCaptures";
         [SerializeField] private string m_meanVrTableMarkerOutputFileName = "T_VR_TableMarker.json";
         [SerializeField] private int m_detectionDownsampleFactor = 2;
         [SerializeField] private float m_performanceLogIntervalSeconds = 1f;
         [SerializeField] private int m_debugImageSaveCount;
         [SerializeField] private float m_debugImageSaveIntervalSeconds = 1f;
+        [SerializeField] private float m_cameraBoundsDistanceMeters = 1f;
+        [SerializeField] private int m_cameraBoundsDashesPerEdge = 16;
 
         private RectTransform m_markerRoot;
         private Text m_statusText;
@@ -50,10 +50,12 @@ namespace PassthroughCameraSamples.BaseCalibration
         private Transform m_head;
         private Transform m_leftController;
         private Transform m_rightController;
-        private readonly Dictionary<Collider, bool> m_saveButtonColliders = new();
+        private readonly Dictionary<Collider, SaveControlAction> m_saveButtonColliders = new();
         private Transform m_saveControlsRoot;
         private Renderer m_saveButtonRenderer;
+        private Renderer m_removeRecentButtonRenderer;
         private TextMesh m_saveButtonText;
+        private TextMesh m_removeRecentButtonText;
         private Material m_buttonMaterial;
         private Material m_buttonHoverMaterial;
         private Material m_buttonActiveMaterial;
@@ -61,17 +63,17 @@ namespace PassthroughCameraSamples.BaseCalibration
         private LineRenderer m_rightRayLine;
         private LineRenderer[] m_tableMarkerBorderLines;
         private LineRenderer[] m_tableMarkerAxisLines;
+        private LineRenderer[] m_cameraBoundsDashLines;
         private string m_sessionDir;
         private SessionMetadata m_sessionMetadata;
         private float m_nextDetectionTime;
         private float[] m_markerCorners;
         private float[] m_axisPoints;
         private float[] m_markerPose;
-        private int[] m_debugMarkerIds;
-        private float[] m_debugMarkerCorners;
         private bool m_hasCurrentMarker;
         private bool m_hoveringSaveButton;
         private bool m_blockSaveButton;
+        private SaveControlAction m_hoveredSaveControl = SaveControlAction.None;
         private float m_hoverStartedAt;
         private int m_nextSampleIndex;
         private string m_lastStatusMessage;
@@ -155,6 +157,7 @@ namespace PassthroughCameraSamples.BaseCalibration
             var detectionCameraMatrix = cameraMatrix.Scale(
                 (float)detectionResolution.x / Mathf.Max(1, resolution.x),
                 (float)detectionResolution.y / Mathf.Max(1, resolution.y));
+            UpdateCameraBoundsVisual(resolution, cameraMatrix);
             m_currentDetectionDictionary = m_arucoDictionary;
             var succeeded = ArucoNative.TryDetectMarkerPose(
                 detectionPixels,
@@ -183,7 +186,7 @@ namespace PassthroughCameraSamples.BaseCalibration
             UpdatePassthroughMarkerVisual(succeeded, m_currentMarker?.vrTableMarker ?? default, m_markerSizeMeters);
             SetStatus(succeeded
                 ? $"Table marker {m_targetMarkerId}\n{m_currentDetectionDictionary}\nSamples: {m_sessionMetadata.samples.Count}"
-                : BuildDetectionFailureStatus(detectionPixels, detectionResolution));
+                : BuildDetectionFailureStatus());
             LogDetectionPerformance(
                 succeeded,
                 resolution,
@@ -243,9 +246,6 @@ namespace PassthroughCameraSamples.BaseCalibration
             m_markerCorners = new float[ArucoNative.CornerFloatsPerMarker];
             m_axisPoints = new float[ArucoNative.AxisPointFloatsPerMarker];
             m_markerPose = new float[ArucoNative.PoseFloatsPerMarker];
-            m_debugMarkerIds = new int[DebugMarkerCapacity];
-            m_debugMarkerCorners = new float[DebugMarkerCapacity * ArucoNative.CornerFloatsPerMarker];
-
             var centerEye = GameObject.Find("CenterEyeAnchor");
             var canvasGo = new GameObject("BaseCalibrationOverlayCanvas");
             if (centerEye != null)
@@ -335,28 +335,34 @@ namespace PassthroughCameraSamples.BaseCalibration
             m_saveControlsRoot = root.transform;
             UpdateSaveControlsPose();
 
+            m_saveButtonRenderer = CreateSaveControlButton(root.transform, "BaseCalibrationSaveButton", new Vector3(-0.33f, 0f, 0f), "Save", SaveControlAction.Save, out m_saveButtonText);
+            m_removeRecentButtonRenderer = CreateSaveControlButton(root.transform, "BaseCalibrationRemoveRecentButton", new Vector3(0.33f, 0f, 0f), "Remove\nrecent", SaveControlAction.RemoveRecent, out m_removeRecentButtonText);
+        }
+
+        private Renderer CreateSaveControlButton(Transform parent, string name, Vector3 localPosition, string label, SaveControlAction action, out TextMesh textMesh)
+        {
             var button = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            button.name = "BaseCalibrationSaveSampleButton";
-            button.transform.SetParent(root.transform, false);
-            button.transform.localPosition = Vector3.zero;
+            button.name = name;
+            button.transform.SetParent(parent, false);
+            button.transform.localPosition = localPosition;
             button.transform.localRotation = Quaternion.identity;
             button.transform.localScale = new Vector3(0.62f, 0.16f, 0.02f);
-            m_saveButtonRenderer = button.GetComponent<Renderer>();
-            m_saveButtonRenderer.sharedMaterial = m_buttonMaterial;
-            m_saveButtonColliders[button.GetComponent<Collider>()] = true;
+            var renderer = button.GetComponent<Renderer>();
+            renderer.sharedMaterial = m_buttonMaterial;
+            m_saveButtonColliders[button.GetComponent<Collider>()] = action;
 
-            var text = new GameObject("BaseCalibrationSaveSampleButtonText");
-            text.transform.SetParent(root.transform, false);
-            text.transform.localPosition = new Vector3(0f, 0f, -0.018f);
+            var text = new GameObject($"{name}Text");
+            text.transform.SetParent(parent, false);
+            text.transform.localPosition = localPosition + new Vector3(0f, 0f, -0.018f);
             text.transform.localRotation = Quaternion.identity;
             text.transform.localScale = Vector3.one * 0.012f;
-            var textMesh = text.AddComponent<TextMesh>();
+            textMesh = text.AddComponent<TextMesh>();
             textMesh.anchor = TextAnchor.MiddleCenter;
             textMesh.alignment = TextAlignment.Center;
             textMesh.fontSize = 42;
             textMesh.color = Color.white;
-            textMesh.text = "Save sample";
-            m_saveButtonText = textMesh;
+            textMesh.text = label;
+            return renderer;
         }
 
         private void UpdateSaveControlsPose()
@@ -420,12 +426,45 @@ namespace PassthroughCameraSamples.BaseCalibration
         {
             m_tableMarkerBorderLines ??= CreateMarkerBorderLines(
                 "BaseCalibrationTableMarkerBorder",
-                CreateMaterial(new Color(1f, 1f, 1f, 0.95f)),
-                0.006f);
+                CreateMaterial(Color.yellow),
+                0.002f);
             m_tableMarkerAxisLines ??= CreatePoseAxisLines(
                 "BaseCalibrationTableMarkerAxis",
-                0.008f,
+                0.0025f,
                 new[] { Color.red, Color.green, Color.blue });
+        }
+
+        private void UpdateCameraBoundsVisual(Vector2Int resolution, CameraMatrix cameraMatrix)
+        {
+            EnsureCameraBoundsLines();
+            var cameraPose = m_cameraAccess.GetCameraPose();
+            var cameraPoseValue = new PoseValue(cameraPose.position, cameraPose.rotation);
+            var distance = Mathf.Max(0.1f, m_cameraBoundsDistanceMeters);
+            var p0 = CameraPixelToWorld(cameraPoseValue, cameraMatrix, 0f, 0f, distance);
+            var p1 = CameraPixelToWorld(cameraPoseValue, cameraMatrix, resolution.x - 1f, 0f, distance);
+            var p2 = CameraPixelToWorld(cameraPoseValue, cameraMatrix, resolution.x - 1f, resolution.y - 1f, distance);
+            var p3 = CameraPixelToWorld(cameraPoseValue, cameraMatrix, 0f, resolution.y - 1f, distance);
+            SetDashedWorldLine(m_cameraBoundsDashLines, 0, p0, p1, m_cameraBoundsDashesPerEdge);
+            SetDashedWorldLine(m_cameraBoundsDashLines, 1, p1, p2, m_cameraBoundsDashesPerEdge);
+            SetDashedWorldLine(m_cameraBoundsDashLines, 2, p2, p3, m_cameraBoundsDashesPerEdge);
+            SetDashedWorldLine(m_cameraBoundsDashLines, 3, p3, p0, m_cameraBoundsDashesPerEdge);
+        }
+
+        private void EnsureCameraBoundsLines()
+        {
+            var dashCount = Mathf.Max(1, m_cameraBoundsDashesPerEdge) * 4;
+            if (m_cameraBoundsDashLines != null && m_cameraBoundsDashLines.Length == dashCount)
+            {
+                return;
+            }
+
+            SetLinesVisible(m_cameraBoundsDashLines, false);
+            m_cameraBoundsDashLines = new LineRenderer[dashCount];
+            var material = CreateMaterial(Color.black);
+            for (var i = 0; i < m_cameraBoundsDashLines.Length; i++)
+            {
+                m_cameraBoundsDashLines[i] = CreateLineRenderer($"BaseCalibrationLeftCameraBoundsDash_{i:D2}", material, 0.0015f);
+            }
         }
 
         private Vector2 PixelToOverlayPoint(float x, float y, int imageWidth, int imageHeight, Vector2 overlaySize)
@@ -627,49 +666,14 @@ namespace PassthroughCameraSamples.BaseCalibration
             }
         }
 
-        private string BuildDetectionFailureStatus(Color32[] pixels, Vector2Int resolution)
+        private string BuildDetectionFailureStatus()
         {
             if (!string.IsNullOrEmpty(ArucoNative.LastErrorMessage))
             {
                 return $"OpenCV error\n{ArucoNative.LastErrorMessage}\nSamples: {m_sessionMetadata.samples.Count}";
             }
 
-            if (!ArucoNative.TryDetectMarkers(
-                    pixels,
-                    resolution.x,
-                    resolution.y,
-                    m_arucoDictionary,
-                    m_debugMarkerIds,
-                    m_debugMarkerCorners,
-                    out var markerCount))
-            {
-                var error = string.IsNullOrEmpty(ArucoNative.LastErrorMessage)
-                    ? "Aruco detection call failed."
-                    : ArucoNative.LastErrorMessage;
-                return $"OpenCV error\n{error}\nSamples: {m_sessionMetadata.samples.Count}";
-            }
-
-            markerCount = Mathf.Clamp(markerCount, 0, m_debugMarkerIds.Length);
-            var detectedText = markerCount == 0
-                ? "Detected IDs: none"
-                : $"{m_arucoDictionary}: {BuildDetectedIdsText(markerCount)}";
-            return $"Table marker {m_targetMarkerId} not found\n{detectedText}\nSamples: {m_sessionMetadata.samples.Count}";
-        }
-
-        private string BuildDetectedIdsText(int markerCount)
-        {
-            var ids = string.Empty;
-            for (var i = 0; i < markerCount; i++)
-            {
-                if (i > 0)
-                {
-                    ids += ", ";
-                }
-
-                ids += m_debugMarkerIds[i].ToString(CultureInfo.InvariantCulture);
-            }
-
-            return ids;
+            return $"Table marker {m_targetMarkerId} not found\n{m_arucoDictionary}\nSamples: {m_sessionMetadata.samples.Count}";
         }
 
         private void UpdateCurrentMarkerSnapshot(bool succeeded, Vector2Int resolution, CameraMatrix cameraMatrix)
@@ -705,68 +709,106 @@ namespace PassthroughCameraSamples.BaseCalibration
 
         private void HandleSaveHover()
         {
-            var hovering = TryRaycastSaveButton(m_rightController) || TryRaycastSaveButton(m_leftController);
-            if (m_saveButtonRenderer != null)
-            {
-                m_saveButtonRenderer.sharedMaterial = m_blockSaveButton
-                    ? m_buttonActiveMaterial
-                    : hovering
-                        ? m_buttonHoverMaterial
-                        : m_buttonMaterial;
-            }
+            var hovering = TryRaycastSaveControl(m_rightController, out var action) ||
+                           TryRaycastSaveControl(m_leftController, out action);
+            SetSaveControlMaterials(hovering, action);
 
             if (!hovering)
             {
                 m_hoveringSaveButton = false;
                 m_blockSaveButton = false;
-                SetSaveButtonText("Save sample");
+                m_hoveredSaveControl = SaveControlAction.None;
+                SetSaveControlText(SaveControlAction.Save, "Save");
+                SetSaveControlText(SaveControlAction.RemoveRecent, "Remove\nrecent");
                 return;
             }
 
-            if (!m_hoveringSaveButton)
+            if (!m_hoveringSaveButton || m_hoveredSaveControl != action)
             {
+                var actionChanged = m_hoveredSaveControl != action;
                 m_hoveringSaveButton = true;
+                m_hoveredSaveControl = action;
                 m_hoverStartedAt = Time.unscaledTime;
+                if (actionChanged)
+                {
+                    m_blockSaveButton = false;
+                }
             }
 
             if (m_blockSaveButton)
             {
-                SetSaveButtonText("Saved");
+                SetSaveControlText(action, action == SaveControlAction.Save ? "Saved" : "Removed");
                 return;
             }
 
             var elapsed = Time.unscaledTime - m_hoverStartedAt;
             var remaining = Mathf.Max(0f, m_hoverActivationSeconds - elapsed);
-            SetSaveButtonText($"Save in\n{remaining:F1}s");
-            SetStatus($"Save sample\n{elapsed:F1}/{m_hoverActivationSeconds:F1}s");
+            var label = action == SaveControlAction.Save ? "Save" : "Remove";
+            SetSaveControlText(action, $"{label} in\n{remaining:F1}s");
+            SetStatus($"{label}\n{elapsed:F1}/{m_hoverActivationSeconds:F1}s");
             if (elapsed < m_hoverActivationSeconds)
             {
                 return;
             }
 
-            SaveCurrentSample();
+            if (action == SaveControlAction.Save)
+            {
+                SaveCurrentSample();
+            }
+            else
+            {
+                RemoveRecentSample();
+            }
             m_blockSaveButton = true;
             m_hoveringSaveButton = false;
-            SetSaveButtonText("Saved");
+            SetSaveControlText(action, action == SaveControlAction.Save ? "Saved" : "Removed");
         }
 
-        private void SetSaveButtonText(string text)
+        private void SetSaveControlMaterials(bool hovering, SaveControlAction action)
         {
-            if (m_saveButtonText != null)
+            SetSaveControlMaterial(m_saveButtonRenderer, hovering, action, SaveControlAction.Save);
+            SetSaveControlMaterial(m_removeRecentButtonRenderer, hovering, action, SaveControlAction.RemoveRecent);
+        }
+
+        private void SetSaveControlMaterial(Renderer renderer, bool hovering, SaveControlAction hoveredAction, SaveControlAction targetAction)
+        {
+            if (renderer == null)
             {
-                m_saveButtonText.text = text;
+                return;
+            }
+
+            renderer.sharedMaterial = m_blockSaveButton && hoveredAction == targetAction
+                ? m_buttonActiveMaterial
+                : hovering && hoveredAction == targetAction
+                    ? m_buttonHoverMaterial
+                    : m_buttonMaterial;
+        }
+
+        private void SetSaveControlText(SaveControlAction action, string text)
+        {
+            var target = action == SaveControlAction.Save ? m_saveButtonText : m_removeRecentButtonText;
+            if (target != null)
+            {
+                target.text = text;
             }
         }
 
-        private bool TryRaycastSaveButton(Transform rayTransform)
+        private bool TryRaycastSaveControl(Transform rayTransform, out SaveControlAction action)
         {
+            action = SaveControlAction.None;
             if (rayTransform == null)
             {
                 return false;
             }
 
-            return Physics.Raycast(rayTransform.position, rayTransform.forward, out var hit, m_rayMaxDistance) &&
-                   m_saveButtonColliders.ContainsKey(hit.collider);
+            if (!Physics.Raycast(rayTransform.position, rayTransform.forward, out var hit, m_rayMaxDistance) ||
+                !m_saveButtonColliders.TryGetValue(hit.collider, out action))
+            {
+                action = SaveControlAction.None;
+                return false;
+            }
+
+            return true;
         }
 
         private void SaveCurrentSample()
@@ -806,8 +848,37 @@ namespace PassthroughCameraSamples.BaseCalibration
             Debug.Log($"Saved BaseCalibration sample #{sample.sample_index:D3}: {m_sessionDir}");
         }
 
+        private void RemoveRecentSample()
+        {
+            if (m_sessionMetadata.samples.Count == 0)
+            {
+                SetStatus("No sample to remove");
+                return;
+            }
+
+            var removed = m_sessionMetadata.samples[m_sessionMetadata.samples.Count - 1];
+            m_sessionMetadata.samples.RemoveAt(m_sessionMetadata.samples.Count - 1);
+            m_nextSampleIndex = m_sessionMetadata.samples.Count == 0
+                ? 0
+                : m_sessionMetadata.samples[m_sessionMetadata.samples.Count - 1].sample_index + 1;
+            UpdateSummaryAndPreview();
+            SetStatus($"Removed sample {removed.sample_index:D3}\nSamples: {m_sessionMetadata.samples.Count}");
+            Debug.Log($"Removed BaseCalibration sample #{removed.sample_index:D3}: {m_sessionDir}");
+        }
+
         private void UpdateSummaryAndPreview()
         {
+            if (m_sessionMetadata.samples.Count == 0)
+            {
+                m_sessionMetadata.summary = new CalibrationSummaryMetadata
+                {
+                    sample_count = 0
+                };
+                m_sessionMetadata.mean_vr_table_marker_output_path = string.Empty;
+                DeleteSessionOutput(m_meanVrTableMarkerOutputFileName);
+                return;
+            }
+
             var vrTablePoses = new List<PoseValue>();
             foreach (var sample in m_sessionMetadata.samples)
             {
@@ -821,6 +892,16 @@ namespace PassthroughCameraSamples.BaseCalibration
                 mean_vr_table_marker = PoseMetadata.From(meanVrTable)
             };
             WriteSessionPoseOutput(m_meanVrTableMarkerOutputFileName, meanVrTable, path => m_sessionMetadata.mean_vr_table_marker_output_path = path);
+        }
+
+        private void DeleteSessionOutput(string fileName)
+        {
+            var path = Path.Combine(m_sessionDir, fileName);
+            if (File.Exists(path))
+            {
+                File.Delete(path);
+                Debug.Log($"Deleted BaseCalibration session output: {path}");
+            }
         }
 
         private void WriteSessionPoseOutput(string fileName, PoseValue pose, Action<string> setPath)
@@ -837,6 +918,29 @@ namespace PassthroughCameraSamples.BaseCalibration
             line.positionCount = 2;
             line.SetPosition(0, start);
             line.SetPosition(1, end);
+        }
+
+        private static void SetDashedWorldLine(LineRenderer[] lines, int edgeIndex, Vector3 start, Vector3 end, int dashesPerEdge)
+        {
+            var count = Mathf.Max(1, dashesPerEdge);
+            var offset = edgeIndex * count;
+            for (var i = 0; i < count; i++)
+            {
+                var line = lines[offset + i];
+                var t0 = (float)i / count;
+                var t1 = (i + 0.55f) / count;
+                SetWorldLine(line, Vector3.Lerp(start, end, t0), Vector3.Lerp(start, end, t1));
+            }
+        }
+
+        private static Vector3 CameraPixelToWorld(PoseValue cameraPose, CameraMatrix cameraMatrix, float pixelX, float pixelY, float distance)
+        {
+            var localRay = new Vector3(
+                (pixelX - cameraMatrix.cx) / Mathf.Max(1e-6f, cameraMatrix.fx),
+                (cameraMatrix.cy - pixelY) / Mathf.Max(1e-6f, cameraMatrix.fy),
+                1f).normalized;
+            var scale = distance / Mathf.Max(1e-6f, localRay.z);
+            return cameraPose.position + cameraPose.rotation * (localRay * scale);
         }
 
         private static LineRenderer[] CreateMarkerBorderLines(string prefix, Material material, float width)
@@ -1114,6 +1218,13 @@ namespace PassthroughCameraSamples.BaseCalibration
         {
             public int sample_count;
             public PoseMetadata mean_vr_table_marker;
+        }
+
+        private enum SaveControlAction
+        {
+            None,
+            Save,
+            RemoveRecent
         }
 
         [Serializable]
