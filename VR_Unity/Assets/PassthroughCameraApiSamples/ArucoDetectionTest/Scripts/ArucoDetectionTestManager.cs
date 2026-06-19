@@ -17,7 +17,7 @@ namespace PassthroughCameraSamples.ArucoDetectionTest
     public class ArucoDetectionTestManager : MonoBehaviour
     {
         [SerializeField] private PassthroughCameraAccess m_cameraAccess;
-        [SerializeField] private Vector2Int m_requestedResolution = new(1280, 960);
+        [SerializeField] private Vector2Int m_requestedResolution = new(320, 240);
         [SerializeField] private int m_maxFramerate = 30;
         [SerializeField] private ArucoDictionary m_arucoDictionary = ArucoDictionary.Dict6X6_100;
         [SerializeField] private int m_targetMarkerId;
@@ -31,7 +31,7 @@ namespace PassthroughCameraSamples.ArucoDetectionTest
         [SerializeField] private string m_robotBaseToRightTcpRelativePath = "RobotMarkerCalibrationInputs/robot_base_to_robot_marker.json";
         [SerializeField] private bool m_showLeftCameraDebugView = true;
         [SerializeField] private Vector3 m_debugViewLocalPosition = new(-0.46f, -0.28f, 1.1f);
-        [SerializeField] private Vector2 m_debugViewSize = new(640f, 480f);
+        [SerializeField] private Vector2 m_debugViewSize = new(320f, 240f);
         [SerializeField] private float m_debugViewScale = 0.001f;
         [SerializeField] private float m_debugLineThickness = 4f;
 

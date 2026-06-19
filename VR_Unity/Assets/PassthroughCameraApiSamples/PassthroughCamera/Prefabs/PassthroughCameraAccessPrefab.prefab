@@ -45,6 +45,6 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   CameraPosition: 0
-  RequestedResolution: {x: 1280, y: 960}
+  RequestedResolution: {x: 320, y: 240}
   TargetMaterial: {fileID: 0}
   _texturePropertyName: 

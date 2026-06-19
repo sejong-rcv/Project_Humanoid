@@ -41,7 +41,7 @@ namespace PassthroughCameraSamples.ArucoTrajectoryCapture
 
         [SerializeField] private PassthroughCameraAccess m_leftCameraAccess;
         [SerializeField] private PassthroughCameraAccess m_rightCameraAccess;
-        [SerializeField] private Vector2Int m_requestedResolution = new(1280, 960);
+        [SerializeField] private Vector2Int m_requestedResolution = new(320, 240);
         [SerializeField] private int m_maxFramerate = 60;
         [SerializeField] private string m_captureDirectoryName = "ArucoTrajectoryCaptures";
         [SerializeField] private string m_umiCalibrationDirectoryName = "UMICalibrationCaptures";

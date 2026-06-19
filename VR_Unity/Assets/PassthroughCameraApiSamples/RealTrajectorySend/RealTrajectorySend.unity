@@ -24473,7 +24473,7 @@ MonoBehaviour:
   m_holdJointForceLimit: 870
   m_useLiveTableMarkerPlacement: 0
   m_cameraAccess: {fileID: 0}
-  m_requestedResolution: {x: 1920, y: 1080}
+  m_requestedResolution: {x: 320, y: 240}
   m_maxFramerate: 30
   m_arucoDictionary: 1
   m_tableMarkerId: 1
@@ -24483,6 +24483,7 @@ MonoBehaviour:
   m_realtimeZmqMode: 1
   m_zmqBindAddress: tcp://*:5557
   m_zmqPublishRateHz: 30
+  m_zmqSendImage: 1
   m_zmqSendRgb: 1
   m_zmqImageFlipV: 1
   m_statusLocalPosition: {x: 0, y: -0.35, z: 1.2}
@@ -26502,11 +26503,11 @@ PrefabInstance:
       objectReference: {fileID: 0}
     - target: {fileID: 3538017278138891281, guid: 5bf474b46cc73474cae478c4b9b8246a, type: 3}
       propertyPath: m_SizeDelta.x
-      value: 1280
+      value: 320
       objectReference: {fileID: 0}
     - target: {fileID: 3538017278138891281, guid: 5bf474b46cc73474cae478c4b9b8246a, type: 3}
       propertyPath: m_SizeDelta.y
-      value: 960
+      value: 240
       objectReference: {fileID: 0}
     - target: {fileID: 3538017278138891281, guid: 5bf474b46cc73474cae478c4b9b8246a, type: 3}
       propertyPath: m_LocalPosition.x

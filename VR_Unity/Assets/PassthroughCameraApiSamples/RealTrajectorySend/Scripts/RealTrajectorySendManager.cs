@@ -57,7 +57,7 @@ namespace PassthroughCameraSamples.RealTrajectorySend
         [SerializeField] private float m_holdJointForceLimit = 870f;
         [SerializeField] private bool m_useLiveTableMarkerPlacement;
         [SerializeField] private PassthroughCameraAccess m_cameraAccess;
-        [SerializeField] private Vector2Int m_requestedResolution = new(1920, 1080);
+        [SerializeField] private Vector2Int m_requestedResolution = new(320, 240);
         [SerializeField] private int m_maxFramerate = 30;
         [SerializeField] private ArucoDictionary m_arucoDictionary = ArucoDictionary.Dict6X6_100;
         [SerializeField] private int m_tableMarkerId = 1;
@@ -80,6 +80,7 @@ namespace PassthroughCameraSamples.RealTrajectorySend
         [SerializeField] private bool m_realtimeZmqMode = true;
         [SerializeField] private string m_zmqBindAddress = "tcp://*:5557";
         [SerializeField] private float m_zmqPublishRateHz = 30f;
+        [SerializeField] private bool m_zmqSendImage = true;
         [SerializeField] private bool m_zmqSendRgb = true;
         [SerializeField] private bool m_zmqImageFlipV = true;
         [SerializeField] private Vector3 m_buttonPanelLocalPosition = new(0f, -0.12f, 1.05f);
@@ -148,9 +149,18 @@ namespace PassthroughCameraSamples.RealTrajectorySend
         private float m_nextZmqPublishTime;
         private float m_zmqStatsWindowStartRealtime;
         private int m_zmqWindowEePoseCount;
-        private int m_zmqWindowCameraFrameCount;
+        private int m_zmqWindowPayloadCount;
+        private int m_zmqWindowFreshCameraFrameCount;
+        private int m_zmqWindowUpdateCount;
         private float m_zmqEePoseHz;
-        private float m_zmqCameraHz;
+        private float m_zmqPayloadHz;
+        private float m_zmqFreshCameraHz;
+        private float m_zmqUpdateHz;
+        private byte[] m_zmqCachedImageBytes;
+        private int m_zmqCachedImageWidth;
+        private int m_zmqCachedImageHeight;
+        private int m_zmqCachedImageChannels;
+        private bool m_zmqHasCachedImage;
         private string m_zmqLastError = "";
         private int m_nextRecordingIndex = 1;
         private int m_currentRecordingIndex;
@@ -1851,13 +1861,15 @@ namespace PassthroughCameraSamples.RealTrajectorySend
             var placement = m_hasCurrentPlacementPose ? "ok" : "missing placement";
             var camera = IsCameraReady(m_cameraAccess) ? "ok" : "waiting";
             var error = string.IsNullOrEmpty(m_zmqLastError) ? "none" : m_zmqLastError;
+            var image = m_zmqSendImage ? $"on, camera {camera}" : "off";
             return
                 "RealTrajectorySend\n" +
                 $"ZMQ: {ready} ({m_zmqStatus})\n" +
                 $"seq: {m_zmqSequence}\n" +
+                $"image fresh: {m_zmqFreshCameraHz:F1} Hz\n" +
                 $"ee pose: {m_zmqEePoseHz:F1} Hz\n" +
-                $"camera: {m_zmqCameraHz:F1} Hz\n" +
-                $"placement/camera: {placement}/{camera}\n" +
+                $"payload: {m_zmqPayloadHz:F1} Hz (target {m_zmqPublishRateHz:F1})\n" +
+                $"placement/image: {placement}/{image}\n" +
                 $"error: {error}";
         }
 
@@ -2299,16 +2311,66 @@ namespace PassthroughCameraSamples.RealTrajectorySend
 
         private void UpdateRealtimeZmqPublishing()
         {
-            if (Time.unscaledTime < m_nextZmqPublishTime)
+            m_zmqWindowUpdateCount++;
+            UpdateZmqCameraCache();
+            var now = Time.unscaledTime;
+            if (m_zmqPublishRateHz <= 0f)
+            {
+                PublishRealtimeZmqFrame();
+                UpdateRealtimeZmqStats();
+                SetStatus(BuildRealtimeZmqStatus(), false);
+                return;
+            }
+
+            if (now < m_nextZmqPublishTime)
             {
                 return;
             }
 
-            var interval = 1f / Mathf.Max(1f, m_zmqPublishRateHz);
-            m_nextZmqPublishTime = Time.unscaledTime + interval;
+            var interval = 1f / m_zmqPublishRateHz;
+            m_nextZmqPublishTime = NextScheduledTime(m_nextZmqPublishTime, now, interval);
             PublishRealtimeZmqFrame();
             UpdateRealtimeZmqStats();
             SetStatus(BuildRealtimeZmqStatus(), false);
+        }
+
+        private void UpdateZmqCameraCache()
+        {
+            if (!m_zmqSendImage || !IsCameraReady(m_cameraAccess))
+            {
+                return;
+            }
+
+            if (m_zmqHasCachedImage && !m_cameraAccess.IsUpdatedThisFrame)
+            {
+                return;
+            }
+
+            if (!TryReadCameraBytesForZmq(out var imageBytes, out var width, out var height, out var channels, out var updatedThisFrame))
+            {
+                return;
+            }
+
+            m_zmqCachedImageBytes = imageBytes;
+            m_zmqCachedImageWidth = width;
+            m_zmqCachedImageHeight = height;
+            m_zmqCachedImageChannels = channels;
+            m_zmqHasCachedImage = true;
+            if (updatedThisFrame)
+            {
+                m_zmqWindowFreshCameraFrameCount++;
+            }
+        }
+
+        private static float NextScheduledTime(float previousNextTime, float now, float interval)
+        {
+            if (previousNextTime <= 0f || now - previousNextTime > interval * 4f)
+            {
+                return now + interval;
+            }
+
+            var nextTime = previousNextTime + interval;
+            return nextTime <= now ? now + interval : nextTime;
         }
 
         private void PublishRealtimeZmqFrame()
@@ -2325,25 +2387,40 @@ namespace PassthroughCameraSamples.RealTrajectorySend
                 return;
             }
 
-            if (!TryReadCameraBytesForZmq(out var image, out var width, out var height, out var channels, out var cameraUpdatedThisFrame))
-            {
-                m_zmqLastError = "camera not ready";
-                return;
-            }
-
             var seq = ++m_zmqSequence;
             var unixSeconds = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() / 1000.0;
-            var json = BuildZmqJson(seq, unixSeconds, width, height, channels, leftTcp, rightTcp);
+            byte[] imageBytes = null;
+            string json;
+            if (m_zmqSendImage)
+            {
+                if (!m_zmqHasCachedImage)
+                {
+                    m_zmqLastError = "camera not ready";
+                    return;
+                }
+
+                imageBytes = m_zmqCachedImageBytes;
+                json = BuildZmqJson(
+                    seq,
+                    unixSeconds,
+                    m_zmqCachedImageWidth,
+                    m_zmqCachedImageHeight,
+                    m_zmqCachedImageChannels,
+                    leftTcp,
+                    rightTcp);
+            }
+            else
+            {
+                json = BuildZmqPoseOnlyJson(seq, unixSeconds, leftTcp, rightTcp);
+            }
+
             var jsonBytes = Encoding.UTF8.GetBytes(json);
-            if (m_zmqPublisher.TrySend(jsonBytes, image, out var status))
+            m_zmqWindowEePoseCount++;
+            if (m_zmqPublisher.TrySend(jsonBytes, imageBytes, out var status))
             {
                 m_zmqStatus = status;
                 m_zmqLastError = "";
-                m_zmqWindowEePoseCount++;
-                if (cameraUpdatedThisFrame)
-                {
-                    m_zmqWindowCameraFrameCount++;
-                }
+                m_zmqWindowPayloadCount++;
             }
             else
             {
@@ -2368,9 +2445,13 @@ namespace PassthroughCameraSamples.RealTrajectorySend
             }
 
             m_zmqEePoseHz = m_zmqWindowEePoseCount / duration;
-            m_zmqCameraHz = m_zmqWindowCameraFrameCount / duration;
+            m_zmqPayloadHz = m_zmqWindowPayloadCount / duration;
+            m_zmqFreshCameraHz = m_zmqWindowFreshCameraFrameCount / duration;
+            m_zmqUpdateHz = m_zmqWindowUpdateCount / duration;
             m_zmqWindowEePoseCount = 0;
-            m_zmqWindowCameraFrameCount = 0;
+            m_zmqWindowPayloadCount = 0;
+            m_zmqWindowFreshCameraFrameCount = 0;
+            m_zmqWindowUpdateCount = 0;
             m_zmqStatsWindowStartRealtime = now;
         }
 
@@ -2438,6 +2519,17 @@ namespace PassthroughCameraSamples.RealTrajectorySend
                 $"\"seq\":{seq}," +
                 $"\"t_capture\":{unixSeconds.ToString("F6", CultureInfo.InvariantCulture)}," +
                 $"\"image\":{{\"h\":{height},\"w\":{width},\"c\":{channels},\"order\":\"{(channels == 3 ? "RGB" : "RGBA")}\",\"flip_v\":{(m_zmqImageFlipV ? "true" : "false")}}}," +
+                $"\"left\":{PoseToZmqJson(leftTcpUrdf)}," +
+                $"\"right\":{PoseToZmqJson(rightTcpUrdf)}" +
+                "}";
+        }
+
+        private string BuildZmqPoseOnlyJson(long seq, double unixSeconds, PoseValue leftTcpUrdf, PoseValue rightTcpUrdf)
+        {
+            return
+                "{" +
+                $"\"seq\":{seq}," +
+                $"\"t_capture\":{unixSeconds.ToString("F6", CultureInfo.InvariantCulture)}," +
                 $"\"left\":{PoseToZmqJson(leftTcpUrdf)}," +
                 $"\"right\":{PoseToZmqJson(rightTcpUrdf)}" +
                 "}";
@@ -3329,7 +3421,15 @@ namespace PassthroughCameraSamples.RealTrajectorySend
 
                 try
                 {
-                    m_socket.SendMoreFrame(jsonBytes).SendFrame(imageBytes);
+                    var sent = imageBytes == null || imageBytes.Length == 0
+                        ? m_socket.TrySendFrame(TimeSpan.Zero, jsonBytes)
+                        : m_socket.TrySendMultipartBytes(TimeSpan.Zero, new[] { jsonBytes, imageBytes });
+                    if (!sent)
+                    {
+                        status = "NetMQ send skipped: would block";
+                        return false;
+                    }
+
                     status = "ok";
                     return true;
                 }

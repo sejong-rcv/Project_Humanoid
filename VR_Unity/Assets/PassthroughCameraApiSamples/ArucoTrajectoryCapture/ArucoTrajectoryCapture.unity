@@ -14554,7 +14554,7 @@ MonoBehaviour:
   m_EditorClassIdentifier:
   m_leftCameraAccess: {fileID: 59405327}
   m_rightCameraAccess: {fileID: 0}
-  m_requestedResolution: {x: 1280, y: 960}
+  m_requestedResolution: {x: 320, y: 240}
   m_maxFramerate: 60
   m_captureDirectoryName: ArucoTrajectoryCaptures
   m_targetController: 1

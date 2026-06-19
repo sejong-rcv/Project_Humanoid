@@ -19,7 +19,7 @@ namespace PassthroughCameraSamples.BaseCalibration
     public class BaseCalibrationManager : MonoBehaviour
     {
         [SerializeField] private PassthroughCameraAccess m_cameraAccess;
-        [SerializeField] private Vector2Int m_requestedResolution = new(1280, 960);
+        [SerializeField] private Vector2Int m_requestedResolution = new(320, 240);
         [SerializeField] private int m_maxFramerate = 30;
         [SerializeField] private ArucoDictionary m_arucoDictionary = ArucoDictionary.Dict6X6_100;
         [SerializeField] private int m_targetMarkerId = 1;

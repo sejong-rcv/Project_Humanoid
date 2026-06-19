@@ -52,3 +52,6 @@ opencode.jsonc
 *.m4v
 *.aab
 *.app/
+
+MuJoCo_Test/
+pyroki/

@@ -14,7 +14,7 @@ namespace PassthroughCameraSamples.PoseLogger
     {
         [SerializeField] private PassthroughCameraAccess m_leftCameraAccess;
         [SerializeField] private PassthroughCameraAccess m_rightCameraAccess;
-        [SerializeField] private Vector2Int m_requestedResolution = new(1280, 960);
+        [SerializeField] private Vector2Int m_requestedResolution = new(320, 240);
         [SerializeField] private int m_maxFramerate = 30;
         [SerializeField] private float m_poseLogIntervalSeconds = 0.2f;
 
