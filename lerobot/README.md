@@ -68,7 +68,7 @@ python -m lerobot.scripts.lerobot_vr_echo --address <VR_머신_IP> --port 5557
 
 ### 2. 데이터 취득
 
-데이터셋 이름을 정확히 유지하려면 로컬에 기록한 뒤 따로 push:
+VR 스트림을 받아 로컬에 기록. `--dataset.push_to_hub=true`면 종료 시 작성한 `repo_id` 그대로 Hub에 업로드(기본 public):
 
 ```bash
 lerobot-record-vr \
@@ -79,21 +79,10 @@ lerobot-record-vr \
   --dataset.episode_time_s=<초> \
   --dataset.reset_time_s=<초> \
   --dataset.push_to_hub=true \
-  --dataset.private=true \
-  --dataset.video=true \
   --vr.address=<VR_머신_IP> \
   --vr.port=5557 \
   --vr.warmup_s=5
 ```
-
-Huggingface에 데이터 따로 업로드 하는 경우:
-
-```python
-from lerobot.datasets.lerobot_dataset import LeRobotDataset
-ds = LeRobotDataset("<USER>/<DATASET_NAME>", root="~/vr_datasets/<DATASET_NAME>")
-ds.push_to_hub(tags=["vr"], private=True)
-```
-
 
 ### 주요 플래그
 
@@ -101,15 +90,12 @@ ds.push_to_hub(tags=["vr"], private=True)
 |---|---|
 | `--dataset.repo_id` | `{user}/{name}` |
 | `--dataset.root` | 로컬 저장 경로 (생략 시 `$HF_LEROBOT_HOME`) |
-| `--dataset.single_task` | 모든 프레임에 기록될 작업 설명 |
-| `--dataset.fps` | 녹화 주기. **VR publish 주기 ≥ 이 값**이어야 함 |
+| `--dataset.single_task` | task instruction |
+| `--dataset.fps` | 녹화 주기. **VR publish 주기보다 작아야함** |
 | `--dataset.num_episodes` / `--dataset.episode_time_s` / `--dataset.reset_time_s` | 에피소드 수 / 에피소드당 초 / 에피소드 간 리셋 초 |
-| `--dataset.video` | `true`면 MP4로 저장(권장, `ffmpeg` 필요) |
-| `--dataset.push_to_hub` / `--dataset.private` | 종료 시 Hub 업로드 / 비공개 repo |
-| `--vr.address` | **VR 머신 IP** (lerobot이 SUB로 connect). `tcp://`·`*`·포트 붙이지 말 것 |
+| `--vr.address` | **VR 머신 IP** |
 | `--vr.port` | VR이 bind한 포트 (기본 `5557`) |
-| `--vr.warmup_s` | 첫 프레임 대기 한도(초). 슬로우-조이너 여유로 `5` 권장 |
-| `--vr.rcvhwm` | (선택) 수신 큐 상한. 기본 `4`, `1`이면 최신 프레임만 |
-| `--display_data` | `true`면 Rerun에 obs/action 실시간 표시 |
+| `--vr.warmup_s` | 첫 프레임 수신 전 warmup (warmup중 zmq 수신 실패시 에러남) |
+| `--vr.rcvhwm` | zmq 큐 사이즈. 기본 `4`, `1`이면 최신 프레임만 |
 ---
 
