@@ -52,3 +52,8 @@ opencode.jsonc
 *.m4v
 *.aab
 *.app/
+
+# lerobot vendored source — exclude local heavyweight & dataset files
+lerobot/.venv/
+# (lerobot/tests/artifacts dataset fixtures excluded via lerobot/tests/.gitignore,
+#  since lerobot/.gitignore force-includes them with "!tests/artifacts")
