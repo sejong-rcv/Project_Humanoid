@@ -46,6 +46,8 @@ DEFAULT_PRINT_EVERY = 30
 DEFAULT_SIM_HZ = 60.0
 DEFAULT_MODEL_PATH = WORKSPACE_ROOT / "MuJoCo_Test" / "my_yor" / "rcv_yor_actuated.xml"
 DEFAULT_MARKER_RADIUS = 0.04
+DEFAULT_SQUEEZE_THRESHOLD = 0.5
+DEFAULT_START_MAX_EE_POS_DELTA = 0.30
 LEFT_TCP_OFFSET = np.asarray([0.01326, -0.01, 0.178], dtype=float)
 RIGHT_TCP_OFFSET = np.asarray([0.01326, 0.01, 0.178], dtype=float)
 
@@ -73,6 +75,23 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--sim-hz", type=float, default=DEFAULT_SIM_HZ, help="MuJoCo step/sync rate")
     parser.add_argument("--quat-order", choices=("xyzw", "wxyz"), default="xyzw", help="ZMQ quaternion order")
     parser.add_argument("--marker-radius", type=float, default=DEFAULT_MARKER_RADIUS, help="viewer debug marker radius")
+    parser.add_argument(
+        "--no-require-squeeze",
+        action="store_true",
+        help="양손 hand trigger(squeeze)가 눌리지 않아도 IK/MuJoCo 적용을 진행",
+    )
+    parser.add_argument(
+        "--squeeze-threshold",
+        type=float,
+        default=DEFAULT_SQUEEZE_THRESHOLD,
+        help="hand_trigger_pressed가 없을 때 analog hand_trigger를 pressed로 볼 임계값",
+    )
+    parser.add_argument(
+        "--start-max-ee-pos-delta",
+        type=float,
+        default=DEFAULT_START_MAX_EE_POS_DELTA,
+        help="teleop 시작을 허용할 current EE 위치와 target EE 위치의 최대 차이(m)",
+    )
     return parser.parse_args()
 
 
@@ -86,6 +105,28 @@ def pose_from_meta(meta: dict, side: str) -> tuple[np.ndarray, np.ndarray] | Non
     if pos is None or quat is None or len(pos) != 3 or len(quat) != 4:
         return None
     return np.asarray(pos, dtype=float), np.asarray(quat, dtype=float)
+
+
+def squeeze_pressed(meta: dict, side: str, threshold: float) -> bool:
+    """ZMQ buttons에서 side hand trigger(squeeze)가 눌렸는지 읽는다."""
+    buttons = meta.get("buttons")
+    if not isinstance(buttons, dict):
+        return False
+    side_buttons = buttons.get(side)
+    if not isinstance(side_buttons, dict):
+        return False
+    pressed = side_buttons.get("hand_trigger_pressed")
+    if isinstance(pressed, bool) and pressed:
+        return True
+    value = side_buttons.get("hand_trigger")
+    if isinstance(value, (int, float)):
+        return float(value) >= threshold
+    return False
+
+
+def both_squeezes_pressed(meta: dict, threshold: float) -> bool:
+    """left/right squeeze가 둘 다 눌렸을 때만 True."""
+    return squeeze_pressed(meta, "left", threshold) and squeeze_pressed(meta, "right", threshold)
 
 
 def pose_to_root_6d(solver, pos: np.ndarray, quat: np.ndarray, quat_order: str) -> np.ndarray:
@@ -104,6 +145,26 @@ def apply_joint_targets(data, left_q: np.ndarray, right_q: np.ndarray) -> None:
     """IK 결과를 MuJoCo position actuator target 순서에 맞춰 적용한다."""
     data.ctrl[RIGHT_Q] = np.asarray(right_q, dtype=float)
     data.ctrl[LEFT_Q] = np.asarray(left_q, dtype=float)
+
+
+def hold_current_qpos(data) -> None:
+    """현재 qpos를 actuator target으로 잡아 추가 이동을 멈춘다."""
+    data.ctrl[RIGHT_Q] = np.asarray(data.qpos[RIGHT_Q], dtype=float)
+    data.ctrl[LEFT_Q] = np.asarray(data.qpos[LEFT_Q], dtype=float)
+
+
+def ee_targets_close(
+    left_ee_pos: np.ndarray,
+    right_ee_pos: np.ndarray,
+    left_target_pos: np.ndarray,
+    right_target_pos: np.ndarray,
+    threshold: float,
+) -> tuple[bool, float]:
+    """현재 EE 위치와 target EE 위치가 시작하기에 충분히 가까운지 검사한다."""
+    left_err = float(np.linalg.norm(np.asarray(left_target_pos, dtype=float) - np.asarray(left_ee_pos, dtype=float)))
+    right_err = float(np.linalg.norm(np.asarray(right_target_pos, dtype=float) - np.asarray(right_ee_pos, dtype=float)))
+    max_err = max(left_err, right_err)
+    return max_err <= threshold, max_err
 
 
 def target_world_markers(meta: dict, info: dict, quat_order: str) -> tuple[np.ndarray | None, np.ndarray | None, np.ndarray | None, np.ndarray | None]:
@@ -272,6 +333,12 @@ def main() -> int:
     if args.marker_radius <= 0:
         print("--marker-radius must be > 0", file=sys.stderr)
         return 2
+    if not 0.0 <= args.squeeze_threshold <= 1.0:
+        print("--squeeze-threshold must be between 0 and 1", file=sys.stderr)
+        return 2
+    if args.start_max_ee_pos_delta <= 0:
+        print("--start-max-ee-pos-delta must be > 0", file=sys.stderr)
+        return 2
 
     try:
         import zmq
@@ -317,12 +384,18 @@ def main() -> int:
     print("MuJoCo ctrl order: right_joint1..6, left_joint1..6")
     print("Supported ee_frame: arm_base, robot_base")
     print("Target EE: left=green, right=blue. YOR EE: left=orange, right=purple.")
+    if args.no_require_squeeze:
+        print("Squeeze gate: disabled")
+    else:
+        print("Squeeze gate: enabled; teleop applies only while both hand triggers are pressed.")
+    print(f"Start gate: current EE must be within {args.start_max_ee_pos_delta:.3f} m of target EE.")
 
     received = 0
     left_target_pos = None
     left_target_rot = None
     right_target_pos = None
     right_target_rot = None
+    teleop_active = False
     next_step_time = time.time()
     step_dt = 1.0 / args.sim_hz
     with mujoco.viewer.launch_passive(model, data) as viewer:
@@ -336,13 +409,45 @@ def main() -> int:
                 received += 1
                 try:
                     meta = json.loads(parts[0].decode("utf-8"))
+                    if not args.no_require_squeeze and not both_squeezes_pressed(meta, args.squeeze_threshold):
+                        if teleop_active:
+                            hold_current_qpos(data)
+                            teleop_active = False
+                            print(f"[{received}] squeeze released; teleop paused and current qpos held")
+                        if received == 1 or received % args.print_every == 0:
+                            print(f"[{received}] waiting for both squeezes; IK/MuJoCo target not updated")
+                        continue
                     left_q, right_q, info = solve_pose_frame(solver, meta, data, args.quat_order)
-                    apply_joint_targets(data, left_q, right_q)
                     left_target_pos, left_target_rot, right_target_pos, right_target_rot = target_world_markers(
                         meta,
                         info,
                         args.quat_order,
                     )
+                    if not teleop_active:
+                        if left_target_pos is None or right_target_pos is None:
+                            if received == 1 or received % args.print_every == 0:
+                                print(f"[{received}] waiting for target EE position before teleop start")
+                            continue
+                        left_ee_pos, _left_ee_rot = body_pose_with_local_offset(data, left_ee_body_id, left_ee_offset)
+                        right_ee_pos, _right_ee_rot = body_pose_with_local_offset(data, right_ee_body_id, right_ee_offset)
+                        close_enough, max_start_err = ee_targets_close(
+                            left_ee_pos,
+                            right_ee_pos,
+                            left_target_pos,
+                            right_target_pos,
+                            args.start_max_ee_pos_delta,
+                        )
+                        if not close_enough:
+                            if received == 1 or received % args.print_every == 0:
+                                print(
+                                    f"[{received}] waiting for close start; "
+                                    f"max_ee_pos_delta={max_start_err:.3f} m "
+                                    f"> {args.start_max_ee_pos_delta:.3f} m"
+                                )
+                            continue
+                        teleop_active = True
+                        print(f"[{received}] teleop started; max_ee_pos_delta={max_start_err:.3f} m")
+                    apply_joint_targets(data, left_q, right_q)
                     if received == 1 or received % args.print_every == 0:
                         print_status(received, meta, left_q, right_q, info)
                 except (json.JSONDecodeError, ValueError, RuntimeError) as exc:
