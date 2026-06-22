@@ -1615,6 +1615,7 @@ namespace PassthroughCameraSamples.RealTrajectorySend
                 $"\"seq\":{seq}," +
                 $"\"t_capture\":{unixSeconds.ToString("F6", CultureInfo.InvariantCulture)}," +
                 $"\"ee_frame\":\"{ZmqEePoseFrameName()}\"," +
+                $"\"buttons\":{BuildControllerButtonsJson()}," +
                 $"\"image\":{{\"h\":{height},\"w\":{width},\"c\":{channels},\"order\":\"{(channels == 3 ? "RGB" : "RGBA")}\",\"flip_v\":{(m_zmqImageFlipV ? "true" : "false")}}}," +
                 $"\"left\":{PoseToZmqJson(leftTcpUrdf)}," +
                 $"\"right\":{PoseToZmqJson(rightTcpUrdf)}" +
@@ -1628,6 +1629,7 @@ namespace PassthroughCameraSamples.RealTrajectorySend
                 $"\"seq\":{seq}," +
                 $"\"t_capture\":{unixSeconds.ToString("F6", CultureInfo.InvariantCulture)}," +
                 $"\"ee_frame\":\"{ZmqEePoseFrameName()}\"," +
+                $"\"buttons\":{BuildControllerButtonsJson()}," +
                 $"\"left\":{PoseToZmqJson(leftTcpUrdf)}," +
                 $"\"right\":{PoseToZmqJson(rightTcpUrdf)}" +
                 "}";
@@ -1638,6 +1640,46 @@ namespace PassthroughCameraSamples.RealTrajectorySend
             return m_zmqEePoseReferenceFrame == ZmqEePoseReferenceFrame.ArmBase
                 ? "arm_base"
                 : "robot_base";
+        }
+
+        private static string BuildControllerButtonsJson()
+        {
+            var leftThumbstick = OVRInput.Get(OVRInput.RawAxis2D.LThumbstick);
+            var rightThumbstick = OVRInput.Get(OVRInput.RawAxis2D.RThumbstick);
+            return
+                "{" +
+                "\"left\":{" +
+                $"\"x\":{BoolJson(OVRInput.Get(OVRInput.RawButton.X))}," +
+                $"\"y\":{BoolJson(OVRInput.Get(OVRInput.RawButton.Y))}," +
+                $"\"menu\":{BoolJson(OVRInput.Get(OVRInput.RawButton.Start))}," +
+                $"\"index_trigger_pressed\":{BoolJson(OVRInput.Get(OVRInput.RawButton.LIndexTrigger))}," +
+                $"\"hand_trigger_pressed\":{BoolJson(OVRInput.Get(OVRInput.RawButton.LHandTrigger))}," +
+                $"\"thumbstick_pressed\":{BoolJson(OVRInput.Get(OVRInput.RawButton.LThumbstick))}," +
+                $"\"index_trigger\":{FloatJson(OVRInput.Get(OVRInput.RawAxis1D.LIndexTrigger))}," +
+                $"\"hand_trigger\":{FloatJson(OVRInput.Get(OVRInput.RawAxis1D.LHandTrigger))}," +
+                $"\"thumbstick\":[{FloatJson(leftThumbstick.x)},{FloatJson(leftThumbstick.y)}]" +
+                "}," +
+                "\"right\":{" +
+                $"\"a\":{BoolJson(OVRInput.Get(OVRInput.RawButton.A))}," +
+                $"\"b\":{BoolJson(OVRInput.Get(OVRInput.RawButton.B))}," +
+                $"\"index_trigger_pressed\":{BoolJson(OVRInput.Get(OVRInput.RawButton.RIndexTrigger))}," +
+                $"\"hand_trigger_pressed\":{BoolJson(OVRInput.Get(OVRInput.RawButton.RHandTrigger))}," +
+                $"\"thumbstick_pressed\":{BoolJson(OVRInput.Get(OVRInput.RawButton.RThumbstick))}," +
+                $"\"index_trigger\":{FloatJson(OVRInput.Get(OVRInput.RawAxis1D.RIndexTrigger))}," +
+                $"\"hand_trigger\":{FloatJson(OVRInput.Get(OVRInput.RawAxis1D.RHandTrigger))}," +
+                $"\"thumbstick\":[{FloatJson(rightThumbstick.x)},{FloatJson(rightThumbstick.y)}]" +
+                "}" +
+                "}";
+        }
+
+        private static string BoolJson(bool value)
+        {
+            return value ? "true" : "false";
+        }
+
+        private static string FloatJson(float value)
+        {
+            return value.ToString("F4", CultureInfo.InvariantCulture);
         }
 
         private static string PoseToZmqJson(PoseValue pose)

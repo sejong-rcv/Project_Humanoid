@@ -37,6 +37,21 @@ def format_pose(meta, key):
     return f"{key}.pos={pose.get('pos')} {key}.quat={pose.get('quat')}"
 
 
+def format_buttons(meta):
+    buttons = meta.get("buttons", {})
+    left = buttons.get("left", {})
+    right = buttons.get("right", {})
+    left_thumb = left.get("thumbstick", [0, 0])
+    right_thumb = right.get("thumbstick", [0, 0])
+    return (
+        "buttons "
+        f"L[x={left.get('x')} y={left.get('y')} trig={left.get('index_trigger')} grip={left.get('hand_trigger')} "
+        f"stick={left_thumb}] "
+        f"R[a={right.get('a')} b={right.get('b')} trig={right.get('index_trigger')} grip={right.get('hand_trigger')} "
+        f"stick={right_thumb}]"
+    )
+
+
 def decode_image(meta, image_bytes, np, cv2):
     image_meta = meta.get("image", {})
     height = int(image_meta.get("h", 0))
@@ -69,6 +84,7 @@ def draw_overlay(frame, meta, receive_hz, cv2):
         f"seq={meta.get('seq')}  recv={receive_hz:.1f} Hz",
         f"t_capture={meta.get('t_capture')}",
         f"{image.get('w')}x{image.get('h')}x{image.get('c')} {image.get('order')} flip_v={image.get('flip_v')}",
+        format_buttons(meta),
     ]
     x = 12
     y = 18
@@ -88,6 +104,7 @@ def print_frame(received, meta, image_bytes, host_time, receive_hz, head_bytes):
         )
         print(f"    {format_pose(meta, 'left')}")
         print(f"    {format_pose(meta, 'right')}")
+        print(f"    {format_buttons(meta)}")
         return
 
     image = meta.get("image", {})
@@ -107,6 +124,7 @@ def print_frame(received, meta, image_bytes, host_time, receive_hz, head_bytes):
     )
     print(f"    {format_pose(meta, 'left')}")
     print(f"    {format_pose(meta, 'right')}")
+    print(f"    {format_buttons(meta)}")
     print(f"    raw_head[{min(head_bytes, len(image_bytes))}]={raw_head}")
 
 
