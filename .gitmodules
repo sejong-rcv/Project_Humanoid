@@ -1,3 +1,6 @@
 [submodule "VR_UMI_data_converter/universal_manipulation_interface"]
 	path = VR_UMI_data_converter/universal_manipulation_interface
 	url = https://github.com/real-stanford/universal_manipulation_interface.git
+[submodule "rcv_yor"]
+	path = rcv_yor
+	url = git@github.com:leejaehot/rcv_yor.git
