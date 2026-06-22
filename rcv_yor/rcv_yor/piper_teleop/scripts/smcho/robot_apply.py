@@ -1,0 +1,179 @@
+#!/usr/bin/env python3
+"""IK 결과 joint target을 실제 Piper 로봇에 적용하는 최소 wrapper."""
+from __future__ import annotations
+
+from dataclasses import dataclass, replace
+from pathlib import Path
+from typing import Sequence
+
+import numpy as np
+
+from rcv_yor.piper_teleop.arm import PiperArm
+from rcv_yor.piper_teleop.config import ARMS, WHOLEBODY_NO_GRIPPER_URDF
+from rcv_yor.piper_teleop.scripts.fk_teleop_test_replay_gravity import (
+    GravityPiperArm,
+    firmware_scale_from_mode,
+)
+from rcv_yor.piper_teleop.scripts.safety import home_hold_then_disable
+
+
+SixValue = float | Sequence[float] | np.ndarray
+
+
+@dataclass(frozen=True)
+class RobotApplyConfig:
+    """로봇 적용부 설정값."""
+
+    side: str = "left"
+    stream_hz: float | None = 30.0
+    stream_vel: float | None = None
+    mit_kp: SixValue | None = None
+    mit_kd: SixValue | None = None
+    use_gravity: bool = True
+    urdf_path: Path = WHOLEBODY_NO_GRIPPER_URDF
+    gravity_scale: float = 1.0
+    gravity_sign: float = 1.0
+    firmware_scale: str = "none"
+    firmware_torque_scale: np.ndarray | None = None
+    torque_limit: float = 9.0
+    home_settle_s: float = 3.0
+    home_on_shutdown: bool = True
+    prompt_on_shutdown: bool = True
+    print_gravity_summary: bool = True
+    confirm_before_enable: bool = True
+
+
+class PiperRobotApplier:
+    """joint target을 받아 실제 로봇의 MIT target으로 적용한다.
+
+    입력:
+      q_target: shape=(6,), IK solver가 만든 joint target(rad)
+      dq_target: optional shape=(6,), MIT v_des로 보낼 joint velocity(rad/s)
+
+    출력:
+      로봇 내부 streaming target이 갱신된다. 별도 return 값은 없다.
+    """
+
+    def __init__(self, config: RobotApplyConfig):
+        """arm config를 만들고 PiperArm 핸들을 준비한다."""
+        self.config = config
+        self.arm = self._make_arm(config)
+        self.connected = False
+        self.enabled = False
+        print(self.config.stream_hz)
+
+    def connect(self) -> np.ndarray:
+        """로봇에 연결하고 현재 joint feedback을 반환한다."""
+        self.arm.connect()
+        self.connected = True
+        q_now = self.get_joint_angles()
+        if q_now is None:
+            raise RuntimeError(f"[{self.arm.name}] no joint feedback")
+        return q_now
+
+    def enable(self) -> None:
+        """torque를 켜고 현재 자세 hold streaming을 시작한다."""
+        if not self.connected:
+            self.connect()
+        if self.config.confirm_before_enable:
+            print("WARNING: about to enable (torque ON). Arm will HOLD current pose,")
+            print("         then follow IK joint targets from the realtime ee pose stream. Keep e-stop ready.")
+            input("Press Enter to enable, or Ctrl-C to abort... ")
+        if not self.arm.enable():
+            raise RuntimeError(f"[{self.arm.name}] enable() timed out")
+        self.enabled = True
+
+    def connect_and_enable(self) -> np.ndarray:
+        """연결, 현재 joint 읽기, torque enable을 한 번에 수행한다."""
+        q_now = self.connect()
+        self.enable()
+        return q_now
+
+    def apply(self, q_target: np.ndarray, dq_target: np.ndarray | None = None) -> None:
+        """IK 결과 q_target을 로봇 target으로 적용한다."""
+        q_target = np.asarray(q_target, dtype=float)
+        if q_target.shape != (6,):
+            raise ValueError("q_target must have shape (6,)")
+        if dq_target is not None:
+            dq_target = np.asarray(dq_target, dtype=float)
+            if dq_target.shape != (6,):
+                raise ValueError("dq_target must have shape (6,)")
+        if not self.enabled:
+            raise RuntimeError("robot must be enabled before apply()")
+        self.arm.set_target(q_target, dq_target)
+
+    def get_joint_angles(self) -> np.ndarray | None:
+        """현재 로봇 joint angle feedback을 rad 단위로 반환한다."""
+        return self.arm.get_joint_angles()
+
+    def shutdown(self) -> None:
+        """필요하면 home으로 보낸 뒤 torque off와 disconnect를 수행한다."""
+        if self.enabled:
+            home_hold_then_disable(
+                [self.arm],
+                home_settle_s=self.config.home_settle_s,
+                home_on_exit=self.config.home_on_shutdown,
+                disable_prompt=self.config.prompt_on_shutdown,
+            )
+            self.enabled = False
+
+        if self.connected:
+            self.arm.disconnect()
+            self.connected = False
+
+        if self.config.print_gravity_summary and isinstance(self.arm, GravityPiperArm):
+            self.arm.print_gravity_summary()
+
+    def _make_arm(self, config: RobotApplyConfig) -> PiperArm:
+        """설정에 맞춰 PiperArm 또는 GravityPiperArm을 만든다."""
+        if config.side not in ARMS:
+            raise ValueError(f"unknown side: {config.side!r}")
+
+        cfg_updates = {}
+        if config.stream_hz is not None:
+            cfg_updates["stream_hz"] = float(config.stream_hz)
+        if config.stream_vel is not None:
+            cfg_updates["stream_vel"] = float(config.stream_vel)
+        if config.mit_kp is not None:
+            cfg_updates["mit_kp"] = _as_six_tuple(config.mit_kp)
+        if config.mit_kd is not None:
+            cfg_updates["mit_kd"] = _as_six_tuple(config.mit_kd)
+        arm_cfg = replace(ARMS[config.side], **cfg_updates)
+
+        if not config.use_gravity:
+            return PiperArm(arm_cfg)
+
+        firmware_torque_scale = (
+            np.asarray(config.firmware_torque_scale, dtype=float)
+            if config.firmware_torque_scale is not None
+            else firmware_scale_from_mode(config.firmware_scale)
+        )
+        return GravityPiperArm(
+            arm_cfg,
+            side=config.side,
+            urdf_path=config.urdf_path,
+            gravity_scale=config.gravity_scale,
+            gravity_sign=config.gravity_sign,
+            firmware_torque_scale=firmware_torque_scale,
+            torque_limit=config.torque_limit,
+        )
+
+    def __enter__(self) -> "PiperRobotApplier":
+        """with 문 진입 시 연결과 enable까지 수행한다."""
+        self.connect_and_enable()
+        return self
+
+    def __exit__(self, *exc) -> None:
+        """with 문 종료 시 안전하게 shutdown한다."""
+        self.shutdown()
+
+
+def _as_six_tuple(values: SixValue) -> tuple[float, ...]:
+    """scalar 또는 길이 6 sequence를 ArmConfig용 tuple로 바꾼다."""
+    arr = np.asarray(values, dtype=float)
+    if arr.shape == ():
+        return (float(arr),) * 6
+    flat = arr.reshape(-1)
+    if flat.shape != (6,):
+        raise ValueError("value must be one scalar or exactly 6 values")
+    return tuple(float(v) for v in flat)
