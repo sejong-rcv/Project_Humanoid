@@ -24460,6 +24460,8 @@ MonoBehaviour:
   m_robotRootName: rcv_yor
   m_robotBaseTransformName: root
   m_robotMarkerTransformName: right_tcp
+  m_leftRobotBaseTransformName: left_base_link
+  m_rightRobotBaseTransformName: right_base_link
   m_exportRobotBaseToRobotMarker: 1
   m_robotRootEulerCorrectionDegrees: {x: 0, y: 0, z: 0}
   m_robotScale: 1
@@ -24468,25 +24470,27 @@ MonoBehaviour:
   m_holdQposWithJointDrives: 1
   m_disableArticulationSimulationAfterQpos: 1
   m_qposSettleFixedUpdateCount: 8
+  m_qposSettleTimeoutSeconds: 2
+  m_qposRevoluteToleranceDegrees: 1
+  m_qposPrismaticToleranceMeters: 0.001
   m_holdJointStiffness: 400
   m_holdJointDamping: 40
   m_holdJointForceLimit: 870
-  m_useLiveTableMarkerPlacement: 0
   m_cameraAccess: {fileID: 0}
   m_requestedResolution: {x: 320, y: 240}
   m_maxFramerate: 30
-  m_arucoDictionary: 1
-  m_tableMarkerId: 1
-  m_tableMarkerSizeMeters: 0.08
-  m_liveDetectionIntervalSeconds: 0.1
   m_axisLengthMeters: 0.18
-  m_realtimeZmqMode: 1
+  m_poseDebugLogIntervalSeconds: 1
+  m_poseDebugLogDirectoryName: RobotPlacementLogs
+  m_poseDebugLogFileName: robot_placement_pose_debug.json
+  m_tableMarkerToRobotBaseInputFileName: T_TableMarker_RobotBase.json
+  m_statusLocalPosition: {x: 0, y: -0.35, z: 1.2}
+  m_umiCalibrationDirectoryName: UMICalibrationCaptures
   m_zmqBindAddress: tcp://*:5557
   m_zmqPublishRateHz: 30
   m_zmqSendImage: 1
   m_zmqSendRgb: 1
   m_zmqImageFlipV: 1
-  m_statusLocalPosition: {x: 0, y: -0.35, z: 1.2}
 --- !u!4 &782307910003
 Transform:
   m_ObjectHideFlags: 0

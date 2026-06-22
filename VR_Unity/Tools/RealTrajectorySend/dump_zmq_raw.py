@@ -10,9 +10,16 @@ import time
 
 def parse_args():
     parser = argparse.ArgumentParser(
-        description="Subscribe to Unity RealTrajectorySend and print pose-only JSON or JSON plus raw image byte info."
+        description=(
+            "Subscribe to Unity RealTrajectorySend and show live image frames. "
+            "Defaults to tcp://127.0.0.1:5557 for use with: adb forward tcp:5557 tcp:5557"
+        )
     )
-    parser.add_argument("--host", help="Quest IP address, for example 192.168.0.23")
+    parser.add_argument(
+        "--host",
+        default="127.0.0.1",
+        help="ZMQ host to connect to. Default: 127.0.0.1 for adb forward",
+    )
     parser.add_argument("--port", type=int, default=5557, help="Unity PUB port")
     parser.add_argument(
         "--adb-forward",
@@ -26,6 +33,7 @@ def parse_args():
     parser.add_argument("--head-bytes", type=int, default=32, help="Number of raw image bytes to hex-print")
     parser.add_argument("--print-every", type=int, default=30, help="Print frame metadata every N frames, 0 disables")
     parser.add_argument("--no-show", action="store_true", help="Do not open a live image window")
+    parser.add_argument("--no-overlay", action="store_true", help="Do not draw seq/FPS/timestamp overlay on the live image")
     parser.add_argument("--window-name", default="RealTrajectorySend ZMQ", help="OpenCV window title")
     return parser.parse_args()
 
@@ -76,6 +84,23 @@ def decode_image(meta, image_bytes, np, cv2):
     return np.ascontiguousarray(frame)
 
 
+def draw_overlay(frame, meta, receive_hz, cv2):
+    image = meta.get("image", {})
+    lines = [
+        f"seq={meta.get('seq')}  recv={receive_hz:.1f} Hz",
+        f"t_capture={meta.get('t_capture')}",
+        f"{image.get('w')}x{image.get('h')}x{image.get('c')} {image.get('order')} flip_v={image.get('flip_v')}",
+    ]
+    x = 12
+    y = 18
+    line_height = 16
+    for index, text in enumerate(lines):
+        origin = (x, y + index * line_height)
+        cv2.putText(frame, text, origin, cv2.FONT_HERSHEY_SIMPLEX, 0.42, (0, 0, 0), 2, cv2.LINE_AA)
+        cv2.putText(frame, text, origin, cv2.FONT_HERSHEY_SIMPLEX, 0.42, (40, 255, 40), 1, cv2.LINE_AA)
+    return frame
+
+
 def print_frame(received, meta, image_bytes, host_time, receive_hz, head_bytes):
     if image_bytes is None:
         print(
@@ -114,9 +139,6 @@ def main():
         connect_host = "127.0.0.1"
         connect_port = args.local_port
     else:
-        if not args.host:
-            print("--host is required unless --adb-forward is used.", file=sys.stderr)
-            return 1
         connect_host = args.host
         connect_port = args.port
 
@@ -201,6 +223,8 @@ def main():
                 print(f"[{received}] cannot display frame: {exc}", file=sys.stderr)
                 continue
 
+            if not args.no_overlay:
+                frame = draw_overlay(frame, meta, receive_hz, cv2)
             cv2.imshow(args.window_name, frame)
             key = cv2.waitKey(1) & 0xFF
             if key in (27, ord("q")):
