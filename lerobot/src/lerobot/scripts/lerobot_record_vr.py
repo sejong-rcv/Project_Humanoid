@@ -169,6 +169,13 @@ class RecordVRConfig:
 def record_vr(cfg: RecordVRConfig) -> LeRobotDataset:
     init_logging()
 
+    # These are fixed for VR recording (flags intentionally omitted from the docs/CLI):
+    # public repo by default, always encode video, always show live data in Rerun.
+    if cfg.dataset.private is None:
+        cfg.dataset.private = False
+    cfg.dataset.video = True
+    cfg.display_data = True
+
     if cfg.display_data:
         init_rerun(session_name="vr_recording", ip=cfg.display_ip, port=cfg.display_port)
     display_compressed_images = (
@@ -202,7 +209,6 @@ def record_vr(cfg: RecordVRConfig) -> LeRobotDataset:
             repo_name = cfg.dataset.repo_id.split("/", 1)[-1]
             if repo_name.startswith("eval_"):
                 raise ValueError("Dataset names starting with 'eval_' are reserved for policy evaluation.")
-            cfg.dataset.stamp_repo_id()
             dataset = LeRobotDataset.create(
                 cfg.dataset.repo_id,
                 cfg.dataset.fps,
