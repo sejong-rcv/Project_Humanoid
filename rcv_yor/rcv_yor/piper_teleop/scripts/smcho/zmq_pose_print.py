@@ -1,75 +1,276 @@
 #!/usr/bin/env python3
-"""RealTrajectorySend ZMQ에서 left/right pose만 받아 출력한다."""
+"""RealTrajectorySend ZMQ pose를 받아 IK를 풀고 MuJoCo joint target에 적용한다."""
 from __future__ import annotations
 
 import argparse
 import json
+from pathlib import Path
 import sys
 import time
+
+import numpy as np
+
+
+SCRIPT_PATH = Path(__file__).resolve()
+RCV_YOR_ROOT = SCRIPT_PATH.parents[4]
+WORKSPACE_ROOT = SCRIPT_PATH.parents[5]
+if str(RCV_YOR_ROOT) not in sys.path:
+    sys.path.insert(0, str(RCV_YOR_ROOT))
+
+from rcv_yor.piper_teleop.scripts.smcho.ik_solver import (  # noqa: E402
+    BimanualPiperIKSolver,
+    DEFAULT_URDF_PATH,
+    _quat_to_rot,
+)
+from rcv_yor.piper_teleop.scripts.smcho.mujoco_zmq_pose_viewer import (  # noqa: E402
+    EE_AXIS_LENGTH,
+    EE_AXIS_WIDTH,
+    YOR_EE_AXIS_LENGTH,
+    YOR_EE_AXIS_WIDTH,
+    add_pose_axes,
+    add_sphere,
+    add_world_axes,
+    base_frame,
+    body_id,
+    body_world_pose,
+    rot_from_quat_xyzw,
+    rot_from_rpy,
+    world_pos_from_base,
+)
 
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 5557
-DEFAULT_RECEIVE_TIMEOUT_MS = 5000
-DEFAULT_PRINT_EVERY = 1
+DEFAULT_RECEIVE_TIMEOUT_MS = 1
+DEFAULT_PRINT_EVERY = 30
+DEFAULT_SIM_HZ = 60.0
+DEFAULT_MODEL_PATH = WORKSPACE_ROOT / "MuJoCo_Test" / "my_yor" / "rcv_yor_actuated.xml"
+DEFAULT_MARKER_RADIUS = 0.04
+LEFT_TCP_OFFSET = np.asarray([0.01326, -0.01, 0.178], dtype=float)
+RIGHT_TCP_OFFSET = np.asarray([0.01326, 0.01, 0.178], dtype=float)
+
+RIGHT_Q = slice(0, 6)
+LEFT_Q = slice(6, 12)
 
 
 def parse_args() -> argparse.Namespace:
     """CLI argument를 읽는다."""
     parser = argparse.ArgumentParser(
+        prog="zmq_receiver",
         description=(
-            "Unity RealTrajectorySend ZMQ를 subscribe하고 JSON pose part만 읽어서 "
-            "left/right pose만 출력한다. 기본 endpoint는 tcp://127.0.0.1:5557."
-        )
+            "Unity RealTrajectorySend ZMQ를 subscribe하고 left/right TCP pose를 IK로 풀어 "
+            "MuJoCo position actuator target(data.ctrl)에 적용한다."
+        ),
     )
     parser.add_argument("--host", default=DEFAULT_HOST, help="ZMQ host")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT, help="ZMQ port")
-    parser.add_argument("--count", type=int, default=0, help="받을 frame 수. 0이면 계속 수신")
-    parser.add_argument(
-        "--print-every",
-        type=int,
-        default=DEFAULT_PRINT_EVERY,
-        help="몇 frame마다 출력할지 설정",
-    )
-    parser.add_argument(
-        "--timeout-ms",
-        type=int,
-        default=DEFAULT_RECEIVE_TIMEOUT_MS,
-        help="수신 timeout(ms)",
-    )
+    parser.add_argument("--timeout-ms", type=int, default=DEFAULT_RECEIVE_TIMEOUT_MS, help="ZMQ receive timeout(ms)")
+    parser.add_argument("--count", type=int, default=0, help="처리할 ZMQ frame 수. 0이면 계속 실행")
+    parser.add_argument("--print-every", type=int, default=DEFAULT_PRINT_EVERY, help="몇 frame마다 상태를 출력할지 설정")
+    parser.add_argument("--model", type=Path, default=DEFAULT_MODEL_PATH, help="MuJoCo actuated XML path")
+    parser.add_argument("--urdf", type=Path, default=DEFAULT_URDF_PATH, help="IK solver URDF path")
+    parser.add_argument("--keyframe", default="home", help="초기화할 MuJoCo keyframe 이름. 빈 문자열이면 사용하지 않음")
+    parser.add_argument("--sim-hz", type=float, default=DEFAULT_SIM_HZ, help="MuJoCo step/sync rate")
+    parser.add_argument("--quat-order", choices=("xyzw", "wxyz"), default="xyzw", help="ZMQ quaternion order")
+    parser.add_argument("--marker-radius", type=float, default=DEFAULT_MARKER_RADIUS, help="viewer debug marker radius")
     return parser.parse_args()
 
 
-def format_pose(meta: dict, side: str) -> str:
-    """meta dict에서 left/right pose를 사람이 보기 좋은 문자열로 만든다."""
+def pose_from_meta(meta: dict, side: str) -> tuple[np.ndarray, np.ndarray] | None:
+    """meta에서 side의 pos/quat를 꺼낸다."""
     pose = meta.get(side)
     if not isinstance(pose, dict):
-        return f"{side}=missing"
-    return f"{side}.pos={pose.get('pos')} {side}.quat={pose.get('quat')}"
+        return None
+    pos = pose.get("pos")
+    quat = pose.get("quat")
+    if pos is None or quat is None or len(pos) != 3 or len(quat) != 4:
+        return None
+    return np.asarray(pos, dtype=float), np.asarray(quat, dtype=float)
 
 
-def print_pose_frame(received: int, meta: dict, host_time: float, receive_hz: float) -> None:
-    """한 frame의 left/right pose를 출력한다."""
+def pose_to_root_6d(solver, pos: np.ndarray, quat: np.ndarray, quat_order: str) -> np.ndarray:
+    """root/robot_base 기준 [pos, quat]을 IK solver의 6D pose로 바꾼다."""
+    rot = _quat_to_rot(quat, quat_order)
+    rpy = solver.kin.pin.rpy.matrixToRpy(rot)
+    return np.concatenate((np.asarray(pos, dtype=float), np.asarray(rpy, dtype=float)))
+
+
+def current_arm_q(data) -> tuple[np.ndarray, np.ndarray]:
+    """MuJoCo qpos에서 left/right 6축 현재값을 꺼낸다."""
+    return np.asarray(data.qpos[LEFT_Q], dtype=float).copy(), np.asarray(data.qpos[RIGHT_Q], dtype=float).copy()
+
+
+def apply_joint_targets(data, left_q: np.ndarray, right_q: np.ndarray) -> None:
+    """IK 결과를 MuJoCo position actuator target 순서에 맞춰 적용한다."""
+    data.ctrl[RIGHT_Q] = np.asarray(right_q, dtype=float)
+    data.ctrl[LEFT_Q] = np.asarray(left_q, dtype=float)
+
+
+def target_world_markers(meta: dict, info: dict, quat_order: str) -> tuple[np.ndarray | None, np.ndarray | None, np.ndarray | None, np.ndarray | None]:
+    """ZMQ target EE pose를 MuJoCo world 기준 marker pose로 바꾼다."""
+    left = pose_from_meta(meta, "left")
+    right = pose_from_meta(meta, "right")
+    if left is None or right is None:
+        return None, None, None, None
+
+    ee_frame = meta.get("ee_frame", "arm_base")
+    if ee_frame == "arm_base":
+        left_pose = info.get("left_info", {}).get("target_pose_world")
+        right_pose = info.get("right_info", {}).get("target_pose_world")
+        left_pos = None if left_pose is None else np.asarray(left_pose[:3], dtype=float)
+        left_rot = None if left_pose is None else rot_from_rpy(np.asarray(left_pose[3:], dtype=float))
+        right_pos = None if right_pose is None else np.asarray(right_pose[:3], dtype=float)
+        right_rot = None if right_pose is None else rot_from_rpy(np.asarray(right_pose[3:], dtype=float))
+        return left_pos, left_rot, right_pos, right_rot
+
+    if ee_frame == "robot_base":
+        if quat_order == "xyzw":
+            return left[0], rot_from_quat_xyzw(left[1]), right[0], rot_from_quat_xyzw(right[1])
+        return left[0], _quat_to_rot(left[1], quat_order), right[0], _quat_to_rot(right[1], quat_order)
+
+    return None, None, None, None
+
+
+def solve_pose_frame(
+    solver: BimanualPiperIKSolver,
+    meta: dict,
+    data,
+    quat_order: str,
+) -> tuple[np.ndarray, np.ndarray, dict]:
+    """ZMQ pose frame 하나를 IK joint target으로 바꾼다."""
+    left = pose_from_meta(meta, "left")
+    right = pose_from_meta(meta, "right")
+    if left is None or right is None:
+        raise ValueError("meta must contain left/right pos and quat")
+
+    left_q_now, right_q_now = current_arm_q(data)
+    ee_frame = meta.get("ee_frame", "arm_base")
+    if ee_frame == "arm_base":
+        result = solver.solve_base_poses(
+            left[0],
+            left[1],
+            right[0],
+            right[1],
+            current_left_q=left_q_now,
+            current_right_q=right_q_now,
+            quat_order=quat_order,
+        )
+        return result["left_q"], result["right_q"], result
+
+    if ee_frame == "robot_base":
+        left_pose = pose_to_root_6d(solver.left, left[0], left[1], quat_order)
+        right_pose = pose_to_root_6d(solver.right, right[0], right[1], quat_order)
+        left_q, left_info = solver.left.solve_realtime(left_pose, current_q=left_q_now)
+        right_q, right_info = solver.right.solve_realtime(right_pose, current_q=right_q_now)
+        return left_q, right_q, {"left_info": left_info, "right_info": right_info}
+
+    raise ValueError(f"unsupported ee_frame: {ee_frame!r}")
+
+
+def reset_to_keyframe(mujoco, model, data, key_name: str) -> None:
+    """MuJoCo data를 keyframe으로 초기화한다."""
+    if not key_name:
+        mujoco.mj_forward(model, data)
+        return
+    key_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_KEY, key_name)
+    if key_id < 0:
+        raise RuntimeError(f"MuJoCo keyframe {key_name!r} not found")
+    mujoco.mj_resetDataKeyframe(model, data, key_id)
+    if model.nu == model.nq:
+        data.ctrl[:] = data.qpos[:]
+    mujoco.mj_forward(model, data)
+
+
+def validate_model(model) -> None:
+    """이 receiver가 기대하는 dual-arm actuator 모델인지 확인한다."""
+    if model.nq < 12 or model.nu < 12:
+        raise RuntimeError(f"MuJoCo model must have at least 12 qpos and 12 actuators; got nq={model.nq}, nu={model.nu}")
+
+
+def hide_xml_preview_geoms(model, mujoco) -> None:
+    """actuated XML에 남아 있는 preview-only marker geoms를 숨긴다."""
+    for geom_id in range(model.ngeom):
+        name = mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_GEOM, geom_id)
+        if name is not None and name.startswith("robot_base_from_right_tcp"):
+            model.geom_rgba[geom_id, 3] = 0.0
+
+
+def body_pose_with_local_offset(data, body_id_value: int, local_offset: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """body pose에 local offset을 적용한 world pose를 반환한다."""
+    pos, rot = body_world_pose(data, body_id_value)
+    return pos + rot @ np.asarray(local_offset, dtype=float), rot
+
+
+def draw_receiver_markers(
+    scene,
+    mujoco,
+    data,
+    origin_radius: float,
+    left_origin_world: np.ndarray,
+    right_origin_world: np.ndarray,
+    left_ee_body_id: int,
+    left_ee_offset: np.ndarray,
+    right_ee_body_id: int,
+    right_ee_offset: np.ndarray,
+    left_target_pos: np.ndarray | None,
+    left_target_rot: np.ndarray | None,
+    right_target_pos: np.ndarray | None,
+    right_target_rot: np.ndarray | None,
+    target_radius: float,
+) -> None:
+    """IK receiver viewer에 world/base/current EE/target EE marker를 그린다."""
+    scene.ngeom = 0
+    add_world_axes(scene, mujoco, origin_radius)
+    add_sphere(scene, mujoco, left_origin_world, origin_radius, (0.0, 0.45, 0.0, 1.0))
+    add_sphere(scene, mujoco, right_origin_world, origin_radius, (0.0, 0.12, 0.65, 1.0))
+
+    left_ee_pos, left_ee_rot = body_pose_with_local_offset(data, left_ee_body_id, left_ee_offset)
+    right_ee_pos, right_ee_rot = body_pose_with_local_offset(data, right_ee_body_id, right_ee_offset)
+    add_sphere(scene, mujoco, left_ee_pos, target_radius * 0.65, (1.0, 0.55, 0.0, 1.0))
+    add_sphere(scene, mujoco, right_ee_pos, target_radius * 0.65, (0.75, 0.1, 1.0, 1.0))
+    add_pose_axes(scene, mujoco, left_ee_pos, left_ee_rot, YOR_EE_AXIS_LENGTH, YOR_EE_AXIS_WIDTH, 0.7)
+    add_pose_axes(scene, mujoco, right_ee_pos, right_ee_rot, YOR_EE_AXIS_LENGTH, YOR_EE_AXIS_WIDTH, 0.7)
+
+    if left_target_pos is not None:
+        add_sphere(scene, mujoco, left_target_pos, target_radius, (0.1, 1.0, 0.1, 1.0))
+        if left_target_rot is not None:
+            add_pose_axes(scene, mujoco, left_target_pos, left_target_rot, EE_AXIS_LENGTH, EE_AXIS_WIDTH, 1.0)
+    if right_target_pos is not None:
+        add_sphere(scene, mujoco, right_target_pos, target_radius, (0.1, 0.35, 1.0, 1.0))
+        if right_target_rot is not None:
+            add_pose_axes(scene, mujoco, right_target_pos, right_target_rot, EE_AXIS_LENGTH, EE_AXIS_WIDTH, 1.0)
+
+
+def print_status(received: int, meta: dict, left_q: np.ndarray, right_q: np.ndarray, info: dict) -> None:
+    """현재 IK/MuJoCo 적용 상태를 출력한다."""
+    left_info = info.get("left_info", {})
+    right_info = info.get("right_info", {})
     print(
-        f"[{received}] seq={meta.get('seq')} "
-        f"t_capture={meta.get('t_capture')} "
-        f"host_time={host_time:.6f} recv_hz={receive_hz:.1f}"
+        f"[{received}] seq={meta.get('seq')} ee_frame={meta.get('ee_frame')} "
+        f"left_success={left_info.get('success')} right_success={right_info.get('success')} "
+        f"left_err={left_info.get('pos_err')} right_err={right_info.get('pos_err')}"
     )
-    print(f"    {format_pose(meta, 'left')}")
-    print(f"    {format_pose(meta, 'right')}")
+    print(f"    ctrl right={np.round(right_q, 4).tolist()}")
+    print(f"    ctrl left ={np.round(left_q, 4).tolist()}")
 
 
 def main() -> int:
-    """ZMQ subscribe loop를 실행한다."""
+    """ZMQ receiver, IK solver, MuJoCo 적용 루프를 실행한다."""
     args = parse_args()
+    if args.timeout_ms <= 0:
+        print("--timeout-ms must be > 0", file=sys.stderr)
+        return 2
     if args.count < 0:
         print("--count must be >= 0", file=sys.stderr)
         return 2
     if args.print_every <= 0:
         print("--print-every must be > 0", file=sys.stderr)
         return 2
-    if args.timeout_ms <= 0:
-        print("--timeout-ms must be > 0", file=sys.stderr)
+    if args.sim_hz <= 0:
+        print("--sim-hz must be > 0", file=sys.stderr)
+        return 2
+    if args.marker_radius <= 0:
+        print("--marker-radius must be > 0", file=sys.stderr)
         return 2
 
     try:
@@ -77,53 +278,101 @@ def main() -> int:
     except ImportError:
         print("pyzmq is not installed. Install it with: python -m pip install pyzmq", file=sys.stderr)
         return 1
+    try:
+        import mujoco
+        import mujoco.viewer
+    except ImportError:
+        print("mujoco is not installed. Install it with: python -m pip install mujoco", file=sys.stderr)
+        return 1
+
+    model = mujoco.MjModel.from_xml_path(str(args.model))
+    validate_model(model)
+    hide_xml_preview_geoms(model, mujoco)
+    data = mujoco.MjData(model)
+    reset_to_keyframe(mujoco, model, data, args.keyframe)
+    solver = BimanualPiperIKSolver(urdf_path=args.urdf)
+    left_base_frame = base_frame(model, mujoco, args.urdf, "left_base_link", "left_link1", "left_joint1")
+    right_base_frame = base_frame(model, mujoco, args.urdf, "right_base_link", "right_link1", "right_joint1")
+    left_origin_world = world_pos_from_base(data, left_base_frame, np.zeros(3))
+    right_origin_world = world_pos_from_base(data, right_base_frame, np.zeros(3))
+    left_tcp_body_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, "left_tcp")
+    right_tcp_body_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, "right_tcp")
+    left_ee_body_id = left_tcp_body_id if left_tcp_body_id >= 0 else body_id(model, mujoco, "left_link6")
+    right_ee_body_id = right_tcp_body_id if right_tcp_body_id >= 0 else body_id(model, mujoco, "right_link6")
+    left_ee_offset = np.zeros(3, dtype=float) if left_tcp_body_id >= 0 else LEFT_TCP_OFFSET
+    right_ee_offset = np.zeros(3, dtype=float) if right_tcp_body_id >= 0 else RIGHT_TCP_OFFSET
+    origin_radius = args.marker_radius * 0.5
 
     endpoint = f"tcp://{args.host}:{args.port}"
     context = zmq.Context.instance()
     socket = context.socket(zmq.SUB)
-    socket.setsockopt(zmq.RCVHWM, 4)
+    socket.setsockopt(zmq.RCVHWM, 1)
     socket.setsockopt(zmq.RCVTIMEO, args.timeout_ms)
     socket.setsockopt_string(zmq.SUBSCRIBE, "")
     socket.connect(endpoint)
 
-    print(f"Connected SUB to {endpoint}")
-    print("Waiting for multipart frames. Only the first JSON part is used.")
+    print(f"zmq_receiver connected SUB to {endpoint}")
+    print(f"Loaded MuJoCo model: {args.model}")
+    print(f"Loaded IK URDF: {args.urdf}")
+    print("MuJoCo ctrl order: right_joint1..6, left_joint1..6")
+    print("Supported ee_frame: arm_base, robot_base")
+    print("Target EE: left=green, right=blue. YOR EE: left=orange, right=purple.")
 
     received = 0
-    timeout_count = 0
-    first_receive_time = None
-    while args.count <= 0 or received < args.count:
-        try:
-            parts = socket.recv_multipart()
-        except zmq.Again:
-            timeout_count += 1
-            print(
-                f"Still waiting for data from {endpoint} "
-                f"({timeout_count} x {args.timeout_ms} ms timeouts)",
-                file=sys.stderr,
-            )
-            continue
+    left_target_pos = None
+    left_target_rot = None
+    right_target_pos = None
+    right_target_rot = None
+    next_step_time = time.time()
+    step_dt = 1.0 / args.sim_hz
+    with mujoco.viewer.launch_passive(model, data) as viewer:
+        while viewer.is_running() and (args.count <= 0 or received < args.count):
+            try:
+                parts = socket.recv_multipart()
+            except zmq.Again:
+                parts = None
 
-        received += 1
-        timeout_count = 0
-        now = time.time()
-        if first_receive_time is None:
-            first_receive_time = now
-        elapsed = max(1e-6, now - first_receive_time)
-        receive_hz = 0.0 if received <= 1 else (received - 1) / elapsed
+            if parts:
+                received += 1
+                try:
+                    meta = json.loads(parts[0].decode("utf-8"))
+                    left_q, right_q, info = solve_pose_frame(solver, meta, data, args.quat_order)
+                    apply_joint_targets(data, left_q, right_q)
+                    left_target_pos, left_target_rot, right_target_pos, right_target_rot = target_world_markers(
+                        meta,
+                        info,
+                        args.quat_order,
+                    )
+                    if received == 1 or received % args.print_every == 0:
+                        print_status(received, meta, left_q, right_q, info)
+                except (json.JSONDecodeError, ValueError, RuntimeError) as exc:
+                    print(f"[{received}] skipped frame: {exc}", file=sys.stderr)
 
-        if not parts:
-            print(f"[{received}] empty multipart frame at host_time={now:.6f}")
-            continue
-
-        try:
-            meta = json.loads(parts[0].decode("utf-8"))
-        except json.JSONDecodeError as exc:
-            print(f"[{received}] invalid JSON: {exc}; json_bytes={parts[0][:120]!r}")
-            continue
-
-        if received == 1 or received % args.print_every == 0:
-            print_pose_frame(received, meta, now, receive_hz)
+            now = time.time()
+            if now >= next_step_time:
+                mujoco.mj_step(model, data)
+                with viewer.lock():
+                    draw_receiver_markers(
+                        viewer.user_scn,
+                        mujoco,
+                        data,
+                        origin_radius,
+                        left_origin_world,
+                        right_origin_world,
+                        left_ee_body_id,
+                        left_ee_offset,
+                        right_ee_body_id,
+                        right_ee_offset,
+                        left_target_pos,
+                        left_target_rot,
+                        right_target_pos,
+                        right_target_rot,
+                        args.marker_radius,
+                    )
+                viewer.sync()
+                next_step_time = now + step_dt
+            else:
+                time.sleep(min(step_dt, next_step_time - now))
 
     return 0
 

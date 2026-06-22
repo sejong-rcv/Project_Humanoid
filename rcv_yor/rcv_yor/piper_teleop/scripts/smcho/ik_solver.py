@@ -93,14 +93,7 @@ class PiperIKSolver:
                 self.last_q = q.copy()
                 return q, info
 
-            jac = np.zeros((6, 6), dtype=float)
-            for j in range(6):
-                qp = q.copy()
-                qp[j] += cfg.fd_eps
-                if cfg.use_limits:
-                    qp = self._clip_to_limits(qp)
-                rp = self.kin.residual(self.kin.pose(qp), target_pose, cfg.pos_weight, cfg.ori_weight)
-                jac[:, j] = (rp - last_res) / cfg.fd_eps
+            jac = self.kin.residual_jacobian(q, target_pose, cfg.pos_weight, cfg.ori_weight)
 
             lhs = jac.T @ jac + (cfg.damping**2) * np.eye(6)
             rhs = -jac.T @ last_res

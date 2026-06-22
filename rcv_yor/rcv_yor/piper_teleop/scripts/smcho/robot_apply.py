@@ -41,6 +41,7 @@ class RobotApplyConfig:
     prompt_on_shutdown: bool = True
     print_gravity_summary: bool = True
     confirm_before_enable: bool = True
+    start_max_joint_delta: float = 0.15
 
 
 class PiperRobotApplier:
@@ -89,11 +90,39 @@ class PiperRobotApplier:
         self.enable()
         return q_now
 
+    def can_start_from(self, q_target: np.ndarray) -> tuple[bool, np.ndarray, np.ndarray]:
+        """현재 feedback과 q_target이 충분히 가까운지 확인한다.
+
+        이 함수는 feedback만 읽고 motion command나 torque enable은 하지 않는다.
+        """
+        q_target = self._validate_q_target(q_target)
+        if not self.connected:
+            self.connect()
+        q_now = self.get_joint_angles()
+        if q_now is None:
+            raise RuntimeError(f"[{self.arm.name}] no joint feedback")
+        q_now = self._validate_q_target(q_now)
+        err = q_target - q_now
+        return bool(np.max(np.abs(err)) <= self.config.start_max_joint_delta), q_now, err
+
+    def enable_if_close(self, q_target: np.ndarray) -> np.ndarray:
+        """q_target이 현재 자세와 가까울 때만 torque enable을 수행한다."""
+        ok, q_now, err = self.can_start_from(q_target)
+        if not ok:
+            max_err = float(np.max(np.abs(err)))
+            raise RuntimeError(
+                f"[{self.arm.name}] teleop start blocked: "
+                f"max joint delta {max_err:.3f} rad exceeds "
+                f"{self.config.start_max_joint_delta:.3f} rad; "
+                f"current_q={np.round(q_now, 4).tolist()} "
+                f"target_q={np.round(np.asarray(q_target, dtype=float), 4).tolist()}"
+            )
+        self.enable()
+        return q_now
+
     def apply(self, q_target: np.ndarray, dq_target: np.ndarray | None = None) -> None:
         """IK 결과 q_target을 로봇 target으로 적용한다."""
-        q_target = np.asarray(q_target, dtype=float)
-        if q_target.shape != (6,):
-            raise ValueError("q_target must have shape (6,)")
+        q_target = self._validate_q_target(q_target)
         if dq_target is not None:
             dq_target = np.asarray(dq_target, dtype=float)
             if dq_target.shape != (6,):
@@ -157,6 +186,13 @@ class PiperRobotApplier:
             firmware_torque_scale=firmware_torque_scale,
             torque_limit=config.torque_limit,
         )
+
+    def _validate_q_target(self, q_target: np.ndarray) -> np.ndarray:
+        """joint target/feedback을 6축 rad 벡터로 검증한다."""
+        q_target = np.asarray(q_target, dtype=float)
+        if q_target.shape != (6,):
+            raise ValueError("q_target must have shape (6,)")
+        return q_target
 
     def __enter__(self) -> "PiperRobotApplier":
         """with 문 진입 시 연결과 enable까지 수행한다."""

@@ -3,9 +3,15 @@
 
 import argparse
 import json
-import subprocess
 import sys
 import time
+
+DEFAULT_HOST = "127.0.0.1"
+DEFAULT_PORT = 5557
+RECEIVE_TIMEOUT_MS = 5000
+PRINT_EVERY = 30
+HEAD_BYTES = 32
+WINDOW_NAME = "RealTrajectorySend ZMQ"
 
 
 def parse_args():
@@ -17,45 +23,18 @@ def parse_args():
     )
     parser.add_argument(
         "--host",
-        default="127.0.0.1",
+        default=DEFAULT_HOST,
         help="ZMQ host to connect to. Default: 127.0.0.1 for adb forward",
     )
-    parser.add_argument("--port", type=int, default=5557, help="Unity PUB port")
-    parser.add_argument(
-        "--adb-forward",
-        action="store_true",
-        help="Forward localhost TCP to the Quest with adb, then connect to 127.0.0.1",
-    )
-    parser.add_argument("--local-port", type=int, default=5557, help="Local port used with --adb-forward")
-    parser.add_argument("--count", type=int, default=0, help="Number of frames to print, 0 means forever")
-    parser.add_argument("--timeout-ms", type=int, default=5000, help="Receive timeout in milliseconds")
-    parser.add_argument("--exit-on-timeout", action="store_true", help="Exit instead of continuing to wait on timeout")
-    parser.add_argument("--head-bytes", type=int, default=32, help="Number of raw image bytes to hex-print")
-    parser.add_argument("--print-every", type=int, default=30, help="Print frame metadata every N frames, 0 disables")
+    parser.add_argument("--port", type=int, default=DEFAULT_PORT, help="ZMQ port")
+    parser.add_argument("--count", type=int, default=0, help="Number of frames to receive, 0 means forever")
     parser.add_argument("--no-show", action="store_true", help="Do not open a live image window")
-    parser.add_argument("--no-overlay", action="store_true", help="Do not draw seq/FPS/timestamp overlay on the live image")
-    parser.add_argument("--window-name", default="RealTrajectorySend ZMQ", help="OpenCV window title")
     return parser.parse_args()
 
 
 def format_pose(meta, key):
     pose = meta.get(key, {})
     return f"{key}.pos={pose.get('pos')} {key}.quat={pose.get('quat')}"
-
-
-def setup_adb_forward(local_port, device_port):
-    command = ["adb", "forward", f"tcp:{local_port}", f"tcp:{device_port}"]
-    try:
-        subprocess.run(command, check=True)
-    except FileNotFoundError:
-        print("adb was not found on PATH.", file=sys.stderr)
-        return False
-    except subprocess.CalledProcessError as exc:
-        print(f"adb forward failed with exit code {exc.returncode}: {' '.join(command)}", file=sys.stderr)
-        return False
-
-    print(f"ADB forward active: localhost:{local_port} -> Quest:{device_port}")
-    return True
 
 
 def decode_image(meta, image_bytes, np, cv2):
@@ -133,14 +112,8 @@ def print_frame(received, meta, image_bytes, host_time, receive_hz, head_bytes):
 
 def main():
     args = parse_args()
-    if args.adb_forward:
-        if not setup_adb_forward(args.local_port, args.port):
-            return 1
-        connect_host = "127.0.0.1"
-        connect_port = args.local_port
-    else:
-        connect_host = args.host
-        connect_port = args.port
+    connect_host = args.host
+    connect_port = args.port
 
     try:
         import zmq
@@ -167,7 +140,7 @@ def main():
     context = zmq.Context.instance()
     socket = context.socket(zmq.SUB)
     socket.setsockopt(zmq.RCVHWM, 4)
-    socket.setsockopt(zmq.RCVTIMEO, args.timeout_ms)
+    socket.setsockopt(zmq.RCVTIMEO, RECEIVE_TIMEOUT_MS)
     socket.setsockopt_string(zmq.SUBSCRIBE, "")
     socket.connect(endpoint)
 
@@ -186,11 +159,9 @@ def main():
             timeout_count += 1
             print(
                 f"Still waiting for data from {endpoint} "
-                f"({timeout_count} x {args.timeout_ms} ms timeouts)",
+                f"({timeout_count} x {RECEIVE_TIMEOUT_MS} ms timeouts)",
                 file=sys.stderr,
             )
-            if args.exit_on_timeout:
-                return 2
             continue
 
         received += 1
@@ -213,8 +184,8 @@ def main():
             print(f"[{received}] invalid JSON: {exc}; json_bytes={json_bytes[:120]!r}")
             continue
 
-        if args.print_every > 0 and (received == 1 or received % args.print_every == 0):
-            print_frame(received, meta, image_bytes, now, receive_hz, args.head_bytes)
+        if received == 1 or received % PRINT_EVERY == 0:
+            print_frame(received, meta, image_bytes, now, receive_hz, HEAD_BYTES)
 
         if not args.no_show and image_bytes is not None:
             try:
@@ -223,9 +194,8 @@ def main():
                 print(f"[{received}] cannot display frame: {exc}", file=sys.stderr)
                 continue
 
-            if not args.no_overlay:
-                frame = draw_overlay(frame, meta, receive_hz, cv2)
-            cv2.imshow(args.window_name, frame)
+            frame = draw_overlay(frame, meta, receive_hz, cv2)
+            cv2.imshow(WINDOW_NAME, frame)
             key = cv2.waitKey(1) & 0xFF
             if key in (27, ord("q")):
                 break

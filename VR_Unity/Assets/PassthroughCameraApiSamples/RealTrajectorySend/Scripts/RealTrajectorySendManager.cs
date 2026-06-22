@@ -68,6 +68,7 @@ namespace PassthroughCameraSamples.RealTrajectorySend
         [SerializeField] private bool m_zmqSendImage = true;
         [SerializeField] private bool m_zmqSendRgb = true;
         [SerializeField] private bool m_zmqImageFlipV = true;
+        [SerializeField] private ZmqEePoseReferenceFrame m_zmqEePoseReferenceFrame = ZmqEePoseReferenceFrame.RobotBase;
 
         private readonly List<string> m_warnings = new();
         private TextMesh m_statusText;
@@ -1278,6 +1279,7 @@ namespace PassthroughCameraSamples.RealTrajectorySend
                 $"image fresh: {m_zmqFreshCameraHz:F1} Hz\n" +
                 $"ee pose: {m_zmqEePoseHz:F1} Hz\n" +
                 $"payload: {m_zmqPayloadHz:F1} Hz (target {m_zmqPublishRateHz:F1})\n" +
+                $"ee frame: {ZmqEePoseFrameName()}\n" +
                 $"placement/image: {placement}/{image}\n" +
                 $"error: {error}";
         }
@@ -1489,7 +1491,7 @@ namespace PassthroughCameraSamples.RealTrajectorySend
 
             m_nextZmqPoseLogTime = Time.unscaledTime + Mathf.Max(0.1f, m_poseDebugLogIntervalSeconds);
             Debug.Log(
-                $"RealTrajectorySend transmitted robot-frame EE pose seq={seq}: " +
+                $"RealTrajectorySend transmitted EE pose seq={seq} frame={ZmqEePoseFrameName()}: " +
                 $"left={FormatSe3(leftTcpUrdf)} 6D={Format6D(leftTcpUrdf)}; " +
                 $"right={FormatSe3(rightTcpUrdf)} 6D={Format6D(rightTcpUrdf)}");
         }
@@ -1528,7 +1530,7 @@ namespace PassthroughCameraSamples.RealTrajectorySend
         {
             leftTcpUrdf = PoseValue.Identity;
             rightTcpUrdf = PoseValue.Identity;
-            if (!m_hasCurrentPlacementPose || !m_hasRobotBaseToLeftRobotBase || !m_hasRobotBaseToRightRobotBase)
+            if (!m_hasCurrentPlacementPose)
             {
                 return false;
             }
@@ -1544,10 +1546,20 @@ namespace PassthroughCameraSamples.RealTrajectorySend
             var leftTcpTable = TableMarkerPoseFromVrPose(leftTcpVr);
             var rightTcpTable = TableMarkerPoseFromVrPose(rightTcpVr);
             var tableMarkerToRobotBase = CurrentTableMarkerToRobotBase();
-            var tableMarkerToLeftRobotBase = Compose(tableMarkerToRobotBase, m_robotBaseToLeftRobotBase);
-            var tableMarkerToRightRobotBase = Compose(tableMarkerToRobotBase, m_robotBaseToRightRobotBase);
-            var leftTcpUnity = PoseInReferenceFrame(leftTcpTable, tableMarkerToLeftRobotBase, m_hasRobotBaseToLeftRobotBase);
-            var rightTcpUnity = PoseInReferenceFrame(rightTcpTable, tableMarkerToRightRobotBase, m_hasRobotBaseToRightRobotBase);
+            var leftReference = tableMarkerToRobotBase;
+            var rightReference = tableMarkerToRobotBase;
+            var hasLeftReference = true;
+            var hasRightReference = true;
+            if (m_zmqEePoseReferenceFrame == ZmqEePoseReferenceFrame.ArmBase)
+            {
+                leftReference = Compose(tableMarkerToRobotBase, m_robotBaseToLeftRobotBase);
+                rightReference = Compose(tableMarkerToRobotBase, m_robotBaseToRightRobotBase);
+                hasLeftReference = m_hasRobotBaseToLeftRobotBase;
+                hasRightReference = m_hasRobotBaseToRightRobotBase;
+            }
+
+            var leftTcpUnity = PoseInReferenceFrame(leftTcpTable, leftReference, hasLeftReference);
+            var rightTcpUnity = PoseInReferenceFrame(rightTcpTable, rightReference, hasRightReference);
             var leftTcpMetadata = RobotBasePoseToUrdfPose(leftTcpUnity);
             var rightTcpMetadata = RobotBasePoseToUrdfPose(rightTcpUnity);
             if (!leftTcpMetadata.valid || !rightTcpMetadata.valid)
@@ -1602,6 +1614,7 @@ namespace PassthroughCameraSamples.RealTrajectorySend
                 "{" +
                 $"\"seq\":{seq}," +
                 $"\"t_capture\":{unixSeconds.ToString("F6", CultureInfo.InvariantCulture)}," +
+                $"\"ee_frame\":\"{ZmqEePoseFrameName()}\"," +
                 $"\"image\":{{\"h\":{height},\"w\":{width},\"c\":{channels},\"order\":\"{(channels == 3 ? "RGB" : "RGBA")}\",\"flip_v\":{(m_zmqImageFlipV ? "true" : "false")}}}," +
                 $"\"left\":{PoseToZmqJson(leftTcpUrdf)}," +
                 $"\"right\":{PoseToZmqJson(rightTcpUrdf)}" +
@@ -1614,9 +1627,17 @@ namespace PassthroughCameraSamples.RealTrajectorySend
                 "{" +
                 $"\"seq\":{seq}," +
                 $"\"t_capture\":{unixSeconds.ToString("F6", CultureInfo.InvariantCulture)}," +
+                $"\"ee_frame\":\"{ZmqEePoseFrameName()}\"," +
                 $"\"left\":{PoseToZmqJson(leftTcpUrdf)}," +
                 $"\"right\":{PoseToZmqJson(rightTcpUrdf)}" +
                 "}";
+        }
+
+        private string ZmqEePoseFrameName()
+        {
+            return m_zmqEePoseReferenceFrame == ZmqEePoseReferenceFrame.ArmBase
+                ? "arm_base"
+                : "robot_base";
         }
 
         private static string PoseToZmqJson(PoseValue pose)
@@ -1982,6 +2003,12 @@ namespace PassthroughCameraSamples.RealTrajectorySend
                 this.position = position;
                 this.rotation = NormalizeQuaternion(rotation);
             }
+        }
+
+        private enum ZmqEePoseReferenceFrame
+        {
+            RobotBase,
+            ArmBase
         }
 
         [Serializable]

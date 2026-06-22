@@ -80,6 +80,23 @@ class PinocchioArmKinematics:
         ori = self.pin.log3(target.rotation.T @ current.rotation)
         return np.concatenate((pos_weight * pos, ori_weight * ori))
 
+    def residual_jacobian(self, q_arm: np.ndarray, target_pose: np.ndarray, pos_weight: float, ori_weight: float) -> np.ndarray:
+        """현재 residual 정의에 맞는 frame Jacobian을 반환한다."""
+        target = self.pose_to_se3(target_pose)
+        self.set_arm_q_in_full(np.asarray(q_arm, dtype=float))
+        self.pin.computeJointJacobians(self.model, self.data, self.q_full)
+        self.pin.updateFramePlacements(self.model, self.data)
+        frame_jac = self.pin.getFrameJacobian(
+            self.model,
+            self.data,
+            self.frame_id,
+            self.pin.ReferenceFrame.LOCAL_WORLD_ALIGNED,
+        )[:, self.v_indices]
+        jac = np.zeros((6, 6), dtype=float)
+        jac[:3, :] = pos_weight * frame_jac[:3, :]
+        jac[3:, :] = ori_weight * target.rotation.T @ frame_jac[3:, :]
+        return jac
+
     def orientation_error_rad(self, current_pose: np.ndarray, target_pose: np.ndarray) -> float:
         current = self.pose_to_se3(current_pose)
         target = self.pose_to_se3(target_pose)
