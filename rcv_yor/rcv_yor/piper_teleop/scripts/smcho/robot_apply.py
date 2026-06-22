@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from pathlib import Path
+import time
 from typing import Sequence
 
 import numpy as np
@@ -42,6 +43,9 @@ class RobotApplyConfig:
     print_gravity_summary: bool = True
     confirm_before_enable: bool = True
     start_max_joint_delta: float = 0.15
+    warm_start_timeout_s: float = 3.0
+    warm_start_tolerance: float = 0.03
+    warm_start_poll_s: float = 0.02
 
 
 class PiperRobotApplier:
@@ -119,6 +123,38 @@ class PiperRobotApplier:
             )
         self.enable()
         return q_now
+
+    def warm_start_to(self, q_target: np.ndarray) -> np.ndarray:
+        """teleop 시작 전 첫 q_target까지 부드럽게 따라가고 feedback으로 확인한다.
+
+        q_target이 현재 feedback과 충분히 가까울 때만 torque enable을 수행한다.
+        enable()은 현재 자세 hold로 시작하고, apply()는 PiperArm 내부 stream ramp를
+        통해 목표까지 제한 속도로 이동한다.
+        """
+        q_target = self._validate_q_target(q_target)
+        if not self.enabled:
+            self.enable_if_close(q_target)
+        self.apply(q_target)
+
+        deadline = None
+        if self.config.warm_start_timeout_s > 0:
+            deadline = time.monotonic() + self.config.warm_start_timeout_s
+        while True:
+            q_now = self.get_joint_angles()
+            if q_now is None:
+                raise RuntimeError(f"[{self.arm.name}] no joint feedback during warm start")
+            q_now = self._validate_q_target(q_now)
+            err = q_target - q_now
+            if np.max(np.abs(err)) <= self.config.warm_start_tolerance:
+                return q_now
+            if deadline is not None:
+                if time.monotonic() >= deadline:
+                    raise RuntimeError(
+                        f"[{self.arm.name}] warm start timed out: "
+                        f"max joint delta {float(np.max(np.abs(err))):.3f} rad exceeds "
+                        f"{self.config.warm_start_tolerance:.3f} rad"
+                    )
+                time.sleep(self.config.warm_start_poll_s)
 
     def apply(self, q_target: np.ndarray, dq_target: np.ndarray | None = None) -> None:
         """IK 결과 q_target을 로봇 target으로 적용한다."""
