@@ -11,7 +11,6 @@ import json
 from dataclasses import replace
 from pathlib import Path
 import sys
-import time
 
 import numpy as np
 
@@ -36,9 +35,17 @@ DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 5557
 DEFAULT_RECEIVE_TIMEOUT_MS = 5
 DEFAULT_PRINT_EVERY = 30
-DEFAULT_SQUEEZE_THRESHOLD = 0.5
-DEFAULT_START_MAX_EE_POS_DELTA = 0.30
+DEFAULT_DELTA_PRINT_EVERY = 1
+DEFAULT_SQUEEZE_THRESHOLD = 0.8
+DEFAULT_START_MAX_EE_POS_DELTA = 0.10
 DEFAULT_MAX_LIVE_JOINT_DELTA = 0.35
+DEFAULT_STREAM_HZ = 30.0
+DEFAULT_STREAM_VEL = None
+DEFAULT_QUAT_ORDER = "xyzw"
+REQUIRE_SQUEEZE = True
+USE_GRAVITY = True
+CONFIRM_BEFORE_ENABLE = False
+HOME_ON_SHUTDOWN = False
 
 
 def parse_args() -> argparse.Namespace:
@@ -53,40 +60,6 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--host", default=DEFAULT_HOST, help="ZMQ host")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT, help="ZMQ port")
     parser.add_argument("--timeout-ms", type=int, default=DEFAULT_RECEIVE_TIMEOUT_MS, help="ZMQ receive timeout(ms)")
-    parser.add_argument("--count", type=int, default=0, help="처리할 ZMQ frame 수. 0이면 계속 실행")
-    parser.add_argument("--max-idle-s", type=float, default=0.0, help="ZMQ frame이 없을 때 종료할 idle 시간(s). 0이면 계속 대기")
-    parser.add_argument("--print-every", type=int, default=DEFAULT_PRINT_EVERY, help="몇 frame마다 상태를 출력할지 설정")
-    parser.add_argument("--delta-print-every", type=int, default=1, help="EE 위치 차이를 몇 frame마다 출력할지 설정")
-    parser.add_argument("--urdf", type=Path, default=DEFAULT_URDF_PATH, help="IK solver URDF path")
-    parser.add_argument("--quat-order", choices=("xyzw", "wxyz"), default="xyzw", help="ZMQ quaternion order")
-    parser.add_argument(
-        "--no-require-squeeze",
-        action="store_true",
-        help="양손 hand trigger(squeeze)가 눌리지 않아도 teleop 적용을 진행",
-    )
-    parser.add_argument(
-        "--squeeze-threshold",
-        type=float,
-        default=DEFAULT_SQUEEZE_THRESHOLD,
-        help="hand_trigger_pressed가 없을 때 analog hand_trigger를 pressed로 볼 임계값",
-    )
-    parser.add_argument(
-        "--start-max-ee-pos-delta",
-        type=float,
-        default=DEFAULT_START_MAX_EE_POS_DELTA,
-        help="teleop 시작을 허용할 current EE 위치와 target EE 위치의 최대 차이(m)",
-    )
-    parser.add_argument(
-        "--max-live-joint-delta",
-        type=float,
-        default=DEFAULT_MAX_LIVE_JOINT_DELTA,
-        help="활성 teleop 중 current feedback q와 새 IK target q의 joint별 최대 허용 차이(rad)",
-    )
-    parser.add_argument("--stream-hz", type=float, default=30.0, help="Piper MIT target stream rate")
-    parser.add_argument("--stream-vel", type=float, default=None, help="Piper MIT target ramp speed(rad/s)")
-    parser.add_argument("--no-gravity", action="store_true", help="gravity compensation wrapper를 쓰지 않음")
-    parser.add_argument("--no-confirm-before-enable", action="store_true", help="torque enable 전 Enter 확인을 생략")
-    parser.add_argument("--no-home-on-shutdown", action="store_true", help="종료 시 home 복귀 없이 disable/disconnect")
     parser.add_argument("--dry-run", action="store_true", help="실제 enable/apply 없이 joint 적용 직전까지만 실행")
     return parser.parse_args()
 
@@ -243,23 +216,23 @@ def joint_targets_close(
     return max_err <= threshold, max_err
 
 
-def make_robot(side: str, args: argparse.Namespace) -> PiperRobotApplier:
-    """CLI option을 RobotApplyConfig로 바꿔 한 팔 applier를 만든다."""
+def make_robot(side: str) -> PiperRobotApplier:
+    """상단 상수 설정을 RobotApplyConfig로 바꿔 한 팔 applier를 만든다."""
     config = RobotApplyConfig(side=side)
     config = replace(
         config,
-        stream_hz=args.stream_hz,
-        stream_vel=args.stream_vel,
-        use_gravity=not args.no_gravity,
+        stream_hz=DEFAULT_STREAM_HZ,
+        stream_vel=DEFAULT_STREAM_VEL,
+        use_gravity=USE_GRAVITY,
         confirm_before_enable=False,
-        home_on_shutdown=not args.no_home_on_shutdown,
+        home_on_shutdown=HOME_ON_SHUTDOWN,
     )
     return PiperRobotApplier(config)
 
 
-def confirm_enable_once(args: argparse.Namespace) -> None:
+def confirm_enable_once() -> None:
     """양팔 torque enable 전에 한 번만 사용자 확인을 받는다."""
-    if args.no_confirm_before_enable:
+    if not CONFIRM_BEFORE_ENABLE:
         return
     print("WARNING: about to enable both arms (torque ON).")
     print("         Arms will HOLD current pose, then follow IK joint targets from the ZMQ stream.")
@@ -311,32 +284,29 @@ def validate_args(args: argparse.Namespace) -> int:
     if args.timeout_ms <= 0:
         print("--timeout-ms must be > 0", file=sys.stderr)
         return 2
-    if args.count < 0:
-        print("--count must be >= 0", file=sys.stderr)
+    if DEFAULT_PRINT_EVERY <= 0:
+        print("DEFAULT_PRINT_EVERY must be > 0", file=sys.stderr)
         return 2
-    if args.max_idle_s < 0:
-        print("--max-idle-s must be >= 0", file=sys.stderr)
+    if DEFAULT_DELTA_PRINT_EVERY <= 0:
+        print("DEFAULT_DELTA_PRINT_EVERY must be > 0", file=sys.stderr)
         return 2
-    if args.print_every <= 0:
-        print("--print-every must be > 0", file=sys.stderr)
+    if not 0.0 <= DEFAULT_SQUEEZE_THRESHOLD <= 1.0:
+        print("DEFAULT_SQUEEZE_THRESHOLD must be between 0 and 1", file=sys.stderr)
         return 2
-    if args.delta_print_every <= 0:
-        print("--delta-print-every must be > 0", file=sys.stderr)
+    if DEFAULT_START_MAX_EE_POS_DELTA <= 0:
+        print("DEFAULT_START_MAX_EE_POS_DELTA must be > 0", file=sys.stderr)
         return 2
-    if not 0.0 <= args.squeeze_threshold <= 1.0:
-        print("--squeeze-threshold must be between 0 and 1", file=sys.stderr)
+    if DEFAULT_MAX_LIVE_JOINT_DELTA <= 0:
+        print("DEFAULT_MAX_LIVE_JOINT_DELTA must be > 0", file=sys.stderr)
         return 2
-    if args.start_max_ee_pos_delta <= 0:
-        print("--start-max-ee-pos-delta must be > 0", file=sys.stderr)
+    if DEFAULT_STREAM_HZ <= 0:
+        print("DEFAULT_STREAM_HZ must be > 0", file=sys.stderr)
         return 2
-    if args.max_live_joint_delta <= 0:
-        print("--max-live-joint-delta must be > 0", file=sys.stderr)
+    if DEFAULT_STREAM_VEL is not None and DEFAULT_STREAM_VEL <= 0:
+        print("DEFAULT_STREAM_VEL must be > 0", file=sys.stderr)
         return 2
-    if args.stream_hz <= 0:
-        print("--stream-hz must be > 0", file=sys.stderr)
-        return 2
-    if args.stream_vel is not None and args.stream_vel <= 0:
-        print("--stream-vel must be > 0", file=sys.stderr)
+    if DEFAULT_QUAT_ORDER not in ("xyzw", "wxyz"):
+        print("DEFAULT_QUAT_ORDER must be 'xyzw' or 'wxyz'", file=sys.stderr)
         return 2
     return 0
 
@@ -354,9 +324,9 @@ def main() -> int:
         print("pyzmq is not installed. Install it with: python -m pip install pyzmq", file=sys.stderr)
         return 1
 
-    solver = BimanualPiperIKSolver(urdf_path=args.urdf)
-    left_robot = make_robot("left", args)
-    right_robot = make_robot("right", args)
+    solver = BimanualPiperIKSolver(urdf_path=DEFAULT_URDF_PATH)
+    left_robot = make_robot("left")
+    right_robot = make_robot("right")
 
     endpoint = f"tcp://{args.host}:{args.port}"
     context = zmq.Context.instance()
@@ -367,41 +337,36 @@ def main() -> int:
     socket.connect(endpoint)
 
     print(f"zmq_robot_receiver connected SUB to {endpoint}")
-    print(f"Loaded IK URDF: {args.urdf}")
+    print(f"Loaded IK URDF: {DEFAULT_URDF_PATH}")
     print("Robot q order: left/right joint1..6 from pyAgxArm feedback")
-    if args.no_require_squeeze:
-        print("Squeeze gate: disabled")
-    else:
+    if REQUIRE_SQUEEZE:
         print("Squeeze gate: enabled; teleop applies only while both hand triggers are pressed.")
-    print(f"Start gate: current EE must be within {args.start_max_ee_pos_delta:.3f} m of target EE.")
-    print(f"Live gate: current feedback q must stay within {args.max_live_joint_delta:.3f} rad of IK target.")
+    else:
+        print("Squeeze gate: disabled")
+    print(f"Start gate: current EE must be within {DEFAULT_START_MAX_EE_POS_DELTA:.3f} m of target EE.")
+    print(f"Live gate: current feedback q must stay within {DEFAULT_MAX_LIVE_JOINT_DELTA:.3f} rad of IK target.")
     if args.dry_run:
         print("DRY RUN: robot feedback is read, but enable/apply/hold commands are never sent.")
 
     teleop_active = False
     enable_confirmed = False
     received = 0
-    last_rx_time = time.monotonic()
     try:
         print("Connecting robot arms for feedback only...")
         left_robot.connect()
         right_robot.connect()
         print("Connected. Torque is still OFF until start gates pass and enable() is called.")
 
-        while args.count <= 0 or received < args.count:
+        while True:
             try:
                 parts = socket.recv_multipart()
             except zmq.Again:
-                if args.max_idle_s > 0 and time.monotonic() - last_rx_time >= args.max_idle_s:
-                    print(f"[zmq_robot_receiver] no ZMQ frames for {args.max_idle_s:.1f}s; exiting")
-                    break
                 continue
 
             received += 1
-            last_rx_time = time.monotonic()
             try:
                 meta = json.loads(parts[0].decode("utf-8"))
-                if not args.no_require_squeeze and not both_squeezes_pressed(meta, args.squeeze_threshold):
+                if REQUIRE_SQUEEZE and not both_squeezes_pressed(meta, DEFAULT_SQUEEZE_THRESHOLD):
                     if teleop_active:
                         if not args.dry_run:
                             hold_current_feedback(left_robot, right_robot)
@@ -410,7 +375,7 @@ def main() -> int:
                             print(f"[{received}] squeeze released; dry-run teleop paused")
                         else:
                             print(f"[{received}] squeeze released; teleop paused and current feedback q held")
-                    if received == 1 or received % args.print_every == 0:
+                    if received == 1 or received % DEFAULT_PRINT_EVERY == 0:
                         print(f"[{received}] waiting for both squeezes; robot target not updated")
                     continue
 
@@ -420,11 +385,11 @@ def main() -> int:
                     meta,
                     left_q_now,
                     right_q_now,
-                    args.quat_order,
+                    DEFAULT_QUAT_ORDER,
                 )
                 left_target_pos, right_target_pos = target_world_positions(info)
                 if left_target_pos is None or right_target_pos is None:
-                    if received == 1 or received % args.print_every == 0:
+                    if received == 1 or received % DEFAULT_PRINT_EVERY == 0:
                         print(f"[{received}] waiting for target EE position before teleop")
                     continue
                 left_ee_pos, right_ee_pos = current_ee_positions(solver, left_q_now, right_q_now)
@@ -434,7 +399,7 @@ def main() -> int:
                     left_target_pos,
                     right_target_pos,
                 )
-                if received == 1 or received % args.delta_print_every == 0:
+                if received == 1 or received % DEFAULT_DELTA_PRINT_EVERY == 0:
                     print_ee_delta_cm(
                         received,
                         left_ee_delta_cm,
@@ -449,21 +414,21 @@ def main() -> int:
                         right_ee_pos,
                         left_target_pos,
                         right_target_pos,
-                        args.start_max_ee_pos_delta,
+                        DEFAULT_START_MAX_EE_POS_DELTA,
                     )
                     if not close_enough:
-                        if received == 1 or received % args.print_every == 0:
+                        if received == 1 or received % DEFAULT_PRINT_EVERY == 0:
                             print(
                                 f"[{received}] waiting for close EE start; "
                                 f"max_ee_pos_delta={max_ee_delta_m:.3f} m "
-                                f"> {args.start_max_ee_pos_delta:.3f} m"
+                                f"> {DEFAULT_START_MAX_EE_POS_DELTA:.3f} m"
                             )
                         continue
                     if args.dry_run:
                         teleop_active = True
                         print(f"[{received}] dry-run reached teleop start; max_ee_pos_delta={max_ee_delta_m:.3f} m")
                     elif not enable_confirmed:
-                        confirm_enable_once(args)
+                        confirm_enable_once()
                         enable_confirmed = True
                         left_robot.enable()
                         right_robot.enable()
@@ -480,7 +445,7 @@ def main() -> int:
                     right_q_now,
                     left_q_target,
                     right_q_target,
-                    args.max_live_joint_delta,
+                    DEFAULT_MAX_LIVE_JOINT_DELTA,
                 )
                 if not live_ok:
                     if not args.dry_run:
@@ -489,7 +454,7 @@ def main() -> int:
                     print(
                         f"[{received}] live joint delta too large; teleop paused. "
                         f"max_joint_delta={max_joint_delta:.3f} rad "
-                        f"> {args.max_live_joint_delta:.3f} rad"
+                        f"> {DEFAULT_MAX_LIVE_JOINT_DELTA:.3f} rad"
                     )
                     continue
 
@@ -498,7 +463,7 @@ def main() -> int:
                 else:
                     left_robot.apply(left_q_target)
                     right_robot.apply(right_q_target)
-                if received == 1 or received % args.print_every == 0:
+                if received == 1 or received % DEFAULT_PRINT_EVERY == 0:
                     print_status(
                         received,
                         meta,

@@ -10,7 +10,7 @@ from typing import Sequence
 import numpy as np
 
 from rcv_yor.piper_teleop.arm import PiperArm
-from rcv_yor.piper_teleop.config import ARMS, WHOLEBODY_NO_GRIPPER_URDF
+from rcv_yor.piper_teleop.config import ARMS, WHOLEBODY_URDF
 from rcv_yor.piper_teleop.scripts.fk_teleop_test_replay_gravity import (
     GravityPiperArm,
     firmware_scale_from_mode,
@@ -31,12 +31,12 @@ class RobotApplyConfig:
     mit_kp: SixValue | None = None
     mit_kd: SixValue | None = None
     use_gravity: bool = True
-    urdf_path: Path = WHOLEBODY_NO_GRIPPER_URDF
-    gravity_scale: float = 1.0
+    urdf_path: Path = WHOLEBODY_URDF
+    gravity_scale: float = 0.1
     gravity_sign: float = 1.0
-    firmware_scale: str = "none"
+    firmware_scale: str = "legacy"
     firmware_torque_scale: np.ndarray | None = None
-    torque_limit: float = 9.0
+    torque_limit: float = 1.0
     home_settle_s: float = 3.0
     home_on_shutdown: bool = True
     prompt_on_shutdown: bool = True

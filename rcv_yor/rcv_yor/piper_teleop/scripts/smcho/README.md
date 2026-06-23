@@ -84,9 +84,7 @@ mjpython rcv_yor/rcv_yor/piper_teleop/scripts/smcho/zmq_pose_print.py
 
 ```bash
 python rcv_yor/rcv_yor/piper_teleop/scripts/smcho/zmq_robot_receiver.py \
-  --dry-run \
-  --max-idle-s 5 \
-  --count 1
+  --dry-run
 ```
 
 `--dry-run`에서 실행되는 것:
@@ -114,9 +112,7 @@ python rcv_yor/rcv_yor/piper_teleop/scripts/smcho/zmq_robot_receiver.py \
 
 출력 빈도는 아래 옵션으로 조정한다.
 
-```bash
---delta-print-every 10
-```
+출력 빈도와 safety threshold는 `zmq_robot_receiver.py` 상단 상수에서 조정한다.
 
 ## 실제 로봇 적용
 
@@ -138,18 +134,27 @@ python rcv_yor/rcv_yor/piper_teleop/scripts/smcho/zmq_robot_receiver.py
 주요 옵션:
 
 ```bash
---start-max-ee-pos-delta 0.30
---max-live-joint-delta 0.35
---squeeze-threshold 0.5
---stream-hz 30
---stream-vel 0.3
---no-home-on-shutdown
+--host 127.0.0.1
+--port 5557
+--timeout-ms 5
+--dry-run
 ```
 
-확인 프롬프트를 생략하려면 아래 옵션을 줄 수 있지만, 실제 로봇에서는 기본값을 권장한다.
+아래 값들은 `zmq_robot_receiver.py` 상단 상수로 조정한다.
 
-```bash
---no-confirm-before-enable
+```text
+DEFAULT_PRINT_EVERY
+DEFAULT_DELTA_PRINT_EVERY
+DEFAULT_SQUEEZE_THRESHOLD
+DEFAULT_START_MAX_EE_POS_DELTA
+DEFAULT_MAX_LIVE_JOINT_DELTA
+DEFAULT_STREAM_HZ
+DEFAULT_STREAM_VEL
+DEFAULT_QUAT_ORDER
+REQUIRE_SQUEEZE
+USE_GRAVITY
+CONFIRM_BEFORE_ENABLE
+HOME_ON_SHUTDOWN
 ```
 
 ## 실제 로봇 환경 의존성

@@ -69,6 +69,7 @@ namespace PassthroughCameraSamples.RealTrajectorySend
         [SerializeField] private bool m_zmqSendRgb = true;
         [SerializeField] private bool m_zmqImageFlipV = true;
         [SerializeField] private ZmqEePoseReferenceFrame m_zmqEePoseReferenceFrame = ZmqEePoseReferenceFrame.RobotBase;
+        [SerializeField] private bool m_showControllerTcpAxes = true;
 
         private readonly List<string> m_warnings = new();
         private TextMesh m_statusText;
@@ -88,6 +89,8 @@ namespace PassthroughCameraSamples.RealTrajectorySend
         private LineRenderer[] m_robotBaseAxes;
         private LineRenderer[] m_leftRobotBaseAxes;
         private LineRenderer[] m_rightRobotBaseAxes;
+        private LineRenderer[] m_leftControllerTcpAxes;
+        private LineRenderer[] m_rightControllerTcpAxes;
         private float m_nextPoseDebugLogTime;
         private string m_poseDebugLogPath;
         private readonly PoseDebugLogFile m_poseDebugLogFile = new();
@@ -1191,6 +1194,36 @@ namespace PassthroughCameraSamples.RealTrajectorySend
             }
         }
 
+        private void UpdateControllerTcpAxes(PlacementPoseMetadata leftTcpVr, PlacementPoseMetadata rightTcpVr)
+        {
+            if (!m_showControllerTcpAxes)
+            {
+                HideAxes(m_leftControllerTcpAxes);
+                HideAxes(m_rightControllerTcpAxes);
+                return;
+            }
+
+            if (leftTcpVr.valid)
+            {
+                m_leftControllerTcpAxes ??= CreatePoseAxes("LeftTCP");
+                SetPoseAxes(m_leftControllerTcpAxes, leftTcpVr.ToPoseValue());
+            }
+            else
+            {
+                HideAxes(m_leftControllerTcpAxes);
+            }
+
+            if (rightTcpVr.valid)
+            {
+                m_rightControllerTcpAxes ??= CreatePoseAxes("RightTCP");
+                SetPoseAxes(m_rightControllerTcpAxes, rightTcpVr.ToPoseValue());
+            }
+            else
+            {
+                HideAxes(m_rightControllerTcpAxes);
+            }
+        }
+
         private void CreateTableMarkerAxes(PoseValue vrTableMarker)
         {
             m_tableMarkerAxes ??= new[]
@@ -1229,6 +1262,32 @@ namespace PassthroughCameraSamples.RealTrajectorySend
             SetAxis(axes[0], pose.position, pose.position + pose.rotation * Vector3.right * m_axisLengthMeters);
             SetAxis(axes[1], pose.position, pose.position + pose.rotation * Vector3.up * m_axisLengthMeters);
             SetAxis(axes[2], pose.position, pose.position + pose.rotation * Vector3.forward * m_axisLengthMeters);
+        }
+
+        private LineRenderer[] CreatePoseAxes(string name)
+        {
+            return new[]
+            {
+                CreateAxis($"{name} +X", Color.red),
+                CreateAxis($"{name} +Y", Color.green),
+                CreateAxis($"{name} +Z", Color.blue)
+            };
+        }
+
+        private static void HideAxes(LineRenderer[] axes)
+        {
+            if (axes == null)
+            {
+                return;
+            }
+
+            foreach (var axis in axes)
+            {
+                if (axis != null)
+                {
+                    axis.positionCount = 0;
+                }
+            }
         }
 
         private bool LogPlacementPose(string source, PoseValue vrTableMarker, PoseValue vrRobotMarker, PoseValue vrRobotBase, bool force)
@@ -1543,6 +1602,7 @@ namespace PassthroughCameraSamples.RealTrajectorySend
                 : ReadTransformPose(m_rightController);
             var leftTcpVr = ControllerTcpPose(leftController, m_hasLeftControllerToTcp, m_leftControllerToTcp);
             var rightTcpVr = ControllerTcpPose(rightController, m_hasRightControllerToTcp, m_rightControllerToTcp);
+            UpdateControllerTcpAxes(leftTcpVr, rightTcpVr);
             var leftTcpTable = TableMarkerPoseFromVrPose(leftTcpVr);
             var rightTcpTable = TableMarkerPoseFromVrPose(rightTcpVr);
             var tableMarkerToRobotBase = CurrentTableMarkerToRobotBase();
