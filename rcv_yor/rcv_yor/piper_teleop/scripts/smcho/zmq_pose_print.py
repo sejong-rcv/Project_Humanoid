@@ -22,6 +22,14 @@ from rcv_yor.piper_teleop.scripts.smcho.ik_solver import (  # noqa: E402
     DEFAULT_URDF_PATH,
     _quat_to_rot,
 )
+from rcv_yor.piper_teleop.scripts.qpose_read import (  # noqa: E402
+    PIPER_HIGH_SPEED_BASE_ID,
+    PIPER_JOINTS,
+    _i16_be,
+    _i32_be,
+    _u16_be,
+    validate_can_interface,
+)
 from rcv_yor.piper_teleop.scripts.smcho.mujoco_zmq_pose_viewer import (  # noqa: E402
     EE_AXIS_LENGTH,
     EE_AXIS_WIDTH,
@@ -45,6 +53,9 @@ DEFAULT_RECEIVE_TIMEOUT_MS = 1
 DEFAULT_PRINT_EVERY = 30
 DEFAULT_SIM_HZ = 60.0
 DEFAULT_MODEL_PATH = WORKSPACE_ROOT / "MuJoCo_Test" / "my_yor" / "rcv_yor_actuated.xml"
+DEFAULT_LEFT_CAN = "can_left"
+DEFAULT_RIGHT_CAN = "can_right"
+DEFAULT_STALE_MS = 500.0
 DEFAULT_MARKER_RADIUS = 0.04
 DEFAULT_SQUEEZE_THRESHOLD = 0.8
 DEFAULT_START_MAX_EE_POS_DELTA = 0.10
@@ -67,12 +78,16 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--host", default=DEFAULT_HOST, help="ZMQ host")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT, help="ZMQ port")
     parser.add_argument("--timeout-ms", type=int, default=DEFAULT_RECEIVE_TIMEOUT_MS, help="ZMQ receive timeout(ms)")
+    parser.add_argument("--mode", choices=("zmq", "can"), default="zmq", help="zmq=VR target IK viewer, can=real robot joint viewer")
     parser.add_argument("--count", type=int, default=0, help="처리할 ZMQ frame 수. 0이면 계속 실행")
     parser.add_argument("--print-every", type=int, default=DEFAULT_PRINT_EVERY, help="몇 frame마다 상태를 출력할지 설정")
     parser.add_argument("--model", type=Path, default=DEFAULT_MODEL_PATH, help="MuJoCo actuated XML path")
     parser.add_argument("--urdf", type=Path, default=DEFAULT_URDF_PATH, help="IK solver URDF path")
     parser.add_argument("--keyframe", default="home", help="초기화할 MuJoCo keyframe 이름. 빈 문자열이면 사용하지 않음")
     parser.add_argument("--sim-hz", type=float, default=DEFAULT_SIM_HZ, help="MuJoCo step/sync rate")
+    parser.add_argument("--left-can", default=DEFAULT_LEFT_CAN, help="left arm SocketCAN channel for --mode can")
+    parser.add_argument("--right-can", default=DEFAULT_RIGHT_CAN, help="right arm SocketCAN channel for --mode can")
+    parser.add_argument("--stale-ms", type=float, default=DEFAULT_STALE_MS, help="CAN joint feedback stale threshold(ms)")
     parser.add_argument("--quat-order", choices=("xyzw", "wxyz"), default="xyzw", help="ZMQ quaternion order")
     parser.add_argument("--marker-radius", type=float, default=DEFAULT_MARKER_RADIUS, help="viewer debug marker radius")
     parser.add_argument(
@@ -145,6 +160,16 @@ def apply_joint_targets(data, left_q: np.ndarray, right_q: np.ndarray) -> None:
     """IK 결과를 MuJoCo position actuator target 순서에 맞춰 적용한다."""
     data.ctrl[RIGHT_Q] = np.asarray(right_q, dtype=float)
     data.ctrl[LEFT_Q] = np.asarray(left_q, dtype=float)
+
+
+def apply_measured_joints(mujoco, model, data, left_q: np.ndarray, right_q: np.ndarray) -> None:
+    """CAN에서 읽은 실제 joint feedback을 MuJoCo state에 반영한다."""
+    data.qpos[RIGHT_Q] = np.asarray(right_q, dtype=float)
+    data.qpos[LEFT_Q] = np.asarray(left_q, dtype=float)
+    if model.nu >= 12:
+        data.ctrl[RIGHT_Q] = data.qpos[RIGHT_Q]
+        data.ctrl[LEFT_Q] = data.qpos[LEFT_Q]
+    mujoco.mj_forward(model, data)
 
 
 def hold_current_qpos(data) -> None:
@@ -315,6 +340,185 @@ def print_status(received: int, meta: dict, left_q: np.ndarray, right_q: np.ndar
     print(f"    ctrl left ={np.round(left_q, 4).tolist()}")
 
 
+def update_can_feedback(msg, state: dict[str, list[float | None]], now: float) -> None:
+    """Piper high-speed motor feedback frame 하나를 joint state에 반영한다."""
+    joint = msg.arbitration_id - PIPER_HIGH_SPEED_BASE_ID
+    if not (0 <= joint < PIPER_JOINTS and len(msg.data) >= 8):
+        return
+
+    data = bytes(msg.data)
+    state["dq"][joint] = _i16_be(data, 0) / 1000.0
+    state["current"][joint] = _u16_be(data, 2) / 1000.0
+    state["q"][joint] = _i32_be(data, 4) / 1000.0
+    state["last_rx"][joint] = now
+
+
+def all_joint_values(values: list[float | None]) -> np.ndarray | None:
+    """모든 joint 값이 들어왔으면 ndarray로 반환한다."""
+    if any(value is None for value in values):
+        return None
+    return np.asarray(values, dtype=float)
+
+
+def stale_joint_names(last_rx: list[float | None], now: float, stale_s: float) -> list[str]:
+    """stale 또는 아직 못 받은 joint 이름을 반환한다."""
+    return [
+        f"j{index + 1}"
+        for index, stamp in enumerate(last_rx)
+        if stamp is None or (now - stamp) > stale_s
+    ]
+
+
+class CanJointReader:
+    """양팔 raw SocketCAN joint feedback reader."""
+
+    def __init__(self, can_module, left_channel: str, right_channel: str, stale_s: float):
+        self.stale_s = stale_s
+        self.buses = {
+            "left": self._open_bus(can_module, left_channel),
+            "right": self._open_bus(can_module, right_channel),
+        }
+        self.states = {
+            "left": self._empty_state(),
+            "right": self._empty_state(),
+        }
+
+    @staticmethod
+    def _empty_state() -> dict[str, list[float | None]]:
+        return {
+            "q": [None] * PIPER_JOINTS,
+            "dq": [None] * PIPER_JOINTS,
+            "current": [None] * PIPER_JOINTS,
+            "last_rx": [None] * PIPER_JOINTS,
+        }
+
+    @staticmethod
+    def _open_bus(can_module, channel: str):
+        validate_can_interface(channel)
+        return can_module.Bus(interface="socketcan", channel=channel, receive_own_messages=False)
+
+    def poll(self) -> None:
+        """각 CAN bus에 쌓인 feedback frame을 모두 비운다."""
+        for side, bus in self.buses.items():
+            while True:
+                msg = bus.recv(timeout=0.0)
+                if msg is None:
+                    break
+                update_can_feedback(msg, self.states[side], time.monotonic())
+
+    def q(self, side: str) -> np.ndarray | None:
+        """side의 6축 joint feedback(rad)을 반환한다."""
+        return all_joint_values(self.states[side]["q"])
+
+    def stale(self, side: str, now: float) -> list[str]:
+        """side에서 stale인 joint 목록을 반환한다."""
+        return stale_joint_names(self.states[side]["last_rx"], now, self.stale_s)
+
+    def shutdown(self) -> None:
+        """CAN bus를 닫는다."""
+        for bus in self.buses.values():
+            bus.shutdown()
+
+
+def print_can_status(frame: int, reader: CanJointReader, left_q: np.ndarray | None, right_q: np.ndarray | None) -> None:
+    """CAN viewer 상태를 출력한다."""
+    now = time.monotonic()
+    left_stale = reader.stale("left", now)
+    right_stale = reader.stale("right", now)
+    print(f"[can {frame}] left_stale={left_stale or 'none'} right_stale={right_stale or 'none'}")
+    if left_q is not None:
+        print(f"    left  q(rad)={np.round(left_q, 4).tolist()} q(deg)={np.round(np.rad2deg(left_q), 2).tolist()}")
+    if right_q is not None:
+        print(f"    right q(rad)={np.round(right_q, 4).tolist()} q(deg)={np.round(np.rad2deg(right_q), 2).tolist()}")
+
+
+def run_can_joint_view(args: argparse.Namespace) -> int:
+    """CAN feedback joint pose를 MuJoCo viewer에 실시간 표시한다."""
+    try:
+        import can
+    except ImportError:
+        print("python-can is not installed. Run this from the rcv_yor environment or install python-can.", file=sys.stderr)
+        return 1
+    try:
+        import mujoco
+        import mujoco.viewer
+    except ImportError:
+        print("mujoco is not installed. Install it with: python -m pip install mujoco", file=sys.stderr)
+        return 1
+
+    model = mujoco.MjModel.from_xml_path(str(args.model))
+    validate_model(model)
+    hide_xml_preview_geoms(model, mujoco)
+    data = mujoco.MjData(model)
+    reset_to_keyframe(mujoco, model, data, args.keyframe)
+    left_base_frame = base_frame(model, mujoco, args.urdf, "left_base_link", "left_link1", "left_joint1")
+    right_base_frame = base_frame(model, mujoco, args.urdf, "right_base_link", "right_link1", "right_joint1")
+    left_origin_world = world_pos_from_base(data, left_base_frame, np.zeros(3))
+    right_origin_world = world_pos_from_base(data, right_base_frame, np.zeros(3))
+    left_tcp_body_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, "left_tcp")
+    right_tcp_body_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, "right_tcp")
+    left_ee_body_id = left_tcp_body_id if left_tcp_body_id >= 0 else body_id(model, mujoco, "left_link6")
+    right_ee_body_id = right_tcp_body_id if right_tcp_body_id >= 0 else body_id(model, mujoco, "right_link6")
+    left_ee_offset = np.zeros(3, dtype=float) if left_tcp_body_id >= 0 else LEFT_TCP_OFFSET
+    right_ee_offset = np.zeros(3, dtype=float) if right_tcp_body_id >= 0 else RIGHT_TCP_OFFSET
+    origin_radius = args.marker_radius * 0.5
+
+    reader = CanJointReader(
+        can,
+        left_channel=args.left_can,
+        right_channel=args.right_can,
+        stale_s=args.stale_ms / 1000.0,
+    )
+    print(f"CAN joint viewer: left={args.left_can} right={args.right_can}")
+    print("CAN source: raw Piper high-speed feedback 0x251..0x256")
+    print("Read-only: no torque enable, disable, or motion command is sent.")
+    print("MuJoCo qpos order: right_joint1..6, left_joint1..6")
+
+    frame = 0
+    next_step_time = time.time()
+    step_dt = 1.0 / args.sim_hz
+    try:
+        with mujoco.viewer.launch_passive(model, data) as viewer:
+            while viewer.is_running() and (args.count <= 0 or frame < args.count):
+                reader.poll()
+                left_q = reader.q("left")
+                right_q = reader.q("right")
+                if left_q is not None and right_q is not None:
+                    apply_measured_joints(mujoco, model, data, left_q, right_q)
+
+                now = time.time()
+                if now >= next_step_time:
+                    frame += 1
+                    if frame == 1 or frame % args.print_every == 0:
+                        print_can_status(frame, reader, left_q, right_q)
+                    with viewer.lock():
+                        draw_receiver_markers(
+                            viewer.user_scn,
+                            mujoco,
+                            data,
+                            origin_radius,
+                            left_origin_world,
+                            right_origin_world,
+                            left_ee_body_id,
+                            left_ee_offset,
+                            right_ee_body_id,
+                            right_ee_offset,
+                            None,
+                            None,
+                            None,
+                            None,
+                            args.marker_radius,
+                        )
+                    viewer.sync()
+                    next_step_time = now + step_dt
+                else:
+                    time.sleep(min(step_dt, next_step_time - now))
+    finally:
+        reader.shutdown()
+
+    return 0
+
+
 def main() -> int:
     """ZMQ receiver, IK solver, MuJoCo 적용 루프를 실행한다."""
     args = parse_args()
@@ -339,6 +543,12 @@ def main() -> int:
     if args.start_max_ee_pos_delta <= 0:
         print("--start-max-ee-pos-delta must be > 0", file=sys.stderr)
         return 2
+    if args.stale_ms <= 0:
+        print("--stale-ms must be > 0", file=sys.stderr)
+        return 2
+
+    if args.mode == "can":
+        return run_can_joint_view(args)
 
     try:
         import zmq
