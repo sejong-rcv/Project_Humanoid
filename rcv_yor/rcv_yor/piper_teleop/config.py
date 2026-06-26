@@ -23,6 +23,7 @@ class ArmConfig:
     name: str                 # "left" / "right"
     channel: str              # socketcan netdev (see scripts/setup_can.sh)
     home: tuple[float, ...]   # home joint pose (rad), length 6
+    disable_pose: tuple[float, ...] | None = None  # safe pose before torque off
     model: str = ArmModel.PIPER
     # Driver selection follows the main-controller software_version.
     # YOR arms report S-V1.8-2, so PiperFW.DEFAULT is correct.
@@ -52,15 +53,33 @@ class ArmConfig:
 # YOR shoulder-packing home poses (CAN-measured encoder init poses, 2026-06).
 # enable() latches to the *current* pose; home is the safe packed pose that
 # reset_to_home / the '0' key / --home-on-start return to.
+# disable_pose is the straight/packed pose to visit before torque off when
+# --disable-pose-on-shutdown is requested.
 LEFT = ArmConfig(
     name="left",
     channel="can_left",
-    home=(0.045, 2.292, -2.906, 0.155, -0.231, 0.028),
+    # home=(-1.57, 2.15, -1.8, 0.8, 0.40, 1.60),
+    home=(-0.995, 2.091, -2.419, -0.991, 0.754, 1.594),
+    disable_pose=(0.0, 2.21, -2.90, -0.084, -0.10, 0.20),  # 차렷
 )
+
 RIGHT = ArmConfig(
     name="right",
     channel="can_right",
-    home=(-0.039, 2.239, -2.82, 1.019, 0.007, -1.624),
+    # home=(1.57, 2.15, -1.8, -0.8, 0.40, -1.60),
+    home=(0.995, 2.091, -2.419, 0.991, 0.754, -1.594),
+    disable_pose=(0.0, 2.21, -2.90, 0.084, -0.10, -0.20),  # 차렷
 )
+
+# LEFT = ArmConfig(
+#     name="left",
+#     channel="can_left",
+#     home=(0.01, 2.21, -2.90, -0.084, -0.10, 0.20),
+# )
+# RIGHT = ArmConfig(
+#     name="right",
+#     channel="can_right",
+#     home=(0.01, 2.21, -2.90, 0.084, -0.10, -0.20),
+# )
 
 ARMS: dict[str, ArmConfig] = {"left": LEFT, "right": RIGHT}

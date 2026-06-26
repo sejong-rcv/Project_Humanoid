@@ -17,6 +17,19 @@ from pyAgxArm import AgxArmFactory, create_agx_arm_config
 
 from .config import ArmConfig
 
+PIPER_JOINT_LIMITS = np.asarray(
+    [
+        [-2.6180, +2.1680],
+        [0.0000, +3.1400],
+        [-2.9670, +0.0000],
+        [-1.7450, +1.7450],
+        [-1.2200, +1.2200],
+        [-2.0944, +2.0944],
+    ],
+    dtype=float,
+)
+PIPER_COMMAND_JOINT_LIMIT_MARGIN = 0.01
+
 # ── 제어 방식 요약 (삽질 끝에 정착한 구조) ───────────────────────────────
 # Piper를 위치명령(move_j)으로 잡으면 문제가 많았다:
 #   · 명령이 끊기면 컨트롤러가 "저장된 0 타깃"으로 복귀 → 0으로 돌진
@@ -52,6 +65,8 @@ class PiperArm:
         self._streaming = False
         self._stream_thread: Optional[threading.Thread] = None
         self._lock = threading.Lock()
+        self._stream_stats_lock = threading.Lock()
+        self._stream_stats = self._new_stream_stats()
         self._auto_mode_before_stream: Optional[bool] = None
 
     # ---- lifecycle ----
@@ -99,6 +114,7 @@ class PiperArm:
                         f"[{self.name}] enabled but no joint feedback; "
                         "aborting before any motion command"
                     )
+                q = self._clip_to_joint_limits(q)
                 # Latch target = current, enter MIT impedance holding it, then
                 # stream MIT(target) continuously (this is what piperlib did:
                 # MIT command IS the target -> no drift to zero, no trajectory
@@ -125,6 +141,7 @@ class PiperArm:
         get v_des=0 hold behavior; trajectory replay can pass dq_cmd so the kd
         term damps around the desired motion instead of braking all motion.
         """
+        q = self._clip_to_joint_limits(q)
         with self._lock:
             self._goal = [float(v) for v in q]
             self._goal_vel = None if dq is None else [float(v) for v in dq]
@@ -159,19 +176,24 @@ class PiperArm:
                     self._target = tgt.tolist()
                     self._target_vel = vel_des.tolist()
                 try:
+                    send_started_at = time.perf_counter()
                     self._send_mit(tgt, vel_des)
+                    self._record_stream_send((time.perf_counter() - send_started_at) * 1000.0)
                 except Exception as exc:
+                    self._record_stream_error()
                     print(f"[{self.name}] stream MIT error: {exc}")
             next_t += dt
             sleep = next_t - time.perf_counter()
             if sleep > 0:
                 time.sleep(sleep)
             else:
+                self._record_stream_overrun()
                 next_t = time.perf_counter()
 
     def _start_stream(self) -> None:
         if self._streaming:
             return
+        self._reset_stream_stats()
         self._streaming = True
         self._stream_thread = threading.Thread(target=self._stream_loop, daemon=True)
         self._stream_thread.start()
@@ -210,7 +232,7 @@ class PiperArm:
         auto motion-mode가 꺼져 있어야 매 호출마다 ModeCtrl을 재전송 안 함.
         kp/kd는 관절별(config.mit_kp/mit_kd) — 근위 관절일수록 큼(중력/관성).
         """
-        q_cmd = np.asarray(q, dtype=float)
+        q_cmd = self._clip_to_joint_limits(q)
         if dq_des is None:
             v_cmd = np.zeros_like(q_cmd)
         else:
@@ -221,6 +243,48 @@ class PiperArm:
                 kp=float(self.cfg.mit_kp[i - 1]), kd=float(self.cfg.mit_kd[i - 1]),
                 t_ff=0.0,
             )
+
+    def _new_stream_stats(self) -> dict[str, float]:
+        now = time.perf_counter()
+        return {
+            "started_at": now,
+            "last_at": now,
+            "send_count": 0.0,
+            "send_total_ms": 0.0,
+            "send_max_ms": 0.0,
+            "overrun_count": 0.0,
+            "error_count": 0.0,
+            "target_hz": float(self._stream_hz),
+        }
+
+    def _reset_stream_stats(self) -> None:
+        with self._stream_stats_lock:
+            self._stream_stats = self._new_stream_stats()
+
+    def _record_stream_send(self, elapsed_ms: float) -> None:
+        with self._stream_stats_lock:
+            self._stream_stats["send_count"] += 1.0
+            self._stream_stats["send_total_ms"] += float(elapsed_ms)
+            self._stream_stats["send_max_ms"] = max(self._stream_stats["send_max_ms"], float(elapsed_ms))
+            self._stream_stats["last_at"] = time.perf_counter()
+
+    def _record_stream_overrun(self) -> None:
+        with self._stream_stats_lock:
+            self._stream_stats["overrun_count"] += 1.0
+
+    def _record_stream_error(self) -> None:
+        with self._stream_stats_lock:
+            self._stream_stats["error_count"] += 1.0
+
+    def stream_stats(self) -> dict[str, float]:
+        with self._stream_stats_lock:
+            stats = dict(self._stream_stats)
+        elapsed_s = max(stats["last_at"] - stats["started_at"], 1e-9)
+        send_count = stats["send_count"]
+        stats["elapsed_s"] = elapsed_s
+        stats["actual_hz"] = send_count / elapsed_s if send_count > 0 else 0.0
+        stats["send_avg_ms"] = stats["send_total_ms"] / send_count if send_count > 0 else 0.0
+        return stats
 
     def _engage_mit(self, q) -> None:
         """Enter MIT mode already holding `q` (impedance grab)."""
@@ -366,6 +430,21 @@ class PiperArm:
     def reset_to_home(self) -> None:
         # update the streamed target (firmware speed cap makes this a safe glide)
         self.set_target(self.cfg.home)
+
+    def reset_to_disable_pose(self) -> None:
+        """Update the streamed target to the configured shutdown pose."""
+        self.set_target(self.cfg.disable_pose or self.cfg.home)
+
+    def _clip_to_joint_limits(self, q) -> np.ndarray:
+        """Clamp command targets slightly inside Piper joint limits before sending."""
+        q_arr = np.asarray(q, dtype=float)
+        if q_arr.shape != (6,):
+            raise ValueError("joint command must have shape (6,)")
+        return np.clip(
+            q_arr,
+            PIPER_JOINT_LIMITS[:, 0] + PIPER_COMMAND_JOINT_LIMIT_MARGIN,
+            PIPER_JOINT_LIMITS[:, 1] - PIPER_COMMAND_JOINT_LIMIT_MARGIN,
+        )
 
     # ---- context manager: connect-only; enable stays explicit (it applies torque) ----
     def __enter__(self) -> "PiperArm":
