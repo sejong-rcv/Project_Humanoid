@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PyRoki-backed realtime IK solver with the same interface as ik_solver.py."""
+"""PyRoki-backed realtime IK solver with the same interface as pinocchio_ik_solver.py."""
 from __future__ import annotations
 
 import argparse
@@ -1151,7 +1151,7 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--log-targets",
         action="store_true",
-        help="also test selected target positions from zmq_robot_receiver logs using seed orientation",
+        help="also test selected target positions from teleop_runner logs using seed orientation",
     )
     parser.add_argument(
         "--left-seed",

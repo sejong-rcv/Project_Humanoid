@@ -57,3 +57,5 @@ opencode.jsonc
 lerobot/.venv/
 # (lerobot/tests/artifacts dataset fixtures excluded via lerobot/tests/.gitignore,
 #  since lerobot/.gitignore force-includes them with "!tests/artifacts")
+MuJoCo_Test/
+pyroki/

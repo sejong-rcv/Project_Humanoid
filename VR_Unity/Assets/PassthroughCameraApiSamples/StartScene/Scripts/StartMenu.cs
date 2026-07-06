@@ -5,9 +5,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using Meta.XR.Samples;
-using PassthroughCameraSamples.ArucoTrajectoryCapture;
-using PassthroughCameraSamples.MultiObjectDetection;
-using Unity.InferenceEngine;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
@@ -20,9 +17,6 @@ namespace PassthroughCameraSamples.StartScene
         public OVROverlay Overlay;
         public OVROverlay Text;
         public OVRCameraRig VrRig;
-        [SerializeField] private ModelAsset m_objectDetectionModel;
-
-        private void Awake() => SentisInferenceRunManager.PreloadModel(m_objectDetectionModel);
 
         private void Start()
         {
@@ -85,14 +79,6 @@ namespace PassthroughCameraSamples.StartScene
         private static void AddSceneButton(DebugUIBuilder uiBuilder, Tuple<int, string> scene, int targetCanvas)
         {
             var sceneName = Path.GetFileNameWithoutExtension(scene.Item2);
-            if (sceneName == "ArucoTrajectoryCapture")
-            {
-                _ = uiBuilder.AddButton("ArucoTrajectoryCapture Left", () => LoadArucoTrajectoryScene(scene.Item1, ArucoTrajectoryTargetMode.Left), -1, targetCanvas);
-                _ = uiBuilder.AddButton("ArucoTrajectoryCapture Right", () => LoadArucoTrajectoryScene(scene.Item1, ArucoTrajectoryTargetMode.Right), -1, targetCanvas);
-                _ = uiBuilder.AddButton("ArucoTrajectoryCapture Both", () => LoadArucoTrajectoryScene(scene.Item1, ArucoTrajectoryTargetMode.Both), -1, targetCanvas);
-                return;
-            }
-
             _ = uiBuilder.AddButton(sceneName, () => LoadScene(scene.Item1), -1, targetCanvas);
         }
 
@@ -101,12 +87,6 @@ namespace PassthroughCameraSamples.StartScene
             DebugUIBuilder.Instance.Hide();
             Debug.Log("Load scene: " + idx);
             SceneManager.LoadScene(idx);
-        }
-
-        private static void LoadArucoTrajectoryScene(int idx, ArucoTrajectoryTargetMode targetMode)
-        {
-            ArucoTrajectoryCaptureManager.SetNextTargetMode(targetMode);
-            LoadScene(idx);
         }
     }
 }

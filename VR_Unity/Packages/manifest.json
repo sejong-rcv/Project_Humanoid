@@ -1,9 +1,11 @@
 {
   "dependencies": {
+    "com.github-glitchenzo.nugetforunity": "https://github.com/GlitchEnzo/NuGetForUnity.git?path=/src/NuGetForUnity",
     "com.meta.xr.mrutilitykit": "85.0.0",
+    "com.unity.ai.inference": "2.2.1",
     "com.unity.feature.development": "1.0.2",
     "com.unity.mobile.android-logcat": "1.4.6",
-    "com.unity.ai.inference": "2.2.1",
+    "com.unity.robotics.urdf-importer": "https://github.com/Unity-Technologies/URDF-Importer.git?path=/com.unity.robotics.urdf-importer#v0.5.2",
     "com.unity.ugui": "2.0.0",
     "com.unity.xr.management": "4.5.3",
     "com.unity.xr.openxr": "1.15.1",

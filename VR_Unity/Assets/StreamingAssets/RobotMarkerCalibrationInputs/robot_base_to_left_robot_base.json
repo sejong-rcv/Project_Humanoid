@@ -1,0 +1,22 @@
+{
+  "schema": "pose_value_v1",
+  "frame": "RobotBase_to_LeftRobotBase",
+  "robot": "my_yor",
+  "robot_base_link": "root",
+  "target_link": "left_base_link",
+  "source": "computed_from_urdf_fixed_fk_source_robot_coordinates",
+  "urdf": "Assets/Robots/my_yor/rcv_yor.urdf",
+  "unit": "meter",
+  "rotation_order": "xyzw",
+  "position": {
+    "x": 0.08906596,
+    "y": 0.03399599,
+    "z": 1.31698627
+  },
+  "rotation_xyzw": {
+    "x": -0.00000240,
+    "y": 0.92388097,
+    "z": -0.00000240,
+    "w": 0.38267996
+  }
+}

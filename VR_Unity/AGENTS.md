@@ -1,15 +1,17 @@
 # Agent Instructions — Unity Passthrough Camera API Samples
 
-A Unity sample project showing five scenes (`CameraViewer`, `CameraToWorld`, `BrightnessEstimation`, `MultiObjectDetection`, `ShaderSample`) that use MRUK's `PassthroughCameraAccess` component to read the Quest headset cameras.
+Unity Quest passthrough-camera project focused on UMI/robot calibration and trajectory streaming. The active scenes are `UMICalibration`, `TableCalibration`, `RobotMarkerCalibration`, `RobotPlacement`, and `RealTrajectorySend`, with shared support from `PassthroughCamera`, `ArucoDetection`, `CameraToWorld`, and `StartScene`.
 
 ## Source-of-truth files (read these first, do not duplicate their contents in this file)
 
 For setup, build steps, SDK versions, and project layout, read:
 
-- `README.md` — official setup, sample descriptions, troubleshooting, bug-report template
 - `ProjectSettings/ProjectVersion.txt` — Unity editor version
-- `Packages/manifest.json` — Unity package versions (MRUK, Unity Inference Engine)
-- `Assets/PassthroughCameraApiSamples/` — all sample scenes, scripts, and the `StartScene` menu
+- `Packages/manifest.json` — Unity package versions
+- `Assets/PassthroughCameraApiSamples/` — active scenes, shared scripts, and the `StartScene` menu
+- `Assets/StreamingAssets/RobotMarkerCalibrationInputs/` — robot qpos and calibration inputs used by placement/streaming scenes
+- `Tools/RealTrajectorySend/` — local ZMQ receive/debug helpers
+- `Tools/OpenCVUnity/` — native OpenCV plugin build sources
 - `LICENSE.txt` and `Assets/PassthroughCameraApiSamples/LICENSE.txt` — license terms
 
 ## Quest / Horizon-specific notes
@@ -17,7 +19,6 @@ For setup, build steps, SDK versions, and project layout, read:
 - Requires **Quest 3 / 3S** — older Quest hardware does not expose passthrough camera frames.
 - App needs the `horizonos.permission.HEADSET_CAMERA` permission and passthrough enabled in the project; do not strip these from the manifest.
 - **XR Simulator does not support the Passthrough Camera API.** Test on a physical device or via Meta Horizon Link 2.1+; agents that try to verify in-editor will silently get nothing.
-- `MultiObjectDetection` pulls in Unity Inference Engine (Sentis) and a YOLO model under MIT — keep that license marker if extracting scripts.
 - Git LFS is used by this repo — run `git lfs install` before cloning.
 
 # Meta Quest tooling
@@ -26,7 +27,7 @@ This is a Meta Quest / Horizon OS sample. The bespoke intro above is the source 
 
 When the user asks anything about Quest device behavior, build / deploy / debug / capture flows, on-device performance, or Horizon OS APIs, reach for these tools instead of generic Unity answers:
 
-- **`hzdb`** — Quest-aware ADB wrapper (device list, install / launch / stop, logs, screenshots, Perfetto traces, on-device docs search). Already wired up as an MCP server via `.mcp.json`, `.vscode/mcp.json`, and `.cursor/mcp.json`. Also runnable directly: `npx -y @meta-quest/hzdb <subcommand>`.
+- **`hzdb`** — Quest-aware ADB wrapper (device list, install / launch / stop, logs, screenshots, Perfetto traces, on-device docs search). Runnable directly: `npx -y @meta-quest/hzdb <subcommand>`. Per-client MCP config files are local developer setup, not required project assets.
 - **Meta Quest Agentic Tools** — the full skill set, including Unity-specific skills: <https://github.com/meta-quest/agentic-tools>. Install per your client (Claude Code: `/plugin install meta-vr@meta-quest`; Gemini CLI: `gemini extensions install https://github.com/meta-quest/agentic-tools`; Cursor / VS Code: install the **Meta Horizon** extension from the Marketplace).
 
 A few behavior expectations:

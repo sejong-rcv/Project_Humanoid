@@ -1,0 +1,24 @@
+{
+  "schema": "pose_value_v1",
+  "frame": "RobotBase_to_RightTCP",
+  "robot": "my_yor",
+  "robot_base_link": "root",
+  "robot_marker_link": "right_tcp",
+  "marker_assumption": "this file stores RobotBase_to_RightTCP; RightTCP_to_detected_marker is applied in Unity scripts",
+  "source": "computed_from_urdf_fk_with_qpos_and_unity_urdf_importer_coordinates",
+  "urdf": "Assets/Robots/my_yor/rcv_yor.urdf",
+  "qpos": "Assets/StreamingAssets/RobotMarkerCalibrationInputs/robot_qpos.json",
+  "unit": "meter",
+  "rotation_order": "xyzw",
+  "position": {
+    "x": 0.51770274,
+    "y": 0.80850941,
+    "z": -0.33383647
+  },
+  "rotation_xyzw": {
+    "x": -0.02679185,
+    "y": -0.02320687,
+    "z": -0.67506757,
+    "w": 0.73690394
+  }
+}

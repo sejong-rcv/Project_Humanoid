@@ -1,0 +1,2331 @@
+// Copyright (c) Meta Platforms, Inc. and affiliates.
+
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Text;
+using System.Text.RegularExpressions;
+using Meta.XR;
+using Meta.XR.Samples;
+using Unity.Collections;
+using UnityEngine;
+using UnityEngine.Networking;
+using NetMQ;
+using NetMQ.Sockets;
+
+namespace PassthroughCameraSamples.RealTrajectorySend
+{
+    [MetaCodeSample("PassthroughCameraApiSamples-RealTrajectorySend")]
+    public class RealTrajectorySendManager : MonoBehaviour
+    {
+        private static readonly FieldInfo s_cameraTimestampNsMonotonicField = typeof(PassthroughCameraAccess).GetField(
+            "_timestampNsMonotonic",
+            BindingFlags.Instance | BindingFlags.NonPublic);
+
+        [SerializeField] private string m_robotMarkerCaptureDirectoryName = "RobotMarkerCalibrationCaptures";
+        [SerializeField] private string m_baseCalibrationCaptureDirectoryName = "BaseCalibrationCaptures";
+        [SerializeField] private string m_tableMarkerToRobotMarkerSessionFileName = "T_TableMarker_RobotMarker.json";
+        [SerializeField] private string m_meanVrTableMarkerSessionFileName = "T_VR_TableMarker.json";
+        [SerializeField] private string m_robotQposStreamingRelativePath = "RobotMarkerCalibrationInputs/robot_qpos.json";
+        [SerializeField] private string m_robotBaseToRobotMarkerOutputRelativePath = "RobotMarkerCalibrationInputs/robot_base_to_robot_marker.json";
+        [SerializeField] private GameObject m_robotPrefab;
+        [SerializeField] private Transform m_robotRoot;
+        [SerializeField] private string m_robotRootName = "rcv_yor";
+        [SerializeField] private string m_robotBaseTransformName = "root";
+        [SerializeField] private string m_robotMarkerTransformName = "right_tcp";
+        [SerializeField] private string m_leftRobotBaseTransformName = "left_base_link";
+        [SerializeField] private string m_rightRobotBaseTransformName = "right_base_link";
+        [SerializeField] private bool m_exportRobotBaseToRobotMarker = true;
+        [SerializeField] private Vector3 m_robotRootEulerCorrectionDegrees = Vector3.zero;
+        [SerializeField] private float m_robotScale = 1f;
+        [SerializeField] private bool m_useTeleportRoot = true;
+        [SerializeField] private bool m_freezeRobotPhysics = true;
+        [SerializeField] private bool m_holdQposWithJointDrives = true;
+        [SerializeField] private bool m_disableArticulationSimulationAfterQpos = true;
+        [SerializeField] private int m_qposSettleFixedUpdateCount = 8;
+        [SerializeField] private float m_qposSettleTimeoutSeconds = 2f;
+        [SerializeField] private float m_qposRevoluteToleranceDegrees = 1f;
+        [SerializeField] private float m_qposPrismaticToleranceMeters = 0.001f;
+        [SerializeField] private float m_holdJointStiffness = 400f;
+        [SerializeField] private float m_holdJointDamping = 40f;
+        [SerializeField] private float m_holdJointForceLimit = 870f;
+        [SerializeField] private PassthroughCameraAccess m_cameraAccess;
+        [SerializeField] private Vector2Int m_requestedResolution = new(320, 240);
+        [SerializeField] private int m_maxFramerate = 30;
+        [SerializeField] private float m_axisLengthMeters = 0.18f;
+        [SerializeField] private float m_poseDebugLogIntervalSeconds = 1f;
+        [SerializeField] private string m_poseDebugLogDirectoryName = "RobotPlacementLogs";
+        [SerializeField] private string m_poseDebugLogFileName = "robot_placement_pose_debug.json";
+        [SerializeField] private string m_tableMarkerToRobotBaseInputFileName = "T_TableMarker_RobotBase.json";
+        [SerializeField] private Vector3 m_statusLocalPosition = new(0f, -0.35f, 1.2f);
+        [SerializeField] private string m_umiCalibrationDirectoryName = "UMICalibrationCaptures";
+        [SerializeField] private string m_zmqBindAddress = "tcp://*:5557";
+        [SerializeField] private float m_zmqPublishRateHz = 30f;
+        [SerializeField] private bool m_zmqSendImage = true;
+        [SerializeField] private bool m_zmqSendRgb = true;
+        [SerializeField] private bool m_zmqImageFlipV = true;
+        [SerializeField] private ZmqEePoseReferenceFrame m_zmqEePoseReferenceFrame = ZmqEePoseReferenceFrame.RobotBase;
+        [SerializeField] private bool m_showControllerTcpAxes = true;
+
+        private readonly List<string> m_warnings = new();
+        private TextMesh m_statusText;
+        private Transform m_leftController;
+        private Transform m_rightController;
+        private Transform m_trackingSpace;
+        private Transform m_robotInstanceRoot;
+        private Transform m_head;
+        private PoseValue m_tableMarkerToRobotMarker;
+        private PoseValue m_robotBaseToRobotMarker;
+        private bool m_hasTableMarkerToRobotMarker;
+        private bool m_hasRobotBaseToRobotMarker;
+        private bool m_robotReady;
+        private bool m_hasPlacedRobot;
+        private LineRenderer[] m_tableMarkerAxes;
+        private LineRenderer[] m_robotMarkerAxes;
+        private LineRenderer[] m_robotBaseAxes;
+        private LineRenderer[] m_leftRobotBaseAxes;
+        private LineRenderer[] m_rightRobotBaseAxes;
+        private LineRenderer[] m_leftControllerTcpAxes;
+        private LineRenderer[] m_rightControllerTcpAxes;
+        private float m_nextPoseDebugLogTime;
+        private string m_poseDebugLogPath;
+        private readonly PoseDebugLogFile m_poseDebugLogFile = new();
+        private PoseValue m_currentVrTableMarker;
+        private PoseValue m_currentVrRobotMarker;
+        private PoseValue m_currentVrRobotBase;
+        private bool m_hasCurrentPlacementPose;
+        private string m_loadedQposText;
+        private string m_loadedQposSource = "none";
+        private readonly Dictionary<ArticulationBody, string> m_appliedQposBodies = new();
+        private long m_zmqSequence;
+        private RealtimeZmqPublisher m_zmqPublisher;
+        private string m_zmqStatus = "off";
+        private float m_nextZmqPublishTime;
+        private float m_zmqStatsWindowStartRealtime;
+        private int m_zmqWindowEePoseCount;
+        private int m_zmqWindowPayloadCount;
+        private int m_zmqWindowFreshCameraFrameCount;
+        private int m_zmqWindowUpdateCount;
+        private float m_zmqEePoseHz;
+        private float m_zmqPayloadHz;
+        private float m_zmqFreshCameraHz;
+        private float m_zmqUpdateHz;
+        private float m_nextZmqPoseLogTime;
+        private byte[] m_zmqCachedImageBytes;
+        private int m_zmqCachedImageWidth;
+        private int m_zmqCachedImageHeight;
+        private int m_zmqCachedImageChannels;
+        private DateTime m_zmqCachedCameraTimestampUtc;
+        private long m_zmqCachedCameraTimestampNsMonotonic;
+        private bool m_zmqHasCachedCameraTimestamp;
+        private bool m_zmqHasCachedImage;
+        private string m_zmqLastError = "";
+        private bool m_hasLeftControllerToTcp;
+        private bool m_hasRightControllerToTcp;
+        private bool m_hasRobotBaseToLeftRobotBase;
+        private bool m_hasRobotBaseToRightRobotBase;
+        private PoseValue m_leftControllerToTcp = PoseValue.Identity;
+        private PoseValue m_rightControllerToTcp = PoseValue.Identity;
+        private PoseValue m_robotBaseToLeftRobotBase = PoseValue.Identity;
+        private PoseValue m_robotBaseToRightRobotBase = PoseValue.Identity;
+        private string m_leftControllerToTcpPath;
+        private string m_rightControllerToTcpPath;
+        private string m_robotBaseToLeftRobotBaseSource;
+        private string m_robotBaseToRightRobotBaseSource;
+
+        private IEnumerator Start()
+        {
+            StartRealtimeZmqPublisher();
+            DisableRuntimeRecenter();
+            m_head = GameObject.Find("CenterEyeAnchor")?.transform;
+            m_leftController = GameObject.Find("LeftControllerAnchor")?.transform;
+            m_rightController = GameObject.Find("RightControllerAnchor")?.transform;
+            m_trackingSpace = GameObject.Find("TrackingSpace")?.transform ?? m_leftController?.parent ?? m_rightController?.parent;
+            CreateStatusText();
+            LoadUmiControllerTcpCalibrations();
+            m_cameraAccess = FindOrCreateCameraAccess(m_cameraAccess);
+            SetStatus("Loading robot placement inputs...");
+
+            yield return LoadQposText();
+            var qpos = ParseQpos(m_loadedQposText);
+            if (!TryPrepareRobotRoot(out var rootStatus))
+            {
+                SetStatus(
+                    "Robot placement failed\n" +
+                    rootStatus + "\n" +
+                    "Import URDF with Unity Robotics URDF Importer and set robot root");
+                yield break;
+            }
+
+            ConfigureRobotPhysicsForPlacement();
+            var appliedJointCount = ApplyQpos(qpos);
+            var qposSettled = appliedJointCount == 0;
+            if (appliedJointCount > 0)
+            {
+                yield return WaitForQposSettle(qpos);
+                qposSettled = IsQposSettled(qpos, out var settleSummary);
+                Debug.Log($"RobotPlacement qpos settle result: settled={qposSettled}, {settleSummary}");
+                yield return null;
+            }
+            if (qposSettled)
+            {
+                DisableRobotArticulationSimulationAfterQpos();
+            }
+            ComputeRobotBaseToArmBaseTransforms();
+            if (appliedJointCount > 0 && !qposSettled)
+            {
+                m_warnings.Add("qpos did not settle before timeout; articulation simulation left enabled");
+                Debug.LogWarning("RobotPlacement qpos did not settle before timeout; leaving ArticulationBody simulation enabled so joint drives can continue toward qpos.");
+            }
+
+            if (qposSettled)
+            {
+                ExportRobotBaseToRobotMarker();
+            }
+            m_hasTableMarkerToRobotMarker = TryLoadTableMarkerToRobotMarker(out m_tableMarkerToRobotMarker, out _);
+            m_robotReady = true;
+
+            if (TryLoadPlacementPose(out var vrTableMarker, out var vrRobotMarker, out var vrRobotBase, out _))
+            {
+                m_hasPlacedRobot = true;
+                LogRobotRenderers();
+                SetCurrentPlacementPose(vrTableMarker, vrRobotMarker, vrRobotBase, "saved", true, true);
+                yield break;
+            }
+
+            SetStatus("Placement unavailable\n" + BuildUsageStatus());
+        }
+
+        private static void DisableRuntimeRecenter()
+        {
+            if (OVRManager.instance == null)
+            {
+                return;
+            }
+
+            OVRManager.instance.AllowRecenter = false;
+            Debug.Log("RobotPlacement disabled OVRManager.AllowRecenter for placement stability.");
+        }
+
+        private void LoadUmiControllerTcpCalibrations()
+        {
+            m_hasLeftControllerToTcp = TryLoadUmiControllerTcpCalibration(
+                "left_controller",
+                out m_leftControllerToTcp,
+                out m_leftControllerToTcpPath);
+            m_hasRightControllerToTcp = TryLoadUmiControllerTcpCalibration(
+                "right_controller",
+                out m_rightControllerToTcp,
+                out m_rightControllerToTcpPath);
+
+            Debug.Log(
+                $"RobotPlacement UMI TCP calibration: " +
+                $"left={(m_hasLeftControllerToTcp ? m_leftControllerToTcpPath : "missing")}, " +
+                $"right={(m_hasRightControllerToTcp ? m_rightControllerToTcpPath : "missing")}");
+        }
+
+        private bool TryLoadUmiControllerTcpCalibration(string controllerName, out PoseValue controllerToTcp, out string path)
+        {
+            controllerToTcp = PoseValue.Identity;
+            path = "";
+            var fileName = $"controller_marker_calibration_{controllerName}.json";
+            string bestPath = null;
+            var bestWriteTime = DateTime.MinValue;
+            foreach (var root in UmiCalibrationRoots())
+            {
+                if (!Directory.Exists(root))
+                {
+                    continue;
+                }
+
+                foreach (var candidate in Directory.GetFiles(root, fileName, SearchOption.AllDirectories))
+                {
+                    var writeTime = File.GetLastWriteTimeUtc(candidate);
+                    if (bestPath != null && writeTime <= bestWriteTime)
+                    {
+                        continue;
+                    }
+
+                    bestPath = candidate;
+                    bestWriteTime = writeTime;
+                }
+            }
+
+            if (string.IsNullOrEmpty(bestPath))
+            {
+                return false;
+            }
+
+            try
+            {
+                var calibration = JsonUtility.FromJson<UmiControllerMarkerCalibrationFile>(File.ReadAllText(bestPath));
+                if (!string.IsNullOrEmpty(calibration?.target_controller) && calibration.target_controller != controllerName)
+                {
+                    Debug.LogWarning(
+                        $"UMI calibration target mismatch: expected {controllerName}, " +
+                        $"file says {calibration.target_controller}: {bestPath}");
+                    return false;
+                }
+
+                if (calibration?.summary == null || !calibration.summary.mean_controller_marker.HasRotation())
+                {
+                    Debug.LogWarning($"UMI calibration has no valid mean_controller_marker: {bestPath}");
+                    return false;
+                }
+
+                controllerToTcp = calibration.summary.mean_controller_marker.ToPoseValue();
+                path = bestPath;
+                return true;
+            }
+            catch (Exception e)
+            {
+                Debug.LogWarning($"Failed to load UMI calibration from {bestPath}: {e}");
+                return false;
+            }
+        }
+
+        private IEnumerable<string> UmiCalibrationRoots()
+        {
+            yield return Path.Combine(Application.persistentDataPath, m_umiCalibrationDirectoryName);
+            yield return Path.Combine(Application.dataPath, "..", "ArucoCalibrationCaptures", m_umiCalibrationDirectoryName);
+        }
+
+        private void Update()
+        {
+            UpdateRealtimeZmqPublishing();
+        }
+
+        private void OnApplicationQuit()
+        {
+            StopRealtimeZmqPublisher();
+        }
+
+        private void OnDestroy()
+        {
+            StopRealtimeZmqPublisher();
+        }
+
+        private IEnumerator LoadQposText()
+        {
+            var streamingPath = CombineStreamingPath(Application.streamingAssetsPath, m_robotQposStreamingRelativePath);
+            yield return LoadStreamingText(streamingPath, text =>
+            {
+                m_loadedQposText = text;
+                m_loadedQposSource = $"streaming:{Path.GetFileName(streamingPath)}";
+                Debug.Log($"RobotPlacement loaded qpos default: {streamingPath}");
+            });
+        }
+
+        private void ComputeRobotBaseToArmBaseTransforms()
+        {
+            var robotBase = ResolveRobotBaseTransform();
+            m_hasRobotBaseToLeftRobotBase = TryComputeChildPose(
+                robotBase,
+                m_leftRobotBaseTransformName,
+                out m_robotBaseToLeftRobotBase);
+            m_robotBaseToLeftRobotBaseSource = m_hasRobotBaseToLeftRobotBase
+                ? $"unity_transform:{m_leftRobotBaseTransformName}"
+                : "";
+
+            m_hasRobotBaseToRightRobotBase = TryComputeChildPose(
+                robotBase,
+                m_rightRobotBaseTransformName,
+                out m_robotBaseToRightRobotBase);
+            m_robotBaseToRightRobotBaseSource = m_hasRobotBaseToRightRobotBase
+                ? $"unity_transform:{m_rightRobotBaseTransformName}"
+                : "";
+
+            Debug.Log(
+                $"RobotPlacement computed RobotBase arm-base transforms from Unity hierarchy: " +
+                $"left={(m_hasRobotBaseToLeftRobotBase ? Format6D(m_robotBaseToLeftRobotBase) : "missing")}, " +
+                $"right={(m_hasRobotBaseToRightRobotBase ? Format6D(m_robotBaseToRightRobotBase) : "missing")}");
+        }
+
+        private bool TryPrepareRobotRoot(out string status)
+        {
+            status = string.Empty;
+            if (m_robotRoot != null)
+            {
+                m_robotInstanceRoot = m_robotRoot;
+                return true;
+            }
+
+            if (m_robotPrefab != null)
+            {
+                m_robotInstanceRoot = Instantiate(m_robotPrefab).transform;
+                m_robotInstanceRoot.name = m_robotPrefab.name;
+                return true;
+            }
+
+            if (!string.IsNullOrWhiteSpace(m_robotRootName))
+            {
+                var existing = GameObject.Find(m_robotRootName);
+                if (existing != null)
+                {
+                    m_robotInstanceRoot = existing.transform;
+                    return true;
+                }
+            }
+
+            status = $"Robot root not found: {m_robotRootName}";
+            return false;
+        }
+
+        private void PlaceRobotRoot(PoseValue vrRobotBase, bool logPlacement = true)
+        {
+            SetRobotVisible(true);
+            var rotation = vrRobotBase.rotation * Quaternion.Euler(m_robotRootEulerCorrectionDegrees);
+            m_robotInstanceRoot.localScale = Vector3.one * m_robotScale;
+            var robotBase = ResolveRobotBaseTransform();
+
+            if (m_useTeleportRoot &&
+                robotBase != null &&
+                robotBase.TryGetComponent<ArticulationBody>(out var robotBaseBody) &&
+                robotBaseBody.enabled)
+            {
+                robotBaseBody.TeleportRoot(vrRobotBase.position, rotation);
+            }
+            else
+            {
+                PlaceInstanceRootFromBasePose(robotBase, new PoseValue(vrRobotBase.position, rotation));
+            }
+
+            if (logPlacement)
+            {
+                Debug.Log(
+                    $"RobotPlacement placed RobotBase '{robotBase?.name ?? "<missing>"}' at " +
+                    $"position={vrRobotBase.position}, rotation={rotation.eulerAngles}. " +
+                    $"instanceRoot={m_robotInstanceRoot.name}");
+            }
+        }
+
+        private int ConfigureRobotPhysicsForPlacement()
+        {
+            if (!m_freezeRobotPhysics || m_robotInstanceRoot == null)
+            {
+                return 0;
+            }
+
+            var articulationBodies = m_robotInstanceRoot.GetComponentsInChildren<ArticulationBody>(true);
+            foreach (var body in articulationBodies)
+            {
+                body.useGravity = false;
+            }
+
+            var robotBase = ResolveRobotBaseTransform();
+            var robotBaseBody = robotBase != null ? robotBase.GetComponent<ArticulationBody>() : null;
+            if (robotBaseBody != null)
+            {
+                robotBaseBody.immovable = true;
+            }
+
+            Debug.Log(
+                $"RobotPlacement configured robot physics for AR placement: " +
+                $"bodies={articulationBodies.Length}, robotBase={robotBase?.name ?? "<none>"}, " +
+                $"gravity=false, robotBaseImmovable={robotBaseBody != null}");
+            return articulationBodies.Length;
+        }
+
+        private void SetRobotVisible(bool visible)
+        {
+            if (m_robotInstanceRoot != null && m_robotInstanceRoot.gameObject.activeSelf != visible)
+            {
+                m_robotInstanceRoot.gameObject.SetActive(visible);
+            }
+        }
+
+        private int DisableRobotArticulationSimulationAfterQpos()
+        {
+            if (!m_disableArticulationSimulationAfterQpos || m_robotInstanceRoot == null)
+            {
+                return 0;
+            }
+
+            var articulationBodies = m_robotInstanceRoot.GetComponentsInChildren<ArticulationBody>(true);
+            foreach (var body in articulationBodies)
+            {
+                body.linearVelocity = Vector3.zero;
+                body.angularVelocity = Vector3.zero;
+                body.useGravity = false;
+                body.enabled = false;
+            }
+
+            Physics.SyncTransforms();
+            Debug.Log($"RobotPlacement disabled ArticulationBody simulation after qpos: bodies={articulationBodies.Length}");
+            return articulationBodies.Length;
+        }
+
+        private Transform ResolveRobotBaseTransform()
+        {
+            if (m_robotInstanceRoot == null)
+            {
+                return null;
+            }
+
+            var robotBase = FindChildByName(m_robotInstanceRoot, m_robotBaseTransformName);
+            if (robotBase == null)
+            {
+                var warning = $"robot base transform not found: {m_robotBaseTransformName}";
+                if (!m_warnings.Contains(warning))
+                {
+                    m_warnings.Add(warning);
+                }
+                Debug.LogWarning($"RobotPlacement {warning}. Falling back to instance root '{m_robotInstanceRoot.name}'.");
+                return m_robotInstanceRoot;
+            }
+
+            return robotBase;
+        }
+
+        private bool TryComputeChildPose(Transform reference, string targetName, out PoseValue referenceToTarget)
+        {
+            referenceToTarget = PoseValue.Identity;
+            if (reference == null || m_robotInstanceRoot == null)
+            {
+                return false;
+            }
+
+            var target = FindChildByName(m_robotInstanceRoot, targetName);
+            if (target == null)
+            {
+                var warning = $"robot transform not found: {targetName}";
+                if (!m_warnings.Contains(warning))
+                {
+                    m_warnings.Add(warning);
+                }
+                Debug.LogWarning($"RobotPlacement {warning}");
+                return false;
+            }
+
+            var referencePose = new PoseValue(reference.position, reference.rotation);
+            var targetPose = new PoseValue(target.position, target.rotation);
+            referenceToTarget = Compose(Inverse(referencePose), targetPose);
+            return true;
+        }
+
+        private void PlaceInstanceRootFromBasePose(Transform robotBase, PoseValue desiredBasePose)
+        {
+            if (robotBase == null || robotBase == m_robotInstanceRoot)
+            {
+                m_robotInstanceRoot.SetPositionAndRotation(desiredBasePose.position, desiredBasePose.rotation);
+                return;
+            }
+
+            var instancePose = new PoseValue(m_robotInstanceRoot.position, m_robotInstanceRoot.rotation);
+            var basePose = new PoseValue(robotBase.position, robotBase.rotation);
+            var instanceToBase = Compose(Inverse(instancePose), basePose);
+            var desiredInstance = Compose(desiredBasePose, Inverse(instanceToBase));
+            m_robotInstanceRoot.SetPositionAndRotation(desiredInstance.position, desiredInstance.rotation);
+        }
+
+        private int CountVisibleRenderers()
+        {
+            if (m_robotInstanceRoot == null)
+            {
+                return 0;
+            }
+
+            return m_robotInstanceRoot
+                .GetComponentsInChildren<Renderer>(true)
+                .Count(robotRenderer => robotRenderer.enabled && robotRenderer.gameObject.activeInHierarchy);
+        }
+
+        private void LogRobotRenderers()
+        {
+            if (m_robotInstanceRoot == null)
+            {
+                return;
+            }
+
+            var renderers = m_robotInstanceRoot.GetComponentsInChildren<Renderer>(true);
+            Debug.Log($"RobotPlacement renderer diagnostics: total={renderers.Length}, root={m_robotInstanceRoot.name}");
+
+            foreach (var robotRenderer in renderers.Take(40))
+            {
+                var materialSummary = string.Join(
+                    ", ",
+                    robotRenderer.sharedMaterials.Select(material =>
+                    {
+                        if (material == null)
+                        {
+                            return "<null material>";
+                        }
+
+                        var shaderName = material.shader != null ? material.shader.name : "<null shader>";
+                        return $"{material.name}/{shaderName}";
+                    }));
+
+                if (string.IsNullOrEmpty(materialSummary))
+                {
+                    materialSummary = "<no materials>";
+                }
+
+                Debug.Log(
+                    "RobotPlacement renderer " +
+                    $"path={GetHierarchyPath(robotRenderer.transform)}, " +
+                    $"enabled={robotRenderer.enabled}, active={robotRenderer.gameObject.activeInHierarchy}, " +
+                    $"boundsCenter={robotRenderer.bounds.center}, boundsSize={robotRenderer.bounds.size}, " +
+                    $"materials={materialSummary}");
+            }
+
+            if (renderers.Length > 40)
+            {
+                Debug.Log($"RobotPlacement renderer diagnostics truncated: {renderers.Length - 40} more renderers");
+            }
+        }
+
+        private static string GetHierarchyPath(Transform transform)
+        {
+            var names = new Stack<string>();
+            var current = transform;
+            while (current != null)
+            {
+                names.Push(current.name);
+                current = current.parent;
+            }
+
+            return string.Join("/", names);
+        }
+
+        private int ApplyQpos(Dictionary<string, float> qpos)
+        {
+            if (m_robotInstanceRoot == null || qpos.Count == 0)
+            {
+                return 0;
+            }
+
+            m_appliedQposBodies.Clear();
+            var qposNames = new HashSet<string>(qpos.Keys);
+            var appliedNames = new HashSet<string>();
+            var articulationBodies = m_robotInstanceRoot.GetComponentsInChildren<ArticulationBody>(true);
+
+            foreach (var body in articulationBodies)
+            {
+                if (!TryResolveJointName(body, qposNames, out var jointName))
+                {
+                    continue;
+                }
+
+                var drive = body.xDrive;
+                if (body.jointType == ArticulationJointType.RevoluteJoint)
+                {
+                    var radians = qpos[jointName];
+                    SetJointState(body, radians);
+                    drive.target = radians * Mathf.Rad2Deg;
+                }
+                else if (body.jointType == ArticulationJointType.PrismaticJoint)
+                {
+                    var meters = qpos[jointName];
+                    SetJointState(body, meters);
+                    drive.target = meters;
+                }
+                else
+                {
+                    continue;
+                }
+
+                if (m_holdQposWithJointDrives)
+                {
+                    drive.stiffness = m_holdJointStiffness;
+                    drive.damping = m_holdJointDamping;
+                    drive.forceLimit = m_holdJointForceLimit;
+                }
+
+                body.xDrive = drive;
+                m_appliedQposBodies[body] = jointName;
+                appliedNames.Add(jointName);
+                Debug.Log(
+                    $"RobotPlacement applied qpos joint={jointName}, body={GetHierarchyPath(body.transform)}, " +
+                    $"value={qpos[jointName].ToString(CultureInfo.InvariantCulture)}, target={drive.target.ToString(CultureInfo.InvariantCulture)}");
+            }
+
+            foreach (var missingName in qposNames.Where(name => !appliedNames.Contains(name)).OrderBy(name => name))
+            {
+                m_warnings.Add($"qpos joint not found in imported robot: {missingName}");
+                Debug.LogWarning($"RobotPlacement qpos joint not found in imported robot: {missingName}");
+            }
+
+            Physics.SyncTransforms();
+            Debug.Log($"RobotPlacement applied qpos to {appliedNames.Count}/{qpos.Count} joints");
+            return appliedNames.Count;
+        }
+
+        private IEnumerator WaitForQposSettle(Dictionary<string, float> qpos)
+        {
+            var settleCount = Mathf.Max(1, m_qposSettleFixedUpdateCount);
+            for (var i = 0; i < settleCount; i++)
+            {
+                yield return new WaitForFixedUpdate();
+            }
+
+            var deadline = Time.realtimeSinceStartup + Mathf.Max(0f, m_qposSettleTimeoutSeconds);
+            while (!IsQposSettled(qpos, out _) && Time.realtimeSinceStartup < deadline)
+            {
+                yield return new WaitForFixedUpdate();
+            }
+        }
+
+        private bool IsQposSettled(Dictionary<string, float> qpos, out string summary)
+        {
+            var maxError = 0f;
+            string maxErrorJoint = null;
+            var checkedCount = 0;
+
+            foreach (var pair in m_appliedQposBodies)
+            {
+                var body = pair.Key;
+                var jointName = pair.Value;
+                if (body == null || !qpos.TryGetValue(jointName, out var target))
+                {
+                    continue;
+                }
+
+                var actual = GetJointPosition(body);
+                var error = Mathf.Abs(actual - target);
+                var tolerance = body.jointType == ArticulationJointType.RevoluteJoint
+                    ? Mathf.Max(0.01f, m_qposRevoluteToleranceDegrees) * Mathf.Deg2Rad
+                    : Mathf.Max(0.00001f, m_qposPrismaticToleranceMeters);
+
+                checkedCount++;
+                if (error > maxError)
+                {
+                    maxError = error;
+                    maxErrorJoint = jointName;
+                }
+
+                if (error > tolerance)
+                {
+                    summary =
+                        $"checked={checkedCount}, maxErrorJoint={jointName}, " +
+                        $"target={target.ToString(CultureInfo.InvariantCulture)}, " +
+                        $"actual={actual.ToString(CultureInfo.InvariantCulture)}, " +
+                        $"error={error.ToString(CultureInfo.InvariantCulture)}, " +
+                        $"tolerance={tolerance.ToString(CultureInfo.InvariantCulture)}";
+                    return false;
+                }
+            }
+
+            summary =
+                $"checked={checkedCount}, maxErrorJoint={maxErrorJoint ?? "<none>"}, " +
+                $"maxError={maxError.ToString(CultureInfo.InvariantCulture)}";
+            return checkedCount == m_appliedQposBodies.Count;
+        }
+
+        private static float GetJointPosition(ArticulationBody body)
+        {
+            var jointPosition = body.jointPosition;
+            return jointPosition.dofCount > 0 ? jointPosition[0] : 0f;
+        }
+
+        private static void SetJointState(ArticulationBody body, float value)
+        {
+            body.jointPosition = new ArticulationReducedSpace(value, 0f, 0f);
+            body.jointVelocity = new ArticulationReducedSpace(0f, 0f, 0f);
+        }
+
+        private string ExportRobotBaseToRobotMarker()
+        {
+            if (m_robotInstanceRoot == null)
+            {
+                return "robot marker export: no root";
+            }
+
+            var robotBase = ResolveRobotBaseTransform();
+            var robotMarker = FindChildByName(m_robotInstanceRoot, m_robotMarkerTransformName);
+            if (robotMarker == null)
+            {
+                var warning = $"robot marker transform not found: {m_robotMarkerTransformName}";
+                m_warnings.Add(warning);
+                Debug.LogWarning($"RobotPlacement {warning}");
+                return "robot marker export: missing";
+            }
+
+            var basePose = new PoseValue(robotBase.position, robotBase.rotation);
+            var rightTcpPose = new PoseValue(robotMarker.position, robotMarker.rotation);
+            var robotBaseToRightTcp = Compose(Inverse(basePose), rightTcpPose);
+            var robotBaseToRobotMarker = Compose(robotBaseToRightTcp, RightTcpToDetectedMarkerPose());
+            m_robotBaseToRobotMarker = robotBaseToRobotMarker;
+            m_hasRobotBaseToRobotMarker = true;
+            if (!m_exportRobotBaseToRobotMarker)
+            {
+                return $"robot marker: {m_robotMarkerTransformName} (export disabled)";
+            }
+
+            var path = Path.Combine(Application.persistentDataPath, m_robotBaseToRobotMarkerOutputRelativePath);
+            Directory.CreateDirectory(Path.GetDirectoryName(path));
+            File.WriteAllText(path, JsonUtility.ToJson(PoseMetadata.From(robotBaseToRightTcp), true));
+
+            Debug.Log(
+                $"RobotPlacement exported RobotBase_to_RightTCP from '{m_robotMarkerTransformName}' to {path}; " +
+                $"using RobotBase_to_RobotMarker = RobotBase_to_RightTCP * RightTCP_to_DetectedMarker RotY(-90deg). " +
+                $"robotBase='{robotBase.name}', position={robotBaseToRobotMarker.position}, " +
+                $"rotation={robotBaseToRobotMarker.rotation.eulerAngles}");
+            return $"robot marker: {m_robotMarkerTransformName}";
+        }
+
+        private void SetCurrentPlacementPose(
+            PoseValue vrTableMarker,
+            PoseValue vrRobotMarker,
+            PoseValue vrRobotBase,
+            string logSource,
+            bool logPlacement,
+            bool forcePoseLog)
+        {
+            m_currentVrTableMarker = vrTableMarker;
+            m_currentVrRobotMarker = vrRobotMarker;
+            m_currentVrRobotBase = vrRobotBase;
+            m_hasCurrentPlacementPose = true;
+            ApplyCurrentPlacementPose(logSource, logPlacement, forcePoseLog);
+        }
+
+        private void ApplyCurrentPlacementPose(string logSource, bool logPlacement, bool forcePoseLog)
+        {
+            PlaceRobotRoot(m_currentVrRobotBase, logPlacement);
+            CreateTableMarkerAxes(m_currentVrTableMarker);
+            CreateRobotMarkerAxes(m_currentVrRobotMarker);
+            CreateRobotBaseAxes(m_currentVrRobotBase);
+            CreateArmRobotBaseAxes(m_currentVrRobotBase);
+            LogPlacementPose(logSource, m_currentVrTableMarker, m_currentVrRobotMarker, m_currentVrRobotBase, forcePoseLog);
+            SetStatus(BuildUsageStatus(), false);
+        }
+
+        private PassthroughCameraAccess FindOrCreateCameraAccess(PassthroughCameraAccess configured)
+        {
+            if (configured != null)
+            {
+                ConfigureCameraAccess(configured);
+                return configured;
+            }
+
+            foreach (var cameraAccess in FindObjectsByType<PassthroughCameraAccess>(FindObjectsSortMode.None))
+            {
+                if (cameraAccess.CameraPosition == PassthroughCameraAccess.CameraPositionType.Left)
+                {
+                    ConfigureCameraAccess(cameraAccess);
+                    return cameraAccess;
+                }
+            }
+
+            var go = new GameObject("RobotPlacementCameraAccess");
+            go.SetActive(false);
+            var created = go.AddComponent<PassthroughCameraAccess>();
+            created.enabled = false;
+            ConfigureCameraAccess(created);
+            created.enabled = true;
+            go.SetActive(true);
+            return created;
+        }
+
+        private void ConfigureCameraAccess(PassthroughCameraAccess cameraAccess)
+        {
+            if (cameraAccess.enabled)
+            {
+                Debug.Log($"Using running {nameof(PassthroughCameraAccess)} with resolution {cameraAccess.CurrentResolution}.");
+                return;
+            }
+
+            cameraAccess.CameraPosition = PassthroughCameraAccess.CameraPositionType.Left;
+            cameraAccess.RequestedResolution = m_requestedResolution;
+            cameraAccess.MaxFramerate = m_maxFramerate;
+        }
+
+        private static bool IsCameraReady(PassthroughCameraAccess cameraAccess)
+        {
+            return cameraAccess != null &&
+                   cameraAccess.enabled &&
+                   cameraAccess.GetTexture() != null &&
+                   cameraAccess.CurrentResolution.x > 0 &&
+                   cameraAccess.CurrentResolution.y > 0 &&
+                   cameraAccess.GetColors().IsCreated;
+        }
+
+        private static byte[] CopyRgbaBytes(NativeArray<Color32> pixels, int pixelCount)
+        {
+            var copyCount = Mathf.Min(pixels.Length, pixelCount);
+            var bytes = new byte[pixelCount * 4];
+            for (var i = 0; i < copyCount; i++)
+            {
+                var offset = i * 4;
+                var pixel = pixels[i];
+                bytes[offset] = pixel.r;
+                bytes[offset + 1] = pixel.g;
+                bytes[offset + 2] = pixel.b;
+                bytes[offset + 3] = pixel.a;
+            }
+
+            return bytes;
+        }
+
+        private static byte[] CopyRgbBytes(NativeArray<Color32> pixels, int pixelCount)
+        {
+            var copyCount = Mathf.Min(pixels.Length, pixelCount);
+            var bytes = new byte[pixelCount * 3];
+            for (var i = 0; i < copyCount; i++)
+            {
+                var offset = i * 3;
+                var pixel = pixels[i];
+                bytes[offset] = pixel.r;
+                bytes[offset + 1] = pixel.g;
+                bytes[offset + 2] = pixel.b;
+            }
+
+            return bytes;
+        }
+
+        private static Transform FindChildByName(Transform root, string name)
+        {
+            if (root == null || string.IsNullOrWhiteSpace(name))
+            {
+                return null;
+            }
+
+            foreach (var child in root.GetComponentsInChildren<Transform>(true))
+            {
+                if (child.name == name)
+                {
+                    return child;
+                }
+            }
+
+            return null;
+        }
+
+        private static bool TryResolveJointName(ArticulationBody body, HashSet<string> qposNames, out string jointName)
+        {
+            if (qposNames.Contains(body.name))
+            {
+                jointName = body.name;
+                return true;
+            }
+
+            var trimmedName = body.name.EndsWith("_vis", StringComparison.Ordinal)
+                ? body.name.Substring(0, body.name.Length - 4)
+                : body.name;
+            if (qposNames.Contains(trimmedName))
+            {
+                jointName = trimmedName;
+                return true;
+            }
+
+            if (TryResolveJointNameFromLinkName(trimmedName, qposNames, out jointName))
+            {
+                return true;
+            }
+
+            foreach (var component in body.GetComponents<Component>())
+            {
+                if (component == null || TryReadJointName(component, out var reflectedJointName) == false)
+                {
+                    continue;
+                }
+
+                if (qposNames.Contains(reflectedJointName))
+                {
+                    jointName = reflectedJointName;
+                    return true;
+                }
+            }
+
+            jointName = null;
+            return false;
+        }
+
+        private static bool TryResolveJointNameFromLinkName(string linkName, HashSet<string> qposNames, out string jointName)
+        {
+            var match = Regex.Match(linkName, "^(?<side>left|right)_link(?<index>[1-6])$");
+            if (match.Success)
+            {
+                var candidate = $"{match.Groups["side"].Value}_joint{match.Groups["index"].Value}";
+                if (qposNames.Contains(candidate))
+                {
+                    jointName = candidate;
+                    return true;
+                }
+            }
+
+            jointName = null;
+            return false;
+        }
+
+        private static bool TryReadJointName(Component component, out string jointName)
+        {
+            try
+            {
+                const BindingFlags Flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+                var type = component.GetType();
+                var field = type.GetField("jointName", Flags);
+                if (field?.GetValue(component) is string fieldValue && !string.IsNullOrWhiteSpace(fieldValue))
+                {
+                    jointName = fieldValue;
+                    return true;
+                }
+
+                var property = type.GetProperty("jointName", Flags);
+                if (property?.GetValue(component) is string propertyValue && !string.IsNullOrWhiteSpace(propertyValue))
+                {
+                    jointName = propertyValue;
+                    return true;
+                }
+            }
+            catch (Exception)
+            {
+            }
+
+            jointName = null;
+            return false;
+        }
+
+        private bool TryLoadPlacementPose(out PoseValue vrTableMarker, out PoseValue vrRobotMarker, out PoseValue vrRobotBase, out string source)
+        {
+            vrTableMarker = new PoseValue(Vector3.zero, Quaternion.identity);
+            vrRobotBase = new PoseValue(Vector3.zero, Quaternion.identity);
+            vrRobotMarker = new PoseValue(Vector3.zero, Quaternion.identity);
+            source = string.Empty;
+
+            if (!TryLoadLatestBaseCalibrationMeanTable(out vrTableMarker, out var basePath))
+            {
+                return false;
+            }
+
+            if (TryLoadSavedTableMarkerToRobotBase(out var savedTableMarkerToRobotBase, out var savedRobotBasePath))
+            {
+                vrRobotBase = Compose(vrTableMarker, savedTableMarkerToRobotBase);
+                if (TryLoadTableMarkerToRobotMarker(out var savedTableMarkerToRobotMarker, out _))
+                {
+                    vrRobotMarker = Compose(vrTableMarker, savedTableMarkerToRobotMarker);
+                }
+                else if (m_hasRobotBaseToRobotMarker)
+                {
+                    vrRobotMarker = Compose(vrRobotBase, m_robotBaseToRobotMarker);
+                }
+                else
+                {
+                    vrRobotMarker = vrRobotBase;
+                }
+
+                source =
+                    $"base: {Path.GetFileName(Path.GetDirectoryName(basePath))}\n" +
+                    $"robot-base override: {Path.GetFileName(savedRobotBasePath)}";
+                Debug.Log(
+                    $"RobotPlacement loaded saved T_TableMarker_RobotBase override. " +
+                    $"baseSession={basePath}, savedRobotBase={savedRobotBasePath}");
+                return true;
+            }
+
+            if (!TryLoadTableMarkerToRobotMarker(out var tableMarkerToRobotMarker, out var tableMarkerToRobotMarkerPath))
+            {
+                return false;
+            }
+
+            if (!m_hasRobotBaseToRobotMarker)
+            {
+                return false;
+            }
+
+            vrRobotMarker = Compose(vrTableMarker, tableMarkerToRobotMarker);
+            vrRobotBase = Compose(vrRobotMarker, Inverse(m_robotBaseToRobotMarker));
+            source =
+                $"base: {Path.GetFileName(Path.GetDirectoryName(basePath))}\n" +
+                $"table-marker: {Path.GetFileName(tableMarkerToRobotMarkerPath)}";
+            Debug.Log(
+                $"RobotPlacement computed T_VR_RobotBase = T_VR_TableMarker * T_TableMarker_RobotMarker * inverse(T_RobotBase_RobotMarker). " +
+                $"baseSession={basePath}, tableMarkerToRobotMarker={tableMarkerToRobotMarkerPath}");
+            return true;
+        }
+
+        private bool TryLoadSavedTableMarkerToRobotBase(out PoseValue tableMarkerToRobotBase, out string path)
+        {
+            var directory = Path.Combine(Application.persistentDataPath, m_poseDebugLogDirectoryName);
+            path = Path.Combine(directory, m_tableMarkerToRobotBaseInputFileName);
+            return TryLoadPoseFile(path, out tableMarkerToRobotBase);
+        }
+
+        private bool TryLoadTableMarkerToRobotMarker(out PoseValue tableMarkerToRobotMarker, out string path)
+        {
+            tableMarkerToRobotMarker = new PoseValue(Vector3.zero, Quaternion.identity);
+            var sessionDir = FindLatestSessionDirectory(m_robotMarkerCaptureDirectoryName);
+            if (!string.IsNullOrEmpty(sessionDir))
+            {
+                path = Path.Combine(sessionDir, m_tableMarkerToRobotMarkerSessionFileName);
+                if (TryLoadPoseFile(path, out tableMarkerToRobotMarker))
+                {
+                    return true;
+                }
+            }
+
+            path = string.IsNullOrEmpty(sessionDir)
+                ? null
+                : Path.Combine(sessionDir, m_tableMarkerToRobotMarkerSessionFileName);
+            return false;
+        }
+
+        private bool TryLoadLatestBaseCalibrationMeanTable(out PoseValue vrTable, out string path)
+        {
+            vrTable = new PoseValue(Vector3.zero, Quaternion.identity);
+            var sessionDir = FindLatestSessionDirectory(m_baseCalibrationCaptureDirectoryName);
+            if (!string.IsNullOrEmpty(sessionDir))
+            {
+                var posePath = Path.Combine(sessionDir, m_meanVrTableMarkerSessionFileName);
+                if (TryLoadPoseFile(posePath, out vrTable))
+                {
+                    path = posePath;
+                    return true;
+                }
+            }
+
+            path = string.IsNullOrEmpty(sessionDir)
+                ? null
+                : Path.Combine(sessionDir, m_meanVrTableMarkerSessionFileName);
+            return false;
+        }
+
+        private bool TryLoadPoseFile(string path, out PoseValue pose)
+        {
+            pose = new PoseValue(Vector3.zero, Quaternion.identity);
+            if (string.IsNullOrEmpty(path) || !File.Exists(path))
+            {
+                return false;
+            }
+
+            try
+            {
+                var metadata = JsonUtility.FromJson<PoseMetadata>(File.ReadAllText(path));
+                if (!metadata.HasRotation())
+                {
+                    Debug.LogWarning($"Pose file has no valid rotation: {path}");
+                    return false;
+                }
+
+                pose = metadata.ToPoseValue();
+                return true;
+            }
+            catch (Exception e)
+            {
+                Debug.LogWarning($"Failed to load pose file {path}: {e}");
+                return false;
+            }
+        }
+
+        private string FindLatestSessionDirectory(string directoryName)
+        {
+            var root = Path.Combine(Application.persistentDataPath, directoryName);
+            if (!Directory.Exists(root))
+            {
+                return null;
+            }
+
+            return Directory.GetDirectories(root)
+                .OrderByDescending(File.GetLastWriteTimeUtc)
+                .FirstOrDefault();
+        }
+
+        private Dictionary<string, float> ParseQpos(string json)
+        {
+            var qpos = new Dictionary<string, float>();
+            if (string.IsNullOrEmpty(json))
+            {
+                m_warnings.Add("qpos file missing; using zero for all joints");
+                return qpos;
+            }
+
+            var qposMatch = Regex.Match(json, "\"qpos\"\\s*:\\s*\\{(?<body>.*?)\\}", RegexOptions.Singleline);
+            if (!qposMatch.Success)
+            {
+                m_warnings.Add("qpos object missing; using zero for all joints");
+                return qpos;
+            }
+
+            foreach (Match match in Regex.Matches(
+                         qposMatch.Groups["body"].Value,
+                         "\"(?<name>[^\"]+)\"\\s*:\\s*(?<value>[-+0-9.eE]+)"))
+            {
+                if (float.TryParse(match.Groups["value"].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var value))
+                {
+                    qpos[match.Groups["name"].Value] = value;
+                }
+            }
+
+            Debug.Log($"RobotPlacement loaded qpos joints: {qpos.Count}");
+            return qpos;
+        }
+
+        private void CreateRobotBaseAxes(PoseValue vrRobotBase)
+        {
+            m_robotBaseAxes ??= new[]
+            {
+                CreateAxis("RobotBase +X", Color.red),
+                CreateAxis("RobotBase +Y", Color.green),
+                CreateAxis("RobotBase +Z", Color.blue)
+            };
+
+            SetAxis(m_robotBaseAxes[0], vrRobotBase.position, vrRobotBase.position + vrRobotBase.rotation * Vector3.right * m_axisLengthMeters);
+            SetAxis(m_robotBaseAxes[1], vrRobotBase.position, vrRobotBase.position + vrRobotBase.rotation * Vector3.up * m_axisLengthMeters);
+            SetAxis(m_robotBaseAxes[2], vrRobotBase.position, vrRobotBase.position + vrRobotBase.rotation * Vector3.forward * m_axisLengthMeters);
+        }
+
+        private void CreateArmRobotBaseAxes(PoseValue vrRobotBase)
+        {
+            if (m_hasRobotBaseToLeftRobotBase)
+            {
+                var vrLeftRobotBase = Compose(vrRobotBase, m_robotBaseToLeftRobotBase);
+                m_leftRobotBaseAxes ??= new[]
+                {
+                    CreateAxis("LeftRobotBase +X", Color.red),
+                    CreateAxis("LeftRobotBase +Y", Color.green),
+                    CreateAxis("LeftRobotBase +Z", Color.blue)
+                };
+                SetPoseAxes(m_leftRobotBaseAxes, vrLeftRobotBase);
+            }
+
+            if (m_hasRobotBaseToRightRobotBase)
+            {
+                var vrRightRobotBase = Compose(vrRobotBase, m_robotBaseToRightRobotBase);
+                m_rightRobotBaseAxes ??= new[]
+                {
+                    CreateAxis("RightRobotBase +X", Color.red),
+                    CreateAxis("RightRobotBase +Y", Color.green),
+                    CreateAxis("RightRobotBase +Z", Color.blue)
+                };
+                SetPoseAxes(m_rightRobotBaseAxes, vrRightRobotBase);
+            }
+        }
+
+        private void UpdateControllerTcpAxes(PlacementPoseMetadata leftTcpVr, PlacementPoseMetadata rightTcpVr)
+        {
+            if (!m_showControllerTcpAxes)
+            {
+                HideAxes(m_leftControllerTcpAxes);
+                HideAxes(m_rightControllerTcpAxes);
+                return;
+            }
+
+            if (leftTcpVr.valid)
+            {
+                m_leftControllerTcpAxes ??= CreatePoseAxes("LeftTCP");
+                SetPoseAxes(m_leftControllerTcpAxes, leftTcpVr.ToPoseValue());
+            }
+            else
+            {
+                HideAxes(m_leftControllerTcpAxes);
+            }
+
+            if (rightTcpVr.valid)
+            {
+                m_rightControllerTcpAxes ??= CreatePoseAxes("RightTCP");
+                SetPoseAxes(m_rightControllerTcpAxes, rightTcpVr.ToPoseValue());
+            }
+            else
+            {
+                HideAxes(m_rightControllerTcpAxes);
+            }
+        }
+
+        private void CreateTableMarkerAxes(PoseValue vrTableMarker)
+        {
+            m_tableMarkerAxes ??= new[]
+            {
+                CreateAxis("TableMarker +X", Color.red),
+                CreateAxis("TableMarker +Y", Color.green),
+                CreateAxis("TableMarker +Z", Color.blue)
+            };
+
+            SetAxis(m_tableMarkerAxes[0], vrTableMarker.position, vrTableMarker.position + vrTableMarker.rotation * Vector3.right * m_axisLengthMeters);
+            SetAxis(m_tableMarkerAxes[1], vrTableMarker.position, vrTableMarker.position + vrTableMarker.rotation * Vector3.up * m_axisLengthMeters);
+            SetAxis(m_tableMarkerAxes[2], vrTableMarker.position, vrTableMarker.position + vrTableMarker.rotation * Vector3.forward * m_axisLengthMeters);
+        }
+
+        private void CreateRobotMarkerAxes(PoseValue vrRobotMarker)
+        {
+            m_robotMarkerAxes ??= new[]
+            {
+                CreateAxis("RobotMarker +X", Color.red),
+                CreateAxis("RobotMarker +Y", Color.green),
+                CreateAxis("RobotMarker +Z", Color.blue)
+            };
+
+            SetAxis(m_robotMarkerAxes[0], vrRobotMarker.position, vrRobotMarker.position + vrRobotMarker.rotation * Vector3.right * m_axisLengthMeters);
+            SetAxis(m_robotMarkerAxes[1], vrRobotMarker.position, vrRobotMarker.position + vrRobotMarker.rotation * Vector3.up * m_axisLengthMeters);
+            SetAxis(m_robotMarkerAxes[2], vrRobotMarker.position, vrRobotMarker.position + vrRobotMarker.rotation * Vector3.forward * m_axisLengthMeters);
+        }
+
+        private void SetPoseAxes(LineRenderer[] axes, PoseValue pose)
+        {
+            if (axes == null || axes.Length < 3)
+            {
+                return;
+            }
+
+            SetAxis(axes[0], pose.position, pose.position + pose.rotation * Vector3.right * m_axisLengthMeters);
+            SetAxis(axes[1], pose.position, pose.position + pose.rotation * Vector3.up * m_axisLengthMeters);
+            SetAxis(axes[2], pose.position, pose.position + pose.rotation * Vector3.forward * m_axisLengthMeters);
+        }
+
+        private LineRenderer[] CreatePoseAxes(string name)
+        {
+            return new[]
+            {
+                CreateAxis($"{name} +X", Color.red),
+                CreateAxis($"{name} +Y", Color.green),
+                CreateAxis($"{name} +Z", Color.blue)
+            };
+        }
+
+        private static void HideAxes(LineRenderer[] axes)
+        {
+            if (axes == null)
+            {
+                return;
+            }
+
+            foreach (var axis in axes)
+            {
+                if (axis != null)
+                {
+                    axis.positionCount = 0;
+                }
+            }
+        }
+
+        private bool LogPlacementPose(string source, PoseValue vrTableMarker, PoseValue vrRobotMarker, PoseValue vrRobotBase, bool force)
+        {
+            if (!force && Time.unscaledTime < m_nextPoseDebugLogTime)
+            {
+                return false;
+            }
+
+            m_nextPoseDebugLogTime = Time.unscaledTime + Mathf.Max(0.1f, m_poseDebugLogIntervalSeconds);
+            var entry = new PoseDebugLogEntry
+            {
+                source = source,
+                saved_utc = DateTime.UtcNow.ToString("O", CultureInfo.InvariantCulture),
+                unity_time = Time.time,
+                realtime_since_startup = Time.realtimeSinceStartup,
+                T_VR_TableMarker = PoseDebugTransform.From(vrTableMarker),
+                T_VR_RobotMarker = PoseDebugTransform.From(vrRobotMarker),
+                T_VR_RobotBase = PoseDebugTransform.From(vrRobotBase)
+            };
+            m_poseDebugLogFile.entries.Add(entry);
+            WritePoseDebugLogFile();
+            Debug.Log(
+                $"RobotPlacement pose debug ({source}) " +
+                $"T_VR_TableMarker={FormatSe3(vrTableMarker)} 6D={Format6D(vrTableMarker)}; " +
+                $"T_VR_RobotMarker={FormatSe3(vrRobotMarker)} 6D={Format6D(vrRobotMarker)}; " +
+                $"T_VR_RobotBase={FormatSe3(vrRobotBase)} 6D={Format6D(vrRobotBase)}; " +
+                $"json={m_poseDebugLogPath}");
+            return true;
+        }
+
+        private string BuildUsageStatus()
+        {
+            return BuildRealtimeZmqStatus();
+        }
+
+        private string BuildRealtimeZmqStatus()
+        {
+            var ready = m_zmqPublisher != null && m_zmqPublisher.IsReady ? "sending" : "not sending";
+            var placement = m_hasCurrentPlacementPose ? "ok" : "missing placement";
+            var camera = IsCameraReady(m_cameraAccess) ? "ok" : "waiting";
+            var error = string.IsNullOrEmpty(m_zmqLastError) ? "none" : m_zmqLastError;
+            var image = m_zmqSendImage ? $"on, camera {camera}" : "off";
+            return
+                "RealTrajectorySend\n" +
+                $"ZMQ: {ready} ({m_zmqStatus})\n" +
+                $"seq: {m_zmqSequence}\n" +
+                $"image fresh: {m_zmqFreshCameraHz:F1} Hz\n" +
+                $"ee pose: {m_zmqEePoseHz:F1} Hz\n" +
+                $"payload: {m_zmqPayloadHz:F1} Hz (target {m_zmqPublishRateHz:F1})\n" +
+                $"ee frame: {ZmqEePoseFrameName()}\n" +
+                $"placement/image: {placement}/{image}\n" +
+                $"error: {error}";
+        }
+
+        private string BuildRotationAxisDifferenceStatus(PoseValue vrTableMarker, PoseValue vrRobotBase)
+        {
+            return
+                $"RobotBase +X <-> TableMarker +Y: {AxisAngleDeg(vrRobotBase.rotation * Vector3.right, vrTableMarker.rotation * Vector3.up):F2} deg\n" +
+                $"RobotBase +Y <-> TableMarker +Z: {AxisAngleDeg(vrRobotBase.rotation * Vector3.up, vrTableMarker.rotation * Vector3.forward):F2} deg\n" +
+                $"RobotBase +Z <-> TableMarker +X: {AxisAngleDeg(vrRobotBase.rotation * Vector3.forward, vrTableMarker.rotation * Vector3.right):F2} deg\n" +
+                $"RobotBase +X <-> VR +X: {AxisAngleDeg(vrRobotBase.rotation * Vector3.right, Vector3.right):F2} deg\n" +
+                $"RobotBase +Y <-> VR +Y: {AxisAngleDeg(vrRobotBase.rotation * Vector3.up, Vector3.up):F2} deg\n" +
+                $"RobotBase +Z <-> VR +Z: {AxisAngleDeg(vrRobotBase.rotation * Vector3.forward, Vector3.forward):F2} deg";
+        }
+
+        private static float AxisAngleDeg(Vector3 a, Vector3 b)
+        {
+            var denominator = Mathf.Max(1e-6f, a.magnitude * b.magnitude);
+            var dot = Mathf.Clamp(Vector3.Dot(a, b) / denominator, -1f, 1f);
+            return Mathf.Acos(dot) * Mathf.Rad2Deg;
+        }
+
+        private void WritePoseDebugLogFile()
+        {
+            if (string.IsNullOrEmpty(m_poseDebugLogPath))
+            {
+                var directory = Path.Combine(Application.persistentDataPath, m_poseDebugLogDirectoryName);
+                Directory.CreateDirectory(directory);
+                m_poseDebugLogPath = Path.Combine(directory, m_poseDebugLogFileName);
+            }
+
+            File.WriteAllText(m_poseDebugLogPath, JsonUtility.ToJson(m_poseDebugLogFile, true));
+        }
+
+        private void StartRealtimeZmqPublisher()
+        {
+            m_zmqPublisher = new RealtimeZmqPublisher();
+            if (m_zmqPublisher.TryBind(m_zmqBindAddress, out var status))
+            {
+                m_zmqStatus = status;
+                Debug.Log($"RealTrajectorySend ZMQ publisher ready: {status}");
+                return;
+            }
+
+            m_zmqStatus = status;
+            Debug.LogWarning($"RealTrajectorySend ZMQ publisher unavailable: {status}");
+        }
+
+        private void StopRealtimeZmqPublisher()
+        {
+            m_zmqPublisher?.Dispose();
+            m_zmqPublisher = null;
+        }
+
+        private void UpdateRealtimeZmqPublishing()
+        {
+            m_zmqWindowUpdateCount++;
+            UpdateZmqCameraCache();
+            var now = Time.unscaledTime;
+            if (m_zmqPublishRateHz <= 0f)
+            {
+                PublishRealtimeZmqFrame();
+                UpdateRealtimeZmqStats();
+                SetStatus(BuildRealtimeZmqStatus(), false);
+                return;
+            }
+
+            if (now < m_nextZmqPublishTime)
+            {
+                return;
+            }
+
+            var interval = 1f / m_zmqPublishRateHz;
+            m_nextZmqPublishTime = NextScheduledTime(m_nextZmqPublishTime, now, interval);
+            PublishRealtimeZmqFrame();
+            UpdateRealtimeZmqStats();
+            SetStatus(BuildRealtimeZmqStatus(), false);
+        }
+
+        private void UpdateZmqCameraCache()
+        {
+            if (!m_zmqSendImage || !IsCameraReady(m_cameraAccess))
+            {
+                return;
+            }
+
+            if (m_zmqHasCachedImage && !m_cameraAccess.IsUpdatedThisFrame)
+            {
+                return;
+            }
+
+            if (!TryReadCameraBytesForZmq(
+                    out var imageBytes,
+                    out var width,
+                    out var height,
+                    out var channels,
+                    out var updatedThisFrame,
+                    out var cameraTimestampUtc,
+                    out var cameraTimestampNsMonotonic))
+            {
+                return;
+            }
+
+            m_zmqCachedImageBytes = imageBytes;
+            m_zmqCachedImageWidth = width;
+            m_zmqCachedImageHeight = height;
+            m_zmqCachedImageChannels = channels;
+            m_zmqCachedCameraTimestampUtc = cameraTimestampUtc;
+            m_zmqCachedCameraTimestampNsMonotonic = cameraTimestampNsMonotonic;
+            m_zmqHasCachedCameraTimestamp = cameraTimestampNsMonotonic > 0;
+            m_zmqHasCachedImage = true;
+            if (updatedThisFrame)
+            {
+                m_zmqWindowFreshCameraFrameCount++;
+            }
+        }
+
+        private static float NextScheduledTime(float previousNextTime, float now, float interval)
+        {
+            if (previousNextTime <= 0f || now - previousNextTime > interval * 4f)
+            {
+                return now + interval;
+            }
+
+            var nextTime = previousNextTime + interval;
+            return nextTime <= now ? now + interval : nextTime;
+        }
+
+        private void PublishRealtimeZmqFrame()
+        {
+            if (m_zmqPublisher == null || !m_zmqPublisher.IsReady)
+            {
+                m_zmqLastError = m_zmqStatus;
+                return;
+            }
+
+            var unixSeconds = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() / 1000.0;
+            var hasCameraTimestamp = false;
+            var cameraTimestampSeconds = 0.0;
+            byte[] imageBytes = null;
+            string json;
+            if (m_zmqSendImage)
+            {
+                if (!m_zmqHasCachedImage)
+                {
+                    m_zmqLastError = "camera not ready";
+                    return;
+                }
+
+                if (!m_zmqHasCachedCameraTimestamp)
+                {
+                    m_zmqLastError = "camera monotonic timestamp unavailable";
+                    return;
+                }
+
+                imageBytes = m_zmqCachedImageBytes;
+                hasCameraTimestamp = true;
+                cameraTimestampSeconds = m_zmqCachedCameraTimestampNsMonotonic * 1e-9;
+                unixSeconds = (m_zmqCachedCameraTimestampUtc.ToUniversalTime() - DateTime.UnixEpoch).TotalSeconds;
+            }
+
+            if (!TryReadArmTcpForZmq(hasCameraTimestamp, cameraTimestampSeconds, out var leftTcp, out var rightTcp))
+            {
+                m_zmqLastError = hasCameraTimestamp
+                    ? "missing timestamp-aligned left/right TCP pose"
+                    : "missing left/right TCP pose";
+                return;
+            }
+
+            var seq = ++m_zmqSequence;
+            if (m_zmqSendImage)
+            {
+                json = BuildZmqJson(
+                    seq,
+                    unixSeconds,
+                    m_zmqCachedImageWidth,
+                    m_zmqCachedImageHeight,
+                    m_zmqCachedImageChannels,
+                    leftTcp,
+                    rightTcp);
+            }
+            else
+            {
+                json = BuildZmqPoseOnlyJson(seq, unixSeconds, leftTcp, rightTcp);
+            }
+
+            var jsonBytes = Encoding.UTF8.GetBytes(json);
+            m_zmqWindowEePoseCount++;
+            if (m_zmqPublisher.TrySend(jsonBytes, imageBytes, out var status))
+            {
+                m_zmqStatus = status;
+                m_zmqLastError = "";
+                m_zmqWindowPayloadCount++;
+                LogTransmittedRobotFrameEePose(seq, leftTcp, rightTcp);
+            }
+            else
+            {
+                m_zmqStatus = status;
+                m_zmqLastError = status;
+            }
+        }
+
+        private void LogTransmittedRobotFrameEePose(long seq, PoseValue leftTcpUrdf, PoseValue rightTcpUrdf)
+        {
+            if (Time.unscaledTime < m_nextZmqPoseLogTime)
+            {
+                return;
+            }
+
+            m_nextZmqPoseLogTime = Time.unscaledTime + Mathf.Max(0.1f, m_poseDebugLogIntervalSeconds);
+            Debug.Log(
+                $"RealTrajectorySend transmitted EE pose seq={seq} frame={ZmqEePoseFrameName()}: " +
+                $"left={FormatSe3(leftTcpUrdf)} 6D={Format6D(leftTcpUrdf)}; " +
+                $"right={FormatSe3(rightTcpUrdf)} 6D={Format6D(rightTcpUrdf)}");
+        }
+
+        private void UpdateRealtimeZmqStats()
+        {
+            if (m_zmqStatsWindowStartRealtime <= 0f)
+            {
+                m_zmqStatsWindowStartRealtime = Time.realtimeSinceStartup;
+                return;
+            }
+
+            var now = Time.realtimeSinceStartup;
+            var duration = now - m_zmqStatsWindowStartRealtime;
+            if (duration < 1f)
+            {
+                return;
+            }
+
+            m_zmqEePoseHz = m_zmqWindowEePoseCount / duration;
+            m_zmqPayloadHz = m_zmqWindowPayloadCount / duration;
+            m_zmqFreshCameraHz = m_zmqWindowFreshCameraFrameCount / duration;
+            m_zmqUpdateHz = m_zmqWindowUpdateCount / duration;
+            m_zmqWindowEePoseCount = 0;
+            m_zmqWindowPayloadCount = 0;
+            m_zmqWindowFreshCameraFrameCount = 0;
+            m_zmqWindowUpdateCount = 0;
+            m_zmqStatsWindowStartRealtime = now;
+        }
+
+        private bool TryReadArmTcpForZmq(
+            bool useControllerTimestamp,
+            double controllerTimestampSeconds,
+            out PoseValue leftTcpUrdf,
+            out PoseValue rightTcpUrdf)
+        {
+            leftTcpUrdf = PoseValue.Identity;
+            rightTcpUrdf = PoseValue.Identity;
+            if (!m_hasCurrentPlacementPose)
+            {
+                return false;
+            }
+
+            var leftController = useControllerTimestamp
+                ? ReadControllerPoseAtTime(OVRPlugin.Node.ControllerLeft, controllerTimestampSeconds)
+                : ReadTransformPose(m_leftController);
+            var rightController = useControllerTimestamp
+                ? ReadControllerPoseAtTime(OVRPlugin.Node.ControllerRight, controllerTimestampSeconds)
+                : ReadTransformPose(m_rightController);
+            var leftTcpVr = ControllerTcpPose(leftController, m_hasLeftControllerToTcp, m_leftControllerToTcp);
+            var rightTcpVr = ControllerTcpPose(rightController, m_hasRightControllerToTcp, m_rightControllerToTcp);
+            UpdateControllerTcpAxes(leftTcpVr, rightTcpVr);
+            var leftTcpTable = TableMarkerPoseFromVrPose(leftTcpVr);
+            var rightTcpTable = TableMarkerPoseFromVrPose(rightTcpVr);
+            var tableMarkerToRobotBase = CurrentTableMarkerToRobotBase();
+            var leftReference = tableMarkerToRobotBase;
+            var rightReference = tableMarkerToRobotBase;
+            var hasLeftReference = true;
+            var hasRightReference = true;
+            if (m_zmqEePoseReferenceFrame == ZmqEePoseReferenceFrame.ArmBase)
+            {
+                leftReference = Compose(tableMarkerToRobotBase, m_robotBaseToLeftRobotBase);
+                rightReference = Compose(tableMarkerToRobotBase, m_robotBaseToRightRobotBase);
+                hasLeftReference = m_hasRobotBaseToLeftRobotBase;
+                hasRightReference = m_hasRobotBaseToRightRobotBase;
+            }
+
+            var leftTcpUnity = PoseInReferenceFrame(leftTcpTable, leftReference, hasLeftReference);
+            var rightTcpUnity = PoseInReferenceFrame(rightTcpTable, rightReference, hasRightReference);
+            var leftTcpMetadata = RobotBasePoseToUrdfPose(leftTcpUnity);
+            var rightTcpMetadata = RobotBasePoseToUrdfPose(rightTcpUnity);
+            if (!leftTcpMetadata.valid || !rightTcpMetadata.valid)
+            {
+                return false;
+            }
+
+            leftTcpUrdf = leftTcpMetadata.ToPoseValue();
+            rightTcpUrdf = rightTcpMetadata.ToPoseValue();
+            return true;
+        }
+
+        private bool TryReadCameraBytesForZmq(
+            out byte[] image,
+            out int width,
+            out int height,
+            out int channels,
+            out bool updatedThisFrame,
+            out DateTime cameraTimestampUtc,
+            out long cameraTimestampNsMonotonic)
+        {
+            image = null;
+            width = 0;
+            height = 0;
+            channels = 0;
+            updatedThisFrame = false;
+            cameraTimestampUtc = default;
+            cameraTimestampNsMonotonic = 0;
+            if (!IsCameraReady(m_cameraAccess))
+            {
+                return false;
+            }
+
+            var resolution = m_cameraAccess.CurrentResolution;
+            var pixelCount = resolution.x * resolution.y;
+            var pixels = m_cameraAccess.GetColors();
+            width = resolution.x;
+            height = resolution.y;
+            channels = m_zmqSendRgb ? 3 : 4;
+            updatedThisFrame = m_cameraAccess.IsUpdatedThisFrame;
+            cameraTimestampUtc = m_cameraAccess.Timestamp.ToUniversalTime();
+            TryGetCameraTimestampNsMonotonic(m_cameraAccess, out cameraTimestampNsMonotonic);
+            image = m_zmqSendRgb
+                ? CopyRgbBytes(pixels, pixelCount)
+                : CopyRgbaBytes(pixels, pixelCount);
+            return true;
+        }
+
+        private string BuildZmqJson(long seq, double unixSeconds, int width, int height, int channels, PoseValue leftTcpUrdf, PoseValue rightTcpUrdf)
+        {
+            return
+                "{" +
+                $"\"seq\":{seq}," +
+                $"\"t_capture\":{unixSeconds.ToString("F6", CultureInfo.InvariantCulture)}," +
+                $"\"ee_frame\":\"{ZmqEePoseFrameName()}\"," +
+                $"\"buttons\":{BuildControllerButtonsJson()}," +
+                $"\"image\":{{\"h\":{height},\"w\":{width},\"c\":{channels},\"order\":\"{(channels == 3 ? "RGB" : "RGBA")}\",\"flip_v\":{(m_zmqImageFlipV ? "true" : "false")}}}," +
+                $"\"left\":{PoseToZmqJson(leftTcpUrdf)}," +
+                $"\"right\":{PoseToZmqJson(rightTcpUrdf)}" +
+                "}";
+        }
+
+        private string BuildZmqPoseOnlyJson(long seq, double unixSeconds, PoseValue leftTcpUrdf, PoseValue rightTcpUrdf)
+        {
+            return
+                "{" +
+                $"\"seq\":{seq}," +
+                $"\"t_capture\":{unixSeconds.ToString("F6", CultureInfo.InvariantCulture)}," +
+                $"\"ee_frame\":\"{ZmqEePoseFrameName()}\"," +
+                $"\"buttons\":{BuildControllerButtonsJson()}," +
+                $"\"left\":{PoseToZmqJson(leftTcpUrdf)}," +
+                $"\"right\":{PoseToZmqJson(rightTcpUrdf)}" +
+                "}";
+        }
+
+        private string ZmqEePoseFrameName()
+        {
+            return m_zmqEePoseReferenceFrame == ZmqEePoseReferenceFrame.ArmBase
+                ? "arm_base"
+                : "robot_base";
+        }
+
+        private static string BuildControllerButtonsJson()
+        {
+            var leftThumbstick = OVRInput.Get(OVRInput.RawAxis2D.LThumbstick);
+            var rightThumbstick = OVRInput.Get(OVRInput.RawAxis2D.RThumbstick);
+            return
+                "{" +
+                "\"left\":{" +
+                $"\"x\":{BoolJson(OVRInput.Get(OVRInput.RawButton.X))}," +
+                $"\"y\":{BoolJson(OVRInput.Get(OVRInput.RawButton.Y))}," +
+                $"\"menu\":{BoolJson(OVRInput.Get(OVRInput.RawButton.Start))}," +
+                $"\"index_trigger_pressed\":{BoolJson(OVRInput.Get(OVRInput.RawButton.LIndexTrigger))}," +
+                $"\"hand_trigger_pressed\":{BoolJson(OVRInput.Get(OVRInput.RawButton.LHandTrigger))}," +
+                $"\"thumbstick_pressed\":{BoolJson(OVRInput.Get(OVRInput.RawButton.LThumbstick))}," +
+                $"\"index_trigger\":{FloatJson(OVRInput.Get(OVRInput.RawAxis1D.LIndexTrigger))}," +
+                $"\"hand_trigger\":{FloatJson(OVRInput.Get(OVRInput.RawAxis1D.LHandTrigger))}," +
+                $"\"thumbstick\":[{FloatJson(leftThumbstick.x)},{FloatJson(leftThumbstick.y)}]" +
+                "}," +
+                "\"right\":{" +
+                $"\"a\":{BoolJson(OVRInput.Get(OVRInput.RawButton.A))}," +
+                $"\"b\":{BoolJson(OVRInput.Get(OVRInput.RawButton.B))}," +
+                $"\"index_trigger_pressed\":{BoolJson(OVRInput.Get(OVRInput.RawButton.RIndexTrigger))}," +
+                $"\"hand_trigger_pressed\":{BoolJson(OVRInput.Get(OVRInput.RawButton.RHandTrigger))}," +
+                $"\"thumbstick_pressed\":{BoolJson(OVRInput.Get(OVRInput.RawButton.RThumbstick))}," +
+                $"\"index_trigger\":{FloatJson(OVRInput.Get(OVRInput.RawAxis1D.RIndexTrigger))}," +
+                $"\"hand_trigger\":{FloatJson(OVRInput.Get(OVRInput.RawAxis1D.RHandTrigger))}," +
+                $"\"thumbstick\":[{FloatJson(rightThumbstick.x)},{FloatJson(rightThumbstick.y)}]" +
+                "}" +
+                "}";
+        }
+
+        private static string BoolJson(bool value)
+        {
+            return value ? "true" : "false";
+        }
+
+        private static string FloatJson(float value)
+        {
+            return value.ToString("F4", CultureInfo.InvariantCulture);
+        }
+
+        private static string PoseToZmqJson(PoseValue pose)
+        {
+            var rotation = NormalizeQuaternion(pose.rotation);
+            return
+                "{" +
+                $"\"pos\":[{pose.position.x.ToString("F6", CultureInfo.InvariantCulture)},{pose.position.y.ToString("F6", CultureInfo.InvariantCulture)},{pose.position.z.ToString("F6", CultureInfo.InvariantCulture)}]," +
+                $"\"quat\":[{rotation.x.ToString("F7", CultureInfo.InvariantCulture)},{rotation.y.ToString("F7", CultureInfo.InvariantCulture)},{rotation.z.ToString("F7", CultureInfo.InvariantCulture)},{rotation.w.ToString("F7", CultureInfo.InvariantCulture)}]" +
+                "}";
+        }
+
+        private PoseValue CurrentTableMarkerToRobotBase()
+        {
+            return Compose(Inverse(m_currentVrTableMarker), m_currentVrRobotBase);
+        }
+
+        private PlacementPoseMetadata ReadControllerPoseAtTime(OVRPlugin.Node node, double timestampSeconds)
+        {
+            if (timestampSeconds <= 0)
+            {
+                return PlacementPoseMetadata.Invalid();
+            }
+
+            var state = OVRPlugin.GetNodePoseStateAtTime(timestampSeconds, node);
+            if (state.Time <= 0)
+            {
+                return PlacementPoseMetadata.Invalid();
+            }
+
+            var trackingPose = state.Pose.ToOVRPose();
+            if (m_trackingSpace != null)
+            {
+                return PlacementPoseMetadata.From(new PoseValue(
+                    m_trackingSpace.TransformPoint(trackingPose.position),
+                    m_trackingSpace.rotation * trackingPose.orientation));
+            }
+
+            var mainCamera = Camera.main;
+            if (mainCamera == null)
+            {
+                return PlacementPoseMetadata.Invalid();
+            }
+
+            var worldPose = trackingPose.ToWorldSpacePose(mainCamera);
+            return PlacementPoseMetadata.From(new PoseValue(worldPose.position, worldPose.orientation));
+        }
+
+        private static bool TryGetCameraTimestampNsMonotonic(PassthroughCameraAccess cameraAccess, out long timestampNs)
+        {
+            timestampNs = 0;
+            if (!IsCameraReady(cameraAccess) || s_cameraTimestampNsMonotonicField == null)
+            {
+                return false;
+            }
+
+            var value = s_cameraTimestampNsMonotonicField.GetValue(cameraAccess);
+            if (value is not long fieldValue || fieldValue <= 0)
+            {
+                return false;
+            }
+
+            timestampNs = fieldValue;
+            return true;
+        }
+
+        private static PlacementPoseMetadata ReadTransformPose(Transform transform)
+        {
+            if (transform == null)
+            {
+                return PlacementPoseMetadata.Invalid();
+            }
+
+            return PlacementPoseMetadata.From(new PoseValue(transform.position, transform.rotation));
+        }
+
+        private static PlacementPoseMetadata ControllerTcpPose(
+            PlacementPoseMetadata controller,
+            bool hasControllerToTcp,
+            PoseValue controllerToTcp)
+        {
+            if (!controller.valid || !hasControllerToTcp)
+            {
+                return PlacementPoseMetadata.Invalid();
+            }
+
+            return PlacementPoseMetadata.From(Compose(controller.ToPoseValue(), controllerToTcp));
+        }
+
+        private PlacementPoseMetadata TableMarkerPoseFromVrPose(PlacementPoseMetadata vrPose)
+        {
+            if (!vrPose.valid || !m_hasCurrentPlacementPose)
+            {
+                return PlacementPoseMetadata.Invalid();
+            }
+
+            var tableMarkerPose = Compose(Inverse(m_currentVrTableMarker), vrPose.ToPoseValue());
+            return PlacementPoseMetadata.From(tableMarkerPose);
+        }
+
+        private static PlacementPoseMetadata PoseInReferenceFrame(
+            PlacementPoseMetadata tableMarkerPose,
+            PoseValue tableMarkerToReference,
+            bool hasReference)
+        {
+            if (!tableMarkerPose.valid || !hasReference)
+            {
+                return PlacementPoseMetadata.Invalid();
+            }
+
+            return PlacementPoseMetadata.From(Compose(Inverse(tableMarkerToReference), tableMarkerPose.ToPoseValue()));
+        }
+
+        private static PlacementPoseMetadata RobotBasePoseToUrdfPose(PlacementPoseMetadata unityRobotBasePose)
+        {
+            return unityRobotBasePose.valid
+                ? PlacementPoseMetadata.From(UnityRobotBasePoseToUrdfPose(unityRobotBasePose.ToPoseValue()))
+                : PlacementPoseMetadata.Invalid();
+        }
+
+        private static PoseValue UnityRobotBasePoseToUrdfPose(PoseValue unityPose)
+        {
+            return new PoseValue(
+                UnityDirectionToUrdfDirection(unityPose.position),
+                UnityRobotBaseRotationToUrdfRotation(unityPose.rotation));
+        }
+
+        private static Vector3 UnityDirectionToUrdfDirection(Vector3 unity)
+        {
+            return new Vector3(unity.z, -unity.x, unity.y);
+        }
+
+        private static Vector3 UrdfDirectionToUnityDirection(Vector3 urdf)
+        {
+            return new Vector3(-urdf.y, urdf.z, urdf.x);
+        }
+
+        private static Quaternion UnityRobotBaseRotationToUrdfRotation(Quaternion unityRotation)
+        {
+            var urdfXInUnity = UrdfDirectionToUnityDirection(Vector3.right);
+            var urdfYInUnity = UrdfDirectionToUnityDirection(Vector3.up);
+            var urdfZInUnity = UrdfDirectionToUnityDirection(Vector3.forward);
+            var urdfX = UnityDirectionToUrdfDirection(unityRotation * urdfXInUnity);
+            var urdfY = UnityDirectionToUrdfDirection(unityRotation * urdfYInUnity);
+            var urdfZ = UnityDirectionToUrdfDirection(unityRotation * urdfZInUnity);
+            return NormalizeQuaternion(QuaternionFromBasis(urdfX, urdfY, urdfZ));
+        }
+
+        private static Quaternion QuaternionFromBasis(Vector3 xAxis, Vector3 yAxis, Vector3 zAxis)
+        {
+            var matrix = Matrix4x4.identity;
+            matrix.SetColumn(0, new Vector4(xAxis.x, xAxis.y, xAxis.z, 0f));
+            matrix.SetColumn(1, new Vector4(yAxis.x, yAxis.y, yAxis.z, 0f));
+            matrix.SetColumn(2, new Vector4(zAxis.x, zAxis.y, zAxis.z, 0f));
+            return matrix.rotation;
+        }
+
+        private static string FormatSe3(PoseValue pose)
+        {
+            var matrix = Matrix4x4.TRS(pose.position, pose.rotation, Vector3.one);
+            return
+                $"[[{matrix.m00:F4}, {matrix.m01:F4}, {matrix.m02:F4}, {matrix.m03:F4}], " +
+                $"[{matrix.m10:F4}, {matrix.m11:F4}, {matrix.m12:F4}, {matrix.m13:F4}], " +
+                $"[{matrix.m20:F4}, {matrix.m21:F4}, {matrix.m22:F4}, {matrix.m23:F4}], " +
+                "[0.0000, 0.0000, 0.0000, 1.0000]]";
+        }
+
+        private static float[] Se3RowMajor(PoseValue pose)
+        {
+            var matrix = Matrix4x4.TRS(pose.position, pose.rotation, Vector3.one);
+            return new[]
+            {
+                matrix.m00, matrix.m01, matrix.m02, matrix.m03,
+                matrix.m10, matrix.m11, matrix.m12, matrix.m13,
+                matrix.m20, matrix.m21, matrix.m22, matrix.m23,
+                0f, 0f, 0f, 1f
+            };
+        }
+
+        private static string Format6D(PoseValue pose)
+        {
+            var euler = pose.rotation.eulerAngles;
+            return
+                $"[x={pose.position.x:F4}, y={pose.position.y:F4}, z={pose.position.z:F4}, " +
+                $"rx={euler.x:F2}, ry={euler.y:F2}, rz={euler.z:F2}]";
+        }
+
+        private LineRenderer CreateAxis(string name, Color color)
+        {
+            var lineGo = new GameObject(name);
+            var line = lineGo.AddComponent<LineRenderer>();
+            line.material = CreateMaterial(color);
+            line.widthMultiplier = 0.01f;
+            line.useWorldSpace = true;
+            line.positionCount = 2;
+            return line;
+        }
+
+        private static void SetAxis(LineRenderer line, Vector3 start, Vector3 end)
+        {
+            if (line == null)
+            {
+                return;
+            }
+
+            line.positionCount = 2;
+            line.SetPosition(0, start);
+            line.SetPosition(1, end);
+        }
+
+        private void CreateStatusText()
+        {
+            var root = new GameObject("RobotPlacementStatus");
+            if (m_head != null)
+            {
+                root.transform.SetParent(m_head, false);
+                root.transform.localPosition = m_statusLocalPosition;
+                root.transform.localRotation = Quaternion.identity;
+            }
+            else
+            {
+                root.transform.position = new Vector3(0f, 1.4f, 1.2f);
+            }
+
+            m_statusText = root.AddComponent<TextMesh>();
+            m_statusText.anchor = TextAnchor.MiddleCenter;
+            m_statusText.alignment = TextAlignment.Center;
+            m_statusText.fontSize = 42;
+            m_statusText.characterSize = 0.012f;
+            m_statusText.color = Color.green;
+        }
+
+        private void SetStatus(string message, bool log = true)
+        {
+            if (m_statusText != null)
+            {
+                m_statusText.text = message;
+            }
+
+            if (log)
+            {
+                Debug.Log($"RobotPlacement status: {message}");
+            }
+        }
+
+        private IEnumerator LoadStreamingText(string path, Action<string> onLoaded)
+        {
+            string text = null;
+            if (IsWebPath(path))
+            {
+                using (var request = UnityWebRequest.Get(path))
+                {
+                    yield return request.SendWebRequest();
+                    if (request.result == UnityWebRequest.Result.Success)
+                    {
+                        text = request.downloadHandler.text;
+                    }
+                    else
+                    {
+                        m_warnings.Add($"failed to read: {path}");
+                        Debug.LogWarning($"Failed to read {path}: {request.error}");
+                    }
+                }
+            }
+            else if (File.Exists(path))
+            {
+                text = File.ReadAllText(path);
+            }
+            else
+            {
+                m_warnings.Add($"file not found: {path}");
+            }
+
+            onLoaded(text);
+        }
+
+        private static bool IsWebPath(string path)
+        {
+            return path.IndexOf("://", StringComparison.Ordinal) >= 0 || path.StartsWith("jar:", StringComparison.Ordinal);
+        }
+
+        private static string CombineStreamingPath(string left, string right)
+        {
+            return $"{left.TrimEnd('/', '\\')}/{right.Replace('\\', '/')}";
+        }
+
+        private static Material CreateMaterial(Color color)
+        {
+            var material = new Material(FindDefaultShader());
+            material.color = color;
+            return material;
+        }
+
+        private static Shader FindDefaultShader()
+        {
+            return Shader.Find("Standard") ??
+                   Shader.Find("Universal Render Pipeline/Lit") ??
+                   Shader.Find("Sprites/Default");
+        }
+
+        private static PoseValue Compose(PoseValue a, PoseValue b)
+        {
+            return new PoseValue(a.position + a.rotation * b.position, a.rotation * b.rotation);
+        }
+
+        private static PoseValue Inverse(PoseValue pose)
+        {
+            var inverseRotation = Quaternion.Inverse(pose.rotation);
+            return new PoseValue(inverseRotation * -pose.position, inverseRotation);
+        }
+
+        private static PoseValue RightTcpToDetectedMarkerPose()
+        {
+            return new PoseValue(Vector3.zero, Quaternion.AngleAxis(-90f, Vector3.up));
+        }
+
+        private static PoseValue AveragePoses(List<PoseValue> poses)
+        {
+            if (poses == null || poses.Count == 0)
+            {
+                return new PoseValue(Vector3.zero, Quaternion.identity);
+            }
+
+            var position = Vector3.zero;
+            var quaternionSum = Vector4.zero;
+            var reference = poses[0].rotation;
+            foreach (var pose in poses)
+            {
+                position += pose.position;
+                var rotation = pose.rotation;
+                if (Quaternion.Dot(reference, rotation) < 0f)
+                {
+                    rotation = new Quaternion(-rotation.x, -rotation.y, -rotation.z, -rotation.w);
+                }
+                quaternionSum += new Vector4(rotation.x, rotation.y, rotation.z, rotation.w);
+            }
+
+            position /= poses.Count;
+            quaternionSum /= poses.Count;
+            return new PoseValue(position, NormalizeQuaternion(new Quaternion(quaternionSum.x, quaternionSum.y, quaternionSum.z, quaternionSum.w)));
+        }
+
+        private static Quaternion NormalizeQuaternion(Quaternion rotation)
+        {
+            var length = Mathf.Sqrt(rotation.x * rotation.x + rotation.y * rotation.y + rotation.z * rotation.z + rotation.w * rotation.w);
+            if (length < 1e-6f)
+            {
+                return Quaternion.identity;
+            }
+
+            return new Quaternion(rotation.x / length, rotation.y / length, rotation.z / length, rotation.w / length);
+        }
+
+        private readonly struct PoseValue
+        {
+            public static readonly PoseValue Identity = new(Vector3.zero, Quaternion.identity);
+
+            public readonly Vector3 position;
+            public readonly Quaternion rotation;
+
+            public PoseValue(Vector3 position, Quaternion rotation)
+            {
+                this.position = position;
+                this.rotation = NormalizeQuaternion(rotation);
+            }
+        }
+
+        private enum ZmqEePoseReferenceFrame
+        {
+            RobotBase,
+            ArmBase
+        }
+
+        [Serializable]
+        private class PoseDebugLogFile
+        {
+            public List<PoseDebugLogEntry> entries = new();
+        }
+
+        [Serializable]
+        private class PoseDebugLogEntry
+        {
+            public string source;
+            public string saved_utc;
+            public float unity_time;
+            public float realtime_since_startup;
+            public PoseDebugTransform T_VR_TableMarker;
+            public PoseDebugTransform T_VR_RobotMarker;
+            public PoseDebugTransform T_VR_RobotBase;
+        }
+
+        private sealed class RealtimeZmqPublisher : IDisposable
+        {
+            private PublisherSocket m_socket;
+
+            public bool IsReady { get; private set; }
+
+            public bool TryBind(string bindAddress, out string status)
+            {
+                try
+                {
+                    m_socket = new PublisherSocket();
+                    m_socket.Options.SendHighWatermark = 4;
+                    m_socket.Options.Linger = TimeSpan.Zero;
+                    m_socket.Bind(bindAddress);
+                    IsReady = true;
+                    status = $"PUB {bindAddress}";
+                    return true;
+                }
+                catch (Exception e)
+                {
+                    Dispose();
+                    status = $"NetMQ bind failed: {e.Message}";
+                    return false;
+                }
+            }
+
+            public bool TrySend(byte[] jsonBytes, byte[] imageBytes, out string status)
+            {
+                if (!IsReady || m_socket == null)
+                {
+                    status = "NetMQ not ready";
+                    return false;
+                }
+
+                try
+                {
+                    var sent = imageBytes == null || imageBytes.Length == 0
+                        ? m_socket.TrySendFrame(TimeSpan.Zero, jsonBytes)
+                        : m_socket.TrySendMultipartBytes(TimeSpan.Zero, new[] { jsonBytes, imageBytes });
+                    if (!sent)
+                    {
+                        status = "NetMQ send skipped: would block";
+                        return false;
+                    }
+
+                    status = "ok";
+                    return true;
+                }
+                catch (Exception e)
+                {
+                    status = $"NetMQ send failed: {e.Message}";
+                    return false;
+                }
+            }
+
+            public void Dispose()
+            {
+                IsReady = false;
+                m_socket?.Close();
+                m_socket?.Dispose();
+                m_socket = null;
+                NetMQConfig.Cleanup(false);
+            }
+        }
+
+        [Serializable]
+        private struct PlacementPoseMetadata
+        {
+            public bool valid;
+            public SerializableVector3 position;
+            public SerializableQuaternion rotation_xyzw;
+
+            public static PlacementPoseMetadata From(PoseValue value) => new()
+            {
+                valid = true,
+                position = SerializableVector3.From(value.position),
+                rotation_xyzw = SerializableQuaternion.From(value.rotation)
+            };
+
+            public static PlacementPoseMetadata Invalid() => new()
+            {
+                valid = false
+            };
+
+            public PoseValue ToPoseValue() => new(position.ToVector3(), rotation_xyzw.ToQuaternion());
+        }
+
+        [Serializable]
+        private class UmiControllerMarkerCalibrationFile
+        {
+            public string target_controller;
+            public UmiControllerMarkerCalibrationSummary summary;
+        }
+
+        [Serializable]
+        private class UmiControllerMarkerCalibrationSummary
+        {
+            public PoseMetadata mean_controller_marker;
+        }
+
+        [Serializable]
+        private struct PoseDebugTransform
+        {
+            public float[] se3_row_major;
+            public Pose6D six_d_xyz_m_euler_deg;
+            public PoseMetadata pose;
+
+            public static PoseDebugTransform From(PoseValue value)
+            {
+                return new PoseDebugTransform
+                {
+                    se3_row_major = Se3RowMajor(value),
+                    six_d_xyz_m_euler_deg = Pose6D.From(value),
+                    pose = PoseMetadata.From(value)
+                };
+            }
+        }
+
+        [Serializable]
+        private struct Pose6D
+        {
+            public float x_m;
+            public float y_m;
+            public float z_m;
+            public float rx_deg;
+            public float ry_deg;
+            public float rz_deg;
+
+            public static Pose6D From(PoseValue value)
+            {
+                var euler = value.rotation.eulerAngles;
+                return new Pose6D
+                {
+                    x_m = value.position.x,
+                    y_m = value.position.y,
+                    z_m = value.position.z,
+                    rx_deg = euler.x,
+                    ry_deg = euler.y,
+                    rz_deg = euler.z
+                };
+            }
+        }
+
+        [Serializable]
+        private struct PoseMetadata
+        {
+            public SerializableVector3 position;
+            public SerializableQuaternion rotation_xyzw;
+
+            public static PoseMetadata From(PoseValue value) => new()
+            {
+                position = SerializableVector3.From(value.position),
+                rotation_xyzw = SerializableQuaternion.From(value.rotation)
+            };
+
+            public bool HasRotation()
+            {
+                return rotation_xyzw.x * rotation_xyzw.x +
+                       rotation_xyzw.y * rotation_xyzw.y +
+                       rotation_xyzw.z * rotation_xyzw.z +
+                       rotation_xyzw.w * rotation_xyzw.w > 1e-8f;
+            }
+
+            public PoseValue ToPoseValue() => new(position.ToVector3(), rotation_xyzw.ToQuaternion());
+        }
+
+        [Serializable]
+        private struct SerializableVector3
+        {
+            public float x;
+            public float y;
+            public float z;
+
+            public static SerializableVector3 From(Vector3 value) => new() { x = value.x, y = value.y, z = value.z };
+
+            public Vector3 ToVector3() => new(x, y, z);
+        }
+
+        [Serializable]
+        private struct SerializableQuaternion
+        {
+            public float x;
+            public float y;
+            public float z;
+            public float w;
+
+            public static SerializableQuaternion From(Quaternion value) => new()
+            {
+                x = value.x,
+                y = value.y,
+                z = value.z,
+                w = value.w
+            };
+
+            public Quaternion ToQuaternion() => new(x, y, z, w);
+        }
+    }
+}

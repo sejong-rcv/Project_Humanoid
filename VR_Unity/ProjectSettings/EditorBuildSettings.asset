@@ -8,30 +8,21 @@ EditorBuildSettings:
   - enabled: 1
     path: Assets/PassthroughCameraApiSamples/StartScene/StartScene.unity
     guid: 69e1b31c45bac42f88f75017ee404de1
-  - enabled: 0
-    path: Assets/PassthroughCameraApiSamples/CameraViewer/CameraViewer.unity
-    guid: ad5bb12b10679b840999aa322aa7a491
-  - enabled: 0
-    path: Assets/PassthroughCameraApiSamples/CameraToWorld/CameraToWorld.unity
-    guid: 756785b371a4f49438b7e2148816e892
   - enabled: 1
-    path: Assets/PassthroughCameraApiSamples/ArucoCalibration/ArucoCalibration.unity
-    guid: d68af8c7d6f4462ba45df6398125a0e3
+    path: Assets/PassthroughCameraApiSamples/UMICalibration/UMICalibration.unity
+    guid: f0a1c4e6bb424cda81ea73c59fb8a6d2
   - enabled: 1
-    path: Assets/PassthroughCameraApiSamples/ArucoTrajectoryCapture/ArucoTrajectoryCapture.unity
-    guid: 915e9f91043748da916ff1775ac37f47
+    path: Assets/PassthroughCameraApiSamples/RobotMarkerCalibration/RobotMarkerCalibration.unity
+    guid: 09c0605da14d4f668c5581c95968fd20
   - enabled: 1
-    path: Assets/PassthroughCameraApiSamples/PoseLogger/PoseLogger.unity
-    guid: ea6cfa55f0ce4600a679ab30053d9763
-  - enabled: 0
-    path: Assets/PassthroughCameraApiSamples/BrightnessEstimation/BrightnessEstimation.unity
-    guid: 8ea13e682474e1748965f8e21972f2b2
-  - enabled: 0
-    path: Assets/PassthroughCameraApiSamples/MultiObjectDetection/MultiObjectDetection.unity
-    guid: 20c230cce46443841b5727b1d6100bfc
-  - enabled: 0
-    path: Assets/PassthroughCameraApiSamples/ShaderSample/ShaderSample.unity
-    guid: 708e8dca6055146b28afe2481f141457
+    path: Assets/PassthroughCameraApiSamples/BaseCalibration/TableCalibration.unity
+    guid: 83b7a8f17d6c4559ad764fda8b0f571a
+  - enabled: 1
+    path: Assets/PassthroughCameraApiSamples/RobotPlacement/RobotPlacement.unity
+    guid: db3128cc5f7d4d89b80a0de2b6a21961
+  - enabled: 1
+    path: Assets/PassthroughCameraApiSamples/RealTrajectorySend/RealTrajectorySend.unity
+    guid: fc6a9ca3089d4fa6a47e85277982d15f
   m_configObjects:
     Unity.XR.Oculus.Settings: {fileID: 11400000, guid: f2bf97b3acdb64248a707c407c9fc54e, type: 2}
     com.unity.xr.management.loader_settings: {fileID: 11400000, guid: a971eac5e950046e586c5e153e32d05c, type: 2}
