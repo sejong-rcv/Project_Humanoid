@@ -23,6 +23,7 @@ PIPER_LIMITS = np.asarray(
     ],
     dtype=float,
 )
+DEFAULT_JOINT_LIMIT_MARGIN = 0.01
 
 
 @dataclass(frozen=True)
@@ -37,8 +38,10 @@ class IKSolverConfig:
     max_step: float = 0.08
     pos_tol: float = 0.003
     ori_tol: float = float(np.deg2rad(2.0))
+    seed_weight: float = 0.08
     use_limits: bool = True
     joint_limits: np.ndarray = field(default_factory=lambda: PIPER_LIMITS.copy())
+    joint_limit_margin: float = DEFAULT_JOINT_LIMIT_MARGIN
 
 
 class PiperIKSolver:
@@ -95,8 +98,9 @@ class PiperIKSolver:
 
             jac = self.kin.residual_jacobian(q, target_pose, cfg.pos_weight, cfg.ori_weight)
 
-            lhs = jac.T @ jac + (cfg.damping**2) * np.eye(6)
-            rhs = -jac.T @ last_res
+            seed_res = q - seed_q
+            lhs = jac.T @ jac + ((cfg.damping**2) + (cfg.seed_weight**2)) * np.eye(6)
+            rhs = -jac.T @ last_res - (cfg.seed_weight**2) * seed_res
             try:
                 dq = np.linalg.solve(lhs, rhs)
             except np.linalg.LinAlgError:
@@ -173,9 +177,15 @@ class PiperIKSolver:
         return self.kin.data.oMf[self.base_frame_id].copy()
 
     def _clip_to_limits(self, q: np.ndarray) -> np.ndarray:
-        """joint angle을 Piper joint limit 안으로 clamp한다."""
+        """joint angle을 Piper joint limit보다 살짝 안쪽으로 clamp한다."""
+        lower, upper = self._effective_limits()
+        return np.clip(q, lower, upper)
+
+    def _effective_limits(self) -> tuple[np.ndarray, np.ndarray]:
+        """IK가 사용할 안전 joint limit을 반환한다."""
         limits = np.asarray(self.config.joint_limits, dtype=float)
-        return np.clip(q, limits[:, 0], limits[:, 1])
+        margin = float(self.config.joint_limit_margin)
+        return limits[:, 0] + margin, limits[:, 1] - margin
 
     def _make_info(
         self,
@@ -207,8 +217,15 @@ class PiperIKSolver:
             raise ValueError("damping must be >= 0")
         if cfg.pos_tol < 0 or cfg.ori_tol < 0:
             raise ValueError("pos_tol and ori_tol must be >= 0")
+        if cfg.seed_weight < 0:
+            raise ValueError("seed_weight must be >= 0")
         if np.asarray(cfg.joint_limits, dtype=float).shape != (6, 2):
             raise ValueError("joint_limits must have shape (6, 2)")
+        if cfg.joint_limit_margin < 0:
+            raise ValueError("joint_limit_margin must be >= 0")
+        limits = np.asarray(cfg.joint_limits, dtype=float)
+        if np.any(limits[:, 0] + cfg.joint_limit_margin >= limits[:, 1] - cfg.joint_limit_margin):
+            raise ValueError("joint_limit_margin is too large for joint_limits")
 
 
 class BimanualPiperIKSolver:

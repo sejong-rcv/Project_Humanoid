@@ -53,6 +53,10 @@ class BimanualPiper:
         for a in self.arms:
             a.reset_to_home()
 
+    def reset_to_disable_pose(self) -> None:
+        for a in self.arms:
+            a.reset_to_disable_pose()
+
     def __enter__(self) -> "BimanualPiper":
         return self.connect()
 

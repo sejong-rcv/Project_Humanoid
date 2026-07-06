@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""MuJoCo에서 YOR URDF와 ZMQ left/right target position을 같이 본다."""
+"""Visualize ZMQ/replay target EE poses and IK-result MuJoCo robot motion."""
 from __future__ import annotations
 
 import argparse
@@ -12,32 +12,83 @@ import xml.etree.ElementTree as ET
 import numpy as np
 
 
+SCRIPT_PATH = Path(__file__).resolve()
+RCV_YOR_ROOT = SCRIPT_PATH.parents[4]
+if str(RCV_YOR_ROOT) not in sys.path:
+    sys.path.insert(0, str(RCV_YOR_ROOT))
+
+from rcv_yor.piper_teleop.config import ARMS  # noqa: E402
+from rcv_yor.piper_teleop.scripts.smcho.pinocchio_ik_solver import (  # noqa: E402
+    BimanualPiperIKSolver as PinocchioBimanualPiperIKSolver,
+    IKSolverConfig as PinocchioIKSolverConfig,
+    _quat_to_rot,
+)
+from rcv_yor.piper_teleop.scripts.smcho.utils import (  # noqa: E402
+    load_replay_records,
+    rot_to_rpy,
+    select_realtime_replay_record,
+)
+
+
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 5557
 DEFAULT_RECEIVE_TIMEOUT_MS = 5000
 DEFAULT_URDF_PATH = Path(__file__).resolve().parents[4] / "assets" / "rcv_yor" / "rcv_yor_no_gripper.urdf"
+DEFAULT_IK_BACKEND = "pinocchio"
+DEFAULT_EE_FRAME = "robot_base"
+DEFAULT_QUAT_ORDER = "xyzw"
+DEFAULT_IK_HZ = 30.0
 WORLD_AXIS_LENGTH = 0.25
 WORLD_AXIS_WIDTH = 0.01
 EE_AXIS_LENGTH = 0.12
 EE_AXIS_WIDTH = 0.008
 YOR_EE_AXIS_LENGTH = 0.09
 YOR_EE_AXIS_WIDTH = 0.006
+TRAJECTORY_WIDTH = 0.004
+TARGET_TRAJECTORY_WIDTH = 0.003
+FLOOR_HALF_EXTENT = 1.6
+FLOOR_THICKNESS = 0.01
+GRID_STEP = 0.2
+GRID_WIDTH = 0.0015
+GRID_Z = 0.003
 
 
 def parse_args() -> argparse.Namespace:
     """CLI argument를 읽는다."""
     parser = argparse.ArgumentParser(
         description=(
-            "RealTrajectorySend ZMQ의 left/right pos를 각 arm base 기준 좌표로 보고, "
-            "MuJoCo에 띄운 URDF root/world 위치에 marker로 표시한다."
+            "RealTrajectorySend ZMQ/replay target EE를 IK로 풀고, "
+            "결과 joint를 MuJoCo robot에 적용해 target/IK EE를 같이 표시한다."
         )
     )
     parser.add_argument("--host", default=DEFAULT_HOST)
     parser.add_argument("--port", type=int, default=DEFAULT_PORT)
+    parser.add_argument("--web-port", type=int, default=8080, help="mjviser/Viser web server port")
+    parser.add_argument("--viewer", choices=("web", "native"), default="web", help="viewer backend")
     parser.add_argument("--timeout-ms", type=int, default=DEFAULT_RECEIVE_TIMEOUT_MS)
     parser.add_argument("--urdf", type=Path, default=DEFAULT_URDF_PATH)
+    parser.add_argument(
+        "--ik-backend",
+        choices=("pinocchio", "pyroki"),
+        default=DEFAULT_IK_BACKEND,
+        help="IK/FK backend",
+    )
     parser.add_argument("--marker-radius", type=float, default=0.04)
     parser.add_argument("--print-every", type=int, default=30)
+    parser.add_argument(
+        "--replay-trajectory",
+        type=Path,
+        default=None,
+        help="record한 NPY trajectory를 ZMQ 대신 replay할 path",
+    )
+    parser.add_argument(
+        "--replay-rate",
+        type=float,
+        default=1.0,
+        help="replay 시간 배속. 1.0이면 record timing 그대로, 0이면 가능한 빠르게 처리",
+    )
+    parser.add_argument("--trail-length", type=int, default=150, help="viewer에 남길 trajectory point 개수")
+    parser.add_argument("--ik-hz", type=float, default=DEFAULT_IK_HZ, help="viewer에서 IK/target을 처리할 최대 Hz")
     return parser.parse_args()
 
 
@@ -81,6 +132,59 @@ def rot_from_quat_xyzw(quat: np.ndarray) -> np.ndarray:
         ],
         dtype=float,
     )
+
+
+def quat_wxyz_from_rot(rot: np.ndarray) -> np.ndarray:
+    """rotation matrix를 Viser가 쓰는 wxyz quaternion으로 바꾼다."""
+    rot = np.asarray(rot, dtype=float).reshape(3, 3)
+    trace = float(np.trace(rot))
+    if trace > 0.0:
+        s = np.sqrt(trace + 1.0) * 2.0
+        w = 0.25 * s
+        x = (rot[2, 1] - rot[1, 2]) / s
+        y = (rot[0, 2] - rot[2, 0]) / s
+        z = (rot[1, 0] - rot[0, 1]) / s
+    else:
+        diagonal = np.diag(rot)
+        axis = int(np.argmax(diagonal))
+        if axis == 0:
+            s = np.sqrt(1.0 + rot[0, 0] - rot[1, 1] - rot[2, 2]) * 2.0
+            w = (rot[2, 1] - rot[1, 2]) / s
+            x = 0.25 * s
+            y = (rot[0, 1] + rot[1, 0]) / s
+            z = (rot[0, 2] + rot[2, 0]) / s
+        elif axis == 1:
+            s = np.sqrt(1.0 + rot[1, 1] - rot[0, 0] - rot[2, 2]) * 2.0
+            w = (rot[0, 2] - rot[2, 0]) / s
+            x = (rot[0, 1] + rot[1, 0]) / s
+            y = 0.25 * s
+            z = (rot[1, 2] + rot[2, 1]) / s
+        else:
+            s = np.sqrt(1.0 + rot[2, 2] - rot[0, 0] - rot[1, 1]) * 2.0
+            w = (rot[1, 0] - rot[0, 1]) / s
+            x = (rot[0, 2] + rot[2, 0]) / s
+            y = (rot[1, 2] + rot[2, 1]) / s
+            z = 0.25 * s
+    quat = np.asarray([w, x, y, z], dtype=float)
+    norm = float(np.linalg.norm(quat))
+    if norm <= 1e-12:
+        return np.asarray([1.0, 0.0, 0.0, 0.0], dtype=float)
+    return quat / norm
+
+
+def pose_to_root_6d(pos: np.ndarray, quat: np.ndarray, quat_order: str) -> np.ndarray:
+    """root/robot_base 기준 [pos, quat]을 IK solver의 [pos, rpy] pose로 바꾼다."""
+    rot = _quat_to_rot(quat, quat_order)
+    rpy = rot_to_rpy(rot)
+    return np.concatenate((np.asarray(pos, dtype=float), np.asarray(rpy, dtype=float)))
+
+
+def ee_frame_from_meta(meta: dict) -> str:
+    """ZMQ pose frame을 읽는다. 없으면 robot_base 기준으로 취급한다."""
+    ee_frame = meta.get("ee_frame", DEFAULT_EE_FRAME)
+    if ee_frame in (None, ""):
+        return DEFAULT_EE_FRAME
+    return str(ee_frame)
 
 
 def joint_origin(urdf_path: Path, joint_name: str) -> tuple[np.ndarray, np.ndarray]:
@@ -133,12 +237,162 @@ def world_pos_from_base(data, frame, pos_base: np.ndarray) -> np.ndarray:
     return base_pos + base_rot @ pos_base
 
 
+def world_pose_from_base(data, frame, pos_base: np.ndarray, rot_base: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """base body 기준 pose를 MuJoCo world 기준 pose로 바꾼다."""
+    body_id, base_to_body_pos, base_to_body_rot = frame
+    base_pos = np.asarray(data.xpos[body_id], dtype=float)
+    base_rot = np.asarray(data.xmat[body_id], dtype=float).reshape(3, 3)
+    if base_to_body_pos is not None and base_to_body_rot is not None:
+        base_rot = base_rot @ base_to_body_rot.T
+        base_pos = base_pos - base_rot @ base_to_body_pos
+    return base_pos + base_rot @ np.asarray(pos_base, dtype=float), base_rot @ np.asarray(rot_base, dtype=float)
+
+
 def body_world_pose(data, body_id_value: int) -> tuple[np.ndarray, np.ndarray]:
     """MuJoCo body의 world position/rotation을 반환한다."""
     return (
         np.asarray(data.xpos[body_id_value], dtype=float),
         np.asarray(data.xmat[body_id_value], dtype=float).reshape(3, 3),
     )
+
+
+def make_ik_solver(backend: str, urdf_path: Path):
+    """선택한 backend의 bimanual IK solver를 만든다."""
+    if backend == "pinocchio":
+        ik_config = PinocchioIKSolverConfig(
+            max_iters=40,
+            max_step=0.12,
+            seed_weight=0.01,
+            damping=0.03,
+        )
+        return PinocchioBimanualPiperIKSolver(
+            urdf_path=urdf_path,
+            left_config=ik_config,
+            right_config=ik_config,
+        )
+    if backend == "pyroki":
+        from rcv_yor.piper_teleop.scripts.smcho.pyroki_ik_solver import (
+            BimanualPiperIKSolver as PyrokiBimanualPiperIKSolver,
+            jax_runtime_summary,
+        )
+
+        solver = PyrokiBimanualPiperIKSolver(urdf_path=urdf_path)
+        print(f"PyRoki JAX runtime: {jax_runtime_summary()}")
+        return solver
+    raise ValueError(f"unsupported IK backend: {backend!r}")
+
+
+def solve_pose_frame(
+    solver,
+    meta: dict,
+    current_left_q: np.ndarray,
+    current_right_q: np.ndarray,
+    quat_order: str,
+) -> tuple[np.ndarray, np.ndarray, dict]:
+    """ZMQ/replay pose frame 하나를 IK joint target으로 바꾼다."""
+    left = pose_from_meta(meta, "left")
+    right = pose_from_meta(meta, "right")
+    if left is None or right is None or left[1] is None or right[1] is None:
+        raise ValueError("meta must contain left/right pos and quat")
+
+    ee_frame = ee_frame_from_meta(meta)
+    if ee_frame == "arm_base":
+        result = solver.solve_base_poses(
+            left[0],
+            left[1],
+            right[0],
+            right[1],
+            current_left_q=current_left_q,
+            current_right_q=current_right_q,
+            quat_order=quat_order,
+        )
+        return result["left_q"], result["right_q"], result
+
+    if ee_frame == "robot_base":
+        left_pose = pose_to_root_6d(left[0], left[1], quat_order)
+        right_pose = pose_to_root_6d(right[0], right[1], quat_order)
+        if hasattr(solver, "solve_world_poses"):
+            result = solver.solve_world_poses(
+                left_pose,
+                right_pose,
+                current_left_q=current_left_q,
+                current_right_q=current_right_q,
+            )
+            return result["left_q"], result["right_q"], result
+        left_q, left_info = solver.left.solve_realtime(left_pose, current_q=current_left_q)
+        right_q, right_info = solver.right.solve_realtime(right_pose, current_q=current_right_q)
+        left_info["target_pose_world"] = left_pose
+        right_info["target_pose_world"] = right_pose
+        return left_q, right_q, {"left_info": left_info, "right_info": right_info}
+
+    raise ValueError(f"unsupported ee_frame: {ee_frame!r}")
+
+
+def target_world_poses_from_meta(
+    meta: dict,
+    data,
+    left_base_frame,
+    right_base_frame,
+) -> tuple[tuple[np.ndarray, np.ndarray] | None, tuple[np.ndarray, np.ndarray] | None]:
+    """meta의 target EE pose를 MuJoCo world 기준 pose로 변환한다."""
+    left = pose_from_meta(meta, "left")
+    right = pose_from_meta(meta, "right")
+    ee_frame = ee_frame_from_meta(meta)
+
+    def convert(pose, frame):
+        if pose is None or pose[1] is None:
+            return None
+        pos, quat = pose
+        rot = rot_from_quat_xyzw(quat)
+        if ee_frame == "arm_base":
+            return world_pose_from_base(data, frame, pos, rot)
+        if ee_frame == "robot_base":
+            return np.asarray(pos, dtype=float), rot
+        return None
+
+    return convert(left, left_base_frame), convert(right, right_base_frame)
+
+
+def replay_target_trails(
+    replay_records: list[dict[str, object]],
+    data,
+    left_base_frame,
+    right_base_frame,
+) -> tuple[list[np.ndarray], list[np.ndarray]]:
+    """Precompute full left/right target EE trajectory lines for replay visualization."""
+    left_points: list[np.ndarray] = []
+    right_points: list[np.ndarray] = []
+    for record in replay_records:
+        meta = record.get("meta")
+        if not isinstance(meta, dict):
+            continue
+        left_target, right_target = target_world_poses_from_meta(meta, data, left_base_frame, right_base_frame)
+        if left_target is not None:
+            left_points.append(np.asarray(left_target[0], dtype=float).copy())
+        if right_target is not None:
+            right_points.append(np.asarray(right_target[0], dtype=float).copy())
+    return left_points, right_points
+
+
+def set_arm_qpos(model, data, mujoco, side: str, q: np.ndarray) -> None:
+    """MuJoCo model의 side arm hinge qpos에 6D joint target을 적용한다."""
+    q = np.asarray(q, dtype=float)
+    if q.shape != (6,):
+        raise ValueError(f"{side} q must be shape (6,), got {q.shape}")
+    for idx, value in enumerate(q, start=1):
+        joint_name = f"{side}_joint{idx}"
+        joint_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, joint_name)
+        if joint_id < 0:
+            raise RuntimeError(f"MuJoCo joint {joint_name!r} not found")
+        qpos_adr = int(model.jnt_qposadr[joint_id])
+        data.qpos[qpos_adr] = float(value)
+
+
+def apply_bimanual_qpos(model, data, mujoco, left_q: np.ndarray, right_q: np.ndarray) -> None:
+    """left/right IK joint target을 MuJoCo qpos에 넣고 FK를 갱신한다."""
+    set_arm_qpos(model, data, mujoco, "left", left_q)
+    set_arm_qpos(model, data, mujoco, "right", right_q)
+    mujoco.mj_forward(model, data)
 
 
 def add_sphere(scene, mujoco, pos: np.ndarray, radius: float, rgba: tuple[float, float, float, float]) -> None:
@@ -177,6 +431,90 @@ def add_arrow(scene, mujoco, start: np.ndarray, end: np.ndarray, width: float, r
     )
     scene.geoms[scene.ngeom].rgba[:] = np.asarray(rgba, dtype=float)
     scene.ngeom += 1
+
+
+def add_segment(scene, mujoco, start: np.ndarray, end: np.ndarray, width: float, rgba: tuple[float, float, float, float]) -> None:
+    """viewer scene에 trajectory segment를 capsule로 추가한다."""
+    if scene.ngeom >= scene.maxgeom:
+        return
+    if float(np.linalg.norm(np.asarray(end, dtype=float) - np.asarray(start, dtype=float))) < 1e-8:
+        return
+    mujoco.mjv_initGeom(
+        scene.geoms[scene.ngeom],
+        mujoco.mjtGeom.mjGEOM_CAPSULE,
+        np.zeros(3, dtype=float),
+        np.zeros(3, dtype=float),
+        np.eye(3, dtype=float).reshape(-1),
+        np.asarray(rgba, dtype=float),
+    )
+    mujoco.mjv_connector(
+        scene.geoms[scene.ngeom],
+        mujoco.mjtGeom.mjGEOM_CAPSULE,
+        width,
+        np.asarray(start, dtype=float),
+        np.asarray(end, dtype=float),
+    )
+    scene.geoms[scene.ngeom].rgba[:] = np.asarray(rgba, dtype=float)
+    scene.ngeom += 1
+
+
+def add_box(scene, mujoco, pos: np.ndarray, half_size: np.ndarray, rgba: tuple[float, float, float, float]) -> None:
+    """viewer scene에 box geom을 추가한다."""
+    if scene.ngeom >= scene.maxgeom:
+        return
+    mujoco.mjv_initGeom(
+        scene.geoms[scene.ngeom],
+        mujoco.mjtGeom.mjGEOM_BOX,
+        np.asarray(half_size, dtype=float),
+        np.asarray(pos, dtype=float),
+        np.eye(3, dtype=float).reshape(-1),
+        np.asarray(rgba, dtype=float),
+    )
+    scene.ngeom += 1
+
+
+def add_floor_grid(scene, mujoco) -> None:
+    """검은 배경에서 거리감을 볼 수 있도록 밝은 floor와 grid를 그린다."""
+    add_box(
+        scene,
+        mujoco,
+        np.asarray([0.0, 0.0, -FLOOR_THICKNESS], dtype=float),
+        np.asarray([FLOOR_HALF_EXTENT, FLOOR_HALF_EXTENT, FLOOR_THICKNESS], dtype=float),
+        (0.78, 0.80, 0.82, 0.35),
+    )
+    grid_values = np.arange(-FLOOR_HALF_EXTENT, FLOOR_HALF_EXTENT + 1e-9, GRID_STEP)
+    for value in grid_values:
+        alpha = 0.55 if abs(float(value)) < 1e-9 else 0.28
+        add_segment(
+            scene,
+            mujoco,
+            np.asarray([value, -FLOOR_HALF_EXTENT, GRID_Z], dtype=float),
+            np.asarray([value, FLOOR_HALF_EXTENT, GRID_Z], dtype=float),
+            GRID_WIDTH,
+            (0.12, 0.14, 0.16, alpha),
+        )
+        add_segment(
+            scene,
+            mujoco,
+            np.asarray([-FLOOR_HALF_EXTENT, value, GRID_Z], dtype=float),
+            np.asarray([FLOOR_HALF_EXTENT, value, GRID_Z], dtype=float),
+            GRID_WIDTH,
+            (0.12, 0.14, 0.16, alpha),
+        )
+
+
+def add_trajectory(
+    scene,
+    mujoco,
+    points: list[np.ndarray],
+    width: float,
+    rgba: tuple[float, float, float, float],
+) -> None:
+    """최근 trajectory point들을 선으로 연결해 표시한다."""
+    if len(points) < 2:
+        return
+    for start, end in zip(points[:-1], points[1:]):
+        add_segment(scene, mujoco, start, end, width, rgba)
 
 
 def add_world_axes(scene, mujoco, radius: float) -> None:
@@ -218,13 +556,22 @@ def draw_markers(
     left_target_rot: np.ndarray | None,
     right_target_pos: np.ndarray | None,
     right_target_rot: np.ndarray | None,
+    left_target_trail: list[np.ndarray],
+    right_target_trail: list[np.ndarray],
+    left_ik_trail: list[np.ndarray],
+    right_ik_trail: list[np.ndarray],
     target_radius: float,
 ) -> None:
     """고정 기준 marker와 latest target marker를 그린다."""
     scene.ngeom = 0
+    add_floor_grid(scene, mujoco)
     add_world_axes(scene, mujoco, origin_radius)
     add_sphere(scene, mujoco, left_origin_world, origin_radius, (0.0, 0.45, 0.0, 1.0))
     add_sphere(scene, mujoco, right_origin_world, origin_radius, (0.0, 0.12, 0.65, 1.0))
+    add_trajectory(scene, mujoco, left_target_trail, TARGET_TRAJECTORY_WIDTH, (0.1, 1.0, 0.1, 0.35))
+    add_trajectory(scene, mujoco, right_target_trail, TARGET_TRAJECTORY_WIDTH, (0.1, 0.35, 1.0, 0.35))
+    add_trajectory(scene, mujoco, left_ik_trail, TRAJECTORY_WIDTH, (1.0, 0.55, 0.0, 0.65))
+    add_trajectory(scene, mujoco, right_ik_trail, TRAJECTORY_WIDTH, (0.75, 0.1, 1.0, 0.65))
     left_ee_pos, left_ee_rot = body_world_pose(data, left_ee_body_id)
     right_ee_pos, right_ee_rot = body_world_pose(data, right_ee_body_id)
     add_sphere(scene, mujoco, left_ee_pos, target_radius * 0.65, (1.0, 0.55, 0.0, 1.0))
@@ -241,11 +588,20 @@ def draw_markers(
             add_pose_axes(scene, mujoco, right_target_pos, right_target_rot, EE_AXIS_LENGTH, EE_AXIS_WIDTH, 1.0)
 
 
-def main() -> int:
-    """ZMQ pose를 받아 MuJoCo viewer에 marker로 표시한다."""
-    args = parse_args()
+def line_segment_points(points: list[np.ndarray]) -> np.ndarray:
+    """Viser add_line_segments용 (N, 2, 3) array를 만든다."""
+    if len(points) < 2:
+        return np.zeros((0, 2, 3), dtype=float)
+    return np.asarray([[start, end] for start, end in zip(points[:-1], points[1:])], dtype=float)
+
+
+def validate_args(args: argparse.Namespace) -> int:
+    """공통 CLI argument를 검증한다."""
     if args.timeout_ms <= 0:
         print("--timeout-ms must be > 0", file=sys.stderr)
+        return 2
+    if args.web_port <= 0:
+        print("--web-port must be > 0", file=sys.stderr)
         return 2
     if args.marker_radius <= 0:
         print("--marker-radius must be > 0", file=sys.stderr)
@@ -253,12 +609,359 @@ def main() -> int:
     if args.print_every <= 0:
         print("--print-every must be > 0", file=sys.stderr)
         return 2
+    if args.replay_rate < 0:
+        print("--replay-rate must be >= 0", file=sys.stderr)
+        return 2
+    if args.trail_length < 2:
+        print("--trail-length must be >= 2", file=sys.stderr)
+        return 2
+    if args.ik_hz <= 0:
+        print("--ik-hz must be > 0", file=sys.stderr)
+        return 2
+    if args.replay_trajectory is not None and not args.replay_trajectory.exists():
+        print(f"--replay-trajectory not found: {args.replay_trajectory}", file=sys.stderr)
+        return 2
+    return 0
 
+
+class WebPoseViewer:
+    """mjviser/Viser web viewer용 ZMQ/replay IK controller."""
+
+    def __init__(self, args: argparse.Namespace, mujoco, viser, server, model, data) -> None:
+        self.args = args
+        self.mujoco = mujoco
+        self.viser = viser
+        self.server = server
+        self.model = model
+        self.data = data
+        self.solver = make_ik_solver(args.ik_backend, args.urdf)
+        self.left_seed = np.asarray(ARMS["left"].home, dtype=float)
+        self.right_seed = np.asarray(ARMS["right"].home, dtype=float)
+        apply_bimanual_qpos(model, data, mujoco, self.left_seed, self.right_seed)
+
+        self.left_base_frame = base_frame(model, mujoco, args.urdf, "left_base_link", "left_link1", "left_joint1")
+        self.right_base_frame = base_frame(model, mujoco, args.urdf, "right_base_link", "right_link1", "right_joint1")
+        self.left_ee_body_id = body_id(model, mujoco, "left_tcp", "left_link6")
+        self.right_ee_body_id = body_id(model, mujoco, "right_tcp", "right_link6")
+        self.left_origin_world = world_pos_from_base(data, self.left_base_frame, np.zeros(3))
+        self.right_origin_world = world_pos_from_base(data, self.right_base_frame, np.zeros(3))
+
+        self.socket = None
+        self.zmq = None
+        self.replay_records = None
+        if args.replay_trajectory is None:
+            import zmq
+
+            self.zmq = zmq
+            endpoint = f"tcp://{args.host}:{args.port}"
+            context = zmq.Context.instance()
+            self.socket = context.socket(zmq.SUB)
+            self.socket.setsockopt(zmq.RCVHWM, 1)
+            self.socket.setsockopt(zmq.RCVTIMEO, 1)
+            self.socket.setsockopt_string(zmq.SUBSCRIBE, "")
+            self.socket.connect(endpoint)
+            print(f"Connected SUB to {endpoint}", flush=True)
+        else:
+            self.replay_records = load_replay_records(args.replay_trajectory)
+            print(f"Replaying {len(self.replay_records)} frames from {args.replay_trajectory}", flush=True)
+
+        self.received = 0
+        self.replay_index = 0
+        self.replay_started_at = time.monotonic()
+        self.replay_done = False
+        self.left_target_pos = None
+        self.left_target_rot = None
+        self.right_target_pos = None
+        self.right_target_rot = None
+        self.left_target_trail: list[np.ndarray] = []
+        self.right_target_trail: list[np.ndarray] = []
+        self.left_ik_trail: list[np.ndarray] = []
+        self.right_ik_trail: list[np.ndarray] = []
+        self._last_info: dict | None = None
+        self._last_ik_ms: float | None = None
+        self._teleop_frame = None
+        self._process_period_s = 1.0 / float(args.ik_hz)
+        self._last_process_at = 0.0
+
+        if self.replay_records is not None:
+            self.left_target_trail, self.right_target_trail = replay_target_trails(
+                self.replay_records,
+                data,
+                self.left_base_frame,
+                self.right_base_frame,
+            )
+
+        self._overlay_handles: list[object] = []
+        self._setup_static_web_scene()
+        self._setup_status_gui()
+
+    def close(self) -> None:
+        if self.socket is not None:
+            self.socket.close(0)
+
+    def _setup_static_web_scene(self) -> None:
+        scene = self.server.scene
+        self._teleop_frame = scene.add_frame("/teleop", show_axes=False)
+        scene.add_grid(
+            "/teleop/floor",
+            width=2.8,
+            height=2.8,
+            cell_size=0.2,
+            section_size=1.0,
+            plane="xy",
+            plane_color=(230, 235, 240),
+            plane_opacity=0.25,
+            cell_color=(120, 130, 140),
+            section_color=(80, 90, 100),
+        )
+        scene.add_frame("/teleop/world", axes_length=0.25, axes_radius=0.01, origin_radius=0.015)
+        scene.add_icosphere(
+            "/teleop/left_base",
+            radius=self.args.marker_radius * 0.5,
+            color=(0, 115, 0),
+            position=self.left_origin_world,
+        )
+        scene.add_icosphere(
+            "/teleop/right_base",
+            radius=self.args.marker_radius * 0.5,
+            color=(0, 31, 166),
+            position=self.right_origin_world,
+        )
+
+    def _setup_status_gui(self) -> None:
+        with self.server.gui.add_folder("Teleop IK"):
+            self._status = self.server.gui.add_html("")
+            self._clear_btn = self.server.gui.add_button("Clear IK Trail")
+
+            @self._clear_btn.on_click
+            def _(_) -> None:
+                self.left_ik_trail.clear()
+                self.right_ik_trail.clear()
+                if self.replay_records is None:
+                    self.left_target_trail.clear()
+                    self.right_target_trail.clear()
+
+    def _trim_live_trails(self) -> None:
+        trails = (self.left_ik_trail, self.right_ik_trail)
+        if self.replay_records is None:
+            trails = (self.left_target_trail, self.right_target_trail, self.left_ik_trail, self.right_ik_trail)
+        for trail in trails:
+            if len(trail) > self.args.trail_length:
+                del trail[: len(trail) - self.args.trail_length]
+
+    def _next_meta(self) -> dict | None:
+        if self.replay_records is None:
+            try:
+                parts = self.socket.recv_multipart(flags=self.zmq.NOBLOCK)
+            except self.zmq.Again:
+                return None
+            while True:
+                try:
+                    parts = self.socket.recv_multipart(flags=self.zmq.NOBLOCK)
+                except self.zmq.Again:
+                    break
+            if not parts:
+                return None
+            try:
+                return json.loads(parts[0].decode("utf-8"))
+            except json.JSONDecodeError as exc:
+                print(f"[{self.received + 1}] invalid JSON: {exc}; json_bytes={parts[0][:120]!r}", file=sys.stderr)
+                return None
+
+        if self.replay_done:
+            return None
+        if self.replay_index >= len(self.replay_records):
+            self.replay_done = True
+            print(f"[replay] completed {len(self.replay_records)} frames; keeping web viewer open")
+            return None
+        replay_record, self.replay_index, replay_dropped = select_realtime_replay_record(
+            self.replay_records,
+            self.replay_index,
+            self.replay_started_at,
+            self.args.replay_rate,
+        )
+        if replay_dropped:
+            print(f"[replay] dropped {replay_dropped} stale frames to keep realtime")
+        meta = replay_record.get("meta")
+        return meta if isinstance(meta, dict) else None
+
+    def step(self, model, data) -> None:
+        now = time.monotonic()
+        if now - self._last_process_at < self._process_period_s:
+            return
+        self._last_process_at = now
+
+        meta = self._next_meta()
+        if meta is None:
+            return
+        self.received += 1
+        target_world = target_world_poses_from_meta(meta, data, self.left_base_frame, self.right_base_frame)
+        if target_world[0] is None or target_world[1] is None:
+            if self.received == 1 or self.received % self.args.print_every == 0:
+                print(f"[{self.received}] waiting for left/right target pos+quat; ee_frame={ee_frame_from_meta(meta)!r}")
+            return
+
+        self.left_target_pos, self.left_target_rot = target_world[0]
+        self.right_target_pos, self.right_target_rot = target_world[1]
+        try:
+            ik_started_at = time.perf_counter()
+            left_q, right_q, info = solve_pose_frame(
+                self.solver,
+                meta,
+                self.left_seed,
+                self.right_seed,
+                DEFAULT_QUAT_ORDER,
+            )
+            self._last_ik_ms = (time.perf_counter() - ik_started_at) * 1000.0
+            self._last_info = info
+        except (ValueError, RuntimeError) as exc:
+            print(f"[{self.received}] IK skipped: {exc}", file=sys.stderr)
+            return
+
+        self.left_seed = np.asarray(left_q, dtype=float)
+        self.right_seed = np.asarray(right_q, dtype=float)
+        apply_bimanual_qpos(model, data, self.mujoco, self.left_seed, self.right_seed)
+        left_ik_pos, _left_ik_rot = body_world_pose(data, self.left_ee_body_id)
+        right_ik_pos, _right_ik_rot = body_world_pose(data, self.right_ee_body_id)
+
+        if self.replay_records is None:
+            self.left_target_trail.append(np.asarray(self.left_target_pos, dtype=float).copy())
+            self.right_target_trail.append(np.asarray(self.right_target_pos, dtype=float).copy())
+        self.left_ik_trail.append(np.asarray(left_ik_pos, dtype=float).copy())
+        self.right_ik_trail.append(np.asarray(right_ik_pos, dtype=float).copy())
+        self._trim_live_trails()
+
+        if self.received == 1 or self.received % self.args.print_every == 0:
+            left_err = float(np.linalg.norm(left_ik_pos - self.left_target_pos))
+            right_err = float(np.linalg.norm(right_ik_pos - self.right_target_pos))
+            left_info = self._last_info.get("left_info", {})
+            right_info = self._last_info.get("right_info", {})
+            print(
+                f"[{self.received}] seq={meta.get('seq')} ee_frame={ee_frame_from_meta(meta)} "
+                f"ik_time={self._last_ik_ms:.2f}ms "
+                f"err_mm(L/R)=({left_err * 1000.0:.1f}, {right_err * 1000.0:.1f}) "
+                f"success(L/R)=({left_info.get('success')}, {right_info.get('success')})"
+            )
+
+    def render(self, scene) -> None:
+        scene.update_from_mjdata(self.data)
+        if self._teleop_frame is not None:
+            self._teleop_frame.position = np.asarray(getattr(scene, "_scene_offset", np.zeros(3)), dtype=float)
+        self._update_web_overlay()
+
+    def _remove_overlay_handles(self) -> None:
+        for handle in self._overlay_handles:
+            try:
+                handle.remove()
+            except Exception:
+                pass
+        self._overlay_handles.clear()
+
+    def _add_line(self, name: str, points: list[np.ndarray], color: tuple[int, int, int], width: float) -> None:
+        segments = line_segment_points(points)
+        if segments.size == 0:
+            return
+        self._overlay_handles.append(
+            self.server.scene.add_line_segments(name, segments, color, line_width=width)
+        )
+
+    def _add_target(self, name: str, pos: np.ndarray | None, rot: np.ndarray | None, color: tuple[int, int, int]) -> None:
+        if pos is None:
+            return
+        self._overlay_handles.append(
+            self.server.scene.add_icosphere(
+                f"{name}_sphere",
+                radius=self.args.marker_radius,
+                color=color,
+                position=pos,
+                opacity=0.9,
+            )
+        )
+        if rot is not None:
+            self._overlay_handles.append(
+                self.server.scene.add_frame(
+                    f"{name}_frame",
+                    axes_length=EE_AXIS_LENGTH,
+                    axes_radius=EE_AXIS_WIDTH,
+                    origin_radius=None,
+                    position=pos,
+                    wxyz=quat_wxyz_from_rot(rot),
+                )
+            )
+
+    def _update_status(self) -> None:
+        left_err = right_err = None
+        if self.left_target_pos is not None and self.left_ik_trail:
+            left_err = float(np.linalg.norm(self.left_ik_trail[-1] - self.left_target_pos)) * 1000.0
+        if self.right_target_pos is not None and self.right_ik_trail:
+            right_err = float(np.linalg.norm(self.right_ik_trail[-1] - self.right_target_pos)) * 1000.0
+        self._status.content = (
+            f"<div style='line-height:1.35'>"
+            f"<b>frames</b>: {self.received}<br/>"
+            f"<b>IK</b>: {'n/a' if self._last_ik_ms is None else f'{self._last_ik_ms:.2f} ms'}<br/>"
+            f"<b>err L/R</b>: "
+            f"{'n/a' if left_err is None else f'{left_err:.1f} mm'} / "
+            f"{'n/a' if right_err is None else f'{right_err:.1f} mm'}"
+            f"</div>"
+        )
+
+    def _update_web_overlay(self) -> None:
+        self._remove_overlay_handles()
+        self._add_line("/teleop/target_left_line", self.left_target_trail, (26, 255, 26), 2.0)
+        self._add_line("/teleop/target_right_line", self.right_target_trail, (26, 90, 255), 2.0)
+        self._add_line("/teleop/ik_left_line", self.left_ik_trail, (255, 140, 0), 3.0)
+        self._add_line("/teleop/ik_right_line", self.right_ik_trail, (191, 26, 255), 3.0)
+        self._add_target("/teleop/left_target", self.left_target_pos, self.left_target_rot, (26, 255, 26))
+        self._add_target("/teleop/right_target", self.right_target_pos, self.right_target_rot, (26, 90, 255))
+        self._update_status()
+
+
+def run_web_viewer(args: argparse.Namespace) -> int:
+    """공식 mjviser/Viser 기반 web viewer를 실행한다."""
     try:
-        import zmq
-    except ImportError:
-        print("pyzmq is not installed. Install it with: python -m pip install pyzmq", file=sys.stderr)
+        import mujoco
+        import viser
+        from mjviser import Viewer
+    except ImportError as exc:
+        print(f"web viewer import failed: {exc}", file=sys.stderr)
         return 1
+
+    model = mujoco.MjModel.from_xml_path(str(args.urdf))
+    data = mujoco.MjData(model)
+    server = viser.ViserServer(port=args.web_port)
+    controller = WebPoseViewer(args, mujoco, viser, server, model, data)
+
+    print(f"Loaded URDF: {args.urdf}", flush=True)
+    print(f"IK backend: {args.ik_backend}", flush=True)
+    print(f"Open browser URL printed by Viser above. Web port={args.web_port}", flush=True)
+    print("Target EE: left=green, right=blue. IK/MuJoCo EE trajectory: left=orange, right=purple.", flush=True)
+    try:
+        Viewer(
+            model,
+            data,
+            step_fn=controller.step,
+            render_fn=controller.render,
+            server=server,
+        ).run()
+    finally:
+        controller.close()
+    return 0
+
+
+def run_native_viewer(args: argparse.Namespace) -> int:
+    """ZMQ/replay pose를 IK로 풀고 native MuJoCo viewer에 적용/표시한다."""
+
+    zmq = None
+    replay_records = None
+    if args.replay_trajectory is None:
+        try:
+            import zmq
+        except ImportError:
+            print("pyzmq is not installed. Install it with: python -m pip install pyzmq", file=sys.stderr)
+            return 1
+    else:
+        replay_records = load_replay_records(args.replay_trajectory)
+
     try:
         import mujoco
         import mujoco.viewer
@@ -268,7 +971,10 @@ def main() -> int:
 
     model = mujoco.MjModel.from_xml_path(str(args.urdf))
     data = mujoco.MjData(model)
-    mujoco.mj_forward(model, data)
+    solver = make_ik_solver(args.ik_backend, args.urdf)
+    left_seed = np.asarray(ARMS["left"].home, dtype=float)
+    right_seed = np.asarray(ARMS["right"].home, dtype=float)
+    apply_bimanual_qpos(model, data, mujoco, left_seed, right_seed)
     left_base_frame = base_frame(model, mujoco, args.urdf, "left_base_link", "left_link1", "left_joint1")
     right_base_frame = base_frame(model, mujoco, args.urdf, "right_base_link", "right_link1", "right_joint1")
     left_ee_body_id = body_id(model, mujoco, "left_tcp", "left_link6")
@@ -276,96 +982,208 @@ def main() -> int:
     left_origin_world = world_pos_from_base(data, left_base_frame, np.zeros(3))
     right_origin_world = world_pos_from_base(data, right_base_frame, np.zeros(3))
     origin_radius = args.marker_radius * 0.5
+    static_target_line = replay_records is not None
 
-    endpoint = f"tcp://{args.host}:{args.port}"
-    context = zmq.Context.instance()
-    socket = context.socket(zmq.SUB)
-    socket.setsockopt(zmq.RCVHWM, 4)
-    socket.setsockopt(zmq.RCVTIMEO, args.timeout_ms)
-    socket.setsockopt_string(zmq.SUBSCRIBE, "")
-    socket.connect(endpoint)
+    socket = None
+    if replay_records is None:
+        endpoint = f"tcp://{args.host}:{args.port}"
+        context = zmq.Context.instance()
+        socket = context.socket(zmq.SUB)
+        socket.setsockopt(zmq.RCVHWM, 1)
+        socket.setsockopt(zmq.RCVTIMEO, args.timeout_ms)
+        socket.setsockopt_string(zmq.SUBSCRIBE, "")
+        socket.connect(endpoint)
+    else:
+        endpoint = f"replay:{args.replay_trajectory}"
 
     print(f"Loaded URDF: {args.urdf}")
-    print(f"Connected SUB to {endpoint}")
-    print("Target EE: left=green, right=blue. YOR EE: left=orange, right=purple.")
+    print(f"IK backend: {args.ik_backend}")
+    if replay_records is None:
+        print(f"Connected SUB to {endpoint}")
+    else:
+        print(f"Replaying {len(replay_records)} frames from {args.replay_trajectory}")
+    print("Target EE: left=green, right=blue. IK/MuJoCo EE: left=orange, right=purple.")
+    print("Trajectory line: target=green/blue, IK EE=orange/purple.")
     print("Origin: world=white, left base=dark green, right base=dark blue.")
     print("World axes: +X=red, +Y=green, +Z=blue.")
-    print("Incoming target EE pos/quat is displayed directly in MuJoCo world frame.")
+    print("Target pose is converted to MuJoCo world using meta ee_frame before drawing.")
+    if static_target_line:
+        print("Replay target trajectory line: precomputed with all replay points.")
+    else:
+        print("Live target trajectory line: accumulated from received frames.")
+    print(f"Initial IK seed from config.py home: left={np.round(left_seed, 4).tolist()} right={np.round(right_seed, 4).tolist()}")
 
     received = 0
+    replay_index = 0
+    replay_started_at = time.monotonic()
+    replay_done = False
     left_target_pos = None
     left_target_rot = None
     right_target_pos = None
     right_target_rot = None
+    process_period_s = 1.0 / float(args.ik_hz)
+    last_process_at = 0.0
+    if replay_records is not None:
+        left_target_trail, right_target_trail = replay_target_trails(
+            replay_records,
+            data,
+            left_base_frame,
+            right_base_frame,
+        )
+    else:
+        left_target_trail = []
+        right_target_trail = []
+    left_ik_trail: list[np.ndarray] = []
+    right_ik_trail: list[np.ndarray] = []
+
+    def trim_trails() -> None:
+        live_trails = (left_ik_trail, right_ik_trail) if static_target_line else (
+            left_target_trail,
+            right_target_trail,
+            left_ik_trail,
+            right_ik_trail,
+        )
+        for trail in live_trails:
+            if len(trail) > args.trail_length:
+                del trail[: len(trail) - args.trail_length]
+
+    def draw_current(viewer) -> None:
+        with viewer.lock():
+            draw_markers(
+                viewer.user_scn,
+                mujoco,
+                data,
+                origin_radius,
+                left_origin_world,
+                right_origin_world,
+                left_ee_body_id,
+                right_ee_body_id,
+                left_target_pos,
+                left_target_rot,
+                right_target_pos,
+                right_target_rot,
+                left_target_trail,
+                right_target_trail,
+                left_ik_trail,
+                right_ik_trail,
+                args.marker_radius,
+            )
+        viewer.sync()
+
     with mujoco.viewer.launch_passive(model, data) as viewer:
         while viewer.is_running():
-            try:
-                parts = socket.recv_multipart()
-            except zmq.Again:
-                with viewer.lock():
-                    draw_markers(
-                        viewer.user_scn,
-                        mujoco,
-                        data,
-                        origin_radius,
-                        left_origin_world,
-                        right_origin_world,
-                        left_ee_body_id,
-                        right_ee_body_id,
-                        left_target_pos,
-                        left_target_rot,
-                        right_target_pos,
-                        right_target_rot,
-                        args.marker_radius,
-                    )
-                viewer.sync()
-                continue
+            if replay_records is not None:
+                now_monotonic = time.monotonic()
+                if now_monotonic - last_process_at < process_period_s:
+                    draw_current(viewer)
+                    time.sleep(0.001)
+                    continue
+                last_process_at = now_monotonic
+
+            if replay_records is None:
+                try:
+                    parts = socket.recv_multipart()
+                except zmq.Again:
+                    draw_current(viewer)
+                    continue
+                while True:
+                    try:
+                        parts = socket.recv_multipart(flags=zmq.NOBLOCK)
+                    except zmq.Again:
+                        break
+                if not parts:
+                    continue
+                try:
+                    meta = json.loads(parts[0].decode("utf-8"))
+                except json.JSONDecodeError as exc:
+                    print(f"[{received + 1}] invalid JSON: {exc}; json_bytes={parts[0][:120]!r}", file=sys.stderr)
+                    continue
+            else:
+                if replay_done:
+                    draw_current(viewer)
+                    time.sleep(0.01)
+                    continue
+                if replay_index >= len(replay_records):
+                    replay_done = True
+                    print(f"[replay] completed {len(replay_records)} frames; keeping viewer open")
+                    continue
+                replay_record, replay_index, replay_dropped = select_realtime_replay_record(
+                    replay_records,
+                    replay_index,
+                    replay_started_at,
+                    args.replay_rate,
+                )
+                if replay_dropped:
+                    print(f"[replay] dropped {replay_dropped} stale frames to keep realtime")
+                meta = replay_record["meta"]
 
             received += 1
             now = time.time()
-            if not parts:
+            target_world = target_world_poses_from_meta(meta, data, left_base_frame, right_base_frame)
+            if target_world[0] is None or target_world[1] is None:
+                if received == 1 or received % args.print_every == 0:
+                    print(f"[{received}] waiting for left/right target pos+quat; ee_frame={ee_frame_from_meta(meta)!r}")
                 continue
+            left_target_pos, left_target_rot = target_world[0]
+            right_target_pos, right_target_rot = target_world[1]
+
             try:
-                meta = json.loads(parts[0].decode("utf-8"))
-            except json.JSONDecodeError as exc:
-                print(f"[{received}] invalid JSON: {exc}; json_bytes={parts[0][:120]!r}", file=sys.stderr)
+                ik_started_at = time.perf_counter()
+                left_q, right_q, info = solve_pose_frame(
+                    solver,
+                    meta,
+                    left_seed,
+                    right_seed,
+                    DEFAULT_QUAT_ORDER,
+                )
+                ik_elapsed_ms = (time.perf_counter() - ik_started_at) * 1000.0
+            except (ValueError, RuntimeError) as exc:
+                print(f"[{received}] IK skipped: {exc}", file=sys.stderr)
+                draw_current(viewer)
                 continue
 
-            left = pose_from_meta(meta, "left")
-            right = pose_from_meta(meta, "right")
-            if left is not None:
-                left_target_pos = left[0]
-                left_target_rot = None if left[1] is None else rot_from_quat_xyzw(left[1])
-            if right is not None:
-                right_target_pos = right[0]
-                right_target_rot = None if right[1] is None else rot_from_quat_xyzw(right[1])
+            left_seed = np.asarray(left_q, dtype=float)
+            right_seed = np.asarray(right_q, dtype=float)
+            apply_bimanual_qpos(model, data, mujoco, left_seed, right_seed)
+            left_ik_pos, _left_ik_rot = body_world_pose(data, left_ee_body_id)
+            right_ik_pos, _right_ik_rot = body_world_pose(data, right_ee_body_id)
 
-            with viewer.lock():
-                draw_markers(
-                    viewer.user_scn,
-                    mujoco,
-                    data,
-                    origin_radius,
-                    left_origin_world,
-                    right_origin_world,
-                    left_ee_body_id,
-                    right_ee_body_id,
-                    left_target_pos,
-                    left_target_rot,
-                    right_target_pos,
-                    right_target_rot,
-                    args.marker_radius,
-                )
-            viewer.sync()
+            if not static_target_line:
+                left_target_trail.append(np.asarray(left_target_pos, dtype=float).copy())
+                right_target_trail.append(np.asarray(right_target_pos, dtype=float).copy())
+            left_ik_trail.append(np.asarray(left_ik_pos, dtype=float).copy())
+            right_ik_trail.append(np.asarray(right_ik_pos, dtype=float).copy())
+            trim_trails()
+            draw_current(viewer)
 
             if received == 1 or received % args.print_every == 0:
+                left_err = float(np.linalg.norm(left_ik_pos - left_target_pos))
+                right_err = float(np.linalg.norm(right_ik_pos - right_target_pos))
+                left_info = info.get("left_info", {})
+                right_info = info.get("right_info", {})
                 print(
-                    f"[{received}] seq={meta.get('seq')} host_time={now:.6f} "
+                    f"[{received}] seq={meta.get('seq')} ee_frame={ee_frame_from_meta(meta)} host_time={now:.6f} "
+                    f"ik_time={ik_elapsed_ms:.2f}ms "
+                    f"err_mm(L/R)=({left_err * 1000.0:.1f}, {right_err * 1000.0:.1f}) "
+                    f"success(L/R)=({left_info.get('success')}, {right_info.get('success')}) "
                     f"left_target={None if left_target_pos is None else np.round(left_target_pos, 4).tolist()} "
                     f"right_target={None if right_target_pos is None else np.round(right_target_pos, 4).tolist()}"
                 )
 
+    if socket is not None:
+        socket.close(0)
     return 0
+
+
+def main() -> int:
+    """CLI entrypoint."""
+    args = parse_args()
+    arg_error = validate_args(args)
+    if arg_error:
+        return arg_error
+    if args.viewer == "web":
+        return run_web_viewer(args)
+    return run_native_viewer(args)
 
 
 if __name__ == "__main__":

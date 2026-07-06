@@ -39,6 +39,8 @@ class RobotApplyConfig:
     torque_limit: float = 1.0
     home_settle_s: float = 3.0
     home_on_shutdown: bool = True
+    home_last_joint_first: bool = True
+    shutdown_pose: str = "home"
     prompt_on_shutdown: bool = True
     print_gravity_summary: bool = True
     confirm_before_enable: bool = True
@@ -61,6 +63,8 @@ class PiperRobotApplier:
 
     def __init__(self, config: RobotApplyConfig):
         """arm config를 만들고 PiperArm 핸들을 준비한다."""
+        if config.shutdown_pose not in ("home", "disable"):
+            raise ValueError("shutdown_pose must be 'home' or 'disable'")
         self.config = config
         self.arm = self._make_arm(config)
         self.connected = False
@@ -78,6 +82,8 @@ class PiperRobotApplier:
 
     def enable(self) -> None:
         """torque를 켜고 현재 자세 hold streaming을 시작한다."""
+        if self.enabled:
+            return
         if not self.connected:
             self.connect()
         if self.config.confirm_before_enable:
@@ -93,6 +99,22 @@ class PiperRobotApplier:
         q_now = self.connect()
         self.enable()
         return q_now
+
+    def home_target(self) -> np.ndarray:
+        """설정된 home joint pose를 반환한다."""
+        return np.asarray(self.arm.cfg.home, dtype=float)
+
+    def apply_home(self) -> None:
+        """설정된 home joint pose를 현재 target으로 적용한다."""
+        self.apply(self.home_target())
+
+    def disable_pose_target(self) -> np.ndarray:
+        """설정된 disable joint pose를 반환한다."""
+        return np.asarray(self.arm.cfg.disable_pose or self.arm.cfg.home, dtype=float)
+
+    def apply_disable_pose(self) -> None:
+        """설정된 disable joint pose를 현재 target으로 적용한다."""
+        self.apply(self.disable_pose_target())
 
     def can_start_from(self, q_target: np.ndarray) -> tuple[bool, np.ndarray, np.ndarray]:
         """현재 feedback과 q_target이 충분히 가까운지 확인한다.
@@ -171,6 +193,10 @@ class PiperRobotApplier:
         """현재 로봇 joint angle feedback을 rad 단위로 반환한다."""
         return self.arm.get_joint_angles()
 
+    def stream_stats(self) -> dict[str, float]:
+        """MIT streaming thread의 실제 송신 통계를 반환한다."""
+        return self.arm.stream_stats()
+
     def shutdown(self) -> None:
         """필요하면 home으로 보낸 뒤 torque off와 disconnect를 수행한다."""
         if self.enabled:
@@ -179,6 +205,8 @@ class PiperRobotApplier:
                 home_settle_s=self.config.home_settle_s,
                 home_on_exit=self.config.home_on_shutdown,
                 disable_prompt=self.config.prompt_on_shutdown,
+                home_last_joint_first=self.config.home_last_joint_first,
+                exit_pose=self.config.shutdown_pose,
             )
             self.enabled = False
 
