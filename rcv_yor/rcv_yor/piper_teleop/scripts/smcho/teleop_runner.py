@@ -7,7 +7,6 @@
 from __future__ import annotations
 
 import argparse
-import json
 from dataclasses import replace
 from pathlib import Path
 import sys
@@ -25,27 +24,29 @@ from rcv_yor.piper_teleop.scripts.smcho.pinocchio_ik_solver import (  # noqa: E4
     BimanualPiperIKSolver as PinocchioBimanualPiperIKSolver,
     DEFAULT_URDF_PATH,
     IKSolverConfig as PinocchioIKSolverConfig,
-    _quat_to_rot,
 )
 from rcv_yor.piper_teleop.config import ARMS  # noqa: E402
-from rcv_yor.piper_teleop.scripts.smcho.robot_apply import (  # noqa: E402
+from rcv_yor.piper_teleop.scripts.smcho.piper_robot_applier import (  # noqa: E402
     PiperRobotApplier,
     RobotApplyConfig,
 )
-from rcv_yor.piper_teleop.scripts.smcho.utils import (  # noqa: E402
+from rcv_yor.piper_teleop.scripts.smcho.target_source import (  # noqa: E402
+    TargetSource,
+    feedback_q_from_replay_record,
+    target_robot_base_poses,
+)
+from rcv_yor.piper_teleop.scripts.smcho.diagnostics import (  # noqa: E402
     DEFAULT_PLOT_SINGULARITY,
     DEFAULT_SLOW_IK_WARN_MS,
+    PLOT_OUTPUT_DIR,
     DebugLog,
     RuntimeDiagnostics,
     append_ee_plot_sample,
     append_ik_timing_sample,
     count_ik_side_issue,
     default_ee_plot_path,
-    feedback_q_from_replay_record,
-    load_replay_records,
-    rot_to_rpy,
+    output_path_for,
     save_ee_plot,
-    select_realtime_replay_record,
 )
 
 
@@ -63,6 +64,10 @@ DEFAULT_START_MAX_EE_POS_DELTA = 0.15
 DEFAULT_MAX_LIVE_JOINT_DELTA = 0.50
 DEFAULT_STREAM_HZ = 40.0
 DEFAULT_STREAM_VEL = 1.2
+DEFAULT_PRESTART_REPLAY = True
+DEFAULT_PRESTART_TOLERANCE = 0.05
+DEFAULT_PRESTART_TIMEOUT_S = 30.0
+DEFAULT_PRESTART_POLL_S = 0.05
 DEFAULT_EE_FRAME = "robot_base"
 DEFAULT_QUAT_ORDER = "xyzw"
 REQUIRE_SQUEEZE = True
@@ -74,7 +79,7 @@ HOME_ON_SHUTDOWN = False
 def parse_args() -> argparse.Namespace:
     """CLI argument를 읽는다."""
     parser = argparse.ArgumentParser(
-        prog="zmq_robot_receiver",
+        prog="teleop_runner",
         description=(
             "Unity RealTrajectorySend ZMQ를 subscribe하고, 실제 로봇 feedback q를 읽어 "
             "IK를 푼 뒤 양팔 Piper에 joint target을 적용한다."
@@ -82,6 +87,7 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument("--host", default=DEFAULT_HOST, help="ZMQ host")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT, help="ZMQ port")
+    parser.add_argument("--urdf", type=Path, default=DEFAULT_URDF_PATH, help="URDF path for IK/FK")
     parser.add_argument(
         "--ik-backend",
         choices=("pinocchio", "pyroki"),
@@ -104,6 +110,11 @@ def parse_args() -> argparse.Namespace:
         "--ik-test-ignore-recorded-seed",
         action="store_true",
         help="--ik-test replay에서 기록된 feedback q seed를 무시하고 이전 IK 결과를 seed로 사용한다",
+    )
+    parser.add_argument(
+        "--ik-test-ignore-gates",
+        action="store_true",
+        help="--ik-test에서 squeeze/start gate를 무시하고 모든 valid target pose를 IK로 푼다",
     )
     parser.add_argument(
         "--home-on-start",
@@ -162,93 +173,29 @@ def parse_args() -> argparse.Namespace:
         default=1.0,
         help="replay 시간 배속. 1.0이면 record timing 그대로, 0이면 가능한 빠르게 처리",
     )
-    return parser.parse_args()
-
-
-# ---------------------------------------------------------------------------
-# ZMQ pose parsing, frame conversion, and IK dispatch
-# ---------------------------------------------------------------------------
-
-
-def pose_from_meta(meta: dict, side: str) -> tuple[np.ndarray, np.ndarray] | None:
-    """meta에서 side의 pos/quat를 꺼낸다."""
-    pose = meta.get(side)
-    if not isinstance(pose, dict):
-        return None
-    pos = pose.get("pos")
-    quat = pose.get("quat")
-    if pos is None or quat is None or len(pos) != 3 or len(quat) != 4:
-        return None
-    return np.asarray(pos, dtype=float), np.asarray(quat, dtype=float)
-
-
-def squeeze_pressed(meta: dict, side: str, threshold: float, *, allow_analog: bool = False) -> bool:
-    """ZMQ buttons에서 side hand trigger(squeeze)가 눌렸는지 읽는다."""
-    buttons = meta.get("buttons")
-    if not isinstance(buttons, dict):
-        return False
-    side_buttons = buttons.get(side)
-    if not isinstance(side_buttons, dict):
-        return False
-    pressed = side_buttons.get("hand_trigger_pressed")
-    if isinstance(pressed, bool):
-        return pressed
-    if not allow_analog:
-        return False
-    value = side_buttons.get("hand_trigger")
-    if isinstance(value, (int, float)):
-        return float(value) >= threshold
-    return False
-
-
-def both_squeezes_pressed(meta: dict, threshold: float, *, allow_analog: bool = False) -> bool:
-    """left/right squeeze가 둘 다 눌렸을 때만 True."""
-    return squeeze_pressed(meta, "left", threshold, allow_analog=allow_analog) and squeeze_pressed(
-        meta,
-        "right",
-        threshold,
-        allow_analog=allow_analog,
+    parser.add_argument(
+        "--no-require-squeeze",
+        action="store_true",
+        help="hand trigger squeeze gate를 끄고 valid target pose만 있으면 적용한다",
     )
-
-
-def pose_to_root_6d(solver, pos: np.ndarray, quat: np.ndarray, quat_order: str) -> np.ndarray:
-    """root/robot_base 기준 [pos, quat]을 IK solver의 6D pose로 바꾼다."""
-    rot = _quat_to_rot(quat, quat_order)
-    rpy = rot_to_rpy(rot)
-    return np.concatenate((np.asarray(pos, dtype=float), np.asarray(rpy, dtype=float)))
-
-
-def ee_frame_from_meta(meta: dict) -> str:
-    """ZMQ pose frame을 읽는다. 명시되지 않으면 robot_base 기준으로 취급한다."""
-    ee_frame = meta.get("ee_frame", DEFAULT_EE_FRAME)
-    if ee_frame in (None, ""):
-        return DEFAULT_EE_FRAME
-    return str(ee_frame)
-
-
-def zmq_target_robot_base_poses(
-    solver: BimanualPiperIKSolver,
-    meta: dict,
-    quat_order: str,
-) -> tuple[np.ndarray, np.ndarray] | None:
-    """ZMQ target pose를 robot base(root) 기준 [pos, rpy]로 변환한다."""
-    left = pose_from_meta(meta, "left")
-    right = pose_from_meta(meta, "right")
-    if left is None or right is None:
-        return None
-
-    ee_frame = ee_frame_from_meta(meta)
-    if ee_frame == "arm_base":
-        return (
-            solver.left.base_pose_to_world_pose(left[0], left[1], quat_order=quat_order),
-            solver.right.base_pose_to_world_pose(right[0], right[1], quat_order=quat_order),
-        )
-    if ee_frame == "robot_base":
-        return (
-            pose_to_root_6d(solver.left, left[0], left[1], quat_order),
-            pose_to_root_6d(solver.right, right[0], right[1], quat_order),
-        )
-    return None
+    parser.add_argument(
+        "--no-prestart-replay",
+        action="store_true",
+        help="replay 시작 전 첫 IK joint pose로 천천히 이동하는 prestart를 끈다",
+    )
+    parser.add_argument(
+        "--prestart-tolerance",
+        type=float,
+        default=DEFAULT_PRESTART_TOLERANCE,
+        help="replay prestart 도착 판정 joint tolerance(rad)",
+    )
+    parser.add_argument(
+        "--prestart-timeout-s",
+        type=float,
+        default=DEFAULT_PRESTART_TIMEOUT_S,
+        help="replay prestart 도착 대기 timeout(s). 0이면 timeout 없음",
+    )
+    return parser.parse_args()
 
 
 def read_feedback_q(left_robot: PiperRobotApplier, right_robot: PiperRobotApplier) -> tuple[np.ndarray, np.ndarray]:
@@ -268,52 +215,30 @@ def read_feedback_q(left_robot: PiperRobotApplier, right_robot: PiperRobotApplie
 
 def solve_pose_frame(
     solver: BimanualPiperIKSolver,
-    meta: dict,
+    target_poses: tuple[np.ndarray, np.ndarray],
     current_left_q: np.ndarray,
     current_right_q: np.ndarray,
-    quat_order: str,
 ) -> tuple[np.ndarray, np.ndarray, dict]:
-    """ZMQ pose frame 하나를 실제 feedback q seed 기준 IK joint target으로 바꾼다."""
-    left = pose_from_meta(meta, "left")
-    right = pose_from_meta(meta, "right")
-    if left is None or right is None:
-        raise ValueError("meta must contain left/right pos and quat")
-
-    ee_frame = ee_frame_from_meta(meta)
-    if ee_frame == "arm_base":
-        result = solver.solve_base_poses(
-            left[0],
-            left[1],
-            right[0],
-            right[1],
+    """Solve one already-parsed robot_base target pose frame."""
+    left_pose, right_pose = target_poses
+    if hasattr(solver, "solve_world_poses"):
+        result = solver.solve_world_poses(
+            left_pose,
+            right_pose,
             current_left_q=current_left_q,
             current_right_q=current_right_q,
-            quat_order=quat_order,
         )
         return result["left_q"], result["right_q"], result
 
-    if ee_frame == "robot_base":
-        left_pose = pose_to_root_6d(solver.left, left[0], left[1], quat_order)
-        right_pose = pose_to_root_6d(solver.right, right[0], right[1], quat_order)
-        if hasattr(solver, "solve_world_poses"):
-            result = solver.solve_world_poses(
-                left_pose,
-                right_pose,
-                current_left_q=current_left_q,
-                current_right_q=current_right_q,
-            )
-            return result["left_q"], result["right_q"], result
-        left_started_at = time.perf_counter()
-        left_q, left_info = solver.left.solve_realtime(left_pose, current_q=current_left_q)
-        left_info["solve_time_ms"] = (time.perf_counter() - left_started_at) * 1000.0
-        right_started_at = time.perf_counter()
-        right_q, right_info = solver.right.solve_realtime(right_pose, current_q=current_right_q)
-        right_info["solve_time_ms"] = (time.perf_counter() - right_started_at) * 1000.0
-        left_info["target_pose_world"] = left_pose
-        right_info["target_pose_world"] = right_pose
-        return left_q, right_q, {"left_info": left_info, "right_info": right_info}
-
-    raise ValueError(f"unsupported ee_frame: {ee_frame!r}")
+    left_started_at = time.perf_counter()
+    left_q, left_info = solver.left.solve_realtime(left_pose, current_q=current_left_q)
+    left_info["solve_time_ms"] = (time.perf_counter() - left_started_at) * 1000.0
+    right_started_at = time.perf_counter()
+    right_q, right_info = solver.right.solve_realtime(right_pose, current_q=current_right_q)
+    right_info["solve_time_ms"] = (time.perf_counter() - right_started_at) * 1000.0
+    left_info["target_pose_world"] = left_pose
+    right_info["target_pose_world"] = right_pose
+    return left_q, right_q, {"left_info": left_info, "right_info": right_info}
 
 
 # ---------------------------------------------------------------------------
@@ -432,7 +357,7 @@ def make_robot(
     return PiperRobotApplier(config)
 
 
-def make_ik_solver(backend: str):
+def make_ik_solver(backend: str, urdf_path: Path):
     """선택된 IK backend의 bimanual solver를 만든다."""
     if backend == "pinocchio":
         ik_config = PinocchioIKSolverConfig(
@@ -442,7 +367,7 @@ def make_ik_solver(backend: str):
             damping=0.03,
         )
         return PinocchioBimanualPiperIKSolver(
-            urdf_path=DEFAULT_URDF_PATH,
+            urdf_path=urdf_path,
             left_config=ik_config,
             right_config=ik_config,
         )
@@ -452,7 +377,7 @@ def make_ik_solver(backend: str):
             jax_runtime_summary,
         )
 
-        solver = PyrokiBimanualPiperIKSolver(urdf_path=DEFAULT_URDF_PATH)
+        solver = PyrokiBimanualPiperIKSolver(urdf_path=urdf_path)
         print(f"PyRoki JAX runtime: {jax_runtime_summary()}")
         return solver
     raise ValueError(f"unsupported IK backend: {backend!r}")
@@ -560,6 +485,146 @@ def move_home_on_start(
     print("Startup home move command sent.")
 
 
+def first_replay_ik_start_pose(
+    source: TargetSource,
+    solver: BimanualPiperIKSolver,
+    left_seed: np.ndarray,
+    right_seed: np.ndarray,
+) -> tuple[int, np.ndarray, np.ndarray, dict] | None:
+    """Replay trajectory의 첫 valid target pose를 IK로 풀어 시작 joint pose를 만든다."""
+    if source.replay_records is None:
+        return None
+    for frame_index, record in enumerate(source.replay_records):
+        meta = record.get("meta")
+        if not isinstance(meta, dict):
+            continue
+        target_poses = target_robot_base_poses(
+            solver,
+            meta,
+            DEFAULT_QUAT_ORDER,
+            DEFAULT_EE_FRAME,
+        )
+        if target_poses is None:
+            continue
+        left_q, right_q, info = solve_pose_frame(solver, target_poses, left_seed, right_seed)
+        return frame_index, np.asarray(left_q, dtype=float), np.asarray(right_q, dtype=float), info
+    return None
+
+
+def wait_until_joint_targets_reached(
+    left_robot: PiperRobotApplier,
+    right_robot: PiperRobotApplier,
+    left_target: np.ndarray,
+    right_target: np.ndarray,
+    *,
+    tolerance: float,
+    timeout_s: float,
+    poll_s: float = DEFAULT_PRESTART_POLL_S,
+) -> tuple[np.ndarray, np.ndarray]:
+    """양팔 feedback이 target joint pose 근처에 들어올 때까지 기다린다."""
+    deadline = None if timeout_s <= 0.0 else time.monotonic() + timeout_s
+    last_report_at = 0.0
+    while True:
+        left_q, right_q = read_feedback_q(left_robot, right_robot)
+        left_err = np.asarray(left_target, dtype=float) - left_q
+        right_err = np.asarray(right_target, dtype=float) - right_q
+        max_err = float(max(np.max(np.abs(left_err)), np.max(np.abs(right_err))))
+        if max_err <= tolerance:
+            return left_q, right_q
+
+        now = time.monotonic()
+        if now - last_report_at >= 1.0:
+            side, joint_index, joint_delta, joint_now, joint_target = max_joint_delta_detail(
+                left_q,
+                right_q,
+                left_target,
+                right_target,
+            )
+            print(
+                "Replay prestart moving... "
+                f"max_joint_delta={max_err:.3f} rad > {tolerance:.3f} rad "
+                f"at {side}_j{joint_index} now={joint_now:.3f} "
+                f"target={joint_target:.3f} delta={joint_delta:.3f}"
+            )
+            last_report_at = now
+
+        if deadline is not None and now >= deadline:
+            raise RuntimeError(
+                "replay prestart timed out: "
+                f"max_joint_delta={max_err:.3f} rad > {tolerance:.3f} rad"
+            )
+        time.sleep(poll_s)
+
+
+def reset_replay_source_for_operator_start(source: TargetSource) -> None:
+    """Prestart/Enter 이후 replay를 첫 frame부터 다시 시작하도록 clock을 초기화한다."""
+    if source.replay_records is None:
+        return
+    source.replay_index = 0
+    source.replay_dropped_total = 0
+    source.replay_started_at = time.monotonic()
+    source.record_started_at = time.monotonic()
+    source.processed = 0
+    source.source_frames_seen = 0
+    source.last_seq = None
+
+
+def prestart_replay_to_first_ik_pose(
+    source: TargetSource,
+    solver: BimanualPiperIKSolver,
+    left_robot: PiperRobotApplier,
+    right_robot: PiperRobotApplier,
+    left_seed: np.ndarray,
+    right_seed: np.ndarray,
+    args: argparse.Namespace,
+) -> tuple[np.ndarray, np.ndarray, bool]:
+    """Replay 시작 전에 첫 IK joint pose로 천천히 이동하고 Enter 후 replay를 시작한다."""
+    if source.replay_records is None or args.no_prestart_replay or not DEFAULT_PRESTART_REPLAY:
+        return left_seed, right_seed, False
+
+    start_pose = first_replay_ik_start_pose(source, solver, left_seed, right_seed)
+    if start_pose is None:
+        print("Replay prestart: no valid target pose found; skipping prestart.")
+        return left_seed, right_seed, False
+
+    frame_index, left_start_q, right_start_q, info = start_pose
+    left_info = info.get("left_info", {})
+    right_info = info.get("right_info", {})
+    print("Replay prestart: moving from current robot qpos to first IK start qpos.")
+    print(f"    replay_frame={frame_index}")
+    print(f"    left_q ={np.round(left_start_q, 4).tolist()}")
+    print(f"    right_q={np.round(right_start_q, 4).tolist()}")
+    print(
+        "    IK returned pos_err(L/R)="
+        f"({float(left_info.get('pos_err', float('nan'))) * 1000.0:.1f}mm, "
+        f"{float(right_info.get('pos_err', float('nan'))) * 1000.0:.1f}mm) "
+        f"success(L/R)=({left_info.get('success')}, {right_info.get('success')})"
+    )
+
+    if args.dry_run:
+        print("DRY RUN: replay prestart target not sent. Press Enter to start dry-run replay...")
+        input()
+        reset_replay_source_for_operator_start(source)
+        return left_start_q, right_start_q, True
+
+    enable_robots_if_needed(left_robot, right_robot)
+    left_robot.apply(left_start_q)
+    right_robot.apply(right_start_q)
+    left_q_after, right_q_after = wait_until_joint_targets_reached(
+        left_robot,
+        right_robot,
+        left_start_q,
+        right_start_q,
+        tolerance=args.prestart_tolerance,
+        timeout_s=args.prestart_timeout_s,
+    )
+    print("Replay prestart reached IK start qpos.")
+    print_current_qpos(left_q_after, right_q_after)
+    input("Press Enter to start replay trajectory from frame 0... ")
+    reset_replay_source_for_operator_start(source)
+    return left_q_after, right_q_after, True
+
+
 # ---------------------------------------------------------------------------
 # Replay loading and CLI validation
 # ---------------------------------------------------------------------------
@@ -609,6 +674,12 @@ def validate_args(args: argparse.Namespace) -> int:
     if args.replay_rate < 0:
         print("--replay-rate must be >= 0", file=sys.stderr)
         return 2
+    if args.prestart_tolerance <= 0:
+        print("--prestart-tolerance must be > 0", file=sys.stderr)
+        return 2
+    if args.prestart_timeout_s < 0:
+        print("--prestart-timeout-s must be >= 0", file=sys.stderr)
+        return 2
     return 0
 
 
@@ -628,99 +699,60 @@ def initial_ik_test_seeds(solver: BimanualPiperIKSolver) -> tuple[np.ndarray, np
 # ---------------------------------------------------------------------------
 
 
-def run_zmq_test(args: argparse.Namespace, replay_records: list[dict[str, object]] | None) -> int:
+def make_target_source(args: argparse.Namespace, solver=None, *, label: str = "target_source") -> TargetSource:
+    """Create the configured live/replay target source."""
+    return TargetSource(
+        host=args.host,
+        port=args.port,
+        timeout_ms=args.timeout_ms,
+        replay_trajectory=args.replay_trajectory,
+        replay_rate=args.replay_rate,
+        solver=solver,
+        quat_order=DEFAULT_QUAT_ORDER,
+        default_ee_frame=DEFAULT_EE_FRAME,
+        squeeze_threshold=DEFAULT_SQUEEZE_THRESHOLD,
+        allow_analog_squeeze=ALLOW_ANALOG_SQUEEZE,
+        require_squeeze=REQUIRE_SQUEEZE and not args.no_require_squeeze,
+        record_trajectory=args.record_trajectory,
+        label=label,
+    )
+
+
+def run_zmq_test(args: argparse.Namespace) -> int:
     """Measure only ZMQ/replay receive, JSON parse, and meta shape rate."""
-    socket = None
-    context = None
-    if replay_records is None:
-        import zmq
-
-        endpoint = f"tcp://{args.host}:{args.port}"
-        context = zmq.Context.instance()
-        socket = context.socket(zmq.SUB)
-        socket.setsockopt(zmq.RCVHWM, 1)
-        socket.setsockopt(zmq.RCVTIMEO, args.timeout_ms)
-        socket.setsockopt_string(zmq.SUBSCRIBE, "")
-        socket.connect(endpoint)
-        print(f"zmq_test connected SUB to {endpoint}")
-    else:
-        print(f"zmq_test replaying {len(replay_records)} frames from {args.replay_trajectory}")
-
+    source = make_target_source(args, label="zmq_test")
+    source.start()
     print("ZMQ TEST: no IK solver, no robot connection, no apply.")
     started_at = time.perf_counter()
     last_report_at = started_at
-    replay_started_at = time.monotonic()
-    replay_index = 0
     processed = 0
     source_frames = 0
-    replay_dropped_total = 0
     valid_pose_frames = 0
     json_ms: list[float] = []
     interval_processed = 0
     interval_source = 0
-    last_seq: int | None = None
     seq_gaps: list[int] = []
-    trajectory_records: list[dict[str, object]] = []
-    trajectory_record_started_at = time.monotonic()
 
     try:
         while True:
-            source_frames_this_loop = 1
-            if replay_records is None:
-                try:
-                    parts = socket.recv_multipart()
-                except Exception as exc:
-                    if exc.__class__.__name__ == "Again":
-                        continue
-                    raise
-            else:
-                if replay_index >= len(replay_records):
-                    print(f"[zmq-test replay] completed {len(replay_records)} frames")
-                    break
-                replay_record, replay_index, replay_dropped = select_realtime_replay_record(
-                    replay_records,
-                    replay_index,
-                    replay_started_at,
-                    args.replay_rate,
-                )
-                if replay_dropped:
-                    replay_dropped_total += replay_dropped
-                    source_frames_this_loop += replay_dropped
-                parts = [json.dumps(replay_record["meta"]).encode("utf-8")]
-
-            if replay_records is None:
-                while True:
-                    try:
-                        parts = socket.recv_multipart(flags=zmq.NOBLOCK)
-                        source_frames_this_loop += 1
-                    except zmq.Again:
-                        break
-
-            parse_started_at = time.perf_counter()
-            meta = json.loads(parts[0].decode("utf-8"))
-            json_ms.append((time.perf_counter() - parse_started_at) * 1000.0)
+            try:
+                frame = source.next_frame()
+            except StopIteration:
+                print(f"[zmq-test replay] completed {len(source.replay_records or [])} frames")
+                break
+            if frame is None:
+                continue
             processed += 1
-            source_frames += source_frames_this_loop
+            source_frames += frame.source_frames
             interval_processed += 1
-            interval_source += source_frames_this_loop
+            interval_source += frame.source_frames
+            if "json" in frame.stage_ms:
+                json_ms.append(frame.stage_ms["json"])
 
-            seq = meta.get("seq")
-            if isinstance(seq, int):
-                if last_seq is not None:
-                    seq_gaps.append(seq - last_seq)
-                last_seq = seq
-            if pose_from_meta(meta, "left") is not None and pose_from_meta(meta, "right") is not None:
+            if frame.seq_gap is not None:
+                seq_gaps.append(frame.seq_gap)
+            if frame.valid_pose:
                 valid_pose_frames += 1
-
-            if args.record_trajectory is not None:
-                trajectory_records.append(
-                    {
-                        "t": time.monotonic() - trajectory_record_started_at,
-                        "received": processed,
-                        "seq": seq,
-                        "meta": meta,
-                    }
-                )
 
             now = time.perf_counter()
             if now - last_report_at >= 1.0:
@@ -729,7 +761,7 @@ def run_zmq_test(args: argparse.Namespace, replay_records: list[dict[str, object
                     f"[zmq-test] processed_hz={interval_processed / dt:.2f}Hz "
                     f"source_hz={interval_source / dt:.2f}Hz "
                     f"processed={processed} source_frames={source_frames} "
-                    f"valid_pose={valid_pose_frames} replay_dropped={replay_dropped_total}"
+                    f"valid_pose={valid_pose_frames} replay_dropped={source.replay_dropped_total}"
                 )
                 interval_processed = 0
                 interval_source = 0
@@ -743,7 +775,7 @@ def run_zmq_test(args: argparse.Namespace, replay_records: list[dict[str, object
         print(f"    processed={processed} processed_hz={processed / elapsed:.2f}Hz")
         print(f"    source_frames={source_frames} source_hz={source_frames / elapsed:.2f}Hz")
         print(f"    valid_pose_frames={valid_pose_frames}")
-        print(f"    replay_dropped={replay_dropped_total}")
+        print(f"    replay_dropped={source.replay_dropped_total}")
         if json_ms:
             arr = np.asarray(json_ms, dtype=float)
             print(
@@ -760,56 +792,36 @@ def run_zmq_test(args: argparse.Namespace, replay_records: list[dict[str, object
                 f"p95={float(np.percentile(arr, 95)):.2f} "
                 f"max={int(np.max(arr))}"
             )
-        if args.record_trajectory is not None:
-            record_path = args.record_trajectory
-            if record_path.suffix != ".npy":
-                record_path = record_path.with_suffix(".npy")
-            record_path.parent.mkdir(parents=True, exist_ok=True)
-            np.save(record_path, np.asarray(trajectory_records, dtype=object), allow_pickle=True)
-            print(f"Saved ZMQ test trajectory record: {record_path} ({len(trajectory_records)} frames)")
-        if socket is not None:
-            socket.close(0)
+        source.save_recording()
+        source.close()
     return 0
 
 
 def run_ik_test(
     args: argparse.Namespace,
-    replay_records: list[dict[str, object]] | None,
     solver: BimanualPiperIKSolver,
 ) -> int:
     """Measure ZMQ/replay receive plus IK solve only, without robot connection/apply."""
-    socket = None
-    context = None
-    if replay_records is None:
-        import zmq
-
-        endpoint = f"tcp://{args.host}:{args.port}"
-        context = zmq.Context.instance()
-        socket = context.socket(zmq.SUB)
-        socket.setsockopt(zmq.RCVHWM, 1)
-        socket.setsockopt(zmq.RCVTIMEO, args.timeout_ms)
-        socket.setsockopt_string(zmq.SUBSCRIBE, "")
-        socket.connect(endpoint)
-        print(f"ik_test connected SUB to {endpoint}")
-    else:
-        print(f"ik_test replaying {len(replay_records)} frames from {args.replay_trajectory}")
+    source = make_target_source(args, solver, label="ik_test")
+    source.start()
 
     left_seed, right_seed = initial_ik_test_seeds(solver)
     print("IK TEST: ZMQ/replay + IK only. No robot connection, no feedback read, no apply.")
     print(f"IK backend: {args.ik_backend}")
-    print(f"Loaded IK URDF: {DEFAULT_URDF_PATH}")
+    print(f"Loaded IK URDF: {args.urdf}")
     print("Initial IK seed from config.py home (rad):")
     print(f"    left ={np.round(left_seed, 4).tolist()}")
     print(f"    right={np.round(right_seed, 4).tolist()}")
     if args.ik_test_ignore_recorded_seed:
         print("IK test seed mode: ignoring recorded feedback q; using previous IK result seed.")
-    print("IK test gates: enabled; only squeeze/start-gated frames are solved and plotted.")
+    if args.ik_test_ignore_gates:
+        print("IK test gates: disabled; every valid target pose frame is solved and plotted.")
+    else:
+        print("IK test gates: enabled; only squeeze/start-gated frames are solved and plotted.")
     warmup_ik_solver_if_needed(solver, left_seed, right_seed)
 
     started_at = time.perf_counter()
     last_report_at = started_at
-    replay_started_at = time.monotonic()
-    replay_index = 0
     processed = 0
     source_frames = 0
     solved = 0
@@ -817,7 +829,6 @@ def run_ik_test(
     recorded_seed_frames = 0
     skipped_squeeze_frames = 0
     skipped_start_frames = 0
-    replay_dropped_total = 0
     teleop_active = False
     interval_processed = 0
     interval_source = 0
@@ -829,7 +840,6 @@ def run_ik_test(
     ik_timing_samples: list[dict[str, float]] = []
     left_err_m: list[float] = []
     right_err_m: list[float] = []
-    last_seq: int | None = None
     seq_gaps: list[int] = []
     counters = {
         "left_success_false": 0,
@@ -841,70 +851,34 @@ def run_ik_test(
         "right_pos_err": 0,
         "right_limit": 0,
     }
-    trajectory_records: list[dict[str, object]] = []
-    trajectory_record_started_at = time.monotonic()
     ee_plot_samples: list[dict[str, object]] = []
-    ee_plot_path = args.ee_plot_path if args.ee_plot_path is not None else default_ee_plot_path()
+    ee_plot_path = (
+        output_path_for(args.ee_plot_path, PLOT_OUTPUT_DIR, ".png")
+        if args.ee_plot_path is not None
+        else default_ee_plot_path()
+    )
 
     try:
         while True:
-            source_frames_this_loop = 1
-            replay_record_for_seed: dict[str, object] | None = None
-            if replay_records is None:
-                try:
-                    parts = socket.recv_multipart()
-                except Exception as exc:
-                    if exc.__class__.__name__ == "Again":
-                        continue
-                    raise
-            else:
-                if replay_index >= len(replay_records):
-                    print(f"[ik-test replay] completed {len(replay_records)} frames")
-                    break
-                replay_record, replay_index, replay_dropped = select_realtime_replay_record(
-                    replay_records,
-                    replay_index,
-                    replay_started_at,
-                    args.replay_rate,
-                )
-                if replay_dropped:
-                    replay_dropped_total += replay_dropped
-                    source_frames_this_loop += replay_dropped
-                parts = [json.dumps(replay_record["meta"]).encode("utf-8")]
-                replay_record_for_seed = replay_record
-
-            if replay_records is None:
-                while True:
-                    try:
-                        parts = socket.recv_multipart(flags=zmq.NOBLOCK)
-                        source_frames_this_loop += 1
-                    except zmq.Again:
-                        break
-
-            parse_started_at = time.perf_counter()
-            meta = json.loads(parts[0].decode("utf-8"))
-            json_ms.append((time.perf_counter() - parse_started_at) * 1000.0)
+            try:
+                frame = source.next_frame()
+            except StopIteration:
+                print(f"[ik-test replay] completed {len(source.replay_records or [])} frames")
+                break
+            if frame is None:
+                continue
+            meta = frame.meta
+            if "json" in frame.stage_ms:
+                json_ms.append(frame.stage_ms["json"])
             processed += 1
-            source_frames += source_frames_this_loop
+            source_frames += frame.source_frames
             interval_processed += 1
-            interval_source += source_frames_this_loop
+            interval_source += frame.source_frames
 
-            seq = meta.get("seq")
-            if isinstance(seq, int):
-                if last_seq is not None:
-                    seq_gaps.append(seq - last_seq)
-                last_seq = seq
-            if args.record_trajectory is not None:
-                trajectory_records.append(
-                    {
-                        "t": time.monotonic() - trajectory_record_started_at,
-                        "received": processed,
-                        "seq": seq,
-                        "meta": meta,
-                    }
-                )
+            if frame.seq_gap is not None:
+                seq_gaps.append(frame.seq_gap)
 
-            target_poses = zmq_target_robot_base_poses(solver, meta, DEFAULT_QUAT_ORDER)
+            target_poses = frame.target_poses
             if target_poses is None:
                 now = time.perf_counter()
                 if now - last_report_at >= 1.0:
@@ -927,20 +901,15 @@ def run_ik_test(
 
             left_seed_for_solve = left_seed
             right_seed_for_solve = right_seed
-            if replay_record_for_seed is not None and not args.ik_test_ignore_recorded_seed:
-                recorded_seed = feedback_q_from_replay_record(replay_record_for_seed)
+            if frame.replay_record is not None and not args.ik_test_ignore_recorded_seed:
+                recorded_seed = feedback_q_from_replay_record(frame.replay_record)
                 if recorded_seed is not None:
                     left_seed_for_solve, right_seed_for_solve = recorded_seed
                     recorded_seed_frames += 1
             left_target_pos = target_poses[0][:3]
             right_target_pos = target_poses[1][:3]
 
-            squeezes_ok = (not REQUIRE_SQUEEZE) or both_squeezes_pressed(
-                meta,
-                DEFAULT_SQUEEZE_THRESHOLD,
-                allow_analog=ALLOW_ANALOG_SQUEEZE,
-            )
-            if not squeezes_ok:
+            if not args.ik_test_ignore_gates and not frame.squeezes_ok:
                 teleop_active = False
                 skipped_squeeze_frames += 1
                 continue
@@ -957,7 +926,7 @@ def run_ik_test(
                 right_target_pos,
                 DEFAULT_START_MAX_EE_POS_DELTA,
             )
-            if not close_enough and not teleop_active:
+            if not args.ik_test_ignore_gates and not close_enough and not teleop_active:
                 skipped_start_frames += 1
                 continue
             teleop_active = True
@@ -965,16 +934,16 @@ def run_ik_test(
             ik_started_at = time.perf_counter()
             left_q, right_q, info = solve_pose_frame(
                 solver,
-                meta,
+                target_poses,
                 left_seed_for_solve,
                 right_seed_for_solve,
-                DEFAULT_QUAT_ORDER,
             )
             ik_elapsed_ms = (time.perf_counter() - ik_started_at) * 1000.0
             solved += 1
             interval_solved += 1
             interval_ik_ms.append(ik_elapsed_ms)
             append_ik_timing_sample(ik_timing_samples, ik_elapsed_ms, info)
+            source.attach_ik_result(frame, left_q, right_q, ik_time_ms=ik_elapsed_ms)
 
             left_seed = np.asarray(left_q, dtype=float)
             right_seed = np.asarray(right_q, dtype=float)
@@ -999,7 +968,7 @@ def run_ik_test(
             if not args.no_ee_plot:
                 append_ee_plot_sample(
                     ee_plot_samples,
-                    processed,
+                    frame.source_index,
                     meta,
                     solver,
                     left_target_pos,
@@ -1059,7 +1028,7 @@ def run_ik_test(
         else:
             print("    seed_source=previous_ik_result")
             print("    note: no robot feedback q was available; error/valid counts are synthetic warm-start diagnostics")
-        print(f"    replay_dropped={replay_dropped_total}")
+        print(f"    replay_dropped={source.replay_dropped_total}")
         print(f"    left_error: {DebugLog.error_summary_mm(left_err_m)}")
         print(f"    right_error: {DebugLog.error_summary_mm(right_err_m)}")
         print(
@@ -1095,15 +1064,8 @@ def run_ik_test(
         DebugLog.ik_timing_summary(ik_timing_samples)
         if not args.no_ee_plot:
             save_ee_plot(ee_plot_samples, ee_plot_path, solver)
-        if args.record_trajectory is not None:
-            record_path = args.record_trajectory
-            if record_path.suffix != ".npy":
-                record_path = record_path.with_suffix(".npy")
-            record_path.parent.mkdir(parents=True, exist_ok=True)
-            np.save(record_path, np.asarray(trajectory_records, dtype=object), allow_pickle=True)
-            print(f"Saved IK test trajectory record: {record_path} ({len(trajectory_records)} frames)")
-        if socket is not None:
-            socket.close(0)
+        source.save_recording()
+        source.close()
     return 0
 
 
@@ -1114,23 +1076,19 @@ def main() -> int:
     if arg_error:
         return arg_error
 
-    replay_records: list[dict[str, object]] | None = None
-    if args.replay_trajectory is None:
-        try:
-            import zmq
-        except ImportError:
-            print("pyzmq is not installed. Install it with: python -m pip install pyzmq", file=sys.stderr)
-            return 1
-    else:
-        replay_records = load_replay_records(args.replay_trajectory)
-        zmq = None
-
     if args.zmq_test:
-        return run_zmq_test(args, replay_records)
+        return run_zmq_test(args)
 
-    solver = make_ik_solver(args.ik_backend)
+    solver = make_ik_solver(args.ik_backend, args.urdf)
     if args.ik_test:
-        return run_ik_test(args, replay_records, solver)
+        return run_ik_test(args, solver)
+
+    source = make_target_source(args, solver, label="teleop_runner")
+    try:
+        source.start()
+    except ImportError:
+        print("pyzmq is not installed. Install it with: python -m pip install pyzmq", file=sys.stderr)
+        return 1
 
     left_robot = make_robot(
         "left",
@@ -1145,22 +1103,10 @@ def main() -> int:
         home_shutdown_settle_s=args.home_shutdown_settle_s,
     )
 
-    socket = None
-    if replay_records is None:
-        endpoint = f"tcp://{args.host}:{args.port}"
-        context = zmq.Context.instance()
-        socket = context.socket(zmq.SUB)
-        socket.setsockopt(zmq.RCVHWM, 1)
-        socket.setsockopt(zmq.RCVTIMEO, args.timeout_ms)
-        socket.setsockopt_string(zmq.SUBSCRIBE, "")
-        socket.connect(endpoint)
-        print(f"zmq_robot_receiver connected SUB to {endpoint}")
-    else:
-        print(f"zmq_robot_receiver replaying {len(replay_records)} frames from {args.replay_trajectory}")
     print(f"IK backend: {args.ik_backend}")
-    print(f"Loaded IK URDF: {DEFAULT_URDF_PATH}")
+    print(f"Loaded IK URDF: {args.urdf}")
     print("Robot q order: left/right joint1..6 from pyAgxArm feedback")
-    if REQUIRE_SQUEEZE:
+    if source.require_squeeze:
         print("Squeeze gate: enabled; teleop applies only while both hand triggers are pressed.")
     else:
         print("Squeeze gate: disabled")
@@ -1181,33 +1127,31 @@ def main() -> int:
             "Shutdown disable pose: enabled; before disable, both arms will move to "
             f"config.py disable_pose and wait {args.home_shutdown_settle_s:.2f}s."
         )
+    if source.is_replay and not args.no_prestart_replay:
+        print(
+            "Replay prestart: enabled; robot will move slowly to the first IK start qpos, "
+            "then wait for Enter before replay frame 0."
+        )
     if args.dry_run:
         print("DRY RUN: robot feedback is read, but enable/apply/hold commands are never sent.")
 
     teleop_active = False
     enable_confirmed = False
-    received = 0
-    last_seq: int | None = None
     next_enable_retry_at = 0.0
-    replay_index = 0
-    replay_dropped_total = 0
-    replay_started_at = 0.0
     ee_plot_samples: list[dict[str, object]] = []
-    ee_plot_path = args.ee_plot_path if args.ee_plot_path is not None else default_ee_plot_path()
+    ee_plot_path = (
+        output_path_for(args.ee_plot_path, PLOT_OUTPUT_DIR, ".png")
+        if args.ee_plot_path is not None
+        else default_ee_plot_path()
+    )
     if not args.no_ee_plot:
         print(f"EE plot: enabled; will save to {ee_plot_path}")
         if DEFAULT_PLOT_SINGULARITY:
             print("EE plot: singularity metric enabled (computed after realtime loop).")
-    trajectory_records: list[dict[str, object]] = []
-    trajectory_record_started_at = time.monotonic()
     ik_timing_samples: list[dict[str, float]] = []
     runtime_diagnostics = RuntimeDiagnostics()
     if args.record_trajectory is not None:
-        record_path = args.record_trajectory
-        if record_path.suffix != ".npy":
-            record_path = record_path.with_suffix(".npy")
-        args.record_trajectory = record_path
-        print(f"Trajectory record: enabled; will save processed ZMQ frames to {args.record_trajectory}")
+        print(f"Trajectory record: enabled; will save processed ZMQ frames to {source.record_trajectory}")
     try:
         print("Connecting robot arms for feedback only...")
         left_q_start = left_robot.connect()
@@ -1240,89 +1184,41 @@ def main() -> int:
                 warmup_left_q = left_q_after_home
                 warmup_right_q = right_q_after_home
         warmup_ik_solver_if_needed(solver, warmup_left_q, warmup_right_q)
-        replay_started_at = time.monotonic()
+        warmup_left_q, warmup_right_q, did_prestart = prestart_replay_to_first_ik_pose(
+            source,
+            solver,
+            left_robot,
+            right_robot,
+            warmup_left_q,
+            warmup_right_q,
+            args,
+        )
+        if did_prestart:
+            enable_confirmed = True
         runtime_diagnostics = RuntimeDiagnostics()
 
         while True:
-            source_frames_this_loop = 1
-            replay_dropped_this_loop = 0
-            if replay_records is None:
-                try:
-                    parts = socket.recv_multipart()
-                except zmq.Again:
-                    continue
-            else:
-                if replay_index >= len(replay_records):
-                    print(f"[replay] completed {len(replay_records)} frames")
-                    break
-                replay_record, replay_index, replay_dropped = select_realtime_replay_record(
-                    replay_records,
-                    replay_index,
-                    replay_started_at,
-                    args.replay_rate,
-                )
-                if replay_dropped:
-                    replay_dropped_total += replay_dropped
-                    replay_dropped_this_loop = replay_dropped
-                    source_frames_this_loop += replay_dropped
-                    print(
-                        f"[replay] dropped {replay_dropped} stale frames "
-                        f"(total={replay_dropped_total}) to keep realtime"
-                    )
-                parts = [json.dumps(replay_record["meta"]).encode("utf-8")]
-
-            received += 1
             frame_start = time.perf_counter()
-            stage_ms: dict[str, float] = {}
-            seq_gap: int | None = None
+            try:
+                frame = source.next_frame()
+            except StopIteration:
+                print(f"[replay] completed {len(source.replay_records or [])} frames")
+                break
+            except ValueError as exc:
+                print(f"[source] skipped frame: {exc}", file=sys.stderr)
+                continue
+            if frame is None:
+                continue
+            received = frame.received
+            stage_ms: dict[str, float] = dict(frame.stage_ms)
             did_ik = False
             did_apply = False
             try:
                 stage_start = time.perf_counter()
-                if replay_records is None:
-                    while True:
-                        try:
-                            parts = socket.recv_multipart(flags=zmq.NOBLOCK)
-                            received += 1
-                            source_frames_this_loop += 1
-                        except zmq.Again:
-                            break
-                stage_ms["drain"] = (time.perf_counter() - stage_start) * 1000.0
-
-                stage_start = time.perf_counter()
-                meta = json.loads(parts[0].decode("utf-8"))
-                stage_ms["json"] = (time.perf_counter() - stage_start) * 1000.0
-                stage_start = time.perf_counter()
-                seq = meta.get("seq")
-                if isinstance(seq, int):
-                    seq_gap = None if last_seq is None else seq - last_seq
-                    last_seq = seq
-                stage_ms["seq"] = (time.perf_counter() - stage_start) * 1000.0
-                if args.record_trajectory is not None:
-                    stage_start = time.perf_counter()
-                    record = {
-                        "t": time.monotonic() - trajectory_record_started_at,
-                        "received": received,
-                        "seq": seq,
-                        "meta": meta,
-                    }
-                    trajectory_records.append(record)
-                    stage_ms["record"] = (time.perf_counter() - stage_start) * 1000.0
-
-                stage_start = time.perf_counter()
                 left_q_now, right_q_now = read_feedback_q(left_robot, right_robot)
                 stage_ms["feedback"] = (time.perf_counter() - stage_start) * 1000.0
-                if args.record_trajectory is not None and trajectory_records:
-                    trajectory_records[-1]["left_q_feedback"] = np.asarray(left_q_now, dtype=float).copy()
-                    trajectory_records[-1]["right_q_feedback"] = np.asarray(right_q_now, dtype=float).copy()
-                stage_start = time.perf_counter()
-                squeezes_ok = (not REQUIRE_SQUEEZE) or both_squeezes_pressed(
-                    meta,
-                    DEFAULT_SQUEEZE_THRESHOLD,
-                    allow_analog=ALLOW_ANALOG_SQUEEZE,
-                )
-                stage_ms["squeeze"] = (time.perf_counter() - stage_start) * 1000.0
-                if not squeezes_ok:
+                source.attach_feedback(frame, left_q_now, right_q_now)
+                if not frame.squeezes_ok:
                     if teleop_active:
                         if not args.dry_run:
                             stage_start = time.perf_counter()
@@ -1337,15 +1233,13 @@ def main() -> int:
                         print(f"[{received}] waiting for both squeezes; robot target not updated")
                     continue
 
-                stage_start = time.perf_counter()
-                target_poses = zmq_target_robot_base_poses(solver, meta, DEFAULT_QUAT_ORDER)
-                stage_ms["target_extract"] = (time.perf_counter() - stage_start) * 1000.0
+                target_poses = frame.target_poses
                 if target_poses is None:
                     if received == 1 or received % DEFAULT_PRINT_EVERY == 0:
                         print(f"[{received}] waiting for target EE position before teleop")
                     continue
-                left_target_pos = target_poses[0][:3]
-                right_target_pos = target_poses[1][:3]
+                left_target_pos = frame.left_target_pos
+                right_target_pos = frame.right_target_pos
                 stage_start = time.perf_counter()
                 left_ee_pos, right_ee_pos = current_ee_positions(solver, left_q_now, right_q_now)
                 stage_ms["fk_delta"] = (time.perf_counter() - stage_start) * 1000.0
@@ -1398,10 +1292,9 @@ def main() -> int:
                 stage_start = time.perf_counter()
                 left_q_target, right_q_target, info = solve_pose_frame(
                     solver,
-                    meta,
+                    target_poses,
                     left_q_now,
                     right_q_now,
-                    DEFAULT_QUAT_ORDER,
                 )
                 ik_elapsed_ms = (time.perf_counter() - stage_start) * 1000.0
                 stage_ms["ik"] = ik_elapsed_ms
@@ -1450,6 +1343,14 @@ def main() -> int:
                     stage_ms["status_log"] = stage_ms.get("status_log", 0.0) + (
                         time.perf_counter() - stage_start
                     ) * 1000.0
+                source.attach_ik_result(
+                    frame,
+                    left_q_target,
+                    right_q_target,
+                    left_q_apply=left_q_apply,
+                    right_q_apply=right_q_apply,
+                    ik_time_ms=ik_elapsed_ms,
+                )
 
                 if not teleop_active:
                     if args.dry_run:
@@ -1506,8 +1407,8 @@ def main() -> int:
                     stage_start = time.perf_counter()
                     append_ee_plot_sample(
                         ee_plot_samples,
-                        received,
-                        meta,
+                        frame.source_index,
+                        frame.meta,
                         solver,
                         left_target_pos,
                         right_target_pos,
@@ -1538,33 +1439,29 @@ def main() -> int:
                     stage_ms["status_log"] = stage_ms.get("status_log", 0.0) + (
                         time.perf_counter() - stage_start
                     ) * 1000.0
-            except (json.JSONDecodeError, ValueError, RuntimeError) as exc:
+            except (ValueError, RuntimeError) as exc:
                 print(f"[{received}] skipped frame: {exc}", file=sys.stderr)
             finally:
                 runtime_diagnostics.record_frame(
                     stage_ms,
                     (time.perf_counter() - frame_start) * 1000.0,
-                    source_frames=source_frames_this_loop,
-                    seq_gap=seq_gap,
+                    source_frames=frame.source_frames,
+                    seq_gap=frame.seq_gap,
                     did_ik=did_ik,
                     did_apply=did_apply,
-                    replay_dropped=replay_dropped_this_loop,
+                    replay_dropped=frame.replay_dropped,
                 )
     except KeyboardInterrupt:
-        print("\n[zmq_robot_receiver] stopped")
+        print("\n[teleop_runner] stopped")
     finally:
         runtime_diagnostics.print_summary(left_robot, right_robot)
         DebugLog.ik_timing_summary(ik_timing_samples)
         if not args.no_ee_plot:
             save_ee_plot(ee_plot_samples, ee_plot_path, solver)
-        if args.record_trajectory is not None:
-            args.record_trajectory.parent.mkdir(parents=True, exist_ok=True)
-            np.save(args.record_trajectory, np.asarray(trajectory_records, dtype=object), allow_pickle=True)
-            print(f"Saved trajectory record: {args.record_trajectory} ({len(trajectory_records)} frames)")
+        source.save_recording()
         left_robot.shutdown()
         right_robot.shutdown()
-        if socket is not None:
-            socket.close(0)
+        source.close()
 
     return 0
 

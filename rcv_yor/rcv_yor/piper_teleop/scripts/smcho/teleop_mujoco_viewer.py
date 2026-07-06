@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from dataclasses import dataclass
 import json
 from pathlib import Path
 import sys
@@ -23,10 +24,14 @@ from rcv_yor.piper_teleop.scripts.smcho.pinocchio_ik_solver import (  # noqa: E4
     IKSolverConfig as PinocchioIKSolverConfig,
     _quat_to_rot,
 )
-from rcv_yor.piper_teleop.scripts.smcho.utils import (  # noqa: E402
+from rcv_yor.piper_teleop.scripts.smcho.target_source import (  # noqa: E402
     load_replay_records,
-    rot_to_rpy,
     select_realtime_replay_record,
+)
+from rcv_yor.piper_teleop.scripts.smcho.diagnostics import (  # noqa: E402
+    LOG_OUTPUT_DIR,
+    rot_to_rpy,
+    singularity_metrics_for_sample,
 )
 
 
@@ -51,6 +56,9 @@ FLOOR_THICKNESS = 0.01
 GRID_STEP = 0.2
 GRID_WIDTH = 0.0015
 GRID_Z = 0.003
+METRICS_SVG_WIDTH = 520
+METRICS_SVG_HEIGHT = 140
+METRICS_SVG_MAX_POINTS = 700
 
 
 def parse_args() -> argparse.Namespace:
@@ -200,6 +208,101 @@ def joint_origin(urdf_path: Path, joint_name: str) -> tuple[np.ndarray, np.ndarr
     raise RuntimeError(f"URDF joint {joint_name!r} not found in {urdf_path}")
 
 
+@dataclass(frozen=True)
+class MujocoFrameRef:
+    """MuJoCo body에 붙은 fixed child frame reference."""
+
+    body_id: int
+    body_name: str
+    frame_name: str
+    body_to_frame_pos: np.ndarray
+    body_to_frame_rot: np.ndarray
+
+
+def _parse_urdf_fixed_children(urdf_path: Path) -> dict[str, list[tuple[str, np.ndarray, np.ndarray]]]:
+    """URDF fixed joint graph를 parent link 기준으로 만든다."""
+    root = ET.parse(urdf_path).getroot()
+    children: dict[str, list[tuple[str, np.ndarray, np.ndarray]]] = {}
+    for joint in root.findall("joint"):
+        if joint.get("type") != "fixed":
+            continue
+        parent = joint.find("parent")
+        child = joint.find("child")
+        if parent is None or child is None:
+            continue
+        parent_link = parent.get("link")
+        child_link = child.get("link")
+        if parent_link is None or child_link is None:
+            continue
+        origin = joint.find("origin")
+        xyz = "0 0 0" if origin is None else origin.get("xyz", "0 0 0")
+        rpy = "0 0 0" if origin is None else origin.get("rpy", "0 0 0")
+        children.setdefault(parent_link, []).append(
+            (
+                child_link,
+                np.fromstring(xyz, sep=" ", dtype=float),
+                rot_from_rpy(np.fromstring(rpy, sep=" ", dtype=float)),
+            )
+        )
+    return children
+
+
+def fixed_link_transform(urdf_path: Path, parent_link: str, child_link: str) -> tuple[np.ndarray, np.ndarray]:
+    """URDF fixed joint chain으로 parent_link -> child_link transform을 찾는다."""
+    if parent_link == child_link:
+        return np.zeros(3, dtype=float), np.eye(3, dtype=float)
+
+    children = _parse_urdf_fixed_children(urdf_path)
+    stack: list[tuple[str, np.ndarray, np.ndarray]] = [(parent_link, np.zeros(3, dtype=float), np.eye(3, dtype=float))]
+    visited: set[str] = set()
+    while stack:
+        link, parent_to_link_pos, parent_to_link_rot = stack.pop()
+        if link == child_link:
+            return parent_to_link_pos, parent_to_link_rot
+        if link in visited:
+            continue
+        visited.add(link)
+        for next_link, link_to_next_pos, link_to_next_rot in children.get(link, []):
+            next_pos = parent_to_link_pos + parent_to_link_rot @ link_to_next_pos
+            next_rot = parent_to_link_rot @ link_to_next_rot
+            stack.append((next_link, next_pos, next_rot))
+
+    raise RuntimeError(f"URDF fixed chain {parent_link!r} -> {child_link!r} not found in {urdf_path}")
+
+
+def frame_ref(model, mujoco, urdf_path: Path, frame_name: str, fallback_body_name: str | None = None) -> MujocoFrameRef:
+    """MuJoCo가 fixed child body를 merge한 경우 fallback body 기준 frame으로 복원한다."""
+    found = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, frame_name)
+    if found >= 0:
+        return MujocoFrameRef(
+            body_id=found,
+            body_name=frame_name,
+            frame_name=frame_name,
+            body_to_frame_pos=np.zeros(3, dtype=float),
+            body_to_frame_rot=np.eye(3, dtype=float),
+        )
+    if fallback_body_name is None:
+        raise RuntimeError(f"MuJoCo body/frame {frame_name!r} not found")
+
+    fallback = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, fallback_body_name)
+    if fallback < 0:
+        raise RuntimeError(f"MuJoCo body/frame {frame_name!r} and fallback {fallback_body_name!r} not found")
+
+    body_to_frame_pos, body_to_frame_rot = fixed_link_transform(urdf_path, fallback_body_name, frame_name)
+    print(
+        f"MuJoCo merged fixed frame {frame_name!r}; using {fallback_body_name!r} "
+        f"+ offset {np.round(body_to_frame_pos, 4).tolist()}",
+        flush=True,
+    )
+    return MujocoFrameRef(
+        body_id=fallback,
+        body_name=fallback_body_name,
+        frame_name=frame_name,
+        body_to_frame_pos=body_to_frame_pos,
+        body_to_frame_rot=body_to_frame_rot,
+    )
+
+
 def base_frame(model, mujoco, urdf_path: Path, base_body_name: str, child_body_name: str, joint_name: str):
     """MuJoCo에서 fixed base body가 합쳐진 경우 child body로 base frame을 복원한다."""
     body_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, base_body_name)
@@ -211,19 +314,6 @@ def base_frame(model, mujoco, urdf_path: Path, base_body_name: str, child_body_n
         raise RuntimeError(f"MuJoCo body {base_body_name!r} and fallback {child_body_name!r} not found")
     base_to_child_pos, base_to_child_rot = joint_origin(urdf_path, joint_name)
     return child_body_id, base_to_child_pos, base_to_child_rot
-
-
-def body_id(model, mujoco, body_name: str, fallback_body_name: str | None = None) -> int:
-    """MuJoCo body id를 찾고, fixed body가 합쳐졌으면 fallback body를 쓴다."""
-    found = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, body_name)
-    if found >= 0:
-        return found
-    if fallback_body_name is None:
-        raise RuntimeError(f"MuJoCo body {body_name!r} not found")
-    fallback = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, fallback_body_name)
-    if fallback < 0:
-        raise RuntimeError(f"MuJoCo body {body_name!r} and fallback {fallback_body_name!r} not found")
-    return fallback
 
 
 def world_pos_from_base(data, frame, pos_base: np.ndarray) -> np.ndarray:
@@ -254,6 +344,14 @@ def body_world_pose(data, body_id_value: int) -> tuple[np.ndarray, np.ndarray]:
         np.asarray(data.xpos[body_id_value], dtype=float),
         np.asarray(data.xmat[body_id_value], dtype=float).reshape(3, 3),
     )
+
+
+def frame_world_pose(data, frame: MujocoFrameRef) -> tuple[np.ndarray, np.ndarray]:
+    """MuJoCo body pose와 fixed offset으로 원하는 frame의 world pose를 반환한다."""
+    body_pos, body_rot = body_world_pose(data, frame.body_id)
+    frame_pos = body_pos + body_rot @ frame.body_to_frame_pos
+    frame_rot = body_rot @ frame.body_to_frame_rot
+    return frame_pos, frame_rot
 
 
 def make_ik_solver(backend: str, urdf_path: Path):
@@ -550,8 +648,8 @@ def draw_markers(
     origin_radius: float,
     left_origin_world: np.ndarray,
     right_origin_world: np.ndarray,
-    left_ee_body_id: int,
-    right_ee_body_id: int,
+    left_ee_frame: MujocoFrameRef,
+    right_ee_frame: MujocoFrameRef,
     left_target_pos: np.ndarray | None,
     left_target_rot: np.ndarray | None,
     right_target_pos: np.ndarray | None,
@@ -572,8 +670,8 @@ def draw_markers(
     add_trajectory(scene, mujoco, right_target_trail, TARGET_TRAJECTORY_WIDTH, (0.1, 0.35, 1.0, 0.35))
     add_trajectory(scene, mujoco, left_ik_trail, TRAJECTORY_WIDTH, (1.0, 0.55, 0.0, 0.65))
     add_trajectory(scene, mujoco, right_ik_trail, TRAJECTORY_WIDTH, (0.75, 0.1, 1.0, 0.65))
-    left_ee_pos, left_ee_rot = body_world_pose(data, left_ee_body_id)
-    right_ee_pos, right_ee_rot = body_world_pose(data, right_ee_body_id)
+    left_ee_pos, left_ee_rot = frame_world_pose(data, left_ee_frame)
+    right_ee_pos, right_ee_rot = frame_world_pose(data, right_ee_frame)
     add_sphere(scene, mujoco, left_ee_pos, target_radius * 0.65, (1.0, 0.55, 0.0, 1.0))
     add_sphere(scene, mujoco, right_ee_pos, target_radius * 0.65, (0.75, 0.1, 1.0, 1.0))
     add_pose_axes(scene, mujoco, left_ee_pos, left_ee_rot, YOR_EE_AXIS_LENGTH, YOR_EE_AXIS_WIDTH, 0.7)
@@ -624,6 +722,237 @@ def validate_args(args: argparse.Namespace) -> int:
     return 0
 
 
+def _finite_or_none(value: float | None) -> float | None:
+    """JSON에 안전하게 넣을 finite float만 반환한다."""
+    if value is None:
+        return None
+    value = float(value)
+    if not np.isfinite(value):
+        return None
+    return value
+
+
+@dataclass
+class ViewerMetricSample:
+    """One viewer metric row, keyed by source/replay frame."""
+
+    frame: int
+    received: int
+    seq: object
+    ik_time_ms: float | None
+    left_pos_error_mm: float
+    right_pos_error_mm: float
+    left_pose_sigma_min: float | None
+    right_pose_sigma_min: float | None
+    left_pos_sigma_min: float | None
+    right_pos_sigma_min: float | None
+    source: str
+
+    @property
+    def max_pos_error_mm(self) -> float:
+        return max(self.left_pos_error_mm, self.right_pos_error_mm)
+
+    @property
+    def min_pose_sigma_min(self) -> float | None:
+        values = [self.left_pose_sigma_min, self.right_pose_sigma_min]
+        finite = [value for value in values if value is not None and np.isfinite(value)]
+        if not finite:
+            return None
+        return float(min(finite))
+
+    def as_json_dict(self) -> dict[str, object]:
+        return {
+            "frame": self.frame,
+            "received": self.received,
+            "seq": self.seq,
+            "source": self.source,
+            "ik_time_ms": _finite_or_none(self.ik_time_ms),
+            "left_pos_error_mm": self.left_pos_error_mm,
+            "right_pos_error_mm": self.right_pos_error_mm,
+            "max_pos_error_mm": self.max_pos_error_mm,
+            "left_pose_sigma_min": _finite_or_none(self.left_pose_sigma_min),
+            "right_pose_sigma_min": _finite_or_none(self.right_pose_sigma_min),
+            "min_pose_sigma_min": _finite_or_none(self.min_pose_sigma_min),
+            "left_pos_sigma_min": _finite_or_none(self.left_pos_sigma_min),
+            "right_pos_sigma_min": _finite_or_none(self.right_pos_sigma_min),
+        }
+
+
+class ViewerMetricsRecorder:
+    """Collect viewer tracking/singularity metrics and stream them to JSONL."""
+
+    def __init__(self, solver, source_label: str) -> None:
+        self.solver = solver
+        self.source_label = source_label
+        LOG_OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+        stamp = time.strftime("%Y%m%d_%H%M%S")
+        self.path = LOG_OUTPUT_DIR / f"teleop_mujoco_metrics_{stamp}.jsonl"
+        self._file = self.path.open("w", encoding="utf-8")
+        self.samples_by_frame: dict[int, ViewerMetricSample] = {}
+        print(f"Viewer metrics log: {self.path}", flush=True)
+
+    def close(self) -> None:
+        if not self._file.closed:
+            self._file.close()
+
+    def record(
+        self,
+        *,
+        frame: int,
+        received: int,
+        meta: dict,
+        left_target_pos: np.ndarray,
+        right_target_pos: np.ndarray,
+        left_ik_pos: np.ndarray,
+        right_ik_pos: np.ndarray,
+        left_q: np.ndarray,
+        right_q: np.ndarray,
+        ik_time_ms: float | None,
+    ) -> ViewerMetricSample:
+        singularity: dict[str, dict[str, float]] = {}
+        try:
+            singularity = singularity_metrics_for_sample(self.solver, left_q, right_q)
+        except Exception as exc:
+            print(f"[{received}] singularity metric skipped: {exc}", file=sys.stderr)
+
+        left_s = singularity.get("left", {})
+        right_s = singularity.get("right", {})
+        sample = ViewerMetricSample(
+            frame=int(frame),
+            received=int(received),
+            seq=meta.get("seq"),
+            source=self.source_label,
+            ik_time_ms=_finite_or_none(ik_time_ms),
+            left_pos_error_mm=float(np.linalg.norm(np.asarray(left_ik_pos) - np.asarray(left_target_pos)) * 1000.0),
+            right_pos_error_mm=float(np.linalg.norm(np.asarray(right_ik_pos) - np.asarray(right_target_pos)) * 1000.0),
+            left_pose_sigma_min=_finite_or_none(left_s.get("pose_sigma_min")),
+            right_pose_sigma_min=_finite_or_none(right_s.get("pose_sigma_min")),
+            left_pos_sigma_min=_finite_or_none(left_s.get("pos_sigma_min")),
+            right_pos_sigma_min=_finite_or_none(right_s.get("pos_sigma_min")),
+        )
+        self.samples_by_frame[sample.frame] = sample
+        self._file.write(json.dumps(sample.as_json_dict(), ensure_ascii=False) + "\n")
+        self._file.flush()
+        return sample
+
+    def sorted_samples(self) -> list[ViewerMetricSample]:
+        return [self.samples_by_frame[key] for key in sorted(self.samples_by_frame)]
+
+
+def _decimated_points(x: np.ndarray, y: np.ndarray, max_points: int) -> tuple[np.ndarray, np.ndarray]:
+    """Keep an SVG chart small while preserving the whole frame range."""
+    if x.size <= max_points:
+        return x, y
+    idx = np.linspace(0, x.size - 1, max_points).round().astype(int)
+    return x[idx], y[idx]
+
+
+def _svg_polyline(frames: np.ndarray, values: np.ndarray, color: str, x_min: float, x_max: float, y_min: float, y_max: float) -> str:
+    """Build one SVG polyline for finite data."""
+    finite = np.isfinite(frames) & np.isfinite(values)
+    if not np.any(finite):
+        return ""
+    x, y = _decimated_points(frames[finite], values[finite], METRICS_SVG_MAX_POINTS)
+    width = METRICS_SVG_WIDTH - 58
+    height = METRICS_SVG_HEIGHT - 38
+    left = 42.0
+    top = 10.0
+    x_span = max(float(x_max - x_min), 1e-9)
+    y_span = max(float(y_max - y_min), 1e-9)
+    px = left + (x - x_min) / x_span * width
+    py = top + (1.0 - (y - y_min) / y_span) * height
+    points = " ".join(f"{float(a):.1f},{float(b):.1f}" for a, b in zip(px, py))
+    return f"<polyline points='{points}' fill='none' stroke='{color}' stroke-width='2' />"
+
+
+def _metric_svg(
+    samples: list[ViewerMetricSample],
+    current_frame: int | None,
+    title: str,
+    series: tuple[tuple[str, str, list[float | None]], ...],
+    unit: str,
+) -> str:
+    """Render a compact SVG chart for the Viser HTML panel."""
+    if not samples:
+        return f"<div style='margin-top:8px'><b>{title}</b><br/>waiting for samples</div>"
+    frames = np.asarray([sample.frame for sample in samples], dtype=float)
+    x_min = float(np.min(frames))
+    x_max = float(np.max(frames))
+    all_values: list[float] = []
+    for _, _, values in series:
+        all_values.extend(float(value) for value in values if value is not None and np.isfinite(value))
+    if not all_values:
+        return f"<div style='margin-top:8px'><b>{title}</b><br/>no finite values</div>"
+    y_min = min(0.0, float(np.min(all_values)))
+    y_max = float(np.max(all_values))
+    if abs(y_max - y_min) < 1e-9:
+        y_max = y_min + 1.0
+
+    chart = [
+        f"<div style='margin-top:8px'><b>{title}</b>",
+        f"<svg width='{METRICS_SVG_WIDTH}' height='{METRICS_SVG_HEIGHT}' viewBox='0 0 {METRICS_SVG_WIDTH} {METRICS_SVG_HEIGHT}'>",
+        "<rect x='0' y='0' width='100%' height='100%' fill='#fff' stroke='#ddd'/>",
+        "<line x1='42' y1='112' x2='504' y2='112' stroke='#888' stroke-width='1'/>",
+        "<line x1='42' y1='10' x2='42' y2='112' stroke='#888' stroke-width='1'/>",
+        f"<text x='44' y='128' font-size='10' fill='#555'>frame {int(x_min)} - {int(x_max)}</text>",
+        f"<text x='44' y='22' font-size='10' fill='#555'>{y_max:.3g}{unit}</text>",
+        f"<text x='44' y='108' font-size='10' fill='#555'>{y_min:.3g}{unit}</text>",
+    ]
+    for _label, color, values in series:
+        chart.append(_svg_polyline(frames, np.asarray(values, dtype=float), color, x_min, x_max, y_min, y_max))
+
+    if current_frame is not None and x_min <= current_frame <= x_max:
+        width = METRICS_SVG_WIDTH - 58
+        current_x = 42.0 + (float(current_frame) - x_min) / max(x_max - x_min, 1e-9) * width
+        chart.append(f"<line x1='{current_x:.1f}' y1='10' x2='{current_x:.1f}' y2='112' stroke='#222' stroke-width='1.5' stroke-dasharray='4 3'/>")
+    chart.append("</svg><div style='font-size:11px;color:#555'>")
+    chart.extend(f"<span style='color:{color};margin-right:12px'>{label}</span>" for label, color, _values in series)
+    chart.append("</div></div>")
+    return "".join(chart)
+
+
+def metrics_html(samples: list[ViewerMetricSample], current_frame: int | None, latest: ViewerMetricSample | None) -> str:
+    """Build the Viser metrics panel HTML."""
+    if latest is None:
+        summary = "waiting for metrics"
+    else:
+        sigma = latest.min_pose_sigma_min
+        summary = (
+            f"frame={latest.frame} seq={latest.seq} "
+            f"err(L/R/max)=({latest.left_pos_error_mm:.1f}/"
+            f"{latest.right_pos_error_mm:.1f}/{latest.max_pos_error_mm:.1f})mm "
+            f"min_sigma={'n/a' if sigma is None else f'{sigma:.5f}'}"
+        )
+    error_svg = _metric_svg(
+        samples,
+        current_frame,
+        "Target EE vs IK-result FK EE position error",
+        (
+            ("left err", "#10b981", [sample.left_pos_error_mm for sample in samples]),
+            ("right err", "#2563eb", [sample.right_pos_error_mm for sample in samples]),
+            ("max err", "#111827", [sample.max_pos_error_mm for sample in samples]),
+        ),
+        "mm",
+    )
+    singularity_svg = _metric_svg(
+        samples,
+        current_frame,
+        "EE pose Jacobian min singular value",
+        (
+            ("left sigma", "#10b981", [sample.left_pose_sigma_min for sample in samples]),
+            ("right sigma", "#2563eb", [sample.right_pose_sigma_min for sample in samples]),
+            ("min sigma", "#f97316", [sample.min_pose_sigma_min for sample in samples]),
+        ),
+        "",
+    )
+    return (
+        "<div style='font-family:system-ui, sans-serif; line-height:1.35'>"
+        f"<b>metrics</b>: {summary}<br/>"
+        f"{error_svg}{singularity_svg}"
+        "</div>"
+    )
+
+
 class WebPoseViewer:
     """mjviser/Viser web viewer용 ZMQ/replay IK controller."""
 
@@ -641,8 +970,8 @@ class WebPoseViewer:
 
         self.left_base_frame = base_frame(model, mujoco, args.urdf, "left_base_link", "left_link1", "left_joint1")
         self.right_base_frame = base_frame(model, mujoco, args.urdf, "right_base_link", "right_link1", "right_joint1")
-        self.left_ee_body_id = body_id(model, mujoco, "left_tcp", "left_link6")
-        self.right_ee_body_id = body_id(model, mujoco, "right_tcp", "right_link6")
+        self.left_ee_frame = frame_ref(model, mujoco, args.urdf, "left_tcp", "left_link6")
+        self.right_ee_frame = frame_ref(model, mujoco, args.urdf, "right_tcp", "right_link6")
         self.left_origin_world = world_pos_from_base(data, self.left_base_frame, np.zeros(3))
         self.right_origin_world = world_pos_from_base(data, self.right_base_frame, np.zeros(3))
 
@@ -682,6 +1011,14 @@ class WebPoseViewer:
         self._teleop_frame = None
         self._process_period_s = 1.0 / float(args.ik_hz)
         self._last_process_at = 0.0
+        self.current_frame: int | None = None
+        self.replay_playing = True
+        self._updating_frame_slider = False
+        self._replay_play_checkbox = None
+        self._frame_slider = None
+        self._latest_metric: ViewerMetricSample | None = None
+        source_label = "zmq" if self.replay_records is None else f"replay:{args.replay_trajectory}"
+        self.metrics = ViewerMetricsRecorder(self.solver, source_label)
 
         if self.replay_records is not None:
             self.left_target_trail, self.right_target_trail = replay_target_trails(
@@ -698,6 +1035,7 @@ class WebPoseViewer:
     def close(self) -> None:
         if self.socket is not None:
             self.socket.close(0)
+        self.metrics.close()
 
     def _setup_static_web_scene(self) -> None:
         scene = self.server.scene
@@ -732,6 +1070,7 @@ class WebPoseViewer:
         with self.server.gui.add_folder("Teleop IK"):
             self._status = self.server.gui.add_html("")
             self._clear_btn = self.server.gui.add_button("Clear IK Trail")
+            self._metrics_panel = self.server.gui.add_html("")
 
             @self._clear_btn.on_click
             def _(_) -> None:
@@ -741,6 +1080,45 @@ class WebPoseViewer:
                     self.left_target_trail.clear()
                     self.right_target_trail.clear()
 
+        if self.replay_records is not None:
+            with self.server.gui.add_folder("Replay Frame"):
+                self._replay_play_checkbox = self.server.gui.add_checkbox("Play", initial_value=True)
+                self._frame_slider = self.server.gui.add_slider(
+                    "Frame",
+                    min=0,
+                    max=max(len(self.replay_records) - 1, 0),
+                    step=1,
+                    initial_value=0,
+                )
+                self._prev_btn = self.server.gui.add_button("Prev Frame")
+                self._next_btn = self.server.gui.add_button("Next Frame")
+
+                @self._replay_play_checkbox.on_update
+                def _(_) -> None:
+                    self.replay_playing = bool(self._replay_play_checkbox.value)
+                    if self.replay_playing:
+                        self.replay_done = False
+                        self._reset_replay_clock()
+
+                @self._frame_slider.on_update
+                def _(_) -> None:
+                    if self._updating_frame_slider:
+                        return
+                    self._pause_replay()
+                    self._seek_replay_frame(int(self._frame_slider.value))
+
+                @self._prev_btn.on_click
+                def _(_) -> None:
+                    self._pause_replay()
+                    base = 0 if self.current_frame is None else self.current_frame
+                    self._seek_replay_frame(base - 1)
+
+                @self._next_btn.on_click
+                def _(_) -> None:
+                    self._pause_replay()
+                    base = -1 if self.current_frame is None else self.current_frame
+                    self._seek_replay_frame(base + 1)
+
     def _trim_live_trails(self) -> None:
         trails = (self.left_ik_trail, self.right_ik_trail)
         if self.replay_records is None:
@@ -749,7 +1127,42 @@ class WebPoseViewer:
             if len(trail) > self.args.trail_length:
                 del trail[: len(trail) - self.args.trail_length]
 
-    def _next_meta(self) -> dict | None:
+    def _pause_replay(self) -> None:
+        self.replay_playing = False
+        if self._replay_play_checkbox is not None:
+            self._replay_play_checkbox.value = False
+
+    def _reset_replay_clock(self) -> None:
+        if self.replay_records is None:
+            return
+        anchor_index = min(max(self.replay_index, 0), len(self.replay_records) - 1)
+        replay_t = float(self.replay_records[anchor_index].get("t", 0.0))
+        replay_rate = max(float(self.args.replay_rate), 1e-9)
+        self.replay_started_at = time.monotonic() - replay_t / replay_rate
+
+    def _sync_frame_slider(self) -> None:
+        if self._frame_slider is None or self.current_frame is None:
+            return
+        self._updating_frame_slider = True
+        try:
+            self._frame_slider.value = int(self.current_frame)
+        finally:
+            self._updating_frame_slider = False
+
+    def _seek_replay_frame(self, frame_index: int) -> None:
+        if self.replay_records is None or not self.replay_records:
+            return
+        frame_index = int(np.clip(frame_index, 0, len(self.replay_records) - 1))
+        record = self.replay_records[frame_index]
+        meta = record.get("meta")
+        if not isinstance(meta, dict):
+            return
+        self.replay_index = frame_index + 1
+        self.replay_done = False
+        self._apply_meta(meta, frame_index=frame_index)
+        self._sync_frame_slider()
+
+    def _next_meta(self) -> tuple[dict, int] | None:
         if self.replay_records is None:
             try:
                 parts = self.socket.recv_multipart(flags=self.zmq.NOBLOCK)
@@ -763,11 +1176,13 @@ class WebPoseViewer:
             if not parts:
                 return None
             try:
-                return json.loads(parts[0].decode("utf-8"))
+                return json.loads(parts[0].decode("utf-8")), self.received + 1
             except json.JSONDecodeError as exc:
                 print(f"[{self.received + 1}] invalid JSON: {exc}; json_bytes={parts[0][:120]!r}", file=sys.stderr)
                 return None
 
+        if not self.replay_playing:
+            return None
         if self.replay_done:
             return None
         if self.replay_index >= len(self.replay_records):
@@ -783,19 +1198,14 @@ class WebPoseViewer:
         if replay_dropped:
             print(f"[replay] dropped {replay_dropped} stale frames to keep realtime")
         meta = replay_record.get("meta")
-        return meta if isinstance(meta, dict) else None
+        if not isinstance(meta, dict):
+            return None
+        return meta, self.replay_index - 1
 
-    def step(self, model, data) -> None:
-        now = time.monotonic()
-        if now - self._last_process_at < self._process_period_s:
-            return
-        self._last_process_at = now
-
-        meta = self._next_meta()
-        if meta is None:
-            return
+    def _apply_meta(self, meta: dict, *, frame_index: int) -> None:
         self.received += 1
-        target_world = target_world_poses_from_meta(meta, data, self.left_base_frame, self.right_base_frame)
+        self.current_frame = int(frame_index)
+        target_world = target_world_poses_from_meta(meta, self.data, self.left_base_frame, self.right_base_frame)
         if target_world[0] is None or target_world[1] is None:
             if self.received == 1 or self.received % self.args.print_every == 0:
                 print(f"[{self.received}] waiting for left/right target pos+quat; ee_frame={ee_frame_from_meta(meta)!r}")
@@ -820,9 +1230,9 @@ class WebPoseViewer:
 
         self.left_seed = np.asarray(left_q, dtype=float)
         self.right_seed = np.asarray(right_q, dtype=float)
-        apply_bimanual_qpos(model, data, self.mujoco, self.left_seed, self.right_seed)
-        left_ik_pos, _left_ik_rot = body_world_pose(data, self.left_ee_body_id)
-        right_ik_pos, _right_ik_rot = body_world_pose(data, self.right_ee_body_id)
+        apply_bimanual_qpos(self.model, self.data, self.mujoco, self.left_seed, self.right_seed)
+        left_ik_pos, _left_ik_rot = frame_world_pose(self.data, self.left_ee_frame)
+        right_ik_pos, _right_ik_rot = frame_world_pose(self.data, self.right_ee_frame)
 
         if self.replay_records is None:
             self.left_target_trail.append(np.asarray(self.left_target_pos, dtype=float).copy())
@@ -830,6 +1240,19 @@ class WebPoseViewer:
         self.left_ik_trail.append(np.asarray(left_ik_pos, dtype=float).copy())
         self.right_ik_trail.append(np.asarray(right_ik_pos, dtype=float).copy())
         self._trim_live_trails()
+        self._latest_metric = self.metrics.record(
+            frame=frame_index,
+            received=self.received,
+            meta=meta,
+            left_target_pos=self.left_target_pos,
+            right_target_pos=self.right_target_pos,
+            left_ik_pos=left_ik_pos,
+            right_ik_pos=right_ik_pos,
+            left_q=self.left_seed,
+            right_q=self.right_seed,
+            ik_time_ms=self._last_ik_ms,
+        )
+        self._sync_frame_slider()
 
         if self.received == 1 or self.received % self.args.print_every == 0:
             left_err = float(np.linalg.norm(left_ik_pos - self.left_target_pos))
@@ -842,6 +1265,18 @@ class WebPoseViewer:
                 f"err_mm(L/R)=({left_err * 1000.0:.1f}, {right_err * 1000.0:.1f}) "
                 f"success(L/R)=({left_info.get('success')}, {right_info.get('success')})"
             )
+
+    def step(self, model, data) -> None:
+        now = time.monotonic()
+        if now - self._last_process_at < self._process_period_s:
+            return
+        self._last_process_at = now
+
+        next_frame = self._next_meta()
+        if next_frame is None:
+            return
+        meta, frame_index = next_frame
+        self._apply_meta(meta, frame_index=frame_index)
 
     def render(self, scene) -> None:
         scene.update_from_mjdata(self.data)
@@ -898,11 +1333,17 @@ class WebPoseViewer:
         self._status.content = (
             f"<div style='line-height:1.35'>"
             f"<b>frames</b>: {self.received}<br/>"
+            f"<b>current frame</b>: {'n/a' if self.current_frame is None else self.current_frame}<br/>"
             f"<b>IK</b>: {'n/a' if self._last_ik_ms is None else f'{self._last_ik_ms:.2f} ms'}<br/>"
             f"<b>err L/R</b>: "
             f"{'n/a' if left_err is None else f'{left_err:.1f} mm'} / "
             f"{'n/a' if right_err is None else f'{right_err:.1f} mm'}"
             f"</div>"
+        )
+        self._metrics_panel.content = metrics_html(
+            self.metrics.sorted_samples(),
+            self.current_frame,
+            self._latest_metric,
         )
 
     def _update_web_overlay(self) -> None:
@@ -977,8 +1418,8 @@ def run_native_viewer(args: argparse.Namespace) -> int:
     apply_bimanual_qpos(model, data, mujoco, left_seed, right_seed)
     left_base_frame = base_frame(model, mujoco, args.urdf, "left_base_link", "left_link1", "left_joint1")
     right_base_frame = base_frame(model, mujoco, args.urdf, "right_base_link", "right_link1", "right_joint1")
-    left_ee_body_id = body_id(model, mujoco, "left_tcp", "left_link6")
-    right_ee_body_id = body_id(model, mujoco, "right_tcp", "right_link6")
+    left_ee_frame = frame_ref(model, mujoco, args.urdf, "left_tcp", "left_link6")
+    right_ee_frame = frame_ref(model, mujoco, args.urdf, "right_tcp", "right_link6")
     left_origin_world = world_pos_from_base(data, left_base_frame, np.zeros(3))
     right_origin_world = world_pos_from_base(data, right_base_frame, np.zeros(3))
     origin_radius = args.marker_radius * 0.5
@@ -1056,8 +1497,8 @@ def run_native_viewer(args: argparse.Namespace) -> int:
                 origin_radius,
                 left_origin_world,
                 right_origin_world,
-                left_ee_body_id,
-                right_ee_body_id,
+                left_ee_frame,
+                right_ee_frame,
                 left_target_pos,
                 left_target_rot,
                 right_target_pos,
@@ -1145,8 +1586,8 @@ def run_native_viewer(args: argparse.Namespace) -> int:
             left_seed = np.asarray(left_q, dtype=float)
             right_seed = np.asarray(right_q, dtype=float)
             apply_bimanual_qpos(model, data, mujoco, left_seed, right_seed)
-            left_ik_pos, _left_ik_rot = body_world_pose(data, left_ee_body_id)
-            right_ik_pos, _right_ik_rot = body_world_pose(data, right_ee_body_id)
+            left_ik_pos, _left_ik_rot = frame_world_pose(data, left_ee_frame)
+            right_ik_pos, _right_ik_rot = frame_world_pose(data, right_ee_frame)
 
             if not static_target_line:
                 left_target_trail.append(np.asarray(left_target_pos, dtype=float).copy())

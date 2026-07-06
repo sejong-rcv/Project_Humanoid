@@ -33,7 +33,7 @@ from rcv_yor.piper_teleop.scripts.qpose_read import (  # noqa: E402
     _u16_be,
     validate_can_interface,
 )
-from rcv_yor.piper_teleop.scripts.smcho.mujoco_zmq_pose_viewer import (  # noqa: E402
+from rcv_yor.piper_teleop.scripts.smcho.teleop_mujoco_viewer import (  # noqa: E402
     EE_AXIS_LENGTH,
     EE_AXIS_WIDTH,
     YOR_EE_AXIS_LENGTH,

@@ -10,9 +10,13 @@ import numpy as np
 
 DEFAULT_SLOW_IK_WARN_MS = 50.0
 DEFAULT_EE_PLOT_PREFIX = "ee_tracking"
-DEFAULT_REPLAY_DROP_STALE_FRAMES = True
 DEFAULT_PLOT_SINGULARITY = True
 DEFAULT_SINGULARITY_FD_EPS = 1e-4
+SMCHO_DIR = Path(__file__).resolve().parent
+OUTPUT_DIR = SMCHO_DIR / "outputs"
+PLOT_OUTPUT_DIR = OUTPUT_DIR / "plots"
+TRAJECTORY_OUTPUT_DIR = OUTPUT_DIR / "trajectories"
+LOG_OUTPUT_DIR = OUTPUT_DIR / "logs"
 
 
 def rot_to_rpy(rot: np.ndarray) -> np.ndarray:
@@ -334,7 +338,17 @@ def count_ik_side_issue(side_info: dict, counters: dict[str, int], prefix: str) 
 def default_ee_plot_path() -> Path:
     """Create the default EE plot output path."""
     timestamp = time.strftime("%Y%m%d_%H%M%S")
-    return Path.cwd() / f"{DEFAULT_EE_PLOT_PREFIX}_{timestamp}.png"
+    return PLOT_OUTPUT_DIR / f"{DEFAULT_EE_PLOT_PREFIX}_{timestamp}.png"
+
+
+def output_path_for(path: Path, output_dir: Path, suffix: str) -> Path:
+    """Place bare output filenames under the matching smcho outputs directory."""
+    path = Path(path)
+    if path.suffix != suffix:
+        path = path.with_suffix(suffix)
+    if path.parent == Path("."):
+        return output_dir / path.name
+    return path
 
 
 def rotvec_from_rot(rot: np.ndarray) -> np.ndarray:
@@ -527,7 +541,7 @@ def save_ee_plot(samples: list[dict[str, object]], path: Path, solver=None) -> N
     axes[1].plot(x, left_ik_current_mm, label="left", color="tab:green", linewidth=1.5)
     axes[1].plot(x, right_ik_current_mm, label="right", color="tab:blue", linewidth=1.5)
     axes[1].set_title("IK-result FK EE vs Current-qpos FK EE")
-    axes[1].set_xlabel("received frame")
+    axes[1].set_xlabel("source/replay frame")
     axes[1].set_ylabel("position error [mm]")
     axes[1].grid(True, alpha=0.3)
     axes[1].legend(loc="best")
@@ -535,75 +549,14 @@ def save_ee_plot(samples: list[dict[str, object]], path: Path, solver=None) -> N
         axes[2].plot(x, left_pose_sigma_min, label="left", color="tab:green", linewidth=1.5)
         axes[2].plot(x, right_pose_sigma_min, label="right", color="tab:blue", linewidth=1.5)
         axes[2].set_title("EE Pose Jacobian min singular value (lower = closer to singular)")
-        axes[2].set_xlabel("received frame")
+        axes[2].set_xlabel("source/replay frame")
         axes[2].set_ylabel("min singular value")
         axes[2].grid(True, alpha=0.3)
         axes[2].legend(loc="best")
     else:
-        axes[1].set_xlabel("received frame")
+        axes[1].set_xlabel("source/replay frame")
 
     fig.tight_layout()
     fig.savefig(path, dpi=160)
     plt.close(fig)
     print(f"Saved EE plot: {path}")
-
-
-def load_replay_records(path: Path) -> list[dict[str, object]]:
-    """Load an NPY replay trajectory into a list of dict records."""
-    records = np.load(path, allow_pickle=True)
-    out: list[dict[str, object]] = []
-    for record in records:
-        if isinstance(record, np.ndarray):
-            record = record.item()
-        if not isinstance(record, dict):
-            raise ValueError(f"invalid replay record type: {type(record)!r}")
-        meta = record.get("meta")
-        if not isinstance(meta, dict):
-            raise ValueError("replay record must contain a meta dict")
-        out.append(record)
-    return out
-
-
-def select_realtime_replay_record(
-    replay_records: list[dict[str, object]],
-    replay_index: int,
-    replay_started_at: float,
-    replay_rate: float,
-) -> tuple[dict[str, object], int, int]:
-    """Return one replay frame, dropping stale frames when processing is late."""
-    replay_record = replay_records[replay_index]
-    replay_index += 1
-    if replay_rate <= 0 or not DEFAULT_REPLAY_DROP_STALE_FRAMES:
-        return replay_record, replay_index, 0
-
-    replay_t = float(replay_record.get("t", 0.0)) / replay_rate
-    wait_s = replay_started_at + replay_t - time.monotonic()
-    if wait_s > 0:
-        time.sleep(wait_s)
-        return replay_record, replay_index, 0
-
-    replay_elapsed_t = (time.monotonic() - replay_started_at) * replay_rate
-    latest_index = replay_index - 1
-    while latest_index + 1 < len(replay_records):
-        next_t = float(replay_records[latest_index + 1].get("t", 0.0))
-        if next_t > replay_elapsed_t:
-            break
-        latest_index += 1
-
-    dropped = latest_index - (replay_index - 1)
-    if dropped <= 0:
-        return replay_record, replay_index, 0
-    return replay_records[latest_index], latest_index + 1, dropped
-
-
-def feedback_q_from_replay_record(record: dict[str, object]) -> tuple[np.ndarray, np.ndarray] | None:
-    """Extract recorded robot feedback q seed from a trajectory record."""
-    left_q = record.get("left_q_feedback")
-    right_q = record.get("right_q_feedback")
-    if left_q is None or right_q is None:
-        return None
-    left_q = np.asarray(left_q, dtype=float)
-    right_q = np.asarray(right_q, dtype=float)
-    if left_q.shape != (6,) or right_q.shape != (6,):
-        return None
-    return left_q, right_q

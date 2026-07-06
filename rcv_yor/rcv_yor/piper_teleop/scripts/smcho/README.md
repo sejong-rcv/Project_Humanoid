@@ -22,7 +22,7 @@ tcp://127.0.0.1:5557
 ### 1. ZMQ 수신 Hz만 확인
 
 ```bash
-python rcv_yor/rcv_yor/piper_teleop/scripts/smcho/zmq_robot_receiver.py --zmq-test
+python rcv_yor/rcv_yor/piper_teleop/scripts/smcho/teleop_runner.py --zmq-test
 ```
 
 ### 2. IK만 확인
@@ -30,7 +30,7 @@ python rcv_yor/rcv_yor/piper_teleop/scripts/smcho/zmq_robot_receiver.py --zmq-te
 실시간 ZMQ:
 
 ```bash
-python rcv_yor/rcv_yor/piper_teleop/scripts/smcho/zmq_robot_receiver.py \
+python rcv_yor/rcv_yor/piper_teleop/scripts/smcho/teleop_runner.py \
   --ik-test \
   --ik-backend pyroki
 ```
@@ -38,16 +38,16 @@ python rcv_yor/rcv_yor/piper_teleop/scripts/smcho/zmq_robot_receiver.py \
 저장된 trajectory replay:
 
 ```bash
-python rcv_yor/rcv_yor/piper_teleop/scripts/smcho/zmq_robot_receiver.py \
+python rcv_yor/rcv_yor/piper_teleop/scripts/smcho/teleop_runner.py \
   --ik-test \
   --ik-backend pyroki \
-  --replay-trajectory rcv_yor/rcv_yor/piper_teleop/scripts/smcho/pyroki_iktest.npy
+  --replay-trajectory rcv_yor/rcv_yor/piper_teleop/scripts/smcho/outputs/trajectories/pyroki_iktest.npy
 ```
 
-### 3. MuJoCo web viewer
+### 3. Teleop MuJoCo viewer
 
 ```bash
-python rcv_yor/rcv_yor/piper_teleop/scripts/smcho/mujoco_zmq_pose_viewer.py \
+python rcv_yor/rcv_yor/piper_teleop/scripts/smcho/teleop_mujoco_viewer.py \
   --ik-backend pyroki \
   --web-port 7070
 ```
@@ -55,9 +55,9 @@ python rcv_yor/rcv_yor/piper_teleop/scripts/smcho/mujoco_zmq_pose_viewer.py \
 Replay:
 
 ```bash
-python rcv_yor/rcv_yor/piper_teleop/scripts/smcho/mujoco_zmq_pose_viewer.py \
+python rcv_yor/rcv_yor/piper_teleop/scripts/smcho/teleop_mujoco_viewer.py \
   --ik-backend pyroki \
-  --replay-trajectory rcv_yor/rcv_yor/piper_teleop/scripts/smcho/pyroki_iktest.npy \
+  --replay-trajectory rcv_yor/rcv_yor/piper_teleop/scripts/smcho/outputs/trajectories/pyroki_iktest.npy \
   --web-port 7070
 ```
 
@@ -68,7 +68,7 @@ python rcv_yor/rcv_yor/piper_teleop/scripts/smcho/mujoco_zmq_pose_viewer.py \
 로봇에는 command를 보내지 않고 ZMQ, feedback q, IK, safety gate만 확인한다.
 
 ```bash
-python rcv_yor/rcv_yor/piper_teleop/scripts/smcho/zmq_robot_receiver.py \
+python rcv_yor/rcv_yor/piper_teleop/scripts/smcho/teleop_runner.py \
   --ik-backend pyroki \
   --dry-run
 ```
@@ -76,7 +76,7 @@ python rcv_yor/rcv_yor/piper_teleop/scripts/smcho/zmq_robot_receiver.py \
 ### 5. 실제 로봇 적용
 
 ```bash
-python rcv_yor/rcv_yor/piper_teleop/scripts/smcho/zmq_robot_receiver.py \
+python rcv_yor/rcv_yor/piper_teleop/scripts/smcho/teleop_runner.py \
   --ik-backend pyroki \
   --home-on-start \
   --home-start-settle-s 1 \
@@ -85,30 +85,42 @@ python rcv_yor/rcv_yor/piper_teleop/scripts/smcho/zmq_robot_receiver.py \
   --record-trajectory pyroki_run.npy
 ```
 
+Bare filename으로 준 `--ee-plot-path foo.png`는 `outputs/plots/foo.png`,
+`--record-trajectory foo.npy`는 `outputs/trajectories/foo.npy`에 저장된다.
+
 Replay로 다시 돌리기:
 
 ```bash
-python rcv_yor/rcv_yor/piper_teleop/scripts/smcho/zmq_robot_receiver.py \
+python rcv_yor/rcv_yor/piper_teleop/scripts/smcho/teleop_runner.py \
   --ik-backend pyroki \
   --home-on-start \
   --home-start-settle-s 1 \
   --disable-pose-on-shutdown \
   --ee-plot-path pyroki_replay.png \
-  --replay-trajectory pyroki_run.npy
+  --replay-trajectory rcv_yor/rcv_yor/piper_teleop/scripts/smcho/outputs/trajectories/pyroki_run.npy
 ```
 
-## 주요 파일
+## 파일 구성
 
-- `zmq_robot_receiver.py`: 실제 teleop entrypoint. `--zmq-test`, `--ik-test`, `--dry-run`, replay/record 지원.
+- `teleop_runner.py`: 실제 teleop runner/entrypoint. `--zmq-test`, `--ik-test`, `--dry-run`, replay/record 지원.
+- `target_source.py`: ZMQ/replay frame 수신, JSON/meta parsing, target EE pose 변환, trajectory record helper.
 - `pyroki_ik_solver.py`: PyRoki 기반 bimanual IK backend.
 - `pinocchio_ik_solver.py`: Pinocchio 기반 IK backend.
-- `robot_apply.py`: Piper arm command/apply wrapper.
-- `utils.py`: logging, timing summary, replay loading, EE plot, singularity plot util.
-- `mujoco_zmq_pose_viewer.py`: mjviser web viewer / native MuJoCo viewer.
+- `piper_robot_applier.py`: Piper arm command/apply wrapper.
+- `diagnostics.py`: logging, timing summary, EE plot, singularity plot util.
+- `teleop_mujoco_viewer.py`: teleop target/IK-result MuJoCo visualizer. mjviser web viewer / native MuJoCo viewer 지원.
+- `zmq_pose_inspector.py`: ZMQ pose/meta 출력 및 frame 변환 확인용 inspector.
+
+## 산출물 폴더
+
+- `outputs/plots/`: EE tracking plot 등 `.png` 파일.
+- `outputs/trajectories/`: replay/record trajectory `.npy` 파일.
+
+코드 폴더 루트에 `.png`, `.npy`를 직접 두지 않는다.
 
 ## 안전 관련 기본값
 
-자주 조절하는 값은 `zmq_robot_receiver.py` 상단에 있다.
+자주 조절하는 값은 `teleop_runner.py` 상단에 있다.
 
 ```text
 DEFAULT_START_MAX_EE_POS_DELTA = 0.15

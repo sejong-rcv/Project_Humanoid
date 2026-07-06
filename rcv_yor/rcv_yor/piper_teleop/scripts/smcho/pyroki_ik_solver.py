@@ -1151,7 +1151,7 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--log-targets",
         action="store_true",
-        help="also test selected target positions from zmq_robot_receiver logs using seed orientation",
+        help="also test selected target positions from teleop_runner logs using seed orientation",
     )
     parser.add_argument(
         "--left-seed",
