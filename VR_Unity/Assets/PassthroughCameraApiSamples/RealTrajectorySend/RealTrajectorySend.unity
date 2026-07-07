@@ -24454,7 +24454,6 @@ MonoBehaviour:
   m_tableMarkerToRobotMarkerSessionFileName: T_TableMarker_RobotMarker.json
   m_meanVrTableMarkerSessionFileName: T_VR_TableMarker.json
   m_robotQposStreamingRelativePath: RobotMarkerCalibrationInputs/robot_qpos.json
-  m_robotBaseToRobotMarkerOutputRelativePath: RobotMarkerCalibrationInputs/robot_base_to_robot_marker.json
   m_robotPrefab: {fileID: 0}
   m_robotRoot: {fileID: 0}
   m_robotRootName: rcv_yor
@@ -24462,7 +24461,6 @@ MonoBehaviour:
   m_robotMarkerTransformName: right_tcp
   m_leftRobotBaseTransformName: left_base_link
   m_rightRobotBaseTransformName: right_base_link
-  m_exportRobotBaseToRobotMarker: 1
   m_robotRootEulerCorrectionDegrees: {x: 0, y: 0, z: 0}
   m_robotScale: 1
   m_useTeleportRoot: 1

@@ -24454,13 +24454,12 @@ MonoBehaviour:
   m_tableMarkerToRobotMarkerSessionFileName: T_TableMarker_RobotMarker.json
   m_meanVrTableMarkerSessionFileName: T_VR_TableMarker.json
   m_robotQposStreamingRelativePath: RobotMarkerCalibrationInputs/robot_qpos.json
-  m_robotBaseToRobotMarkerOutputRelativePath: RobotMarkerCalibrationInputs/robot_base_to_robot_marker.json
+  m_robotBaseToRightEeRelativePath: RobotMarkerCalibrationInputs/T_RobotBase_RightEE.json
   m_robotPrefab: {fileID: 0}
   m_robotRoot: {fileID: 0}
   m_robotRootName: rcv_yor
   m_robotBaseTransformName: root
   m_robotMarkerTransformName: right_tcp
-  m_exportRobotBaseToRobotMarker: 1
   m_robotRootEulerCorrectionDegrees: {x: 0, y: 0, z: 0}
   m_robotScale: 1
   m_useTeleportRoot: 1
@@ -24480,6 +24479,10 @@ MonoBehaviour:
   m_tableMarkerSizeMeters: 0.08
   m_liveDetectionIntervalSeconds: 0.1
   m_axisLengthMeters: 0.18
+  m_poseDebugLogIntervalSeconds: 1
+  m_poseDebugLogDirectoryName: RobotPlacementLogs
+  m_poseDebugLogFileName: robot_placement_pose_debug.json
+  m_tableMarkerToRobotBaseOutputFileName: T_TableMarker_RobotBase.json
   m_statusLocalPosition: {x: 0, y: -0.35, z: 1.2}
 --- !u!4 &782307910003
 Transform:

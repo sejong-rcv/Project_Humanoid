@@ -19,7 +19,7 @@ namespace PassthroughCameraSamples.BaseCalibration
     public class BaseCalibrationManager : MonoBehaviour
     {
         [SerializeField] private PassthroughCameraAccess m_cameraAccess;
-        [SerializeField] private Vector2Int m_requestedResolution = new(320, 240);
+        [SerializeField] private Vector2Int m_requestedResolution = new(1280, 960);
         [SerializeField] private int m_maxFramerate = 30;
         [SerializeField] private ArucoDictionary m_arucoDictionary = ArucoDictionary.Dict6X6_100;
         [SerializeField] private int m_targetMarkerId = 1;
@@ -37,7 +37,7 @@ namespace PassthroughCameraSamples.BaseCalibration
         [SerializeField] private Vector3 m_saveButtonLocalPosition = new(0f, 0.05f, 1.2f);
         [SerializeField] private string m_captureDirectoryName = "BaseCalibrationCaptures";
         [SerializeField] private string m_meanVrTableMarkerOutputFileName = "T_VR_TableMarker.json";
-        [SerializeField] private int m_detectionDownsampleFactor = 2;
+        [SerializeField] private int m_detectionDownsampleFactor = 1;
         [SerializeField] private float m_performanceLogIntervalSeconds = 1f;
         [SerializeField] private int m_debugImageSaveCount;
         [SerializeField] private float m_debugImageSaveIntervalSeconds = 1f;
@@ -77,6 +77,7 @@ namespace PassthroughCameraSamples.BaseCalibration
         private float m_hoverStartedAt;
         private int m_nextSampleIndex;
         private string m_lastStatusMessage;
+        private string m_lastJsonSaveStatus;
         private string m_lastNativeDiagnostic;
         private int m_savedDebugImageCount;
         private float m_nextDebugImageSaveTime;
@@ -844,7 +845,7 @@ namespace PassthroughCameraSamples.BaseCalibration
             };
             m_sessionMetadata.samples.Add(sample);
             UpdateSummaryAndPreview();
-            SetStatus($"Saved sample {sample.sample_index:D3}\nSamples: {m_sessionMetadata.samples.Count}");
+            SetStatus($"Saved sample {sample.sample_index:D3}\nSamples: {m_sessionMetadata.samples.Count}\n{m_lastJsonSaveStatus}");
             Debug.Log($"Saved BaseCalibration sample #{sample.sample_index:D3}: {m_sessionDir}");
         }
 
@@ -909,7 +910,9 @@ namespace PassthroughCameraSamples.BaseCalibration
             var path = Path.Combine(m_sessionDir, fileName);
             File.WriteAllText(path, JsonUtility.ToJson(PoseMetadata.From(pose), true));
             setPath?.Invoke(path);
-            Debug.Log($"Wrote BaseCalibration session output: {path}");
+            var fileInfo = new FileInfo(path);
+            m_lastJsonSaveStatus = $"json saved: {fileName} {fileInfo.Length} bytes @ {DateTime.Now:HH:mm:ss}";
+            Debug.Log($"BaseCalibration JSON save complete: {path}, bytes={fileInfo.Length}");
         }
 
         private static void SetWorldLine(LineRenderer line, Vector3 start, Vector3 end)

@@ -14553,7 +14553,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   m_cameraAccess: {fileID: 59405327}
-  m_requestedResolution: {x: 320, y: 240}
+  m_requestedResolution: {x: 1280, y: 960}
   m_maxFramerate: 30
   m_arucoDictionary: 1
   m_robotMarkerId: 0
@@ -14572,13 +14572,17 @@ MonoBehaviour:
   m_rayMaxDistance: 5
   m_saveButtonLocalPosition: {x: 0, y: -0.15, z: 1.2}
   m_captureDirectoryName: RobotMarkerCalibrationCaptures
-  m_robotBaseToRobotMarkerRelativePath: RobotMarkerCalibrationInputs/robot_base_to_robot_marker.json
+  m_robotBaseToRobotMarkerRelativePath: RobotMarkerCalibrationInputs/T_RobotBase_RightEE.json
+  m_robotQposStreamingRelativePath: RobotMarkerCalibrationInputs/robot_qpos.json
+  m_robotUrdfStreamingRelativePath: Robots/my_yor/rcv_yor.urdf
+  m_robotBaseLinkName: root
+  m_robotEeLinkName: right_tcp
   m_tableMarkerToRobotMarkerOutputFileName: T_TableMarker_RobotMarker.json
   m_robotBasePreviewAxisLengthMeters: 0.12
   m_showTcpMarkerAxisDiagnostic: 1
   m_detectedRobotMarkerAxisLengthMeters: 0.06
   m_inferredRightTcpAxisLengthMeters: 0.1
-  m_detectionDownsampleFactor: 2
+  m_detectionDownsampleFactor: 1
   m_performanceLogIntervalSeconds: 1
   m_debugImageSaveCount: 0
   m_debugImageSaveIntervalSeconds: 1

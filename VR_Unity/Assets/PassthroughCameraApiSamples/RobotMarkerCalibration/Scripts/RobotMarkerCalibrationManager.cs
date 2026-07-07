@@ -5,6 +5,8 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Text.RegularExpressions;
+using System.Xml;
 using Meta.XR;
 using Meta.XR.Samples;
 using PassthroughCameraSamples.ArucoDetection;
@@ -19,7 +21,7 @@ namespace PassthroughCameraSamples.RobotMarkerCalibration
     public class RobotMarkerCalibrationManager : MonoBehaviour
     {
         [SerializeField] private PassthroughCameraAccess m_cameraAccess;
-        [SerializeField] private Vector2Int m_requestedResolution = new(320, 240);
+        [SerializeField] private Vector2Int m_requestedResolution = new(1280, 960);
         [SerializeField] private int m_maxFramerate = 30;
         [SerializeField] private ArucoDictionary m_arucoDictionary = ArucoDictionary.Dict6X6_100;
         [SerializeField] private int m_robotMarkerId;
@@ -38,13 +40,17 @@ namespace PassthroughCameraSamples.RobotMarkerCalibration
         [SerializeField] private float m_rayMaxDistance = 5f;
         [SerializeField] private Vector3 m_saveButtonLocalPosition = new(0f, -0.15f, 1.2f);
         [SerializeField] private string m_captureDirectoryName = "RobotMarkerCalibrationCaptures";
-        [SerializeField] private string m_robotBaseToRobotMarkerRelativePath = "RobotMarkerCalibrationInputs/robot_base_to_robot_marker.json";
+        [SerializeField] private string m_robotBaseToRobotMarkerRelativePath = "RobotMarkerCalibrationInputs/T_RobotBase_RightEE.json";
+        [SerializeField] private string m_robotQposStreamingRelativePath = "RobotMarkerCalibrationInputs/robot_qpos.json";
+        [SerializeField] private string m_robotUrdfStreamingRelativePath = "Robots/my_yor/rcv_yor.urdf";
+        [SerializeField] private string m_robotBaseLinkName = "root";
+        [SerializeField] private string m_robotEeLinkName = "right_tcp";
         [SerializeField] private string m_tableMarkerToRobotMarkerOutputFileName = "T_TableMarker_RobotMarker.json";
         [SerializeField] private float m_robotBasePreviewAxisLengthMeters = 0.12f;
         [SerializeField] private bool m_showTcpMarkerAxisDiagnostic = true;
         [SerializeField] private float m_detectedRobotMarkerAxisLengthMeters = 0.06f;
         [SerializeField] private float m_inferredRightTcpAxisLengthMeters = 0.1f;
-        [SerializeField] private int m_detectionDownsampleFactor = 2;
+        [SerializeField] private int m_detectionDownsampleFactor = 1;
         [SerializeField] private float m_performanceLogIntervalSeconds = 1f;
         [SerializeField] private int m_debugImageSaveCount;
         [SerializeField] private float m_debugImageSaveIntervalSeconds = 1f;
@@ -96,6 +102,7 @@ namespace PassthroughCameraSamples.RobotMarkerCalibration
         private float m_hoverStartedAt;
         private int m_nextSampleIndex;
         private string m_lastStatusMessage;
+        private string m_lastJsonSaveStatus;
         private string m_lastNativeDiagnostic;
         private string m_lastAxisDiagnostic;
         private int m_savedDebugImageCount;
@@ -115,7 +122,7 @@ namespace PassthroughCameraSamples.RobotMarkerCalibration
             m_rightController = GameObject.Find("RightControllerAnchor")?.transform;
             m_cameraAccess = FindOrCreateCameraAccess(m_cameraAccess);
             CreateSession();
-            yield return LoadRobotBaseToRobotMarker();
+            yield return ComputeAndWriteRobotBaseToRightEe();
             CreateOverlay();
             CreateSaveControls();
 
@@ -129,7 +136,7 @@ namespace PassthroughCameraSamples.RobotMarkerCalibration
             var resolution = m_cameraAccess.CurrentResolution;
             SetOverlayAspect(resolution.x, resolution.y);
             LogCameraInputConfiguration(texture, resolution);
-            SetStatus($"Robot marker {m_robotMarkerId} + table marker {m_tableMarkerId}\nSamples: 0");
+            SetStatus($"Robot marker {m_robotMarkerId} + table marker {m_tableMarkerId}\nSamples: 0{FormatLastJsonSaveStatus()}");
         }
 
         private static void DisableRuntimeRecenter()
@@ -982,7 +989,7 @@ namespace PassthroughCameraSamples.RobotMarkerCalibration
             };
             m_sessionMetadata.samples.Add(sample);
             UpdateSummaryAndPreview();
-            SetStatus($"Saved sample {sample.sample_index:D3}\nSamples: {m_sessionMetadata.samples.Count}");
+            SetStatus($"Saved sample {sample.sample_index:D3}\nSamples: {m_sessionMetadata.samples.Count}{FormatLastJsonSaveStatus()}");
             Debug.Log($"Saved RobotMarkerCalibration sample #{sample.sample_index:D3}: {m_sessionDir}");
         }
 
@@ -1014,54 +1021,55 @@ namespace PassthroughCameraSamples.RobotMarkerCalibration
             return Compose(vrRobotMarker, Inverse(m_robotBaseToRobotMarker));
         }
 
-        private IEnumerator LoadRobotBaseToRobotMarker()
+        private IEnumerator ComputeAndWriteRobotBaseToRightEe()
         {
-            var path = Path.Combine(Application.persistentDataPath, m_robotBaseToRobotMarkerRelativePath);
-            m_sessionMetadata.robot_base_to_robot_marker_path = path;
+            var outputPath = Path.Combine(Application.persistentDataPath, m_robotBaseToRobotMarkerRelativePath);
+            m_sessionMetadata.robot_base_to_robot_marker_path = outputPath;
             m_sessionMetadata.table_marker_to_robot_marker_output_path = Path.Combine(m_sessionDir, m_tableMarkerToRobotMarkerOutputFileName);
-            if (File.Exists(path))
+
+            string qposText = null;
+            var qposPath = CombineStreamingPath(Application.streamingAssetsPath, m_robotQposStreamingRelativePath);
+            yield return LoadStreamingText(qposPath, text => qposText = text);
+
+            string urdfText = null;
+            var urdfPath = CombineStreamingPath(Application.streamingAssetsPath, m_robotUrdfStreamingRelativePath);
+            yield return LoadStreamingText(urdfPath, text => urdfText = text);
+
+            var qpos = ParseQpos(qposText);
+            if (!TryComputeUrdfFkUnity(urdfText, qpos, m_robotBaseLinkName, m_robotEeLinkName, out var robotBaseToRightEe))
             {
-                TryApplyRobotBaseToRobotMarker(File.ReadAllText(path), path, "file");
+                Debug.LogWarning(
+                    $"Failed to compute RobotBase_to_RightEE from qpos+URDF. " +
+                    $"qpos={qposPath}, urdf={urdfPath}");
                 yield break;
             }
 
-            var streamingPath = CombineStreamingPath(Application.streamingAssetsPath, m_robotBaseToRobotMarkerRelativePath);
-            m_sessionMetadata.robot_base_to_robot_marker_path = streamingPath;
-            yield return LoadStreamingText(streamingPath, text =>
+            var directory = Path.GetDirectoryName(outputPath);
+            if (!string.IsNullOrEmpty(directory))
             {
-                if (!string.IsNullOrEmpty(text))
-                {
-                    TryApplyRobotBaseToRobotMarker(text, streamingPath, "streaming_assets");
-                }
-            });
-
-            if (m_hasRobotBaseToRobotMarker)
-            {
-                yield break;
+                Directory.CreateDirectory(directory);
             }
 
-            Debug.LogWarning(
-                $"RobotBase_to_RobotMarker file not found. " +
-                $"persistent={path}, streaming={streamingPath}");
+            var metadata = PoseFileMetadata.From(
+                robotBaseToRightEe,
+                m_robotBaseLinkName,
+                m_robotEeLinkName,
+                m_robotUrdfStreamingRelativePath,
+                m_robotQposStreamingRelativePath);
+            File.WriteAllText(outputPath, JsonUtility.ToJson(metadata, true));
+            RecordJsonSaveComplete(outputPath);
+            ApplyRobotBaseToRightEe(robotBaseToRightEe, outputPath, "computed_qpos_urdf");
         }
 
-        private void TryApplyRobotBaseToRobotMarker(string json, string path, string source)
+        private void ApplyRobotBaseToRightEe(PoseValue robotBaseToRightEe, string path, string source)
         {
-            try
-            {
-                var metadata = JsonUtility.FromJson<PoseFileMetadata>(json);
-                var robotBaseToRightTcp = metadata.ToPoseValue();
-                var robotBaseToRobotMarker = Compose(robotBaseToRightTcp, RightTcpToDetectedMarkerPose());
-                m_robotBaseToRobotMarker = robotBaseToRobotMarker;
-                m_hasRobotBaseToRobotMarker = true;
-                m_sessionMetadata.robot_base_to_robot_marker = PoseMetadata.From(m_robotBaseToRobotMarker);
-                m_sessionMetadata.robot_base_to_robot_marker_source = $"{source} + RightTCP_to_DetectedMarker RotY(-90deg)";
-                Debug.Log($"Loaded RobotBase_to_RightTCP from {source}: {path}. Applied RightTCP_to_DetectedMarker RotY(-90deg).");
-            }
-            catch (Exception e)
-            {
-                Debug.LogWarning($"Failed to load RobotBase_to_RobotMarker from {path}: {e}");
-            }
+            m_robotBaseToRobotMarker = Compose(robotBaseToRightEe, RightTcpToDetectedMarkerPose());
+            m_hasRobotBaseToRobotMarker = true;
+            m_sessionMetadata.robot_base_to_robot_marker = PoseMetadata.From(m_robotBaseToRobotMarker);
+            m_sessionMetadata.robot_base_to_robot_marker_source = $"{source} + RightEE_to_DetectedMarker RotY(-90deg)";
+            Debug.Log(
+                $"Computed RobotBase_to_RightEE from qpos+URDF and wrote {path}. " +
+                $"Applied RightEE_to_DetectedMarker RotY(-90deg) for preview only.");
         }
 
         private void UpdateSummaryAndPreview()
@@ -1126,8 +1134,21 @@ namespace PassthroughCameraSamples.RobotMarkerCalibration
                 Directory.CreateDirectory(directory);
             }
             File.WriteAllText(path, JsonUtility.ToJson(PoseMetadata.From(tableMarkerToRobotMarker), true));
+            RecordJsonSaveComplete(path);
             m_sessionMetadata.table_marker_to_robot_marker_output_path = path;
-            Debug.Log($"Wrote TableMarker_to_RobotMarker output: {path}");
+        }
+
+        private void RecordJsonSaveComplete(string path)
+        {
+            var fileInfo = new FileInfo(path);
+            m_lastJsonSaveStatus =
+                $"json saved: {Path.GetFileName(path)} {fileInfo.Length} bytes @ {DateTime.Now:HH:mm:ss}";
+            Debug.Log($"RobotMarkerCalibration JSON save complete: {path}, bytes={fileInfo.Length}");
+        }
+
+        private string FormatLastJsonSaveStatus()
+        {
+            return string.IsNullOrEmpty(m_lastJsonSaveStatus) ? string.Empty : $"\n{m_lastJsonSaveStatus}";
         }
 
         private void DeleteSessionOutput(string fileName)
@@ -1306,6 +1327,303 @@ namespace PassthroughCameraSamples.RobotMarkerCalibration
             }
 
             onLoaded(text);
+        }
+
+        private Dictionary<string, float> ParseQpos(string json)
+        {
+            var qpos = new Dictionary<string, float>();
+            if (string.IsNullOrEmpty(json))
+            {
+                Debug.LogWarning("RobotMarkerCalibration qpos file missing.");
+                return qpos;
+            }
+
+            var qposMatch = Regex.Match(json, "\"qpos\"\\s*:\\s*\\{(?<body>.*?)\\}", RegexOptions.Singleline);
+            if (!qposMatch.Success)
+            {
+                Debug.LogWarning("RobotMarkerCalibration qpos object missing.");
+                return qpos;
+            }
+
+            foreach (Match match in Regex.Matches(
+                         qposMatch.Groups["body"].Value,
+                         "\"(?<name>[^\"]+)\"\\s*:\\s*(?<value>[-+0-9.eE]+)"))
+            {
+                if (float.TryParse(match.Groups["value"].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var value))
+                {
+                    qpos[match.Groups["name"].Value] = value;
+                }
+            }
+
+            Debug.Log($"RobotMarkerCalibration loaded qpos joints: {qpos.Count}");
+            return qpos;
+        }
+
+        private static bool TryComputeUrdfFkUnity(
+            string urdfText,
+            Dictionary<string, float> qpos,
+            string baseLinkName,
+            string targetLinkName,
+            out PoseValue baseToTarget)
+        {
+            baseToTarget = new PoseValue(Vector3.zero, Quaternion.identity);
+            if (string.IsNullOrEmpty(urdfText) ||
+                string.IsNullOrWhiteSpace(baseLinkName) ||
+                string.IsNullOrWhiteSpace(targetLinkName))
+            {
+                return false;
+            }
+
+            var joints = ParseUrdfJoints(urdfText);
+            var linkPoses = new Dictionary<string, UrdfTransform>
+            {
+                [baseLinkName] = UrdfTransform.Identity
+            };
+
+            var progressed = true;
+            while (progressed && !linkPoses.ContainsKey(targetLinkName))
+            {
+                progressed = false;
+                foreach (var joint in joints)
+                {
+                    if (!linkPoses.TryGetValue(joint.parentLink, out var parentPose) ||
+                        linkPoses.ContainsKey(joint.childLink))
+                    {
+                        continue;
+                    }
+
+                    var jointPose = ComposeUrdf(joint.origin, JointMotionTransform(joint, qpos));
+                    linkPoses[joint.childLink] = ComposeUrdf(parentPose, jointPose);
+                    progressed = true;
+                }
+            }
+
+            if (!linkPoses.TryGetValue(targetLinkName, out var rosBaseToTarget))
+            {
+                return false;
+            }
+
+            baseToTarget = RosTransformToUnity(rosBaseToTarget);
+            return true;
+        }
+
+        private static List<UrdfJoint> ParseUrdfJoints(string urdfText)
+        {
+            var document = new XmlDocument();
+            document.LoadXml(urdfText);
+            var joints = new List<UrdfJoint>();
+            var jointNodes = document.SelectNodes("//joint");
+            if (jointNodes == null)
+            {
+                return joints;
+            }
+
+            foreach (XmlNode jointNode in jointNodes)
+            {
+                var parentNode = jointNode.SelectSingleNode("parent");
+                var childNode = jointNode.SelectSingleNode("child");
+                if (parentNode?.Attributes?["link"] == null || childNode?.Attributes?["link"] == null)
+                {
+                    continue;
+                }
+
+                var originNode = jointNode.SelectSingleNode("origin");
+                var axisNode = jointNode.SelectSingleNode("axis");
+                var rosPosition = ParseVector3Attribute(originNode, "xyz", Vector3.zero);
+                var rosRpy = ParseVector3Attribute(originNode, "rpy", Vector3.zero);
+                var rosAxis = ParseVector3Attribute(axisNode, "xyz", Vector3.forward);
+
+                joints.Add(new UrdfJoint
+                {
+                    name = jointNode.Attributes?["name"]?.Value ?? "",
+                    type = jointNode.Attributes?["type"]?.Value ?? "fixed",
+                    parentLink = parentNode.Attributes["link"].Value,
+                    childLink = childNode.Attributes["link"].Value,
+                    origin = new UrdfTransform(rosPosition, Matrix3x3FromRosRpy(rosRpy.x, rosRpy.y, rosRpy.z)),
+                    axis = rosAxis.normalized
+                });
+            }
+
+            return joints;
+        }
+
+        private static UrdfTransform JointMotionTransform(UrdfJoint joint, Dictionary<string, float> qpos)
+        {
+            qpos ??= new Dictionary<string, float>();
+            qpos.TryGetValue(joint.name, out var value);
+            if (joint.type == "revolute" || joint.type == "continuous")
+            {
+                return new UrdfTransform(Vector3.zero, Matrix3x3FromAxisAngle(joint.axis, value));
+            }
+
+            if (joint.type == "prismatic")
+            {
+                return new UrdfTransform(joint.axis * value, Identity3x3());
+            }
+
+            return UrdfTransform.Identity;
+        }
+
+        private static Vector3 ParseVector3Attribute(XmlNode node, string attributeName, Vector3 fallback)
+        {
+            var value = node?.Attributes?[attributeName]?.Value;
+            if (string.IsNullOrWhiteSpace(value))
+            {
+                return fallback;
+            }
+
+            var parts = value.Split(new[] { ' ', '\t', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length != 3 ||
+                !float.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out var x) ||
+                !float.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out var y) ||
+                !float.TryParse(parts[2], NumberStyles.Float, CultureInfo.InvariantCulture, out var z))
+            {
+                return fallback;
+            }
+
+            return new Vector3(x, y, z);
+        }
+
+        private static Vector3 RosVectorToUnity(Vector3 ros)
+        {
+            return new Vector3(-ros.y, ros.z, ros.x);
+        }
+
+        private static PoseValue RosTransformToUnity(UrdfTransform rosTransform)
+        {
+            return new PoseValue(
+                RosVectorToUnity(rosTransform.position),
+                QuaternionFromMatrix(RosRotationToUnity(rosTransform.rotation)));
+        }
+
+        private static UrdfTransform ComposeUrdf(UrdfTransform parent, UrdfTransform child)
+        {
+            return new UrdfTransform(
+                parent.position + Multiply3x3Vector(parent.rotation, child.position),
+                Multiply3x3(parent.rotation, child.rotation));
+        }
+
+        private static float[,] Matrix3x3FromRosRpy(float roll, float pitch, float yaw)
+        {
+            var cr = Mathf.Cos(roll);
+            var sr = Mathf.Sin(roll);
+            var cp = Mathf.Cos(pitch);
+            var sp = Mathf.Sin(pitch);
+            var cy = Mathf.Cos(yaw);
+            var sy = Mathf.Sin(yaw);
+
+            return new[,]
+            {
+                { cy * cp, cy * sp * sr - sy * cr, cy * sp * cr + sy * sr },
+                { sy * cp, sy * sp * sr + cy * cr, sy * sp * cr - cy * sr },
+                { -sp, cp * sr, cp * cr }
+            };
+        }
+
+        private static float[,] Matrix3x3FromAxisAngle(Vector3 axis, float angle)
+        {
+            if (axis.sqrMagnitude < 1e-12f)
+            {
+                return Identity3x3();
+            }
+
+            axis.Normalize();
+            var x = axis.x;
+            var y = axis.y;
+            var z = axis.z;
+            var c = Mathf.Cos(angle);
+            var s = Mathf.Sin(angle);
+            var t = 1f - c;
+
+            return new[,]
+            {
+                { t * x * x + c, t * x * y - s * z, t * x * z + s * y },
+                { t * x * y + s * z, t * y * y + c, t * y * z - s * x },
+                { t * x * z - s * y, t * y * z + s * x, t * z * z + c }
+            };
+        }
+
+        private static float[,] Identity3x3()
+        {
+            return new[,]
+            {
+                { 1f, 0f, 0f },
+                { 0f, 1f, 0f },
+                { 0f, 0f, 1f }
+            };
+        }
+
+        private static float[,] RosRotationToUnity(float[,] ros)
+        {
+            var c = new[,]
+            {
+                { 0f, -1f, 0f },
+                { 0f, 0f, 1f },
+                { 1f, 0f, 0f }
+            };
+            return Multiply3x3(Multiply3x3(c, ros), Transpose3x3(c));
+        }
+
+        private static float[,] Matrix3x3FromQuaternion(Quaternion rotation)
+        {
+            rotation = NormalizeQuaternion(rotation);
+            var xx = rotation.x * rotation.x;
+            var yy = rotation.y * rotation.y;
+            var zz = rotation.z * rotation.z;
+            var xy = rotation.x * rotation.y;
+            var xz = rotation.x * rotation.z;
+            var yz = rotation.y * rotation.z;
+            var wx = rotation.w * rotation.x;
+            var wy = rotation.w * rotation.y;
+            var wz = rotation.w * rotation.z;
+
+            return new[,]
+            {
+                { 1f - 2f * (yy + zz), 2f * (xy - wz), 2f * (xz + wy) },
+                { 2f * (xy + wz), 1f - 2f * (xx + zz), 2f * (yz - wx) },
+                { 2f * (xz - wy), 2f * (yz + wx), 1f - 2f * (xx + yy) }
+            };
+        }
+
+        private static float[,] Multiply3x3(float[,] a, float[,] b)
+        {
+            var result = new float[3, 3];
+            for (var row = 0; row < 3; row++)
+            {
+                for (var col = 0; col < 3; col++)
+                {
+                    result[row, col] =
+                        a[row, 0] * b[0, col] +
+                        a[row, 1] * b[1, col] +
+                        a[row, 2] * b[2, col];
+                }
+            }
+            return result;
+        }
+
+        private static Vector3 Multiply3x3Vector(float[,] matrix, Vector3 vector)
+        {
+            return new Vector3(
+                matrix[0, 0] * vector.x + matrix[0, 1] * vector.y + matrix[0, 2] * vector.z,
+                matrix[1, 0] * vector.x + matrix[1, 1] * vector.y + matrix[1, 2] * vector.z,
+                matrix[2, 0] * vector.x + matrix[2, 1] * vector.y + matrix[2, 2] * vector.z);
+        }
+
+        private static float[,] Transpose3x3(float[,] value)
+        {
+            return new[,]
+            {
+                { value[0, 0], value[1, 0], value[2, 0] },
+                { value[0, 1], value[1, 1], value[2, 1] },
+                { value[0, 2], value[1, 2], value[2, 2] }
+            };
+        }
+
+        private static Quaternion QuaternionFromMatrix(float[,] matrix)
+        {
+            var forward = new Vector3(matrix[0, 2], matrix[1, 2], matrix[2, 2]);
+            var upwards = new Vector3(matrix[0, 1], matrix[1, 1], matrix[2, 1]);
+            return NormalizeQuaternion(Quaternion.LookRotation(forward, upwards));
         }
 
         private static bool IsWebPath(string path)
@@ -1553,6 +1871,30 @@ namespace PassthroughCameraSamples.RobotMarkerCalibration
             public PoseValue vrMarker;
         }
 
+        private sealed class UrdfJoint
+        {
+            public string name;
+            public string type;
+            public string parentLink;
+            public string childLink;
+            public UrdfTransform origin;
+            public Vector3 axis;
+        }
+
+        private readonly struct UrdfTransform
+        {
+            public static UrdfTransform Identity => new(Vector3.zero, Identity3x3());
+
+            public readonly Vector3 position;
+            public readonly float[,] rotation;
+
+            public UrdfTransform(Vector3 position, float[,] rotation)
+            {
+                this.position = position;
+                this.rotation = rotation;
+            }
+        }
+
         [Serializable]
         private class SessionMetadata
         {
@@ -1665,8 +2007,37 @@ namespace PassthroughCameraSamples.RobotMarkerCalibration
         [Serializable]
         private class PoseFileMetadata
         {
+            public string schema;
+            public string frame;
+            public string robot_base_link;
+            public string robot_ee_link;
+            public string source;
+            public string urdf;
+            public string qpos;
+            public string unit;
+            public string rotation_order;
             public SerializableVector3 position;
             public SerializableQuaternion rotation_xyzw;
+
+            public static PoseFileMetadata From(
+                PoseValue value,
+                string robotBaseLink,
+                string robotEeLink,
+                string urdfPath,
+                string qposPath) => new()
+            {
+                schema = "pose_value_v1",
+                frame = "RobotBase_to_RightEE",
+                robot_base_link = robotBaseLink,
+                robot_ee_link = robotEeLink,
+                source = "computed_at_RobotMarkerCalibration_session_start_from_urdf_fk_and_qpos",
+                urdf = urdfPath,
+                qpos = qposPath,
+                unit = "meter",
+                rotation_order = "xyzw",
+                position = SerializableVector3.From(value.position),
+                rotation_xyzw = SerializableQuaternion.From(value.rotation)
+            };
 
             public PoseValue ToPoseValue() => new(position.ToVector3(), rotation_xyzw.ToQuaternion());
         }

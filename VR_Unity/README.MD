@@ -44,14 +44,16 @@ UMICalibrationCaptures/right/controller_marker_calibration_right_controller.json
 
 ### 역할
 - robot marker + table marker 동시 detection
+- `robot_qpos.json` + URDF 기준 `T_RobotBase_RightEE.json` 자동 생성
 - table marker 기준 robot marker pose 계산
-- `robot_base_to_robot_marker.json` 적용 시 robot base pose 추정
+- preview/visualization 용도로만 robot base pose 추정
 
 ### 사용 방법
 - 입력:
 
 ```text
-RobotMarkerCalibrationInputs/robot_base_to_robot_marker.json
+RobotMarkerCalibrationInputs/robot_qpos.json
+Robots/my_yor/rcv_yor.urdf
 ```
 
 - robot marker + table marker가 동시에 보이게 정렬
@@ -60,13 +62,15 @@ RobotMarkerCalibrationInputs/robot_base_to_robot_marker.json
 
 ### 결과물
 ```text
+RobotMarkerCalibrationInputs/T_RobotBase_RightEE.json
 RobotMarkerCalibrationCaptures/{session_id}/
 T_TableMarker_RobotMarker.json
 session metadata: vr_robot_base samples
 ```
 
+- `T_RobotBase_RightEE.json`: qpos + URDF FK로 계산한 robot base 기준 RightEE pose
 - `T_TableMarker_RobotMarker.json`: table marker 기준 robot marker pose
-- `vr_robot_base`: robot marker pose에 `robot_base_to_robot_marker.json`을 적용한 robot base 추정값
+- `vr_robot_base`: 저장하지 않는 preview/metadata용 robot base 추정값
 
 # TableCalibration
 
@@ -101,8 +105,10 @@ T_VR_TableMarker.json
 - 입력:
 
 ```text
-RobotMarkerCalibrationInputs/robot_base_to_robot_marker.json
+RobotMarkerCalibrationInputs/T_RobotBase_RightEE.json
 RobotMarkerCalibrationInputs/robot_qpos.json
+BaseCalibrationCaptures/**/T_VR_TableMarker.json
+RobotMarkerCalibrationCaptures/**/T_TableMarker_RobotMarker.json
 UMICalibrationCaptures/**/controller_marker_calibration_*_controller.json
 ```
 
@@ -119,12 +125,14 @@ UMICalibrationCaptures/**/controller_marker_calibration_*_controller.json
 
 ```text
 RobotPlacementLogs/
+RobotPlacementLogs/T_TableMarker_RobotBase.json
 RobotPlacementTrajectories/
 ```
 
 # RealTrajectorySend
 
 ### 역할
+- latest `T_VR_TableMarker.json` + `RobotPlacementLogs/T_TableMarker_RobotBase.json` 기준 robot model placement
 - left/right UMI TCP pose ZMQ publish
 - camera image ZMQ publish
 - 외부 receiver, lerobot, IK solver 입력 stream
