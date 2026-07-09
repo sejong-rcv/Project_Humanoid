@@ -199,19 +199,23 @@ def main():
     sock.bind(addr)
     print(f"[curobo_server] listening on {addr}", flush=True)
     while True:
-        req = protocol.decode(sock.recv())
-        t = req.get("type")
-        if t == "ping":
-            rep = {"type": "pong", "robot": "rcv_worker"}
-        elif t == "reset":
-            ik.reset()
-            rep = {"ok": True}
-        elif t == "solve_stream":
-            rep = ik.solve_stream(req["left"], req["right"])
-        elif t == "solve_batch":
-            rep = {"results": ik.solve_batch(req["left"], req["right"])}
-        else:
-            rep = {"error": f"unknown type {t}"}
+        raw = sock.recv()
+        try:
+            req = protocol.decode(raw)
+            t = req.get("type")
+            if t == "ping":
+                rep = {"type": "pong", "robot": "rcv_worker"}
+            elif t == "reset":
+                ik.reset()
+                rep = {"ok": True}
+            elif t == "solve_stream":
+                rep = ik.solve_stream(req["left"], req["right"])
+            elif t == "solve_batch":
+                rep = {"results": ik.solve_batch(req["left"], req["right"])}
+            else:
+                rep = {"error": f"unknown type {t}"}
+        except Exception as e:
+            rep = {"error": f"{type(e).__name__}: {e}"}
         sock.send(protocol.encode(rep))
 
 

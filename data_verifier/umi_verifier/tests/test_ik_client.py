@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 from umi_verifier.config import load_config
 from umi_verifier.types import Pose, TrajectoryFrame
-from umi_verifier.ik.client import ZmqIKClient, IKTimeoutError
+from umi_verifier.ik.client import ZmqIKClient, IKTimeoutError, IKServerError
 from umi_verifier.ik.mock_server import MockIKServer
 
 ADDR = "tcp://127.0.0.1:5599"
@@ -59,3 +59,17 @@ def test_timeout_raises():
     with pytest.raises(IKTimeoutError):
         cli.ping_or_raise()
     cli.close()
+
+def test_server_error_reply_raises():
+    def handler(req):
+        if req["type"] == "solve_stream":
+            return {"error": "RuntimeError: boom"}
+        return None
+    srv = MockIKServer(ADDR, handler=handler); srv.start()
+    try:
+        cli = ZmqIKClient(make_cfg())
+        with pytest.raises(IKServerError, match="boom"):
+            cli.solve_stream(P(), P())
+        cli.close()
+    finally:
+        srv.stop()

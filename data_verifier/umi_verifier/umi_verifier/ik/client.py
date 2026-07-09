@@ -6,6 +6,9 @@ from umi_verifier.ik import protocol
 class IKTimeoutError(RuntimeError):
     pass
 
+class IKServerError(RuntimeError):
+    pass
+
 def _to_result(d: dict) -> IKFrameResult:
     return IKFrameResult(
         success=d["success"], q=np.asarray(d["q"], dtype=np.float64),
@@ -38,7 +41,10 @@ class ZmqIKClient:
         for _ in range(self._retries + 1):
             try:
                 self._sock.send(protocol.encode(d))
-                return protocol.decode(self._sock.recv())
+                reply = protocol.decode(self._sock.recv())
+                if isinstance(reply, dict) and "error" in reply:
+                    raise IKServerError(reply["error"])
+                return reply
             except zmq.error.Again as e:
                 last = e
                 self._connect()   # REQ 소켓은 실패 후 재생성 필요
