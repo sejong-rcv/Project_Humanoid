@@ -35,7 +35,7 @@ lerobot:
 tier0:
   max_ee_speed: 1.5          # m/s
   max_ee_accel: 20.0         # m/s^2
-  workspace_radius: 1.2      # 베이스 원점 기준
+  workspace_radius: 1.5      # 베이스 원점 기준 거친 게이트 (정밀 도달성은 Tier1 IK가 판정)
   below_table_margin: 0.02
   grasp_enter_dist: 0.19     # 양손 간 거리 < 이면 파지 구간으로 간주 (box 0.15 + 0.04)
   grasp_dist_jump: 0.03      # 파지 구간 내 프레임당 거리 급변 한계
