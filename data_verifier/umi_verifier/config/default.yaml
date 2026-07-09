@@ -1,0 +1,59 @@
+scene:
+  robot_usd: /home/rcv/workspace/Project_Humanoid/assets/rcv_worker/rcv_worker/rcv_worker.usda
+  robot_urdf: /home/rcv/workspace/Project_Humanoid/assets/rcv_worker/rcv_worker.urdf
+  lift_position: 0.0
+  table:            # 큐브, 근접 모서리 x=0.5
+    size: [1.4, 0.6, 0.7]          # W(y) x D(x) x H(z) 가 아님 — [x길이=0.6 방향 주의] 아래 참조
+    center: [0.8, 0.0, 0.35]       # depth 0.6 → x: 0.5~1.1
+    dims: [0.6, 1.4, 0.7]          # [x, y, z] 실제 USD 큐브 스케일
+  box:
+    dims: [0.15, 0.15, 0.10]       # [x, y, z]
+    mass: 0.5
+    front_center: [0.65, 0.0, 0.75] # 테이블 상판 0.7 + 0.05
+    rear_center: [0.90, 0.0, 0.75]
+  friction:
+    pad_box: 1.2
+    box_table: 0.6
+physics:
+  dt: 0.008333333333    # 1/120
+  drive_stiffness: 600.0
+  drive_damping: 40.0
+ik:
+  zmq_addr: tcp://127.0.0.1:5560
+  request_timeout_ms: 2000
+  retries: 2
+stream:
+  zmq_bind: tcp://0.0.0.0:5561
+  frame_timeout_s: 2.0
+lerobot:
+  columns:
+    left_pose: left_ee_pose        # parquet 컬럼명: 7-float [x,y,z,qw,qx,qy,qz]
+    right_pose: right_ee_pose
+    left_grip: left_gripper
+    right_grip: right_gripper
+    timestamp: timestamp
+tier0:
+  max_ee_speed: 1.5          # m/s
+  max_ee_accel: 20.0         # m/s^2
+  workspace_radius: 1.2      # 베이스 원점 기준
+  below_table_margin: 0.02
+  grasp_enter_dist: 0.19     # 양손 간 거리 < 이면 파지 구간으로 간주 (box 0.15 + 0.04)
+  grasp_dist_jump: 0.03      # 파지 구간 내 프레임당 거리 급변 한계
+  dt_jitter_ratio: 0.5       # |dt - median| / median 한계
+tier1:
+  max_pos_err: 0.005         # m
+  max_rot_err: 0.05          # rad
+  max_joint_vel: 2.5         # rad/s (전 관절 공통 기본)
+tier2:
+  lift_clearance: 0.02
+  track_pos_tol: 0.05
+  track_sustain_s: 0.5
+  slip_tol: 0.05
+  settle_time_s: 1.0
+  place_xy_tol: 0.03
+  place_tilt_tol_rad: 0.1745  # 10 deg
+  place_z_tol: 0.01
+  place_max_speed: 0.02
+  drop_z_margin: 0.05
+report:
+  out_dir: verification_report

@@ -1,0 +1,7 @@
+numpy
+pyyaml
+pyzmq
+pyarrow
+
+[dev]
+pytest
