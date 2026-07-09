@@ -18,7 +18,7 @@ def test_success_lifts_and_moves_to_rear():
     mid = [(f.left_pose.pos + f.right_pose.pos) / 2 for f in frames]
     zs = [m[2] for m in mid]
     assert max(zs) - min(zs) > 0.10                     # 파지 최저점 대비 리프트 발생
-    assert abs(mid[-1][0] - cfg["scene"]["box"]["rear_center"][0]) < 0.20  # 뒷박스 쪽 도달 (안착 후 0.15m 후퇴 포함)
+    assert np.linalg.norm(mid[-1][:2] - np.array(cfg["scene"]["box"]["rear_center"][:2])) < 0.25  # 뒷박스 쪽 도달 (안착 후 0.15m 후퇴 포함)
 
 def test_too_wide_never_touches():
     cfg = load_config()

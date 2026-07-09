@@ -1,16 +1,16 @@
 scene:
   robot_usd: /home/rcv/workspace/Project_Humanoid/assets/rcv_worker/rcv_worker/rcv_worker.usda
   robot_urdf: /home/rcv/workspace/Project_Humanoid/assets/rcv_worker/rcv_worker.urdf
-  lift_position: 0.0
-  table:            # 큐브, 근접 모서리 x=0.5
+  lift_position: -0.5   # IK 서버 lock 값과 일치 — sim-IK 정합
+  table:            # 큐브, 근접 모서리 x=0.35
     size: [1.4, 0.6, 0.7]          # W(y) x D(x) x H(z) 가 아님 — [x길이=0.6 방향 주의] 아래 참조
-    center: [0.8, 0.0, 0.35]       # depth 0.6 → x: 0.5~1.1
+    center: [0.65, 0.0, 0.35]      # depth 0.6 → x: 0.35~0.95
     dims: [0.6, 1.4, 0.7]          # [x, y, z] 실제 USD 큐브 스케일
   box:
     dims: [0.15, 0.15, 0.10]       # [x, y, z]
     mass: 0.5
-    front_center: [0.65, 0.0, 0.75] # 테이블 상판 0.7 + 0.05
-    rear_center: [0.90, 0.0, 0.75]
+    front_center: [0.45, 0.11, 0.75] # y-분리 좌/우 배치 — workspace-probe.md
+    rear_center: [0.45, -0.11, 0.75]
   friction:
     pad_box: 1.2
     box_table: 0.6
