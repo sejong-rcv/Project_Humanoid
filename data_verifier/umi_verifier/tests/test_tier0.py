@@ -31,6 +31,7 @@ def test_nan_pose_detected():
     frames[10].left_pose.pos = np.array([np.nan, 0, 0])
     r = check(frames, cfg)
     assert not r.passed
+    assert "nan_pose" in r.frame_flags
 
 def test_non_monotonic_detected():
     cfg = load_config()
@@ -38,3 +39,44 @@ def test_non_monotonic_detected():
     frames[30].t = frames[29].t - 0.01
     r = check(frames, cfg)
     assert "non_monotonic_t" in r.frame_flags
+
+def test_out_of_workspace_detected():
+    cfg = load_config()
+    frames = make_episode("success", cfg)
+    frames[50].left_pose.pos = np.array([2.0, 0.0, 1.0])  # norm 2.24 > workspace_radius 1.5
+    r = check(frames, cfg)
+    # a 2.0m x-jump will also trip ee_speed; assert only what this test targets
+    assert "out_of_workspace" in r.frame_flags
+    assert "DATA_GLITCH" in r.fail_codes
+
+def test_dt_jitter_detected():
+    cfg = load_config()
+    frames = make_episode("success", cfg)
+    fps = 30.0
+    dt_nom = 1.0 / fps
+    for i, f in enumerate(frames):
+        f.t = i * dt_nom
+    frames[40].t = frames[39].t + 0.10
+    offset = 0.10 - dt_nom
+    for i in range(41, len(frames)):
+        frames[i].t = i * dt_nom + offset
+    r = check(frames, cfg)
+    assert "dt_jitter" in r.frame_flags
+    assert 40 in r.frame_flags["dt_jitter"]
+    assert "non_monotonic_t" not in r.frame_flags
+
+def test_grasp_dist_jump_detected():
+    cfg = load_config()
+    frames = make_episode("success", cfg)
+    start_idx = None
+    for i, f in enumerate(frames):
+        d = np.linalg.norm(f.left_pose.pos - f.right_pose.pos)
+        if d < 0.15:
+            start_idx = i
+            break
+    assert start_idx is not None
+    idx = start_idx + 5
+    frames[idx].left_pose.pos = frames[idx].left_pose.pos + np.array([0.0, 0.05, 0.0])
+    r = check(frames, cfg)
+    # this displacement may also trip ee_speed; assert only grasp_dist_jump
+    assert "grasp_dist_jump" in r.frame_flags
