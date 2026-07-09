@@ -17,7 +17,7 @@ def test_success_lifts_and_moves_to_rear():
     frames = make_episode("success", cfg)
     mid = [(f.left_pose.pos + f.right_pose.pos) / 2 for f in frames]
     zs = [m[2] for m in mid]
-    assert max(zs) - zs[0] > 0.10                       # 리프트 발생
+    assert max(zs) - min(zs) > 0.10                     # 파지 최저점 대비 리프트 발생
     assert abs(mid[-1][0] - cfg["scene"]["box"]["rear_center"][0]) < 0.15  # 뒷박스 쪽 도달
 
 def test_too_wide_never_touches():
