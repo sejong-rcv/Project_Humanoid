@@ -127,11 +127,12 @@ namespace PassthroughCameraSamples.RealTrajectorySend
         private string m_robotBaseToLeftRobotBaseSource;
         private string m_robotBaseToRightRobotBaseSource;
         private string m_placementLoadStatus = "placement load: not checked";
+        private RobotProfile m_robotProfile = RobotProfile.Default();
 
         private IEnumerator Start()
         {
-            StartRealtimeZmqPublisher();
             DisableRuntimeRecenter();
+            yield return RobotProfileStore.LoadSelected(ApplyRobotProfile);
             m_head = GameObject.Find("CenterEyeAnchor")?.transform;
             m_leftController = GameObject.Find("LeftControllerAnchor")?.transform;
             m_rightController = GameObject.Find("RightControllerAnchor")?.transform;
@@ -176,10 +177,28 @@ namespace PassthroughCameraSamples.RealTrajectorySend
                 m_hasPlacedRobot = true;
                 LogRobotRenderers();
                 SetCurrentPlacementPose(vrTableMarker, vrRobotMarker, vrRobotBase, "saved", true, true);
+                StartRealtimeZmqPublisher();
                 yield break;
             }
 
             SetStatus("Placement unavailable\n" + BuildUsageStatus());
+        }
+
+        private void ApplyRobotProfile(RobotProfile profile)
+        {
+            m_robotProfile = profile ?? RobotProfile.Default();
+            m_robotMarkerCaptureDirectoryName = m_robotProfile.robot_marker_capture_directory_name;
+            m_robotQposStreamingRelativePath = m_robotProfile.qpos_streaming_relative_path;
+            m_robotUrdfStreamingRelativePath = m_robotProfile.urdf_streaming_relative_path;
+            m_robotRootName = m_robotProfile.robot_root_name;
+            m_robotBaseTransformName = m_robotProfile.robot_base_transform_name;
+            m_robotMarkerTransformName = m_robotProfile.robot_marker_transform_name;
+            m_leftRobotBaseTransformName = m_robotProfile.left_robot_base_transform_name;
+            m_rightRobotBaseTransformName = m_robotProfile.right_robot_base_transform_name;
+            m_poseDebugLogDirectoryName = m_robotProfile.robot_placement_log_directory_name;
+            Debug.Log(
+                $"RealTrajectorySend selected robot profile '{m_robotProfile.robot_id}': " +
+                $"root={m_robotRootName}, marker={m_robotMarkerTransformName}, qpos={m_robotQposStreamingRelativePath}, urdf={m_robotUrdfStreamingRelativePath}");
         }
 
         private static void DisableRuntimeRecenter()
@@ -287,6 +306,11 @@ namespace PassthroughCameraSamples.RealTrajectorySend
         }
 
         private void OnApplicationQuit()
+        {
+            StopRealtimeZmqPublisher();
+        }
+
+        private void OnDisable()
         {
             StopRealtimeZmqPublisher();
         }
@@ -1264,6 +1288,7 @@ namespace PassthroughCameraSamples.RealTrajectorySend
 
         private void StartRealtimeZmqPublisher()
         {
+            StopRealtimeZmqPublisher();
             m_zmqPublisher = new RealtimeZmqPublisher();
             if (m_zmqPublisher.TryBind(m_zmqBindAddress, out var status))
             {
@@ -1940,12 +1965,14 @@ namespace PassthroughCameraSamples.RealTrajectorySend
             return new PoseValue(inverseRotation * -pose.position, inverseRotation);
         }
 
-        private static PoseValue RightTcpToDetectedMarkerPose()
+        private PoseValue RightTcpToDetectedMarkerPose()
         {
-            return new PoseValue(Vector3.zero, Quaternion.AngleAxis(-90f, Vector3.up));
+            return new PoseValue(
+                m_robotProfile.right_tcp_to_detected_marker_position_meters,
+                m_robotProfile.RightTcpToDetectedMarkerRotation());
         }
 
-        private static PoseValue DetectedMarkerToRightTcpPose()
+        private PoseValue DetectedMarkerToRightTcpPose()
         {
             return Inverse(RightTcpToDetectedMarkerPose());
         }

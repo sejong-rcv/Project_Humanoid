@@ -2,11 +2,14 @@
 // Original Source code from Oculus Starter Samples (https://github.com/oculus-samples/Unity-StarterSamples)
 
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using Meta.XR.Samples;
+using PassthroughCameraSamples;
 using UnityEngine;
 using UnityEngine.SceneManagement;
+using UnityEngine.UI;
 
 namespace PassthroughCameraSamples.StartScene
 {
@@ -18,8 +21,11 @@ namespace PassthroughCameraSamples.StartScene
         public OVROverlay Text;
         public OVRCameraRig VrRig;
 
-        private void Start()
+        private IEnumerator Start()
         {
+            List<RobotProfile> robotProfiles = null;
+            yield return RobotProfileStore.LoadAvailableProfiles(profiles => robotProfiles = profiles);
+
             var generalScenes = new List<Tuple<int, string>>();
             var passthroughScenes = new List<Tuple<int, string>>();
             var proControllerScenes = new List<Tuple<int, string>>();
@@ -44,6 +50,7 @@ namespace PassthroughCameraSamples.StartScene
             }
 
             var uiBuilder = DebugUIBuilder.Instance;
+            AddRobotProfileSelection(uiBuilder, robotProfiles);
             if (passthroughScenes.Count > 0)
             {
                 _ = uiBuilder.AddLabel("Passthrough Sample Scenes", DebugUIBuilder.DEBUG_PANE_LEFT);
@@ -74,6 +81,53 @@ namespace PassthroughCameraSamples.StartScene
             }
 
             uiBuilder.Show();
+        }
+
+        private static void AddRobotProfileSelection(DebugUIBuilder uiBuilder, IReadOnlyList<RobotProfile> robotProfiles)
+        {
+            if (robotProfiles == null || robotProfiles.Count == 0)
+            {
+                return;
+            }
+
+            _ = uiBuilder.AddLabel("Robot", DebugUIBuilder.DEBUG_PANE_LEFT);
+            var selectedRobotId = RobotProfileStore.SelectedRobotId;
+            var hasSelectedProfile = false;
+            foreach (var profile in robotProfiles)
+            {
+                hasSelectedProfile |= profile.robot_id == selectedRobotId;
+            }
+
+            if (!hasSelectedProfile)
+            {
+                selectedRobotId = robotProfiles[0].robot_id;
+                RobotProfileStore.SelectedRobotId = selectedRobotId;
+            }
+
+            foreach (var profile in robotProfiles)
+            {
+                var robotId = profile.robot_id;
+                var radio = uiBuilder.AddRadio(
+                    profile.DisplayName,
+                    "RobotProfile",
+                    toggle =>
+                    {
+                        if (toggle.isOn)
+                        {
+                            RobotProfileStore.SelectedRobotId = robotId;
+                            Debug.Log($"Selected robot profile: {robotId}");
+                        }
+                    },
+                    DebugUIBuilder.DEBUG_PANE_LEFT);
+
+                var toggle = radio.GetComponentInChildren<Toggle>();
+                if (toggle != null)
+                {
+                    toggle.isOn = robotId == selectedRobotId;
+                }
+            }
+
+            _ = uiBuilder.AddDivider(DebugUIBuilder.DEBUG_PANE_LEFT);
         }
 
         private static void AddSceneButton(DebugUIBuilder uiBuilder, Tuple<int, string> scene, int targetCanvas)

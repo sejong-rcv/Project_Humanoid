@@ -113,10 +113,12 @@ namespace PassthroughCameraSamples.RobotMarkerCalibration
         private ArucoDictionary m_currentDetectionDictionary;
         private MarkerDetectionSnapshot m_currentRobotMarker;
         private MarkerDetectionSnapshot m_currentTableMarker;
+        private RobotProfile m_robotProfile = RobotProfile.Default();
 
         private IEnumerator Start()
         {
             DisableRuntimeRecenter();
+            yield return RobotProfileStore.LoadSelected(ApplyRobotProfile);
             m_head = GameObject.Find("CenterEyeAnchor")?.transform;
             m_leftController = GameObject.Find("LeftControllerAnchor")?.transform;
             m_rightController = GameObject.Find("RightControllerAnchor")?.transform;
@@ -137,6 +139,20 @@ namespace PassthroughCameraSamples.RobotMarkerCalibration
             SetOverlayAspect(resolution.x, resolution.y);
             LogCameraInputConfiguration(texture, resolution);
             SetStatus($"Robot marker {m_robotMarkerId} + table marker {m_tableMarkerId}\nSamples: 0{FormatLastJsonSaveStatus()}");
+        }
+
+        private void ApplyRobotProfile(RobotProfile profile)
+        {
+            m_robotProfile = profile ?? RobotProfile.Default();
+            m_captureDirectoryName = m_robotProfile.robot_marker_capture_directory_name;
+            m_robotBaseToRobotMarkerRelativePath = m_robotProfile.robot_base_to_right_ee_relative_path;
+            m_robotQposStreamingRelativePath = m_robotProfile.qpos_streaming_relative_path;
+            m_robotUrdfStreamingRelativePath = m_robotProfile.urdf_streaming_relative_path;
+            m_robotBaseLinkName = m_robotProfile.robot_base_transform_name;
+            m_robotEeLinkName = m_robotProfile.robot_marker_transform_name;
+            Debug.Log(
+                $"RobotMarkerCalibration selected robot profile '{m_robotProfile.robot_id}': " +
+                $"qpos={m_robotQposStreamingRelativePath}, urdf={m_robotUrdfStreamingRelativePath}, ee={m_robotEeLinkName}");
         }
 
         private static void DisableRuntimeRecenter()
@@ -1066,10 +1082,11 @@ namespace PassthroughCameraSamples.RobotMarkerCalibration
             m_robotBaseToRobotMarker = Compose(robotBaseToRightEe, RightTcpToDetectedMarkerPose());
             m_hasRobotBaseToRobotMarker = true;
             m_sessionMetadata.robot_base_to_robot_marker = PoseMetadata.From(m_robotBaseToRobotMarker);
-            m_sessionMetadata.robot_base_to_robot_marker_source = $"{source} + RightEE_to_DetectedMarker RotY(-90deg)";
+            m_sessionMetadata.robot_base_to_robot_marker_source =
+                $"{source} + {m_robotProfile.robot_marker_transform_name}_to_detected_marker from robot profile {m_robotProfile.robot_id}";
             Debug.Log(
                 $"Computed RobotBase_to_RightEE from qpos+URDF and wrote {path}. " +
-                $"Applied RightEE_to_DetectedMarker RotY(-90deg) for preview only.");
+                $"Applied {m_robotProfile.robot_marker_transform_name}_to_detected_marker from profile for preview only.");
         }
 
         private void UpdateSummaryAndPreview()
@@ -1806,9 +1823,11 @@ namespace PassthroughCameraSamples.RobotMarkerCalibration
             return Quaternion.AngleAxis(angle * Mathf.Rad2Deg, axis);
         }
 
-        private static PoseValue RightTcpToDetectedMarkerPose()
+        private PoseValue RightTcpToDetectedMarkerPose()
         {
-            return new PoseValue(Vector3.zero, Quaternion.AngleAxis(-90f, Vector3.up));
+            return new PoseValue(
+                m_robotProfile.right_tcp_to_detected_marker_position_meters,
+                m_robotProfile.RightTcpToDetectedMarkerRotation());
         }
 
         private static Quaternion NormalizeQuaternion(Quaternion rotation)

@@ -1,0 +1,116 @@
+{
+  "schema": "robot_qpos_v1",
+  "robot": "rcv_worker",
+  "urdf": "Assets/Robots/rcv_worker/rcv_worker.urdf",
+  "runtime_robot_source": "Unity Robotics URDF Importer",
+  "unit": "revolute_radian_prismatic_meter",
+  "source": "ros_home_pose_from_user_yaml",
+  "joint_order": [
+    "lift_joint",
+    "head_joint1",
+    "head_joint2",
+    "arm_l_joint1",
+    "arm_l_joint2",
+    "arm_l_joint3",
+    "arm_l_joint4",
+    "arm_l_joint5",
+    "arm_l_joint6",
+    "arm_l_joint7",
+    "arm_r_joint1",
+    "arm_r_joint2",
+    "arm_r_joint3",
+    "arm_r_joint4",
+    "arm_r_joint5",
+    "arm_r_joint6",
+    "arm_r_joint7"
+  ],
+  "qpos": {
+    "lift_joint": -0.15,
+    "head_joint1": 0.6946,
+    "head_joint2": 0.0,
+    "arm_l_joint1": 0.0,
+    "arm_l_joint2": 0.0138,
+    "arm_l_joint3": 0.0521,
+    "arm_l_joint4": -1.3867,
+    "arm_l_joint5": -0.0414,
+    "arm_l_joint6": -0.4028,
+    "arm_l_joint7": -0.0352,
+    "arm_r_joint1": 0.0,
+    "arm_r_joint2": -0.0138,
+    "arm_r_joint3": -0.0521,
+    "arm_r_joint4": -1.3867,
+    "arm_r_joint5": 0.0414,
+    "arm_r_joint6": -0.4028,
+    "arm_r_joint7": 0.0352
+  },
+  "joint_limits": {
+    "lift_joint": {
+      "lower": -0.5,
+      "upper": 0.0
+    },
+    "head_joint1": {
+      "lower": -0.2317,
+      "upper": 0.6951
+    },
+    "head_joint2": {
+      "lower": -0.35,
+      "upper": 0.35
+    },
+    "arm_l_joint1": {
+      "lower": -3.14,
+      "upper": 3.14
+    },
+    "arm_l_joint2": {
+      "lower": 0.0,
+      "upper": 3.14
+    },
+    "arm_l_joint3": {
+      "lower": -3.14,
+      "upper": 3.14
+    },
+    "arm_l_joint4": {
+      "lower": -2.9361,
+      "upper": 1.0786
+    },
+    "arm_l_joint5": {
+      "lower": -3.14,
+      "upper": 3.14
+    },
+    "arm_l_joint6": {
+      "lower": -1.57,
+      "upper": 1.57
+    },
+    "arm_l_joint7": {
+      "lower": -1.8201,
+      "upper": 1.5804
+    },
+    "arm_r_joint1": {
+      "lower": -3.14,
+      "upper": 3.14
+    },
+    "arm_r_joint2": {
+      "lower": -3.14,
+      "upper": 0.0
+    },
+    "arm_r_joint3": {
+      "lower": -3.14,
+      "upper": 3.14
+    },
+    "arm_r_joint4": {
+      "lower": -2.9361,
+      "upper": 1.0786
+    },
+    "arm_r_joint5": {
+      "lower": -3.14,
+      "upper": 3.14
+    },
+    "arm_r_joint6": {
+      "lower": -1.57,
+      "upper": 1.57
+    },
+    "arm_r_joint7": {
+      "lower": -1.5804,
+      "upper": 1.8201
+    }
+  }
+}

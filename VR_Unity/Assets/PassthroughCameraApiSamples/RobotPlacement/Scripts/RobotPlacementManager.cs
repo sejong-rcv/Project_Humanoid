@@ -158,11 +158,13 @@ namespace PassthroughCameraSamples.RobotPlacement
         private string m_robotBaseToLeftRobotBaseSource;
         private string m_robotBaseToRightRobotBaseSource;
         private readonly PlacementTrajectoryFile m_trajectoryFile = new();
+        private RobotProfile m_robotProfile = RobotProfile.Default();
 
         private IEnumerator Start()
         {
             StartPngWriter();
             DisableRuntimeRecenter();
+            yield return RobotProfileStore.LoadSelected(ApplyRobotProfile);
             m_head = GameObject.Find("CenterEyeAnchor")?.transform;
             m_leftController = GameObject.Find("LeftControllerAnchor")?.transform;
             m_rightController = GameObject.Find("RightControllerAnchor")?.transform;
@@ -221,7 +223,26 @@ namespace PassthroughCameraSamples.RobotPlacement
                 yield break;
             }
 
-            SetStatus("Placement unavailable\n" + BuildUsageStatus());
+            SetStatus(BuildPlacementUnavailableStatus());
+        }
+
+        private void ApplyRobotProfile(RobotProfile profile)
+        {
+            m_robotProfile = profile ?? RobotProfile.Default();
+            m_robotMarkerCaptureDirectoryName = m_robotProfile.robot_marker_capture_directory_name;
+            m_robotQposStreamingRelativePath = m_robotProfile.qpos_streaming_relative_path;
+            m_robotUrdfStreamingRelativePath = m_robotProfile.urdf_streaming_relative_path;
+            m_robotBaseToRightEeRelativePath = m_robotProfile.robot_base_to_right_ee_relative_path;
+            m_robotRootName = m_robotProfile.robot_root_name;
+            m_robotBaseTransformName = m_robotProfile.robot_base_transform_name;
+            m_robotMarkerTransformName = m_robotProfile.robot_marker_transform_name;
+            m_leftRobotBaseTransformName = m_robotProfile.left_robot_base_transform_name;
+            m_rightRobotBaseTransformName = m_robotProfile.right_robot_base_transform_name;
+            m_poseDebugLogDirectoryName = m_robotProfile.robot_placement_log_directory_name;
+            m_trajectoryDirectoryName = m_robotProfile.robot_placement_trajectory_directory_name;
+            Debug.Log(
+                $"RobotPlacement selected robot profile '{m_robotProfile.robot_id}': " +
+                $"root={m_robotRootName}, marker={m_robotMarkerTransformName}, qpos={m_robotQposStreamingRelativePath}, urdf={m_robotUrdfStreamingRelativePath}");
         }
 
         private static void DisableRuntimeRecenter()
@@ -1718,6 +1739,36 @@ namespace PassthroughCameraSamples.RobotPlacement
                 lastRecordingStats;
         }
 
+        private string BuildPlacementUnavailableStatus()
+        {
+            var reasons = new List<string>();
+            if (!m_hasRobotBaseToRobotMarker)
+            {
+                reasons.Add($"missing {m_robotBaseToRightEeRelativePath}; run RobotMarkerCalibration");
+            }
+
+            if (!m_hasTableMarkerToRobotMarker)
+            {
+                var sessionDir = FindLatestSessionDirectory(m_robotMarkerCaptureDirectoryName);
+                reasons.Add(string.IsNullOrEmpty(sessionDir)
+                    ? $"missing RobotMarkerCalibration session: {m_robotMarkerCaptureDirectoryName}"
+                    : $"missing {Path.GetFileName(sessionDir)}/{m_tableMarkerToRobotMarkerSessionFileName}");
+            }
+
+            if (!m_useLiveTableMarkerPlacement &&
+                !TryLoadLatestBaseCalibrationMeanTable(out _, out var basePath))
+            {
+                reasons.Add(string.IsNullOrEmpty(basePath)
+                    ? $"live table placement disabled and missing BaseCalibration session: {m_baseCalibrationCaptureDirectoryName}"
+                    : $"live table placement disabled and missing {Path.GetFileName(Path.GetDirectoryName(basePath))}/{m_meanVrTableMarkerSessionFileName}");
+            }
+
+            var reasonText = reasons.Count == 0
+                ? "reason: no saved placement pose and live table placement did not start"
+                : string.Join("\n", reasons);
+            return "Placement unavailable\n" + reasonText + "\n" + BuildUsageStatus();
+        }
+
         private string BuildRotationAxisDifferenceStatus(PoseValue vrTableMarker, PoseValue vrRobotBase)
         {
             return
@@ -2763,12 +2814,14 @@ namespace PassthroughCameraSamples.RobotPlacement
             return new PoseValue(inverseRotation * -pose.position, inverseRotation);
         }
 
-        private static PoseValue RightTcpToDetectedMarkerPose()
+        private PoseValue RightTcpToDetectedMarkerPose()
         {
-            return new PoseValue(Vector3.zero, Quaternion.AngleAxis(-90f, Vector3.up));
+            return new PoseValue(
+                m_robotProfile.right_tcp_to_detected_marker_position_meters,
+                m_robotProfile.RightTcpToDetectedMarkerRotation());
         }
 
-        private static PoseValue DetectedMarkerToRightTcpPose()
+        private PoseValue DetectedMarkerToRightTcpPose()
         {
             return Inverse(RightTcpToDetectedMarkerPose());
         }

@@ -16,6 +16,28 @@ RealTrajectorySend
 ### 역할
 - 앱 시작 메뉴
 - active scene 진입점
+- robot profile 선택
+
+# Robot Profiles
+
+로봇별 runtime 설정은 `StreamingAssets/RobotProfiles/{robot_id}.json`에 둔다.
+새 로봇은 `StreamingAssets/RobotProfiles/index.json`에 id를 추가하고 같은 id의 profile JSON을 만든다.
+
+로봇별 기본 구조:
+
+```text
+Assets/Robots/my_yor/
+Assets/StreamingAssets/Robots/my_yor/rcv_yor.urdf
+Assets/StreamingAssets/RobotMarkerCalibrationInputs/my_yor/robot_qpos.json
+Assets/StreamingAssets/RobotProfiles/my_yor.json
+
+Assets/Robots/rcv_worker/
+Assets/StreamingAssets/Robots/rcv_worker/rcv_worker.urdf
+Assets/StreamingAssets/RobotMarkerCalibrationInputs/rcv_worker/robot_qpos.json
+Assets/StreamingAssets/RobotProfiles/rcv_worker.json
+```
+
+`rcv_worker` profile은 URDF 기준 `base_link`를 robot base, `right_tcp`를 robot marker/RightEE, `arm_base_link`를 양팔 공통 arm base로 사용한다.
 
 # UMICalibration
 
@@ -52,8 +74,8 @@ UMICalibrationCaptures/right/controller_marker_calibration_right_controller.json
 - 입력:
 
 ```text
-RobotMarkerCalibrationInputs/robot_qpos.json
-Robots/my_yor/rcv_yor.urdf
+RobotMarkerCalibrationInputs/{robot_id}/robot_qpos.json
+Robots/{robot_id}/{robot_urdf}.urdf
 ```
 
 - robot marker + table marker가 동시에 보이게 정렬
@@ -62,8 +84,8 @@ Robots/my_yor/rcv_yor.urdf
 
 ### 결과물
 ```text
-RobotMarkerCalibrationInputs/T_RobotBase_RightEE.json
-RobotMarkerCalibrationCaptures/{session_id}/
+RobotMarkerCalibrationInputs/{robot_id}/T_RobotBase_RightEE.json
+RobotMarkerCalibrationCaptures/{robot_id}/{session_id}/
 T_TableMarker_RobotMarker.json
 session metadata: vr_robot_base samples
 ```
@@ -105,10 +127,10 @@ T_VR_TableMarker.json
 - 입력:
 
 ```text
-RobotMarkerCalibrationInputs/T_RobotBase_RightEE.json
-RobotMarkerCalibrationInputs/robot_qpos.json
+RobotMarkerCalibrationInputs/{robot_id}/T_RobotBase_RightEE.json
+RobotMarkerCalibrationInputs/{robot_id}/robot_qpos.json
 BaseCalibrationCaptures/**/T_VR_TableMarker.json
-RobotMarkerCalibrationCaptures/**/T_TableMarker_RobotMarker.json
+RobotMarkerCalibrationCaptures/{robot_id}/**/T_TableMarker_RobotMarker.json
 UMICalibrationCaptures/**/controller_marker_calibration_*_controller.json
 ```
 
@@ -124,15 +146,15 @@ UMICalibrationCaptures/**/controller_marker_calibration_*_controller.json
 - debug/log output:
 
 ```text
-RobotPlacementLogs/
-RobotPlacementLogs/T_TableMarker_RobotBase.json
-RobotPlacementTrajectories/
+RobotPlacementLogs/{robot_id}/
+RobotPlacementLogs/{robot_id}/T_TableMarker_RobotBase.json
+RobotPlacementTrajectories/{robot_id}/
 ```
 
 # RealTrajectorySend
 
 ### 역할
-- latest `T_VR_TableMarker.json` + `RobotPlacementLogs/T_TableMarker_RobotBase.json` 기준 robot model placement
+- latest `T_VR_TableMarker.json` + `RobotPlacementLogs/{robot_id}/T_TableMarker_RobotBase.json` 기준 robot model placement
 - left/right UMI TCP pose ZMQ publish
 - camera image ZMQ publish
 - 외부 receiver, lerobot, IK solver 입력 stream
