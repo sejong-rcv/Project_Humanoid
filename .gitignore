@@ -52,6 +52,10 @@ opencode.jsonc
 *.m4v
 *.aab
 *.app/
+VR_Unity/controller_marker_calibration_*_controller.json
+VR_Unity/mono_crash.*.json
+VR_Unity/unity-reimport.log
+VR_Unity/Tools/left_right_distance*.png
 
 # lerobot vendored source — exclude local heavyweight & dataset files
 lerobot/.venv/
