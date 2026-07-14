@@ -61,6 +61,7 @@ namespace PassthroughCameraSamples.RealTrajectorySend
         [SerializeField] private bool m_zmqSendRgb = true;
         [SerializeField] private bool m_zmqImageFlipV = true;
         [SerializeField] private ZmqEePoseReferenceFrame m_zmqEePoseReferenceFrame = ZmqEePoseReferenceFrame.RobotBase;
+        [SerializeField] private bool m_showControllerRawAxes = true;
         [SerializeField] private bool m_showControllerTcpAxes = true;
 
         private readonly List<string> m_warnings = new();
@@ -79,6 +80,8 @@ namespace PassthroughCameraSamples.RealTrajectorySend
         private LineRenderer[] m_robotBaseAxes;
         private LineRenderer[] m_leftRobotBaseAxes;
         private LineRenderer[] m_rightRobotBaseAxes;
+        private LineRenderer[] m_leftControllerRawAxes;
+        private LineRenderer[] m_rightControllerRawAxes;
         private LineRenderer[] m_leftControllerTcpAxes;
         private LineRenderer[] m_rightControllerTcpAxes;
         private float m_nextPoseDebugLogTime;
@@ -279,12 +282,17 @@ namespace PassthroughCameraSamples.RealTrajectorySend
                 }
 
                 var controllerToMarker = calibration.summary.mean_controller_marker.ToPoseValue();
-                controllerToTcp = Compose(controllerToMarker, DetectedMarkerToRightTcpPose());
+                var isLeftController = controllerName == "left_controller";
+                var markerToTcp = isLeftController
+                    ? DetectedMarkerToLeftTcpPose()
+                    : DetectedMarkerToRightTcpPose();
+                var tcpName = isLeftController ? "LeftTCP" : "RightTCP";
+                controllerToTcp = Compose(controllerToMarker, markerToTcp);
                 path = bestPath;
                 Debug.Log(
                     $"UMI calibration loaded {controllerName}: controller->marker={Format6D(controllerToMarker)}, " +
-                    $"applied marker->RightEE correction={Format6D(DetectedMarkerToRightTcpPose())}, " +
-                    $"controller->RightEE={Format6D(controllerToTcp)}");
+                    $"applied marker->{tcpName} correction={Format6D(markerToTcp)}, " +
+                    $"controller->{tcpName}={Format6D(controllerToTcp)}");
                 return true;
             }
             catch (Exception e)
@@ -1136,6 +1144,38 @@ namespace PassthroughCameraSamples.RealTrajectorySend
             }
         }
 
+        private void UpdateControllerRawAxes(
+            PlacementPoseMetadata leftController,
+            PlacementPoseMetadata rightController)
+        {
+            if (!m_showControllerRawAxes)
+            {
+                HideAxes(m_leftControllerRawAxes);
+                HideAxes(m_rightControllerRawAxes);
+                return;
+            }
+
+            if (leftController.valid)
+            {
+                m_leftControllerRawAxes ??= CreatePoseAxes("LeftControllerRaw");
+                SetPoseAxes(m_leftControllerRawAxes, leftController.ToPoseValue());
+            }
+            else
+            {
+                HideAxes(m_leftControllerRawAxes);
+            }
+
+            if (rightController.valid)
+            {
+                m_rightControllerRawAxes ??= CreatePoseAxes("RightControllerRaw");
+                SetPoseAxes(m_rightControllerRawAxes, rightController.ToPoseValue());
+            }
+            else
+            {
+                HideAxes(m_rightControllerRawAxes);
+            }
+        }
+
         private void CreateTableMarkerAxes(PoseValue vrTableMarker)
         {
             m_tableMarkerAxes ??= new[]
@@ -1514,6 +1554,7 @@ namespace PassthroughCameraSamples.RealTrajectorySend
             var rightController = useControllerTimestamp
                 ? ReadControllerPoseAtTime(OVRPlugin.Node.ControllerRight, controllerTimestampSeconds)
                 : ReadTransformPose(m_rightController);
+            UpdateControllerRawAxes(leftController, rightController);
             var leftTcpVr = ControllerTcpPose(leftController, m_hasLeftControllerToTcp, m_leftControllerToTcp);
             var rightTcpVr = ControllerTcpPose(rightController, m_hasRightControllerToTcp, m_rightControllerToTcp);
             UpdateControllerTcpAxes(leftTcpVr, rightTcpVr);
@@ -1975,6 +2016,12 @@ namespace PassthroughCameraSamples.RealTrajectorySend
         private PoseValue DetectedMarkerToRightTcpPose()
         {
             return Inverse(RightTcpToDetectedMarkerPose());
+        }
+
+        private PoseValue DetectedMarkerToLeftTcpPose()
+        {
+            var leftTcpLocalYFlip = new PoseValue(Vector3.zero, Quaternion.Euler(0f, 180f, 0f));
+            return Compose(DetectedMarkerToRightTcpPose(), leftTcpLocalYFlip);
         }
 
         private static PoseValue AveragePoses(List<PoseValue> poses)

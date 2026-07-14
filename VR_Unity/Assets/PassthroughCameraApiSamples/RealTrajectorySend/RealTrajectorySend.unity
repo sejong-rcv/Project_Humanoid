@@ -36058,6 +36058,7 @@ MonoBehaviour:
   m_zmqSendRgb: 1
   m_zmqImageFlipV: 1
   m_zmqEePoseReferenceFrame: 0
+  m_showControllerRawAxes: 1
   m_showControllerTcpAxes: 1
 --- !u!4 &782307910003
 Transform:
