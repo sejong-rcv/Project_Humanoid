@@ -20,6 +20,17 @@ def visualize_dataset(dataset: LeRobotDataset, episode: int, view: bool, output_
     recording_name = f"{dataset.repo_id}/episode_{episode}"
     rr.init(recording_name, spawn=view)
     rr.log("robot", rr.ViewCoordinates.FLU, static=True)
+    rr.log(
+        "robot/reference_axes",
+        rr.Arrows3D(
+            origins=[[0.0, 0.0, 0.0]] * 3,
+            vectors=[[0.35, 0.0, 0.0], [0.0, 0.35, 0.0], [0.0, 0.0, 0.35]],
+            colors=[[255, 0, 0], [0, 255, 0], [0, 128, 255]],
+            labels=["+X FORWARD", "+Y LEFT", "+Z UP"],
+            show_labels=True,
+        ),
+        static=True,
+    )
 
     first_index = None
     for frame in tqdm(dataset, desc="Logging frames"):
