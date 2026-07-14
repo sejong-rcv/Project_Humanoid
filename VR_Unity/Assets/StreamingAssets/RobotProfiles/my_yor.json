@@ -1,0 +1,25 @@
+{
+  "robot_id": "my_yor",
+  "display_name": "my_yor",
+  "qpos_streaming_relative_path": "RobotMarkerCalibrationInputs/my_yor/robot_qpos.json",
+  "urdf_streaming_relative_path": "Robots/my_yor/rcv_yor.urdf",
+  "robot_base_to_right_ee_relative_path": "RobotMarkerCalibrationInputs/my_yor/T_RobotBase_RightEE.json",
+  "robot_marker_capture_directory_name": "RobotMarkerCalibrationCaptures/my_yor",
+  "robot_placement_log_directory_name": "RobotPlacementLogs/my_yor",
+  "robot_placement_trajectory_directory_name": "RobotPlacementTrajectories/my_yor",
+  "robot_root_name": "rcv_yor",
+  "robot_base_transform_name": "root",
+  "robot_marker_transform_name": "right_tcp",
+  "left_robot_base_transform_name": "left_base_link",
+  "right_robot_base_transform_name": "right_base_link",
+  "right_tcp_to_detected_marker_position_meters": {
+    "x": 0.0,
+    "y": 0.0,
+    "z": 0.0
+  },
+  "right_tcp_to_detected_marker_euler_degrees": {
+    "x": 0.0,
+    "y": -90.0,
+    "z": 0.0
+  }
+}
