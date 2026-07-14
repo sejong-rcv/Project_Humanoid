@@ -132,9 +132,9 @@ def format_buttons(meta):
     right_thumb = right.get("thumbstick", [0, 0])
     return (
         "buttons "
-        f"L[x={left.get('x')} y={left.get('y')} trig={left.get('index_trigger')} grip={left.get('hand_trigger')} "
+        f"L[a={left.get('a')} b={left.get('b')} trig={left.get('index_trigger')} grip={left.get('hand_trigger')} "
         f"stick={left_thumb}] "
-        f"R[a={right.get('a')} b={right.get('b')} trig={right.get('index_trigger')} grip={right.get('hand_trigger')} "
+        f"R[x={right.get('x')} y={right.get('y')} trig={right.get('index_trigger')} grip={right.get('hand_trigger')} "
         f"stick={right_thumb}]"
     )
 

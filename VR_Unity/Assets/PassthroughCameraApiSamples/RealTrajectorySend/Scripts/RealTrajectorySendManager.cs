@@ -1573,8 +1573,9 @@ namespace PassthroughCameraSamples.RealTrajectorySend
                 hasRightReference = m_hasRobotBaseToRightRobotBase;
             }
 
-            var leftTcpUnity = PoseInReferenceFrame(leftTcpTable, leftReference, hasLeftReference);
-            var rightTcpUnity = PoseInReferenceFrame(rightTcpTable, rightReference, hasRightReference);
+            // ZMQ output is intentionally crossed: physical right drives robot left, and physical left drives robot right.
+            var leftTcpUnity = PoseInReferenceFrame(rightTcpTable, leftReference, hasLeftReference);
+            var rightTcpUnity = PoseInReferenceFrame(leftTcpTable, rightReference, hasRightReference);
             var leftTcpMetadata = RobotBasePoseToUrdfPose(leftTcpUnity);
             var rightTcpMetadata = RobotBasePoseToUrdfPose(rightTcpUnity);
             if (!leftTcpMetadata.valid || !rightTcpMetadata.valid)
@@ -1664,6 +1665,16 @@ namespace PassthroughCameraSamples.RealTrajectorySend
             return
                 "{" +
                 "\"left\":{" +
+                $"\"a\":{BoolJson(OVRInput.Get(OVRInput.RawButton.A))}," +
+                $"\"b\":{BoolJson(OVRInput.Get(OVRInput.RawButton.B))}," +
+                $"\"index_trigger_pressed\":{BoolJson(OVRInput.Get(OVRInput.RawButton.RIndexTrigger))}," +
+                $"\"hand_trigger_pressed\":{BoolJson(OVRInput.Get(OVRInput.RawButton.RHandTrigger))}," +
+                $"\"thumbstick_pressed\":{BoolJson(OVRInput.Get(OVRInput.RawButton.RThumbstick))}," +
+                $"\"index_trigger\":{FloatJson(OVRInput.Get(OVRInput.RawAxis1D.RIndexTrigger))}," +
+                $"\"hand_trigger\":{FloatJson(OVRInput.Get(OVRInput.RawAxis1D.RHandTrigger))}," +
+                $"\"thumbstick\":[{FloatJson(rightThumbstick.x)},{FloatJson(rightThumbstick.y)}]" +
+                "}," +
+                "\"right\":{" +
                 $"\"x\":{BoolJson(OVRInput.Get(OVRInput.RawButton.X))}," +
                 $"\"y\":{BoolJson(OVRInput.Get(OVRInput.RawButton.Y))}," +
                 $"\"menu\":{BoolJson(OVRInput.Get(OVRInput.RawButton.Start))}," +
@@ -1673,16 +1684,6 @@ namespace PassthroughCameraSamples.RealTrajectorySend
                 $"\"index_trigger\":{FloatJson(OVRInput.Get(OVRInput.RawAxis1D.LIndexTrigger))}," +
                 $"\"hand_trigger\":{FloatJson(OVRInput.Get(OVRInput.RawAxis1D.LHandTrigger))}," +
                 $"\"thumbstick\":[{FloatJson(leftThumbstick.x)},{FloatJson(leftThumbstick.y)}]" +
-                "}," +
-                "\"right\":{" +
-                $"\"a\":{BoolJson(OVRInput.Get(OVRInput.RawButton.A))}," +
-                $"\"b\":{BoolJson(OVRInput.Get(OVRInput.RawButton.B))}," +
-                $"\"index_trigger_pressed\":{BoolJson(OVRInput.Get(OVRInput.RawButton.RIndexTrigger))}," +
-                $"\"hand_trigger_pressed\":{BoolJson(OVRInput.Get(OVRInput.RawButton.RHandTrigger))}," +
-                $"\"thumbstick_pressed\":{BoolJson(OVRInput.Get(OVRInput.RawButton.RThumbstick))}," +
-                $"\"index_trigger\":{FloatJson(OVRInput.Get(OVRInput.RawAxis1D.RIndexTrigger))}," +
-                $"\"hand_trigger\":{FloatJson(OVRInput.Get(OVRInput.RawAxis1D.RHandTrigger))}," +
-                $"\"thumbstick\":[{FloatJson(rightThumbstick.x)},{FloatJson(rightThumbstick.y)}]" +
                 "}" +
                 "}";
         }
