@@ -28,6 +28,8 @@ from typing import Any
 import numpy as np
 
 from lerobot.common.control_utils import init_keyboard_listener, is_headless
+from lerobot.cameras import make_cameras_from_configs
+from lerobot.cameras.opencv import OpenCVCameraConfig
 from lerobot.configs import parser
 from lerobot.configs.dataset import DatasetRecordConfig
 from lerobot.datasets import LeRobotDataset, VideoEncodingManager
@@ -38,6 +40,12 @@ from lerobot.utils.utils import init_logging, log_say
 from lerobot.utils.visualization_utils import init_rerun, log_rerun_data
 from lerobot.vr.vr_messages import build_vr_features
 from lerobot.vr.vr_receiver import VRReceiver, VRReceiverConfig
+
+
+USB_CAMERA_CONFIGS = {
+    "cam_1": OpenCVCameraConfig(index_or_path=0, fps=30, width=640, height=480),
+    "cam_2": OpenCVCameraConfig(index_or_path=1, fps=30, width=640, height=480),
+}
 
 
 class FrameShifter:
@@ -82,6 +90,7 @@ class FrameShifter:
 
 def vr_record_loop(
     receiver,
+    cameras,
     events: dict[str, bool],
     *,
     fps: int,
@@ -127,7 +136,11 @@ def vr_record_loop(
             logging.info(f"[VR] episode marker: ep={vr.ep!r}")
             last_ep = vr.ep
 
-        obs_values = {"head": vr.image_rgb, **vr.pose_values}
+        obs_values = {
+            "head": vr.image_rgb,
+            **{name: camera.read_latest() for name, camera in cameras.items()},
+            **vr.pose_values,
+        }
 
         if display_data:
             log_rerun_data(
@@ -184,14 +197,23 @@ def record_vr(cfg: RecordVRConfig) -> LeRobotDataset:
         else cfg.display_compressed_images
     )
 
-    image_writer_threads = cfg.dataset.num_image_writer_threads_per_camera  # one camera: head
+    image_writer_threads = cfg.dataset.num_image_writer_threads_per_camera
 
     receiver = VRReceiver(cfg.vr)
+    cameras = make_cameras_from_configs(USB_CAMERA_CONFIGS)
     dataset: LeRobotDataset | None = None
     listener = None
     try:
         receiver.connect()  # connect first so the feature resolution matches the actual stream
+        for camera in cameras.values():
+            camera.connect()
         features = build_vr_features(receiver.width, receiver.height, use_video=cfg.dataset.video)
+        for name, camera in cameras.items():
+            features[f"observation.images.{name}"] = {
+                "dtype": "video" if cfg.dataset.video else "image",
+                "shape": (camera.height, camera.width, 3),
+                "names": ["height", "width", "channels"],
+            }
 
         if cfg.resume:
             dataset = LeRobotDataset.resume(
@@ -233,6 +255,7 @@ def record_vr(cfg: RecordVRConfig) -> LeRobotDataset:
                 log_say(f"Recording episode {dataset.num_episodes}", cfg.play_sounds)
                 vr_record_loop(
                     receiver,
+                    cameras,
                     events,
                     fps=cfg.dataset.fps,
                     control_time_s=cfg.dataset.episode_time_s,
@@ -252,6 +275,7 @@ def record_vr(cfg: RecordVRConfig) -> LeRobotDataset:
                     log_say("Reset the environment", cfg.play_sounds)
                     vr_record_loop(
                         receiver,
+                        cameras,
                         events,
                         fps=cfg.dataset.fps,
                         control_time_s=cfg.dataset.reset_time_s,
@@ -277,6 +301,9 @@ def record_vr(cfg: RecordVRConfig) -> LeRobotDataset:
             dataset.finalize()
         if receiver.is_connected:
             receiver.disconnect()
+        for camera in cameras.values():
+            if camera.is_connected:
+                camera.disconnect()
         if not is_headless() and listener is not None:
             listener.stop()
         if cfg.dataset.push_to_hub:
