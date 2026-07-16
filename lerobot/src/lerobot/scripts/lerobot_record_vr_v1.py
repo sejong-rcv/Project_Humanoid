@@ -43,8 +43,10 @@ from lerobot.vr.vr_receiver import VRReceiver, VRReceiverConfig
 
 
 USB_CAMERA_CONFIGS = {
-    "cam_1": OpenCVCameraConfig(index_or_path=0, fps=30, width=640, height=480),
-    "cam_2": OpenCVCameraConfig(index_or_path=1, fps=30, width=640, height=480),
+    "cam0": OpenCVCameraConfig(index_or_path=0, width=640, height=480, fps=30),
+    "cam1": OpenCVCameraConfig(index_or_path=1, width=640, height=480, fps=30),
+    "cam2": OpenCVCameraConfig(index_or_path=2, width=640, height=480, fps=30),
+    "cam3": OpenCVCameraConfig(index_or_path=3, width=640, height=480, fps=30),
 }
 
 
