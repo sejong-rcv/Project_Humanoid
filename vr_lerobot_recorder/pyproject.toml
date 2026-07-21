@@ -15,6 +15,7 @@ dependencies = [
 
 [project.scripts]
 lerobot-record-vr = "vr_lerobot_recorder.record_vr:main"
+lerobot-record-vr-v1 = "vr_lerobot_recorder.record_vr_v1:main"
 lerobot-vr-echo = "vr_lerobot_recorder.vr_echo:main"
 
 [build-system]
