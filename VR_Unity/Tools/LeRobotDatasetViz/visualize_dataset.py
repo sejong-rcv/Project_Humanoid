@@ -32,6 +32,12 @@ def visualize_dataset(dataset: LeRobotDataset, episode: int, view: bool, output_
         static=True,
     )
 
+    image_names = [
+        name
+        for name in ("head", "cam0", "cam1", "cam2", "cam3")
+        if f"observation.images.{name}" in dataset.features
+    ]
+
     first_index = None
     for frame in tqdm(dataset, desc="Logging frames"):
         index = int(frame["index"])
@@ -40,9 +46,10 @@ def visualize_dataset(dataset: LeRobotDataset, episode: int, view: bool, output_
         rr.set_time("frame_index", sequence=index - first_index)
         rr.set_time("timestamp", timestamp=float(frame["timestamp"]))
 
-        image = (frame["observation.images.head"] * 255).clamp(0, 255)
-        image = image.to(dtype=torch.uint8).permute(1, 2, 0).numpy()
-        rr.log("observation/images/head", rr.Image(image))
+        for image_name in image_names:
+            image = (frame[f"observation.images.{image_name}"] * 255).clamp(0, 255)
+            image = image.to(dtype=torch.uint8).permute(1, 2, 0).numpy()
+            rr.log(f"observation/images/{image_name}", rr.Image(image))
 
         state = frame["observation.state"].numpy()
         action = frame["action"].numpy()

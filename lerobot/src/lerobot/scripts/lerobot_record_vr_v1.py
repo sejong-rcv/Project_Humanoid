@@ -43,10 +43,10 @@ from lerobot.vr.vr_receiver import VRReceiver, VRReceiverConfig
 
 
 USB_CAMERA_CONFIGS = {
-    "cam0": OpenCVCameraConfig(index_or_path=0, width=640, height=480, fps=30),
-    "cam1": OpenCVCameraConfig(index_or_path=1, width=640, height=480, fps=30),
-    "cam2": OpenCVCameraConfig(index_or_path=2, width=640, height=480, fps=30),
-    "cam3": OpenCVCameraConfig(index_or_path=3, width=640, height=480, fps=30),
+    "cam0": OpenCVCameraConfig(index_or_path=0, width=320, height=240, fps=30),
+    "cam1": OpenCVCameraConfig(index_or_path=1, width=320, height=240, fps=30),
+    "cam2": OpenCVCameraConfig(index_or_path=2, width=320, height=240, fps=30),
+    "cam3": OpenCVCameraConfig(index_or_path=3, width=320, height=240, fps=30),
 }
 
 
@@ -110,7 +110,8 @@ def vr_record_loop(
     last_seq: int | None = None
     stale_count = 0
     last_ep = object()  # sentinel: guaranteed != any real ep value
-
+    last_camera_frames: dict[str, Any] = {}
+    observation_frame_index = 0
     start_t = time.perf_counter()
     timestamp = 0.0
     while timestamp < control_time_s:
@@ -138,11 +139,18 @@ def vr_record_loop(
             logging.info(f"[VR] episode marker: ep={vr.ep!r}")
             last_ep = vr.ep
 
-        obs_values = {
-            "head": vr.image_rgb,
-            **{name: camera.read_latest() for name, camera in cameras.items()},
-            **vr.pose_values,
-        }
+        camera_frames = {}
+        for name, camera in cameras.items():
+            frame = camera.read_latest(max_age_ms=100)
+            if dataset is not None and frame is last_camera_frames.get(name):
+                logging.warning(
+                    f"LeRobot frame_index={observation_frame_index}: "
+                    f"{name} reused the previous camera frame."
+                )
+            last_camera_frames[name] = frame
+            camera_frames[name] = frame
+
+        obs_values = {"head": vr.image_rgb, **camera_frames, **vr.pose_values}
 
         if display_data:
             log_rerun_data(
@@ -155,6 +163,7 @@ def vr_record_loop(
             frame = shifter.push(obs_values, vr.pose_values, vr_seq=vr.seq)
             if frame is not None:
                 dataset.add_frame(frame)
+            observation_frame_index += 1
 
         dt_s = time.perf_counter() - loop_t
         sleep_time_s = control_interval - dt_s
