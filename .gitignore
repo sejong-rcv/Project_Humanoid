@@ -59,3 +59,19 @@ lerobot/.venv/
 #  since lerobot/.gitignore force-includes them with "!tests/artifacts")
 MuJoCo_Test/
 pyroki/
+
+# Local research notes (deep-research output)
+ykkim_research/
+.superpowers/
+
+# umi_verifier 검증 영상/아티팩트 로그 (mp4 등 대용량 바이너리)
+data_verifier/umi_verifier/log/
+
+# superpowers 브레인스토밍/플랜 산출물 (파이프라인 자체가 아님)
+data_verifier/docs/superpowers/
+
+# 파이썬 빌드/캐시 부산물 (data_verifier)
+data_verifier/umi_verifier/*.egg-info/
+data_verifier/umi_verifier/.pytest_cache/
+data_verifier/**/__pycache__/
+data_verifier/umi_verifier/.env

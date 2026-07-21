@@ -1,0 +1,163 @@
+# umi 15Hz 데이터셋 변환/재생 config — default.yaml 복사본 + stream.fps 15(트래커 dt=1/15 정합).
+scene:
+  robot_usd: assets/rcv_worker/rcv_worker/rcv_worker.usda
+  robot_urdf: assets/rcv_worker/rcv_worker.urdf
+  lift_position: -0.15  # 실기 초기(홈) 자세 리프트 (2026-07-10 사용자 지정). curobo_cfg/rcv_worker.yml
+                        # lock_joints.lift_joint 와 반드시 같은 값 — sim-IK 정합
+  # 실기 rcv_worker 홈(초기) 자세 — 2026-07-10 사용자 지정. sim 리셋 시작 자세이자 IK 서버 첫 solve
+  # 시드(retract = curobo_cfg/rcv_worker.yml cspace.default_joint_position 의 팔 14값)와 반드시 일치.
+  # 순서 = JOINT_ORDER (arm_l_joint1..7 / arm_r_joint1..7). 좌우 부호 미러.
+  initial_arm_joints:
+    left:  [0.0,  0.0138,  0.0521, -1.3867, -0.0414, -0.4028, -0.0352]
+    right: [0.0, -0.0138, -0.0521, -1.3867,  0.0414, -0.4028,  0.0352]
+  table:            # 큐브, 근접 모서리 x=0.35
+    size: [1.4, 0.6, 0.7]          # W(y) x D(x) x H(z) 가 아님 — [x길이=0.6 방향 주의] 아래 참조
+    center: [0.65, 0.0, 0.35]      # depth 0.6 → x: 0.35~0.95
+    dims: [0.6, 1.4, 0.7]          # [x, y, z] 실제 USD 큐브 스케일
+  box:
+    # 실측 박스 2개 (2026-07-10 사용자 지정, cm→m). dims 순서 [x,y,z] — y 가 파지폭. 축 순서는
+    # 데이터로 실증: umi_test_0710_v2 최근접 플래토(f409–675)의 좌우 분리벡터가 y-지배
+    # (|y| 0.210 vs |x| 0.021) → 0.19 가 y(파지축). min_hand_dist 0.2085 = 0.19 + TCP 오프셋.
+    dims: [0.19, 0.22, 0.12]        # 앞(파지 대상) 19 x 22 x 12
+    rear_dims: [0.22, 0.212, 0.12]  # 뒤(받침) 22 x 21.2 x 12
+    mass: 0.5
+    # 위치는 데이터 유도(2026-07-10): 로봇 앞 x-스테이징(앞 박스가 로봇 쪽, 뒤 박스가 그 뒤).
+    # front = 파지(저z 플래토 f409–466) 손 중점 xy (0.396,0.027), 표준편차 ±1.5mm.
+    # rear  = release 직전 유지(f676–725) 손 중점 xy (0.632,−0.007), 표준편차 ±0.6mm.
+    # z 중심 = 테이블 상판 0.70 + 높이 0.12/2 = 0.76.
+    # 2026-07-10 사용자 지시: 두 박스 모두 +x 로 5cm 더 멀게 (유도 원값 front 0.396 / rear 0.632;
+    # 최초 지시 +15cm 는 같은 날 +5cm 로 개정).
+    front_center: [0.446, 0.027, 0.76]
+    rear_center: [0.682, -0.007, 0.76]
+  box_rear_fixed: true   # 안착 받침(플랫폼)으로 고정. IK 궤적(table-only)이 관통하는 오른팔이
+                         # 동적 box_rear 를 비산시켜 파지를 교란 → 고정하면 관통 무해 + 안착 검증 유지
+  # PHYSICS 재생(spec Tier2 = 물리): 팔은 IK 해를 드라이브 타깃으로 PD 추종하고, 그리퍼 구가
+  # 박스를 실제로 압착(drive-stiffness)해 접촉 매트릭스로 파지를 판정하며, 박스는 자유 동적 강체로
+  # 중력·마찰·접촉에 반응한다(낙하/안착 모두 실제 물리). 팔 링크 중력은 끄고(추종 정합) URDF 1000N·m
+  # 힘캡을 physics.max_joint_effort 로 올려 saturation 을 제거한다(pd-tracking-probe.md).
+  # kinematic_replay=true 는 진단용 opt-in(팔 관절 직접세팅 + 박스 pose-제어)으로만 남긴다.
+  kinematic_replay: false
+  grasp_engage_dist: 0.19    # 손간거리 ≤ 이면 파지 물기(닫힐 때). = 앞 박스 y-폭 0.19 (구 0.15 = 구 폭;
+                             # 실측 박스로 갱신 2026-07-10). kinematic 재생 전용 히스테리시스
+  grasp_release_dist: 0.195  # = 폭 + 0.005 (구 0.155 와 동일 파생식). engage < release 여야 물자마자
+                             # release 로 튕겨 놓지 않음. 벌어질 때 > release 면 조기 놓기 → rear 안착
+  place_reach_dist: 0.05     # release 시 손 중점 xy 가 rear_center xy 로부터 ≤ 이면 안착(place),
+                             # 아니면 낙하(drop). 완전-kinematic 박스 모델의 place/drop 판정 임계
+  friction:
+    pad_box: 1.2
+    box_table: 0.6
+physics:
+  dt: 0.008333333333    # 1/120
+  # PHYSICS 재생 PD 게인(rad당 — scene.py 가 angular drive 엔 도당으로 변환해 authoring).
+  # 실측 튜닝 결론(task-13b):
+  #  - drive stiffness 는 USD 에 직접 authoring 해야 위치 추종이 붙는다(_author_drive_gains).
+  #  - USD angular 게인은 '도당' — rad당 값을 그대로 authoring 하면 유효 게인이 57.3배가 되어
+  #    maxForce 조기 포화(bang-bang). 변환 후엔 kp 헤드룸 확보.
+  #  - 팔은 궤적 시작 전 frame-0 IK 로 teleport+drive-hold prime 해야 올바른 basin 에서 추종한다.
+  #  - 손목(5/6/7)은 wrist_drive_stiffness 로 pin 해 tool-roll 표류를 잡는다.
+  # 이 값들에서 좌 TCP p95=0.6cm(<2cm 목표). 우팔은 자산 고유 결함(우팔 유령 정적내력)으로 ~8cm.
+  drive_stiffness: 20000.0
+  drive_damping: 2000.0
+  wrist_drive_stiffness: 100000.0  # 손목(5/6/7) 고강성 pin — tool-roll 표류 억제
+  wrist_drive_damping: 4000.0
+  prime_steps: 400            # 궤적 시작 전 frame-0 IK 로 teleport+drive-hold(추종 basin 정렬). 0=off
+  # tcp 강체 질량(kg). 자산은 tcp 에 질량 미지정 → PhysX 가 ~4g 유도(1cm 구 부피×기본밀도).
+  # 4g 말단체 + 54kg 베이스의 극단 질량비가 유령 내력/접촉 왜곡 유발 → 50g 부여(패드 질량으로 타당).
+  tcp_mass: 0.05
+  # PHYSICS 재생에서 로봇 콜라이더를 패드(l_gripper/r_gripper 서브트리, tcp 구 포함)로 한정.
+  # 자산엔 인스턴스 프록시 뒤에 링크 메시 콜라이더 20개가 숨어 있고, IK 월드모델은 의도적
+  # table-only 라 오른팔이 고정 box_rear 를 관통 → 무한질량 접촉 제약이 오른팔을 게인 무관하게
+  # 밀어냄(우 TCP 8cm 표류 = GRASP_FAIL 근본 원인; contact-pair 덤프로 실증). 팔 링크의 자기/월드
+  # 충돌 검증은 Tier1(cuRobo)의 책임이고 Tier2 물리는 패드↔박스, 박스↔월드 접촉만 필요하다.
+  robot_collision_pads_only: true
+  # URDF effort limit(모든 arm/lift 관절 drive maxForce=1000)을 이 값으로 올려 힘 saturation 제거.
+  # 1000N·m 캡에선 kp 무관하게 관절오차 0.5rad+ → TRACKING_DIVERGE. build 시 articulation
+  # controller.set_max_efforts 로 전 dof 에 적용(scene.py).
+  max_joint_effort: 100000.0    # 1e5
+  # articulation solver 반복수. PhysX 기본(≈4/1)은 14-dof arm 드라이브 결합 잔차로 무부하인데도
+  # 관절오차 0.15rad(평균) 정상상태 고착 → 추종 붕괴. 올려서 잔차 제거(build 시 reset 전 authoring).
+  solver_position_iterations: 64
+  solver_velocity_iterations: 16
+  # lift 는 joint limit 을 잠금값 ±margin 으로 클램프해 기계적으로 핀한다(task-13b). drive 강성만의
+  # 잠금은 딜레마: 5e5 는 250:1 강성비로 articulation 해를 ill-conditioning(오른팔 r1 동결, 우 TCP
+  # 8cm 상방 → 파지 불가), 2e4 는 팔 drive 반력이 lift 를 ~4.5cm 밀어올림. limit 핀 + 온건 drive 로
+  # 둘 다 해소. (자산 하한 -0.5 = 잠금값 문제(-limit 상시 활성)도 창 중심 이동으로 함께 해소)
+  lift_limit_margin: 0.001
+  # 패드(그리퍼 구) 접촉 순응화(compliant contact, N/m·N·s/m). 구(반경 1cm) 그리퍼 + 압착 명령
+  # (손간거리<박스폭)은 구-박스면 간섭 ≥10mm 를 강제하는데, 강체 접촉은 이를 허용하지 않아 구가
+  # 면을 타고 밀려나(우 TCP +z 8cm, kp 무관) GRASP_FAIL/TRACKING_DIVERGE 의 근본 원인이 됐다.
+  # 순응 접촉이면 간섭×강성의 유한 압착력(~30N/패드)으로 구가 명령 자세까지 침투하며 파지 형성.
+  pad_compliant_stiffness: 3000.0
+  pad_compliant_damping: 100.0
+  # 로봇 링크 중력 비활성(박스는 유지). PHYSICS 재생에서 팔은 IK 드라이브 타깃을 추종해야 하고
+  # 팔 자체의 중력 동역학은 검증 대상이 아니다. 무거운 링크(base 54kg 등) + 중간 kp 로는 중력 하
+  # 정적 sag 로 추종이 무너지므로 팔 중력만 끈다. 박스 중력·마찰은 그대로라 파지·낙하·안착은
+  # 실제 물리로 검증(spec Tier2). 검증됨: 링크 22/22 disableGravity, world gravity 무관하게 추종.
+  disable_robot_gravity: true
+ik:
+  zmq_addr: tcp://127.0.0.1:5560
+  request_timeout_ms: 10000  # 단건(stream/ping) 요청 여유 + retries 2회
+  batch_ms_per_frame: 250    # solve_batch RCVTIMEO = max(request_timeout_ms, 이 값 * n_frames) —
+                              # 큰 배치는 단건 타임아웃만으론 부족해 프레임 수에 비례해 스케일한다
+  retries: 2
+  world_obstacles: [table]   # IK 월드 장애물 (box_rear는 물리(Tier2)가 검증 — spec 개정 참조)
+stream:
+  zmq_bind: tcp://0.0.0.0:5561   # native 모드 PULL bind. vr 모드에서도 verdict PUB 주소
+                                 # 산출용으로 유지된다(verify_stream 이 이 포트+1 에 verdict 를 bind).
+  frame_timeout_s: 2.0
+  fps: 15.0   # curobo_server 의 tracker optimization_dt(=1/fps) 산출용 참조값
+  # ── VR 스트림 모드 (실제 Quest RealTrajectorySend 송신기 호환) ──────────────────
+  # 송신부: VR_Unity/.../RealTrajectorySend/Scripts/RealTrajectorySendManager.cs — NetMQ PUB
+  # bind tcp://*:5557, 30Hz, 쿼터니언 xyzw, 이미지 포함 시 멀티파트, 에피소드 경계 메시지 없음.
+  format: native   # native | vr. native=기존 PULL + episode_start/frame/episode_end 프레이밍(평면
+                   # 7-float wxyz). vr=SUB connect + Quest JSON 직수신(xyzw→wxyz 재배열, 그리퍼는
+                   # 관절로 유입 안 되고 hand_trigger 를 grip 메타로만 보관, 유휴 후 첫 프레임=에피소드
+                   # 시작 vr_NNN, frame_timeout_s 무수신=에피소드 종료). 실제 VR 온라인 검증 시
+                   # 이 값을 vr 로 바꾸고 아래 zmq_connect 를 Quest IP 로 지정할 것.
+  zmq_connect: tcp://192.168.0.100:5557   # vr 모드에서 SUB 가 connect 할 Quest PUB 주소. 실제
+                                          # Quest IP 로 교체할 것(PUB bind 는 송신기의 tcp://*:5557).
+retarget:
+  # 손간격 리타겟(embodiment 보정, m — 총 간격 변화, 음수=좁힘). 실기 UMI 그리퍼(TCP→접촉면
+  # +9.3mm/측) vs rcv_worker palm(−1.9mm/측) = 11.1mm/측 → 보정값 -0.0222. 0.0 = off.
+  # 리타겟 run config 또는 convert_to_traj --retarget 로만 켠다. Tier0/1/2 와 export 전부에 적용된다.
+  hand_gap_delta_m: 0.0
+lerobot:
+  columns:
+    left_pose: left_ee_pose        # parquet 컬럼명: 7-float [x,y,z,qw,qx,qy,qz]
+    right_pose: right_ee_pose
+    left_grip: left_gripper
+    right_grip: right_gripper
+    timestamp: timestamp
+tier0:
+  max_ee_speed: 1.5          # m/s
+  max_ee_accel: 20.0         # m/s^2
+  workspace_radius: 1.5      # 베이스 원점 기준 거친 게이트 (정밀 도달성은 Tier1 IK가 판정)
+  below_table_margin: 0.02
+  grasp_enter_dist: 0.23     # 양손 간 거리 < 이면 파지 구간으로 간주 (box y-폭 0.19 + 0.04 — 실측
+                             # 박스 갱신 2026-07-10; 구 0.19 = 구 폭 0.15 + 0.04 동일 파생식)
+  grasp_dist_jump: 0.03      # 파지 구간 내 프레임당 거리 급변 한계
+  dt_jitter_ratio: 0.5       # |dt - median| / median 한계
+tier1:
+  max_pos_err: 0.005         # m
+  max_rot_err: 0.05          # rad
+  max_joint_vel: 2.5         # rad/s (전 관절 공통 기본)
+tier2:
+  lift_clearance: 0.02
+  track_pos_tol: 0.05
+  track_sustain_s: 0.5
+  settle_time_s: 1.0
+  place_xy_tol: 0.03
+  place_tilt_tol_rad: 0.1745  # 10 deg
+  place_z_tol: 0.01
+  place_max_speed: 0.02
+  drop_z_margin: 0.05
+report:
+  out_dir: verification_report
+  video_dir: log                    # --record 영상(mp4) 저장 루트. 상대경로는 패키지 루트 기준 —
+                                    # 실행 CWD/--out 과 무관하게 log/<타임스탬프>/episodes/ 에 모인다.
+  skip_later_tiers_on_fail: false  # true면 완료된 tier가 실패했을 때 나머지 tier를 건너뛰고
+                                    # 완료된 tier만으로 verdict 산출 (spec §7). 기본 false = 현행 동작
+  export_trajectory: false   # true 면 PASS 에피소드의 q14 궤적을 실기 재생용으로 export
+  export_unverified: false   # true 면 FAIL 에피소드도 export (verdict 필드에 실패코드 명시 —
+                             # 실기 시험용 opt-in, 2026-07-10 사용자 요청)
+  export_dir: verified_trajectories

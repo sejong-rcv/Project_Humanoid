@@ -9,6 +9,11 @@ class IKTimeoutError(RuntimeError):
 class IKServerError(RuntimeError):
     pass
 
+def _batch_timeout_ms(cfg_ms: int, per_frame_ms: int, n_frames: int) -> int:
+    """solve_batch effective RCVTIMEO: 큰 배치는 설정된 request_timeout_ms 하나로는
+    부족하므로 프레임당 예산(per_frame_ms)으로 스케일한 값과 configured 값 중 큰 쪽을 쓴다."""
+    return max(int(cfg_ms), int(per_frame_ms) * int(n_frames))
+
 def _to_result(d: dict) -> IKFrameResult:
     return IKFrameResult(
         success=d["success"], q=np.asarray(d["q"], dtype=np.float64),
@@ -23,6 +28,7 @@ class ZmqIKClient:
         self._addr = ikc["zmq_addr"]
         self._timeout = int(ikc["request_timeout_ms"])
         self._retries = int(ikc["retries"])
+        self._batch_ms_per_frame = int(ikc.get("batch_ms_per_frame", 250))
         self._ctx = zmq.Context.instance()
         self._sock = None
         self._connect()
@@ -70,10 +76,17 @@ class ZmqIKClient:
         return _to_result(d)
 
     def solve_batch(self, frames) -> list:
-        d = self._request({"type": "solve_batch",
-                           "left": [f.left_pose.to_array7().tolist() for f in frames],
-                           "right": [f.right_pose.to_array7().tolist() for f in frames]})
-        return [_to_result(r) for r in d["results"]]
+        # 배치가 크면 단건 request_timeout_ms 로는 서버 응답을 기다리기에 부족하다(spec §10) —
+        # 프레임 수에 비례해 스케일한 RCVTIMEO 를 이 요청 동안만 적용하고 끝나면 원복한다.
+        eff_timeout = _batch_timeout_ms(self._timeout, self._batch_ms_per_frame, len(frames))
+        self._sock.setsockopt(zmq.RCVTIMEO, eff_timeout)
+        try:
+            d = self._request({"type": "solve_batch",
+                               "left": [f.left_pose.to_array7().tolist() for f in frames],
+                               "right": [f.right_pose.to_array7().tolist() for f in frames]})
+            return [_to_result(r) for r in d["results"]]
+        finally:
+            self._sock.setsockopt(zmq.RCVTIMEO, self._timeout)
 
     def close(self):
         self._sock.close(linger=0)

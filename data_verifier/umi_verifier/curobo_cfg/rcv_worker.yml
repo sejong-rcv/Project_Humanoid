@@ -1,6 +1,6 @@
 kinematics:
   add_object_link: false
-  asset_root_path: /home/rcv/workspace/Project_Humanoid/assets/rcv_worker
+  asset_root_path: {{REPO_ROOT}}/assets/rcv_worker
   base_link: base_link
   collision_link_names: &id001
   - base_link
@@ -1957,23 +1957,27 @@ kinematics:
     - 1.0
     - 1.0
     default_joint_position:
-    - -0.25
-    - 0.0
-    - 1.5700000524520874
-    - 0.0
-    - -0.9287499785423279
-    - 0.0
-    - 0.0
-    - -0.11984997987747192
-    - 0.0
-    - -1.5700000524520874
-    - 0.0
-    - -0.9287499785423279
-    - 0.0
-    - 0.0
-    - 0.11984997987747192
-    - 0.23170000314712524
-    - 0.0
+    # 실기 홈(초기) 자세 시드 (retract) — 2026-07-10 사용자 지정. 첫 solve 는 연속성 트래커(_ik_track)를
+    # 이 값으로 warm-start 하므로 첫 프레임 IK 분기가 이 홈 자세에서 출발한다(curobo_server.py:117,247).
+    # 순서 = 아래 joint_names (lift_joint, arm_l_joint1..7, arm_r_joint1..7, head_joint1, head_joint2).
+    # config/default.yaml scene.initial_arm_joints(팔 14) + lock_joints.lift_joint(-0.15) 와 커플링.
+    - -0.15    # lift_joint (lock 값과 동일)
+    - 0.0      # arm_l_joint1
+    - 0.0138   # arm_l_joint2
+    - 0.0521   # arm_l_joint3
+    - -1.3867  # arm_l_joint4
+    - -0.0414  # arm_l_joint5
+    - -0.4028  # arm_l_joint6
+    - -0.0352  # arm_l_joint7
+    - 0.0      # arm_r_joint1
+    - -0.0138  # arm_r_joint2
+    - -0.0521  # arm_r_joint3
+    - -1.3867  # arm_r_joint4
+    - 0.0414   # arm_r_joint5
+    - -0.4028  # arm_r_joint6
+    - 0.0352   # arm_r_joint7
+    - 0.0      # head_joint1
+    - 0.0      # head_joint2
     jerk_scale:
     - 1.0
     - 1.0
@@ -2083,24 +2087,29 @@ kinematics:
     - 1.0
     - 1.0
     position_limit_clip: 0.0
+    # velocity_scale 0.5: URDF 관절속도한계 4.8rad/s × 0.5 = 2.4rad/s. 연속성 트래커(_ik_track)의
+    # 스텝 클램프(prev ± v_limit·dt)가 이 값을 쓰므로, 트래커가 수락하는 프레임간 관절속도가
+    # Tier1 max_joint_vel(2.5) 아래로 강제된다. 1.0(=4.8) 에선 시드 RNG 에 따라 준특이 reach-across
+    # 구간에서 2.5~4.8rad/s 분기 홉이 확률적으로 발생해 JOINT_LIMIT 가 났다(palm-grasp-redesign-
+    # report.md §jointvel). 깨끗한 연속 분기는 실측 <2.0rad/s 라 0.5 클램프 안에 여유로 존재한다.
     velocity_scale:
-    - 1.0
-    - 1.0
-    - 1.0
-    - 1.0
-    - 1.0
-    - 1.0
-    - 1.0
-    - 1.0
-    - 1.0
-    - 1.0
-    - 1.0
-    - 1.0
-    - 1.0
-    - 1.0
-    - 1.0
-    - 1.0
-    - 1.0
+    - 0.5
+    - 0.5
+    - 0.5
+    - 0.5
+    - 0.5
+    - 0.5
+    - 0.5
+    - 0.5
+    - 0.5
+    - 0.5
+    - 0.5
+    - 0.5
+    - 0.5
+    - 0.5
+    - 0.5
+    - 0.5
+    - 0.5
   debug: null
   external_asset_path: null
   external_robot_configs_path: null
@@ -2111,7 +2120,7 @@ kinematics:
   load_meshes: false
   load_tool_frames_with_mesh: false
   lock_joints:
-    lift_joint: -0.5
+    lift_joint: -0.15   # 실기 초기자세 리프트 (config/default.yaml scene.lift_position 와 커플링)
     head_joint1: 0.0
     head_joint2: 0.0
   mesh_link_names: *id001
@@ -2283,6 +2292,6 @@ kinematics:
   tool_frames:
   - left_tcp
   - right_tcp
-  urdf_path: /home/rcv/workspace/Project_Humanoid/assets/rcv_worker/rcv_worker.urdf
+  urdf_path: {{REPO_ROOT}}/assets/rcv_worker/rcv_worker.urdf
   use_external_assets: false
   use_global_cumul: true

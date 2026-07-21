@@ -1,0 +1,328 @@
+#usda 1.0
+(
+    customLayerData = {
+        string creator = "URDF USD Converter v0.1.2"
+    }
+    defaultPrim = "rcv_worker"
+    doc = """Generated from Composed Stage of root layer /tmp/tmplxpnkp8t/rcv_worker.usdc
+
+
+Generated from Composed Stage of root layer /tmp/urdf_import_rcv_worker_i30brfij/usdex_rcv_worker/rcv_worker.usdc
+
+
+Generated from Composed Stage of root layer /tmp/urdf_import_rcv_worker_i30brfij/temp_rcv_worker/rcv_worker.usd
+"""
+    kilogramsPerUnit = 1
+    metersPerUnit = 1
+    upAxis = "Z"
+)
+
+over "rcv_worker" (
+    prepend apiSchemas = ["IsaacRobotAPI"]
+)
+{
+    prepend rel isaac:physics:robotJoints = [
+        </rcv_worker/Physics/world_fixed>,
+        </rcv_worker/Physics/lift_joint>,
+        </rcv_worker/Physics/head_joint1>,
+        </rcv_worker/Physics/arm_l_joint1>,
+        </rcv_worker/Physics/arm_r_joint1>,
+        </rcv_worker/Physics/head_joint2>,
+        </rcv_worker/Physics/arm_l_joint2>,
+        </rcv_worker/Physics/arm_l_joint3>,
+        </rcv_worker/Physics/arm_l_joint4>,
+        </rcv_worker/Physics/arm_l_joint5>,
+        </rcv_worker/Physics/arm_l_joint6>,
+        </rcv_worker/Physics/arm_l_joint7>,
+        </rcv_worker/Physics/gripper_l_joint>,
+        </rcv_worker/Physics/left_yor_to_tcp>,
+        </rcv_worker/Physics/arm_r_joint2>,
+        </rcv_worker/Physics/arm_r_joint3>,
+        </rcv_worker/Physics/arm_r_joint4>,
+        </rcv_worker/Physics/arm_r_joint5>,
+        </rcv_worker/Physics/arm_r_joint6>,
+        </rcv_worker/Physics/arm_r_joint7>,
+        </rcv_worker/Physics/gripper_r_joint>,
+        </rcv_worker/Physics/right_yor_to_tcp>,
+    ]
+    prepend rel isaac:physics:robotLinks = [
+        </rcv_worker/Geometry/world/base_link>,
+        </rcv_worker/Geometry/world/base_link/arm_base_link>,
+        </rcv_worker/Geometry/world/base_link/arm_base_link/head_link1>,
+        </rcv_worker/Geometry/world/base_link/arm_base_link/head_link1/head_link2>,
+        </rcv_worker/Geometry/world/base_link/arm_base_link/arm_l_link1>,
+        </rcv_worker/Geometry/world/base_link/arm_base_link/arm_l_link1/arm_l_link2>,
+        </rcv_worker/Geometry/world/base_link/arm_base_link/arm_l_link1/arm_l_link2/arm_l_link3>,
+        </rcv_worker/Geometry/world/base_link/arm_base_link/arm_l_link1/arm_l_link2/arm_l_link3/arm_l_link4>,
+        </rcv_worker/Geometry/world/base_link/arm_base_link/arm_l_link1/arm_l_link2/arm_l_link3/arm_l_link4/arm_l_link5>,
+        </rcv_worker/Geometry/world/base_link/arm_base_link/arm_l_link1/arm_l_link2/arm_l_link3/arm_l_link4/arm_l_link5/arm_l_link6>,
+        </rcv_worker/Geometry/world/base_link/arm_base_link/arm_l_link1/arm_l_link2/arm_l_link3/arm_l_link4/arm_l_link5/arm_l_link6/arm_l_link7>,
+        </rcv_worker/Geometry/world/base_link/arm_base_link/arm_l_link1/arm_l_link2/arm_l_link3/arm_l_link4/arm_l_link5/arm_l_link6/arm_l_link7/l_gripper>,
+        </rcv_worker/Geometry/world/base_link/arm_base_link/arm_l_link1/arm_l_link2/arm_l_link3/arm_l_link4/arm_l_link5/arm_l_link6/arm_l_link7/l_gripper/left_tcp>,
+        </rcv_worker/Geometry/world/base_link/arm_base_link/arm_r_link1>,
+        </rcv_worker/Geometry/world/base_link/arm_base_link/arm_r_link1/arm_r_link2>,
+        </rcv_worker/Geometry/world/base_link/arm_base_link/arm_r_link1/arm_r_link2/arm_r_link3>,
+        </rcv_worker/Geometry/world/base_link/arm_base_link/arm_r_link1/arm_r_link2/arm_r_link3/arm_r_link4>,
+        </rcv_worker/Geometry/world/base_link/arm_base_link/arm_r_link1/arm_r_link2/arm_r_link3/arm_r_link4/arm_r_link5>,
+        </rcv_worker/Geometry/world/base_link/arm_base_link/arm_r_link1/arm_r_link2/arm_r_link3/arm_r_link4/arm_r_link5/arm_r_link6>,
+        </rcv_worker/Geometry/world/base_link/arm_base_link/arm_r_link1/arm_r_link2/arm_r_link3/arm_r_link4/arm_r_link5/arm_r_link6/arm_r_link7>,
+        </rcv_worker/Geometry/world/base_link/arm_base_link/arm_r_link1/arm_r_link2/arm_r_link3/arm_r_link4/arm_r_link5/arm_r_link6/arm_r_link7/r_gripper>,
+        </rcv_worker/Geometry/world/base_link/arm_base_link/arm_r_link1/arm_r_link2/arm_r_link3/arm_r_link4/arm_r_link5/arm_r_link6/arm_r_link7/r_gripper/right_tcp>,
+    ]
+    token isaac:robotType = "Default"
+
+    over "Geometry"
+    {
+        over "world"
+        {
+            over "base_link" (
+                prepend apiSchemas = ["IsaacLinkAPI"]
+            )
+            {
+                over "arm_base_link" (
+                    prepend apiSchemas = ["IsaacLinkAPI"]
+                )
+                {
+                    over "head_link1" (
+                        prepend apiSchemas = ["IsaacLinkAPI"]
+                    )
+                    {
+                        over "head_link2" (
+                            prepend apiSchemas = ["IsaacLinkAPI"]
+                        )
+                        {
+                        }
+                    }
+
+                    over "arm_l_link1" (
+                        prepend apiSchemas = ["IsaacLinkAPI"]
+                    )
+                    {
+                        over "arm_l_link2" (
+                            prepend apiSchemas = ["IsaacLinkAPI"]
+                        )
+                        {
+                            over "arm_l_link3" (
+                                prepend apiSchemas = ["IsaacLinkAPI"]
+                            )
+                            {
+                                over "arm_l_link4" (
+                                    prepend apiSchemas = ["IsaacLinkAPI"]
+                                )
+                                {
+                                    over "arm_l_link5" (
+                                        prepend apiSchemas = ["IsaacLinkAPI"]
+                                    )
+                                    {
+                                        over "arm_l_link6" (
+                                            prepend apiSchemas = ["IsaacLinkAPI"]
+                                        )
+                                        {
+                                            over "arm_l_link7" (
+                                                prepend apiSchemas = ["IsaacLinkAPI"]
+                                            )
+                                            {
+                                                over "l_gripper" (
+                                                    prepend apiSchemas = ["IsaacLinkAPI"]
+                                                )
+                                                {
+                                                    over "left_tcp" (
+                                                        prepend apiSchemas = ["IsaacLinkAPI"]
+                                                    )
+                                                    {
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    over "arm_r_link1" (
+                        prepend apiSchemas = ["IsaacLinkAPI"]
+                    )
+                    {
+                        over "arm_r_link2" (
+                            prepend apiSchemas = ["IsaacLinkAPI"]
+                        )
+                        {
+                            over "arm_r_link3" (
+                                prepend apiSchemas = ["IsaacLinkAPI"]
+                            )
+                            {
+                                over "arm_r_link4" (
+                                    prepend apiSchemas = ["IsaacLinkAPI"]
+                                )
+                                {
+                                    over "arm_r_link5" (
+                                        prepend apiSchemas = ["IsaacLinkAPI"]
+                                    )
+                                    {
+                                        over "arm_r_link6" (
+                                            prepend apiSchemas = ["IsaacLinkAPI"]
+                                        )
+                                        {
+                                            over "arm_r_link7" (
+                                                prepend apiSchemas = ["IsaacLinkAPI"]
+                                            )
+                                            {
+                                                over "r_gripper" (
+                                                    prepend apiSchemas = ["IsaacLinkAPI"]
+                                                )
+                                                {
+                                                    over "right_tcp" (
+                                                        prepend apiSchemas = ["IsaacLinkAPI"]
+                                                    )
+                                                    {
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    over "Physics"
+    {
+        over "world_fixed" (
+            prepend apiSchemas = ["IsaacJointAPI"]
+        )
+        {
+        }
+
+        over "lift_joint" (
+            prepend apiSchemas = ["IsaacJointAPI"]
+        )
+        {
+        }
+
+        over "head_joint1" (
+            prepend apiSchemas = ["IsaacJointAPI"]
+        )
+        {
+        }
+
+        over "head_joint2" (
+            prepend apiSchemas = ["IsaacJointAPI"]
+        )
+        {
+        }
+
+        over "arm_l_joint1" (
+            prepend apiSchemas = ["IsaacJointAPI"]
+        )
+        {
+        }
+
+        over "arm_l_joint2" (
+            prepend apiSchemas = ["IsaacJointAPI"]
+        )
+        {
+        }
+
+        over "arm_l_joint3" (
+            prepend apiSchemas = ["IsaacJointAPI"]
+        )
+        {
+        }
+
+        over "arm_l_joint4" (
+            prepend apiSchemas = ["IsaacJointAPI"]
+        )
+        {
+        }
+
+        over "arm_l_joint5" (
+            prepend apiSchemas = ["IsaacJointAPI"]
+        )
+        {
+        }
+
+        over "arm_l_joint6" (
+            prepend apiSchemas = ["IsaacJointAPI"]
+        )
+        {
+        }
+
+        over "arm_l_joint7" (
+            prepend apiSchemas = ["IsaacJointAPI"]
+        )
+        {
+        }
+
+        over "arm_r_joint1" (
+            prepend apiSchemas = ["IsaacJointAPI"]
+        )
+        {
+        }
+
+        over "arm_r_joint2" (
+            prepend apiSchemas = ["IsaacJointAPI"]
+        )
+        {
+        }
+
+        over "arm_r_joint3" (
+            prepend apiSchemas = ["IsaacJointAPI"]
+        )
+        {
+        }
+
+        over "arm_r_joint4" (
+            prepend apiSchemas = ["IsaacJointAPI"]
+        )
+        {
+        }
+
+        over "arm_r_joint5" (
+            prepend apiSchemas = ["IsaacJointAPI"]
+        )
+        {
+        }
+
+        over "arm_r_joint6" (
+            prepend apiSchemas = ["IsaacJointAPI"]
+        )
+        {
+        }
+
+        over "arm_r_joint7" (
+            prepend apiSchemas = ["IsaacJointAPI"]
+        )
+        {
+        }
+
+        over "gripper_l_joint" (
+            prepend apiSchemas = ["IsaacJointAPI"]
+        )
+        {
+        }
+
+        over "gripper_r_joint" (
+            prepend apiSchemas = ["IsaacJointAPI"]
+        )
+        {
+        }
+
+        over "left_yor_to_tcp" (
+            prepend apiSchemas = ["IsaacJointAPI"]
+        )
+        {
+        }
+
+        over "right_yor_to_tcp" (
+            prepend apiSchemas = ["IsaacJointAPI"]
+        )
+        {
+        }
+    }
+}
+

@@ -4,7 +4,7 @@ from umi_verifier.types import Pose, JOINT_ORDER
 
 def test_default_config_loads():
     cfg = load_config()
-    assert cfg["scene"]["box"]["dims"] == [0.15, 0.15, 0.10]
+    assert cfg["scene"]["box"]["dims"] == [0.19, 0.22, 0.12]   # 실측 박스 (2026-07-10 사용자 축 교정: y=0.22 가 파지폭)
     assert cfg["tier2"]["place_xy_tol"] == 0.03
     assert len(JOINT_ORDER) == 14
 
