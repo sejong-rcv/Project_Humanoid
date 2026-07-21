@@ -1,0 +1,480 @@
+#usda 1.0
+(
+    customLayerData = {
+        string creator = "URDF USD Converter v0.1.2"
+    }
+    doc = """Generated from Composed Stage of root layer /tmp/tmplxpnkp8t/rcv_worker.usdc
+
+
+Generated from Composed Stage of root layer /tmp/urdf_import_rcv_worker_i30brfij/usdex_rcv_worker/rcv_worker.usdc
+
+
+Generated from Composed Stage of root layer /tmp/urdf_import_rcv_worker_i30brfij/temp_rcv_worker/rcv_worker.usd
+
+
+Generated from Composed Stage of root layer /home/rcv/workspace/Project_Humanoid/assets/rcv_worker/rcv_worker/payloads/base.usd
+"""
+    kilogramsPerUnit = 1
+    metersPerUnit = 1
+    upAxis = "Z"
+)
+
+def Scope "Instances"
+{
+    def Xform "base_mobile_assy" (
+        prepend references = @./geometries.usd@</Geometries/base_mobile_assy>
+    )
+    {
+        over "base_mobile_assy" (
+            apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI", "PhysicsMeshCollisionAPI"]
+        )
+        {
+            custom rel material:binding
+            prepend rel material:binding = </Instances/base_mobile_assy/VisualMaterials/silver>
+            token physics:approximation = "convexDecomposition"
+        }
+
+        def Scope "VisualMaterials"
+        {
+            def Material "silver" (
+                instanceable = true
+                prepend references = @./materials.usda@</Materials/silver>
+            )
+            {
+            }
+        }
+    }
+
+    def Xform "body_arm_assy" (
+        prepend references = @./geometries.usd@</Geometries/body_arm_assy>
+    )
+    {
+        over "body_arm_assy" (
+            apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI", "PhysicsMeshCollisionAPI"]
+        )
+        {
+            custom rel material:binding
+            prepend rel material:binding = </Instances/body_arm_assy/VisualMaterials/white>
+            token physics:approximation = "convexDecomposition"
+        }
+
+        def Scope "VisualMaterials"
+        {
+            def Material "white" (
+                instanceable = true
+                prepend references = @./materials.usda@</Materials/white>
+            )
+            {
+            }
+        }
+    }
+
+    def Xform "head_link1" (
+        prepend references = @./geometries.usd@</Geometries/head_link1>
+    )
+    {
+        over "head_link1" (
+            apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI", "PhysicsMeshCollisionAPI"]
+        )
+        {
+            custom rel material:binding
+            prepend rel material:binding = </Instances/head_link1/VisualMaterials/grey>
+            token physics:approximation = "convexDecomposition"
+        }
+
+        def Scope "VisualMaterials"
+        {
+            def Material "grey" (
+                instanceable = true
+                prepend references = @./materials.usda@</Materials/grey>
+            )
+            {
+            }
+        }
+    }
+
+    def Xform "head_link2" (
+        prepend references = @./geometries.usd@</Geometries/head_link2>
+    )
+    {
+        over "head_link2" (
+            apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI", "PhysicsMeshCollisionAPI"]
+        )
+        {
+            custom rel material:binding
+            prepend rel material:binding = </Instances/head_link2/VisualMaterials/white>
+            token physics:approximation = "convexDecomposition"
+        }
+
+        def Scope "VisualMaterials"
+        {
+            def Material "white" (
+                instanceable = true
+                prepend references = @./materials.usda@</Materials/white>
+            )
+            {
+            }
+        }
+    }
+
+    def Xform "arm_l_link1" (
+        prepend references = @./geometries.usd@</Geometries/arm_l_link1>
+    )
+    {
+        over "arm_l_link1" (
+            apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI", "PhysicsMeshCollisionAPI"]
+        )
+        {
+            custom rel material:binding
+            prepend rel material:binding = </Instances/arm_l_link1/VisualMaterials/black>
+            token physics:approximation = "convexDecomposition"
+        }
+
+        def Scope "VisualMaterials"
+        {
+            def Material "black" (
+                instanceable = true
+                prepend references = @./materials.usda@</Materials/grey>
+            )
+            {
+            }
+        }
+    }
+
+    def Xform "arm_l_link2" (
+        prepend references = @./geometries.usd@</Geometries/arm_l_link2>
+    )
+    {
+        over "arm_l_link2" (
+            apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI", "PhysicsMeshCollisionAPI"]
+        )
+        {
+            custom rel material:binding
+            prepend rel material:binding = </Instances/arm_l_link2/VisualMaterials/black>
+            token physics:approximation = "convexDecomposition"
+        }
+
+        def Scope "VisualMaterials"
+        {
+            def Material "black" (
+                instanceable = true
+                prepend references = @./materials.usda@</Materials/grey>
+            )
+            {
+            }
+        }
+    }
+
+    def Xform "arm_l_link3" (
+        prepend references = @./geometries.usd@</Geometries/arm_l_link3>
+    )
+    {
+        over "arm_l_link3" (
+            apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI", "PhysicsMeshCollisionAPI"]
+        )
+        {
+            custom rel material:binding
+            prepend rel material:binding = </Instances/arm_l_link3/VisualMaterials/black>
+            token physics:approximation = "convexDecomposition"
+        }
+
+        def Scope "VisualMaterials"
+        {
+            def Material "black" (
+                instanceable = true
+                prepend references = @./materials.usda@</Materials/grey>
+            )
+            {
+            }
+        }
+    }
+
+    def Xform "arm_l_link4" (
+        prepend references = @./geometries.usd@</Geometries/arm_l_link4>
+    )
+    {
+        over "arm_l_link4" (
+            apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI", "PhysicsMeshCollisionAPI"]
+        )
+        {
+            custom rel material:binding
+            prepend rel material:binding = </Instances/arm_l_link4/VisualMaterials/black>
+            token physics:approximation = "convexDecomposition"
+        }
+
+        def Scope "VisualMaterials"
+        {
+            def Material "black" (
+                instanceable = true
+                prepend references = @./materials.usda@</Materials/grey>
+            )
+            {
+            }
+        }
+    }
+
+    def Xform "arm_l_link5" (
+        prepend references = @./geometries.usd@</Geometries/arm_l_link5>
+    )
+    {
+        over "arm_l_link5" (
+            apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI", "PhysicsMeshCollisionAPI"]
+        )
+        {
+            custom rel material:binding
+            prepend rel material:binding = </Instances/arm_l_link5/VisualMaterials/black>
+            token physics:approximation = "convexDecomposition"
+        }
+
+        def Scope "VisualMaterials"
+        {
+            def Material "black" (
+                instanceable = true
+                prepend references = @./materials.usda@</Materials/grey>
+            )
+            {
+            }
+        }
+    }
+
+    def Xform "arm_l_link6" (
+        prepend references = @./geometries.usd@</Geometries/arm_l_link6>
+    )
+    {
+        over "arm_l_link6" (
+            apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI", "PhysicsMeshCollisionAPI"]
+        )
+        {
+            custom rel material:binding
+            prepend rel material:binding = </Instances/arm_l_link6/VisualMaterials/black>
+            token physics:approximation = "convexDecomposition"
+        }
+
+        def Scope "VisualMaterials"
+        {
+            def Material "black" (
+                instanceable = true
+                prepend references = @./materials.usda@</Materials/grey>
+            )
+            {
+            }
+        }
+    }
+
+    def Xform "arm_l_link7" (
+        prepend references = @./geometries.usd@</Geometries/arm_l_link7>
+    )
+    {
+        over "arm_l_link7" (
+            apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI", "PhysicsMeshCollisionAPI"]
+        )
+        {
+            custom rel material:binding
+            prepend rel material:binding = </Instances/arm_l_link7/VisualMaterials/black>
+            token physics:approximation = "convexDecomposition"
+        }
+
+        def Scope "VisualMaterials"
+        {
+            def Material "black" (
+                instanceable = true
+                prepend references = @./materials.usda@</Materials/grey>
+            )
+            {
+            }
+        }
+    }
+
+    def Xform "l_gripper" (
+        prepend references = @./geometries.usd@</Geometries/l_gripper>
+    )
+    {
+        over "l_gripper" (
+            apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI", "PhysicsMeshCollisionAPI"]
+        )
+        {
+            custom rel material:binding
+            prepend rel material:binding = </Instances/l_gripper/VisualMaterials/grey>
+            token physics:approximation = "convexDecomposition"
+        }
+
+        def Scope "VisualMaterials"
+        {
+            def Material "grey" (
+                instanceable = true
+                prepend references = @./materials.usda@</Materials/grey>
+            )
+            {
+            }
+        }
+    }
+
+    def Xform "arm_r_link1" (
+        prepend references = @./geometries.usd@</Geometries/arm_r_link1>
+    )
+    {
+        over "arm_r_link1" (
+            apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI", "PhysicsMeshCollisionAPI"]
+        )
+        {
+            custom rel material:binding
+            prepend rel material:binding = </Instances/arm_r_link1/VisualMaterials/black>
+            token physics:approximation = "convexDecomposition"
+        }
+
+        def Scope "VisualMaterials"
+        {
+            def Material "black" (
+                instanceable = true
+                prepend references = @./materials.usda@</Materials/grey>
+            )
+            {
+            }
+        }
+    }
+
+    def Xform "arm_r_link2" (
+        prepend references = @./geometries.usd@</Geometries/arm_r_link2>
+    )
+    {
+        over "arm_r_link2" (
+            apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI", "PhysicsMeshCollisionAPI"]
+        )
+        {
+            custom rel material:binding
+            prepend rel material:binding = </Instances/arm_r_link2/VisualMaterials/black>
+            token physics:approximation = "convexDecomposition"
+        }
+
+        def Scope "VisualMaterials"
+        {
+            def Material "black" (
+                instanceable = true
+                prepend references = @./materials.usda@</Materials/grey>
+            )
+            {
+            }
+        }
+    }
+
+    def Xform "arm_r_link3" (
+        prepend references = @./geometries.usd@</Geometries/arm_r_link3>
+    )
+    {
+        over "arm_r_link3" (
+            apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI", "PhysicsMeshCollisionAPI"]
+        )
+        {
+            custom rel material:binding
+            prepend rel material:binding = </Instances/arm_r_link3/VisualMaterials/black>
+            token physics:approximation = "convexDecomposition"
+        }
+
+        def Scope "VisualMaterials"
+        {
+            def Material "black" (
+                instanceable = true
+                prepend references = @./materials.usda@</Materials/grey>
+            )
+            {
+            }
+        }
+    }
+
+    def Xform "arm_r_link4" (
+        prepend references = @./geometries.usd@</Geometries/arm_r_link4>
+    )
+    {
+        over "arm_r_link4" (
+            apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI", "PhysicsMeshCollisionAPI"]
+        )
+        {
+            custom rel material:binding
+            prepend rel material:binding = </Instances/arm_r_link4/VisualMaterials/black>
+            token physics:approximation = "convexDecomposition"
+        }
+
+        def Scope "VisualMaterials"
+        {
+            def Material "black" (
+                instanceable = true
+                prepend references = @./materials.usda@</Materials/grey>
+            )
+            {
+            }
+        }
+    }
+
+    def Xform "arm_r_link5" (
+        prepend references = @./geometries.usd@</Geometries/arm_r_link5>
+    )
+    {
+        over "arm_r_link5" (
+            apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI", "PhysicsMeshCollisionAPI"]
+        )
+        {
+            custom rel material:binding
+            prepend rel material:binding = </Instances/arm_r_link5/VisualMaterials/black>
+            token physics:approximation = "convexDecomposition"
+        }
+
+        def Scope "VisualMaterials"
+        {
+            def Material "black" (
+                instanceable = true
+                prepend references = @./materials.usda@</Materials/grey>
+            )
+            {
+            }
+        }
+    }
+
+    def Xform "arm_r_link6" (
+        prepend references = @./geometries.usd@</Geometries/arm_r_link6>
+    )
+    {
+        over "arm_r_link6" (
+            apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI", "PhysicsMeshCollisionAPI"]
+        )
+        {
+            custom rel material:binding
+            prepend rel material:binding = </Instances/arm_r_link6/VisualMaterials/black>
+            token physics:approximation = "convexDecomposition"
+        }
+
+        def Scope "VisualMaterials"
+        {
+            def Material "black" (
+                instanceable = true
+                prepend references = @./materials.usda@</Materials/grey>
+            )
+            {
+            }
+        }
+    }
+
+    def Xform "arm_r_link7" (
+        prepend references = @./geometries.usd@</Geometries/arm_r_link7>
+    )
+    {
+        over "arm_r_link7" (
+            apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI", "PhysicsMeshCollisionAPI"]
+        )
+        {
+            custom rel material:binding
+            prepend rel material:binding = </Instances/arm_r_link7/VisualMaterials/black>
+            token physics:approximation = "convexDecomposition"
+        }
+
+        def Scope "VisualMaterials"
+        {
+            def Material "black" (
+                instanceable = true
+                prepend references = @./materials.usda@</Materials/grey>
+            )
+            {
+            }
+        }
+    }
+}
+
