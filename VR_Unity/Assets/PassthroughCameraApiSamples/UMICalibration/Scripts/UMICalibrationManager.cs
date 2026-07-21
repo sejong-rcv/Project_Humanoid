@@ -10,6 +10,7 @@ using Meta.XR.Samples;
 using PassthroughCameraSamples.ArucoDetection;
 using Unity.Collections;
 using UnityEngine;
+using UnityEngine.UI;
 
 namespace PassthroughCameraSamples.UMICalibration
 {
@@ -18,7 +19,7 @@ namespace PassthroughCameraSamples.UMICalibration
     {
         [SerializeField] private PassthroughCameraAccess m_leftCameraAccess;
         [SerializeField] private PassthroughCameraAccess m_rightCameraAccess;
-        [SerializeField] private Vector2Int m_requestedResolution = new(320, 240);
+        [SerializeField] private Vector2Int m_requestedResolution = new(1280, 960);
         [SerializeField] private int m_maxFramerate = 30;
         [SerializeField] private ArucoDictionary m_arucoDictionary = ArucoDictionary.Dict6X6_100;
         [SerializeField] private int m_markerId;
@@ -28,6 +29,10 @@ namespace PassthroughCameraSamples.UMICalibration
         [SerializeField] private string m_captureDirectoryName = "UMICalibrationCaptures";
         [SerializeField] private bool m_saveDebugComparisonPacket = true;
         [SerializeField] private string m_debugComparisonDirectoryName = "debug_compare";
+        [SerializeField] private float m_visualDetectionIntervalSeconds = 0.05f;
+        [SerializeField] private Vector3 m_previewLocalPosition = new(0f, 0f, 1.1f);
+        [SerializeField] private Vector2 m_previewSize = new(960f, 720f);
+        [SerializeField] private float m_previewScale = 0.001f;
 
         private bool m_captureInProgress;
         private string m_sessionId;
@@ -41,6 +46,16 @@ namespace PassthroughCameraSamples.UMICalibration
         private float[] m_axisPoints;
         private float[] m_markerPose;
         private Color32[] m_pixels;
+        private RectTransform m_markerOverlayRoot;
+        private RawImage m_cameraRawImage;
+        private MarkerOverlay m_markerOverlay;
+        private LineRenderer[] m_projectedMarkerBorderLines;
+        private LineRenderer[] m_projectedMarkerAxisLines;
+        private PassthroughCameraAccess m_visualCameraAccess;
+        private PoseValue m_visualWorldMarker;
+        private bool m_hasVisualMarker;
+        private bool m_previewVisible;
+        private float m_nextVisualDetectionTime;
 
         private void Awake()
         {
@@ -56,6 +71,7 @@ namespace PassthroughCameraSamples.UMICalibration
             Directory.CreateDirectory(m_sessionDir);
             m_perCameraCounts["left"] = 0;
             m_perCameraCounts["right"] = 0;
+            CreateCameraPreview();
             CreateStatusText();
             InitializeOutput();
             Debug.Log($"UMICalibration output will be saved to: {m_sessionDir}");
@@ -63,6 +79,9 @@ namespace PassthroughCameraSamples.UMICalibration
 
         private void Update()
         {
+            UpdateRawCameraPreview();
+            UpdateLiveMarkerDetection();
+
             if (m_captureInProgress)
             {
                 return;
@@ -76,6 +95,89 @@ namespace PassthroughCameraSamples.UMICalibration
             {
                 StartCoroutine(SaveCalibrationSample(TargetController.Left));
             }
+        }
+
+        private void UpdateRawCameraPreview()
+        {
+            if (m_cameraRawImage == null)
+            {
+                return;
+            }
+
+            m_previewVisible = OVRInput.Get(OVRInput.RawButton.LIndexTrigger) ||
+                               OVRInput.Get(OVRInput.RawButton.RIndexTrigger);
+            if (m_previewVisible && IsCameraReady(m_leftCameraAccess))
+            {
+                m_cameraRawImage.texture = m_leftCameraAccess.GetTexture();
+                SetPreviewAspect(m_leftCameraAccess.CurrentResolution);
+            }
+
+            m_cameraRawImage.enabled = m_previewVisible && m_cameraRawImage.texture != null;
+            m_markerOverlay.SetVisible(m_previewVisible && m_hasVisualMarker);
+            SetLinesVisible(m_projectedMarkerBorderLines, !m_previewVisible && m_hasVisualMarker);
+            SetLinesVisible(m_projectedMarkerAxisLines, !m_previewVisible && m_hasVisualMarker);
+        }
+
+        private void UpdateLiveMarkerDetection()
+        {
+            if (Time.unscaledTime < m_nextVisualDetectionTime)
+            {
+                return;
+            }
+
+            m_nextVisualDetectionTime = Time.unscaledTime + Mathf.Max(0.01f, m_visualDetectionIntervalSeconds);
+            m_hasVisualMarker = TryDetectVisualMarker(m_leftCameraAccess);
+            if (!m_hasVisualMarker)
+            {
+                m_markerOverlay.SetVisible(false);
+                SetLinesVisible(m_projectedMarkerBorderLines, false);
+                SetLinesVisible(m_projectedMarkerAxisLines, false);
+                return;
+            }
+
+            var resolution = m_visualCameraAccess.CurrentResolution;
+            UpdateMarkerOverlay(resolution.x, resolution.y);
+            UpdateProjectedMarkerVisual();
+            UpdateRawCameraPreview();
+        }
+
+        private bool TryDetectVisualMarker(PassthroughCameraAccess cameraAccess)
+        {
+            if (!IsCameraReady(cameraAccess))
+            {
+                return false;
+            }
+
+            var resolution = cameraAccess.CurrentResolution;
+            var pixels = CopyPixels(cameraAccess.GetColors(), resolution.x * resolution.y, ref m_pixels);
+            var cameraMatrix = CameraMatrixFromIntrinsics(cameraAccess, resolution);
+            if (!ArucoNative.TryDetectMarkerPose(
+                    pixels,
+                    resolution.x,
+                    resolution.y,
+                    m_arucoDictionary,
+                    m_markerId,
+                    m_markerSizeMeters,
+                    cameraMatrix.fx,
+                    cameraMatrix.fy,
+                    cameraMatrix.cx,
+                    cameraMatrix.cy,
+                    m_axisLengthMeters,
+                    m_markerCorners,
+                    m_axisPoints,
+                    m_markerPose))
+            {
+                return false;
+            }
+
+            var cameraPose = cameraAccess.GetCameraPose();
+            var worldCamera = new PoseValue(cameraPose.position, cameraPose.rotation);
+            var cameraMarker = new PoseValue(
+                new Vector3(m_markerPose[3], m_markerPose[4], m_markerPose[5]),
+                RotationFromRvec(m_markerPose[0], m_markerPose[1], m_markerPose[2]));
+            m_visualCameraAccess = cameraAccess;
+            m_visualWorldMarker = Compose(worldCamera, cameraMarker);
+            return true;
         }
 
         private static void DisableRuntimeRecenter()
@@ -361,6 +463,163 @@ namespace PassthroughCameraSamples.UMICalibration
             return targetController == TargetController.Left ? "left_controller" : "right_controller";
         }
 
+        private void CreateCameraPreview()
+        {
+            var centerEye = GameObject.Find("CenterEyeAnchor");
+            var canvasGo = new GameObject("UMICalibrationCameraPreview");
+            if (centerEye != null)
+            {
+                canvasGo.transform.SetParent(centerEye.transform, false);
+            }
+            canvasGo.transform.localPosition = m_previewLocalPosition;
+            canvasGo.transform.localRotation = Quaternion.identity;
+            canvasGo.transform.localScale = Vector3.one * m_previewScale;
+
+            var canvas = canvasGo.AddComponent<Canvas>();
+            canvas.renderMode = RenderMode.WorldSpace;
+            canvasGo.AddComponent<CanvasScaler>();
+            var canvasRect = canvasGo.GetComponent<RectTransform>();
+            canvasRect.sizeDelta = m_previewSize;
+
+            var imageGo = new GameObject("RawCameraImage");
+            imageGo.transform.SetParent(canvasGo.transform, false);
+            var imageRect = imageGo.AddComponent<RectTransform>();
+            imageRect.anchorMin = Vector2.zero;
+            imageRect.anchorMax = Vector2.one;
+            imageRect.offsetMin = Vector2.zero;
+            imageRect.offsetMax = Vector2.zero;
+            m_cameraRawImage = imageGo.AddComponent<RawImage>();
+            m_cameraRawImage.raycastTarget = false;
+            m_cameraRawImage.enabled = false;
+
+            var markerRootGo = new GameObject("MarkerOverlay");
+            markerRootGo.transform.SetParent(imageGo.transform, false);
+            m_markerOverlayRoot = markerRootGo.AddComponent<RectTransform>();
+            m_markerOverlayRoot.anchorMin = Vector2.zero;
+            m_markerOverlayRoot.anchorMax = Vector2.one;
+            m_markerOverlayRoot.offsetMin = Vector2.zero;
+            m_markerOverlayRoot.offsetMax = Vector2.zero;
+            m_markerOverlay = MarkerOverlay.Create(m_markerOverlayRoot, "DetectedMarker", 3f);
+        }
+
+        private void SetPreviewAspect(Vector2Int resolution)
+        {
+            if (resolution.x <= 0 || resolution.y <= 0)
+            {
+                return;
+            }
+
+            var canvasRect = m_markerOverlayRoot.GetComponentInParent<Canvas>().GetComponent<RectTransform>();
+            canvasRect.sizeDelta = new Vector2(m_previewSize.y * resolution.x / resolution.y, m_previewSize.y);
+        }
+
+        private void UpdateMarkerOverlay(int imageWidth, int imageHeight)
+        {
+            var overlaySize = m_markerOverlayRoot.rect.size;
+            var p0 = PixelToOverlayPoint(m_markerCorners[0], m_markerCorners[1], imageWidth, imageHeight, overlaySize);
+            var p1 = PixelToOverlayPoint(m_markerCorners[2], m_markerCorners[3], imageWidth, imageHeight, overlaySize);
+            var p2 = PixelToOverlayPoint(m_markerCorners[4], m_markerCorners[5], imageWidth, imageHeight, overlaySize);
+            var p3 = PixelToOverlayPoint(m_markerCorners[6], m_markerCorners[7], imageWidth, imageHeight, overlaySize);
+            var origin = PixelToOverlayPoint(m_axisPoints[0], m_axisPoints[1], imageWidth, imageHeight, overlaySize);
+            var axisX = PixelToOverlayPoint(m_axisPoints[2], m_axisPoints[3], imageWidth, imageHeight, overlaySize);
+            var axisY = PixelToOverlayPoint(m_axisPoints[4], m_axisPoints[5], imageWidth, imageHeight, overlaySize);
+            var axisZ = PixelToOverlayPoint(m_axisPoints[6], m_axisPoints[7], imageWidth, imageHeight, overlaySize);
+            m_markerOverlay.SetMarker(m_markerId, p0, p1, p2, p3, origin, axisX, axisY, axisZ);
+        }
+
+        private static Vector2 PixelToOverlayPoint(float x, float y, int imageWidth, int imageHeight, Vector2 overlaySize)
+        {
+            return new Vector2(
+                (x / Mathf.Max(1, imageWidth) - 0.5f) * overlaySize.x,
+                (y / Mathf.Max(1, imageHeight) - 0.5f) * overlaySize.y);
+        }
+
+        private void UpdateProjectedMarkerVisual()
+        {
+            m_projectedMarkerBorderLines ??= CreateMarkerBorderLines(
+                "UMICalibrationProjectedMarkerBorder",
+                CreateMaterial(Color.yellow),
+                0.002f);
+            m_projectedMarkerAxisLines ??= new[]
+            {
+                CreateLineRenderer("UMICalibrationProjectedMarkerX", CreateMaterial(Color.red), 0.0025f),
+                CreateLineRenderer("UMICalibrationProjectedMarkerY", CreateMaterial(Color.green), 0.0025f),
+                CreateLineRenderer("UMICalibrationProjectedMarkerZ", CreateMaterial(Color.blue), 0.0025f)
+            };
+
+            var half = m_markerSizeMeters * 0.5f;
+            var right = m_visualWorldMarker.rotation * Vector3.right * half;
+            var up = m_visualWorldMarker.rotation * Vector3.up * half;
+            var p0 = m_visualWorldMarker.position - right + up;
+            var p1 = m_visualWorldMarker.position + right + up;
+            var p2 = m_visualWorldMarker.position + right - up;
+            var p3 = m_visualWorldMarker.position - right - up;
+            SetWorldLine(m_projectedMarkerBorderLines[0], p0, p1);
+            SetWorldLine(m_projectedMarkerBorderLines[1], p1, p2);
+            SetWorldLine(m_projectedMarkerBorderLines[2], p2, p3);
+            SetWorldLine(m_projectedMarkerBorderLines[3], p3, p0);
+
+            var origin = m_visualWorldMarker.position;
+            SetWorldLine(m_projectedMarkerAxisLines[0], origin, origin + m_visualWorldMarker.rotation * Vector3.right * m_axisLengthMeters);
+            SetWorldLine(m_projectedMarkerAxisLines[1], origin, origin + m_visualWorldMarker.rotation * Vector3.up * m_axisLengthMeters);
+            SetWorldLine(m_projectedMarkerAxisLines[2], origin, origin + m_visualWorldMarker.rotation * Vector3.forward * m_axisLengthMeters);
+            SetLinesVisible(m_projectedMarkerBorderLines, !m_previewVisible);
+            SetLinesVisible(m_projectedMarkerAxisLines, !m_previewVisible);
+        }
+
+        private static LineRenderer[] CreateMarkerBorderLines(string prefix, Material material, float width)
+        {
+            return new[]
+            {
+                CreateLineRenderer($"{prefix}_0", material, width),
+                CreateLineRenderer($"{prefix}_1", material, width),
+                CreateLineRenderer($"{prefix}_2", material, width),
+                CreateLineRenderer($"{prefix}_3", material, width)
+            };
+        }
+
+        private static Material CreateMaterial(Color color)
+        {
+            var material = new Material(Shader.Find("Sprites/Default"));
+            material.color = color;
+            return material;
+        }
+
+        private static LineRenderer CreateLineRenderer(string name, Material material, float width)
+        {
+            var go = new GameObject(name);
+            var line = go.AddComponent<LineRenderer>();
+            line.material = material;
+            line.widthMultiplier = width;
+            line.useWorldSpace = true;
+            line.positionCount = 0;
+            return line;
+        }
+
+        private static void SetWorldLine(LineRenderer line, Vector3 start, Vector3 end)
+        {
+            line.enabled = true;
+            line.positionCount = 2;
+            line.SetPosition(0, start);
+            line.SetPosition(1, end);
+        }
+
+        private static void SetLinesVisible(LineRenderer[] lines, bool visible)
+        {
+            if (lines == null)
+            {
+                return;
+            }
+
+            foreach (var line in lines)
+            {
+                if (line != null)
+                {
+                    line.enabled = visible;
+                }
+            }
+        }
+
         private void CreateStatusText()
         {
             var centerEye = GameObject.Find("CenterEyeAnchor");
@@ -380,7 +639,7 @@ namespace PassthroughCameraSamples.UMICalibration
             m_statusText.alignment = TextAlignment.Center;
             m_statusText.fontSize = 48;
             m_statusText.color = Color.green;
-            m_statusText.text = "Y: save right\nB: save left";
+            m_statusText.text = "Y: save right  B: save left\nHold either trigger: raw camera";
         }
 
         private void ShowStatus(string message, float clearAfterSeconds = 0f)
@@ -406,7 +665,7 @@ namespace PassthroughCameraSamples.UMICalibration
             yield return new WaitForSeconds(seconds);
             if (m_statusText != null)
             {
-                m_statusText.text = $"Y: right  B: left\nsamples: {m_output.sample_count}";
+                m_statusText.text = $"Y: right  B: left\nHold trigger: camera\nsamples: {m_output.sample_count}";
             }
             m_clearStatusCoroutine = null;
         }
@@ -823,6 +1082,96 @@ namespace PassthroughCameraSamples.UMICalibration
             }
 
             public Quaternion ToQuaternion() => NormalizeQuaternion(new Quaternion(x, y, z, w));
+        }
+
+        private sealed class MarkerOverlay
+        {
+            private readonly GameObject m_root;
+            private readonly RectTransform[] m_borderLines;
+            private readonly RectTransform[] m_axisLines;
+            private readonly Text m_idLabel;
+            private readonly float m_thickness;
+
+            private MarkerOverlay(GameObject root, RectTransform[] borderLines, RectTransform[] axisLines, Text idLabel, float thickness)
+            {
+                m_root = root;
+                m_borderLines = borderLines;
+                m_axisLines = axisLines;
+                m_idLabel = idLabel;
+                m_thickness = thickness;
+                SetVisible(false);
+            }
+
+            public static MarkerOverlay Create(Transform parent, string name, float thickness)
+            {
+                var root = new GameObject(name);
+                root.transform.SetParent(parent, false);
+                var rootRect = root.AddComponent<RectTransform>();
+                rootRect.anchorMin = Vector2.zero;
+                rootRect.anchorMax = Vector2.one;
+                rootRect.offsetMin = Vector2.zero;
+                rootRect.offsetMax = Vector2.zero;
+
+                var borderLines = new RectTransform[4];
+                for (var i = 0; i < borderLines.Length; i++)
+                {
+                    borderLines[i] = CreateUiLine(root.transform, $"Border_{i}", Color.yellow);
+                }
+
+                var axisLines = new[]
+                {
+                    CreateUiLine(root.transform, "Axis_X", Color.red),
+                    CreateUiLine(root.transform, "Axis_Y", Color.green),
+                    CreateUiLine(root.transform, "Axis_Z", Color.blue)
+                };
+
+                var labelGo = new GameObject("MarkerId");
+                labelGo.transform.SetParent(root.transform, false);
+                var labelRect = labelGo.AddComponent<RectTransform>();
+                labelRect.sizeDelta = new Vector2(120f, 36f);
+                var label = labelGo.AddComponent<Text>();
+                label.font = Resources.GetBuiltinResource<Font>("Arial.ttf");
+                label.fontSize = 30;
+                label.alignment = TextAnchor.MiddleCenter;
+                label.color = Color.yellow;
+                return new MarkerOverlay(root, borderLines, axisLines, label, thickness);
+            }
+
+            public void SetVisible(bool visible)
+            {
+                m_root.SetActive(visible);
+            }
+
+            public void SetMarker(int id, Vector2 p0, Vector2 p1, Vector2 p2, Vector2 p3, Vector2 origin, Vector2 axisX, Vector2 axisY, Vector2 axisZ)
+            {
+                SetLine(m_borderLines[0], p0, p1);
+                SetLine(m_borderLines[1], p1, p2);
+                SetLine(m_borderLines[2], p2, p3);
+                SetLine(m_borderLines[3], p3, p0);
+                SetLine(m_axisLines[0], origin, axisX);
+                SetLine(m_axisLines[1], origin, axisY);
+                SetLine(m_axisLines[2], origin, axisZ);
+                m_idLabel.text = id.ToString();
+                m_idLabel.rectTransform.anchoredPosition = (p0 + p1 + p2 + p3) * 0.25f;
+                SetVisible(true);
+            }
+
+            private static RectTransform CreateUiLine(Transform parent, string name, Color color)
+            {
+                var lineGo = new GameObject(name);
+                lineGo.transform.SetParent(parent, false);
+                var line = lineGo.AddComponent<RectTransform>();
+                lineGo.AddComponent<Image>().color = color;
+                return line;
+            }
+
+            private void SetLine(RectTransform line, Vector2 start, Vector2 end)
+            {
+                var delta = end - start;
+                line.anchoredPosition = (start + end) * 0.5f;
+                line.sizeDelta = new Vector2(delta.magnitude, m_thickness);
+                line.localRotation = Quaternion.Euler(0f, 0f, Mathf.Atan2(delta.y, delta.x) * Mathf.Rad2Deg);
+            }
         }
     }
 }
