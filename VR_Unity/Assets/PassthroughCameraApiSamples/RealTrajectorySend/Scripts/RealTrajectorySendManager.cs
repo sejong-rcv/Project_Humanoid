@@ -2016,7 +2016,8 @@ namespace PassthroughCameraSamples.RealTrajectorySend
 
         private PoseValue DetectedMarkerToRightTcpPose()
         {
-            return Inverse(RightTcpToDetectedMarkerPose());
+            var tcpLocalYFlip = new PoseValue(Vector3.zero, Quaternion.Euler(0f, 180f, 0f));
+            return Compose(Inverse(RightTcpToDetectedMarkerPose()), tcpLocalYFlip);
         }
 
         private PoseValue DetectedMarkerToLeftTcpPose()
