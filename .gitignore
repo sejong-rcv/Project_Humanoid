@@ -75,3 +75,7 @@ data_verifier/umi_verifier/*.egg-info/
 data_verifier/umi_verifier/.pytest_cache/
 data_verifier/**/__pycache__/
 data_verifier/umi_verifier/.env
+
+# 벤더 lerobot 포크 제거 — 라이브러리는 pip(vr_lerobot_recorder deps)로 설치.
+# VR 수집 코드는 vr_lerobot_recorder/ 로 추출됨. 디스크 사본은 gitignore.
+lerobot/

@@ -1,0 +1,25 @@
+[project]
+name = "vr-lerobot-recorder"
+version = "0.1.0"
+description = "VR 텔레오퍼레이션을 subscribe 해 LeRobot v3.0 데이터셋으로 기록하는 생성기"
+requires-python = ">=3.10"
+# lerobot 은 라이브러리 의존성으로 설치한다(소스 벤더링 안 함).
+#  ⚠ 이 코드는 lerobot 0.5.2 의 공개 API + v3.0 데이터셋 포맷에 맞춰져 있다.
+#  PyPI 최신은 0.4.4 라 v3 를 보장 못 하므로, 0.5.2 에 해당하는 git 커밋/태그로 핀한다.
+#  (upstream 태그명이 다르면 정확한 커밋 sha 로 교체할 것.)
+dependencies = [
+    "lerobot @ git+https://github.com/huggingface/lerobot@v0.5.2",
+    "pyzmq",
+    "numpy",
+]
+
+[project.scripts]
+lerobot-record-vr = "vr_lerobot_recorder.record_vr:main"
+lerobot-vr-echo = "vr_lerobot_recorder.vr_echo:main"
+
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["vr_lerobot_recorder*"]
