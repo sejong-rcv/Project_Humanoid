@@ -72,6 +72,7 @@ ykkim_research/
 data_verifier/umi_verifier/log/
 
 # superpowers 브레인스토밍/플랜 산출물 (파이프라인 자체가 아님)
+docs/superpowers/
 data_verifier/docs/superpowers/
 
 # 파이썬 빌드/캐시 부산물 (data_verifier)
