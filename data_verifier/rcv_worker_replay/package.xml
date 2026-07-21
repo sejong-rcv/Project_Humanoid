@@ -1,0 +1,19 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>rcv_worker_replay</name>
+  <version>0.1.0</version>
+  <description>검증 통과 joint 궤적(rcv_worker_traj/v1)의 rcv_worker 실기 재생 CLI</description>
+  <maintainer email="kimyg911@gmail.com">rcv</maintainer>
+  <license>Apache 2.0</license>
+  <depend>rclpy</depend>
+  <depend>trajectory_msgs</depend>
+  <depend>control_msgs</depend>
+  <depend>sensor_msgs</depend>
+  <depend>action_msgs</depend>
+  <depend>builtin_interfaces</depend>
+  <test_depend>python3-pytest</test_depend>
+  <export>
+    <build_type>ament_python</build_type>
+  </export>
+</package>
