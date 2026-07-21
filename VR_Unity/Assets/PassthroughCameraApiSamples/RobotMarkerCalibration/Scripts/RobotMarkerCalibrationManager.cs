@@ -297,15 +297,31 @@ namespace PassthroughCameraSamples.RobotMarkerCalibration
 
         private void ConfigureCameraAccess(PassthroughCameraAccess cameraAccess)
         {
-            if (cameraAccess.enabled)
+            var wasEnabled = cameraAccess.enabled;
+            var requiresRestart = wasEnabled &&
+                                  (cameraAccess.CameraPosition != PassthroughCameraAccess.CameraPositionType.Left ||
+                                   cameraAccess.RequestedResolution != m_requestedResolution ||
+                                   cameraAccess.MaxFramerate != m_maxFramerate ||
+                                   (cameraAccess.CurrentResolution != Vector2Int.zero &&
+                                    cameraAccess.CurrentResolution != m_requestedResolution));
+            if (wasEnabled && !requiresRestart)
             {
                 Debug.Log($"Using running {nameof(PassthroughCameraAccess)} with resolution {cameraAccess.CurrentResolution}.");
                 return;
             }
 
+            if (wasEnabled)
+            {
+                cameraAccess.enabled = false;
+            }
+
             cameraAccess.CameraPosition = PassthroughCameraAccess.CameraPositionType.Left;
             cameraAccess.RequestedResolution = m_requestedResolution;
             cameraAccess.MaxFramerate = m_maxFramerate;
+            if (wasEnabled)
+            {
+                cameraAccess.enabled = true;
+            }
         }
 
         private void CreateOverlay()
@@ -709,9 +725,12 @@ namespace PassthroughCameraSamples.RobotMarkerCalibration
             }
         }
 
-        private static bool IsCameraReady(PassthroughCameraAccess cameraAccess)
+        private bool IsCameraReady(PassthroughCameraAccess cameraAccess)
         {
-            return cameraAccess != null && cameraAccess.enabled && cameraAccess.IsPlaying;
+            return cameraAccess != null &&
+                   cameraAccess.enabled &&
+                   cameraAccess.IsPlaying &&
+                   cameraAccess.CurrentResolution == m_requestedResolution;
         }
 
         private static Color32[] CopyPixels(NativeArray<Color32> source, int pixelCount, ref Color32[] destination)

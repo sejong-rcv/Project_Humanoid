@@ -46,7 +46,9 @@ Assets/StreamingAssets/RobotProfiles/rcv_worker.json
 
 
 ### 역할
-- controller pose -> UMI TCP pose 변환용
+- controller -> UMI marker calibration 생성
+- RealTrajectorySend/RobotPlacement의 controller -> TCP 변환 입력 제공
+- marker detection과 controller pose를 양쪽 passthrough camera에서 함께 수집
 
 ### 사용 방법
 - UMI와 controller 고정
@@ -54,11 +56,28 @@ Assets/StreamingAssets/RobotProfiles/rcv_worker.json
 - 오른손 controller + UMI: 왼손 `Y` 버튼으로 right controller calibration 저장
 - 왼손 controller + UMI: 오른손 `B` 버튼으로 left controller calibration 저장
 
+### Preview 및 camera 설정
+- 양쪽 index trigger 중 하나를 누르는 동안 왼쪽 passthrough camera raw preview + marker overlay 표시
+- trigger를 누르지 않을 때 검출된 marker border/XYZ 축을 Unity world에 표시
+- camera 요청 해상도: `1280x960`, 최대 `30 FPS`
+
 ### 결과물
 ```text
-UMICalibrationCaptures/left/controller_marker_calibration_left_controller.json
-UMICalibrationCaptures/right/controller_marker_calibration_right_controller.json
+UMICalibrationCaptures/controller_marker_calibration_left_controller.json
+UMICalibrationCaptures/controller_marker_calibration_right_controller.json
+UMICalibrationCaptures/debug_compare/
 ```
+
+- calibration JSON의 `mean_controller_marker`: controller 기준 detected marker pose
+- `debug_compare/`: camera별 raw/detection 비교 packet (`m_saveDebugComparisonPacket` 활성 시)
+
+### RealTrajectorySend 연계
+- UMI Calibration 결과는 physical controller 기준으로 저장:
+  - `left_controller` calibration은 physical left controller
+  - `right_controller` calibration은 physical right controller
+- 좌우 교차는 calibration 저장 시점이 아니라 RealTrajectorySend의 ZMQ payload 생성 시점에 적용:
+  - physical LeftTCP/buttons -> JSON `right`
+  - physical RightTCP/buttons -> JSON `left`
 
 # RobotMarkerCalibration
 
@@ -155,19 +174,28 @@ RobotPlacementTrajectories/{robot_id}/
 
 ### 역할
 - latest `T_VR_TableMarker.json` + `RobotPlacementLogs/{robot_id}/T_TableMarker_RobotBase.json` 기준 robot model placement
-- left/right UMI TCP pose ZMQ publish
+- physical right controller를 robot/JSON `left`, physical left controller를 robot/JSON `right`로 교차하여 UMI TCP pose publish
 - camera image ZMQ publish
 - 외부 receiver, lerobot, IK solver 입력 stream
 
 ### 사용 방법
-- ZMQ PUB:
-
-```text
-tcp://*:5557
-```
-
 - scene 진입 후 publish 시작
 - table marker, robot base, UMI TCP calibration 정상 상태 확인
+
+### Visualization
+- Unity visualization은 physical controller 기준을 유지:
+  - `LeftControllerRaw` / `RightControllerRaw`: 보정 전 controller pose
+  - `LeftTCP` / `RightTCP`: controller -> marker calibration + marker -> TCP 보정 결과
+  - 축 색상: red `+X`, green `+Y`, blue `+Z` (Unity world 표시)
+
+### 좌표 및 전송 규칙
+- ZMQ PUB endpoint: `tcp://*:5557`
+- marker -> TCP 보정:
+  - RightTCP: profile의 `right_tcp_to_detected_marker` inverse 후 local `Y 180°`
+  - LeftTCP: RightTCP 보정 후 local `Y 180°` 추가
+- ZMQ payload 생성 시에만 physical side를 교차:
+  - physical RightTCP/buttons -> JSON `left`
+  - physical LeftTCP/buttons -> JSON `right`
 
 ### 결과물
 ```text
@@ -180,10 +208,14 @@ JSON fields:
 ```text
 seq
 t_capture
+ee_frame
+buttons
 image
 left
 right
 ```
 
-- `left`, `right`: robot/URDF convention TCP pose
+- `ee_frame`: `robot_base` 또는 `arm_base` (`RealTrajectorySend.unity` 기본값: `robot_base`)
+- `left`, `right`: 위 교차 적용 후 robot/URDF convention으로 변환한 TCP pose
+- Unity -> robot/URDF axis mapping: `X=Unity Z`, `Y=-Unity X`, `Z=Unity Y`
 - `raw_image_bytes`: `image.w/h/c/order/flip_v` 기준 복원

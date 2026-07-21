@@ -195,9 +195,7 @@ namespace PassthroughCameraSamples.UMICalibration
         {
             if (configured != null)
             {
-                configured.CameraPosition = position;
-                configured.RequestedResolution = m_requestedResolution;
-                configured.MaxFramerate = m_maxFramerate;
+                ConfigureCameraAccess(configured, position);
                 return configured;
             }
 
@@ -205,8 +203,7 @@ namespace PassthroughCameraSamples.UMICalibration
             {
                 if (cameraAccess.CameraPosition == position)
                 {
-                    cameraAccess.RequestedResolution = m_requestedResolution;
-                    cameraAccess.MaxFramerate = m_maxFramerate;
+                    ConfigureCameraAccess(cameraAccess, position);
                     return cameraAccess;
                 }
             }
@@ -215,12 +212,38 @@ namespace PassthroughCameraSamples.UMICalibration
             go.SetActive(false);
             var created = go.AddComponent<PassthroughCameraAccess>();
             created.enabled = false;
-            created.CameraPosition = position;
-            created.RequestedResolution = m_requestedResolution;
-            created.MaxFramerate = m_maxFramerate;
+            ConfigureCameraAccess(created, position);
             created.enabled = true;
             go.SetActive(true);
             return created;
+        }
+
+        private void ConfigureCameraAccess(PassthroughCameraAccess cameraAccess, PassthroughCameraAccess.CameraPositionType position)
+        {
+            var wasEnabled = cameraAccess.enabled;
+            var requiresRestart = wasEnabled &&
+                                  (cameraAccess.CameraPosition != position ||
+                                   cameraAccess.RequestedResolution != m_requestedResolution ||
+                                   cameraAccess.MaxFramerate != m_maxFramerate ||
+                                   (cameraAccess.CurrentResolution != Vector2Int.zero &&
+                                    cameraAccess.CurrentResolution != m_requestedResolution));
+            if (wasEnabled && !requiresRestart)
+            {
+                return;
+            }
+
+            if (wasEnabled)
+            {
+                cameraAccess.enabled = false;
+            }
+
+            cameraAccess.CameraPosition = position;
+            cameraAccess.RequestedResolution = m_requestedResolution;
+            cameraAccess.MaxFramerate = m_maxFramerate;
+            if (wasEnabled)
+            {
+                cameraAccess.enabled = true;
+            }
         }
 
         private IEnumerator SaveCalibrationSample(TargetController targetController)
@@ -670,13 +693,12 @@ namespace PassthroughCameraSamples.UMICalibration
             m_clearStatusCoroutine = null;
         }
 
-        private static bool IsCameraReady(PassthroughCameraAccess cameraAccess)
+        private bool IsCameraReady(PassthroughCameraAccess cameraAccess)
         {
             return cameraAccess != null &&
                    cameraAccess.enabled &&
                    cameraAccess.GetTexture() != null &&
-                   cameraAccess.CurrentResolution.x > 0 &&
-                   cameraAccess.CurrentResolution.y > 0 &&
+                   cameraAccess.CurrentResolution == m_requestedResolution &&
                    cameraAccess.GetColors().IsCreated;
         }
 

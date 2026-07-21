@@ -5230,7 +5230,7 @@ GameObject:
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
-  m_IsActive: 1
+  m_IsActive: 0
 --- !u!114 &289300344
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -36024,7 +36024,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   m_robotMarkerCaptureDirectoryName: RobotMarkerCalibrationCaptures
-  m_baseCalibrationCaptureDirectoryName: BaseCalibrationCaptures
+  m_tableCalibrationCaptureDirectoryName: BaseCalibrationCaptures
   m_tableMarkerToRobotMarkerSessionFileName: T_TableMarker_RobotMarker.json
   m_meanVrTableMarkerSessionFileName: T_VR_TableMarker.json
   m_robotQposStreamingRelativePath: RobotMarkerCalibrationInputs/robot_qpos.json
@@ -36050,7 +36050,7 @@ MonoBehaviour:
   m_poseDebugLogFileName: robot_placement_pose_debug.json
   m_tableMarkerToRobotBaseInputFileName: T_TableMarker_RobotBase.json
   m_vrRobotBaseInputFileName: T_VR_RobotBase.json
-  m_statusLocalPosition: {x: 0, y: -0.35, z: 1.2}
+  m_statusLocalPosition: {x: -0.48, y: 0.27, z: 1.1}
   m_umiCalibrationDirectoryName: UMICalibrationCaptures
   m_zmqBindAddress: tcp://*:5557
   m_zmqPublishRateHz: 30
@@ -36058,6 +36058,9 @@ MonoBehaviour:
   m_zmqSendRgb: 1
   m_zmqImageFlipV: 1
   m_zmqEePoseReferenceFrame: 0
+  m_rawPreviewLocalPosition: {x: 0.34, y: 0.2, z: 1.1}
+  m_rawPreviewSize: {x: 320, y: 240}
+  m_rawPreviewScale: 0.00065
   m_showControllerRawAxes: 1
   m_showControllerTcpAxes: 1
 --- !u!4 &782307910003

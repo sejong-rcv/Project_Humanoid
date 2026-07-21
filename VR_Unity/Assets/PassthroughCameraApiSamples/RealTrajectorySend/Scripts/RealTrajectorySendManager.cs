@@ -14,6 +14,7 @@ using Meta.XR.Samples;
 using Unity.Collections;
 using UnityEngine;
 using UnityEngine.Networking;
+using UnityEngine.UI;
 using NetMQ;
 using NetMQ.Sockets;
 
@@ -27,7 +28,7 @@ namespace PassthroughCameraSamples.RealTrajectorySend
             BindingFlags.Instance | BindingFlags.NonPublic);
 
         [SerializeField] private string m_robotMarkerCaptureDirectoryName = "RobotMarkerCalibrationCaptures";
-        [SerializeField] private string m_baseCalibrationCaptureDirectoryName = "BaseCalibrationCaptures";
+        [SerializeField] private string m_tableCalibrationCaptureDirectoryName = "BaseCalibrationCaptures";
         [SerializeField] private string m_tableMarkerToRobotMarkerSessionFileName = "T_TableMarker_RobotMarker.json";
         [SerializeField] private string m_meanVrTableMarkerSessionFileName = "T_VR_TableMarker.json";
         [SerializeField] private string m_robotQposStreamingRelativePath = "RobotMarkerCalibrationInputs/robot_qpos.json";
@@ -53,7 +54,7 @@ namespace PassthroughCameraSamples.RealTrajectorySend
         [SerializeField] private string m_poseDebugLogFileName = "robot_placement_pose_debug.json";
         [SerializeField] private string m_tableMarkerToRobotBaseInputFileName = "T_TableMarker_RobotBase.json";
         [SerializeField] private string m_vrRobotBaseInputFileName = "T_VR_RobotBase.json";
-        [SerializeField] private Vector3 m_statusLocalPosition = new(0f, -0.35f, 1.2f);
+        [SerializeField] private Vector3 m_statusLocalPosition = new(-0.48f, 0.27f, 1.1f);
         [SerializeField] private string m_umiCalibrationDirectoryName = "UMICalibrationCaptures";
         [SerializeField] private string m_zmqBindAddress = "tcp://*:5557";
         [SerializeField] private float m_zmqPublishRateHz = 30f;
@@ -61,6 +62,9 @@ namespace PassthroughCameraSamples.RealTrajectorySend
         [SerializeField] private bool m_zmqSendRgb = true;
         [SerializeField] private bool m_zmqImageFlipV = true;
         [SerializeField] private ZmqEePoseReferenceFrame m_zmqEePoseReferenceFrame = ZmqEePoseReferenceFrame.RobotBase;
+        [SerializeField] private Vector3 m_rawPreviewLocalPosition = new(0.34f, 0.2f, 1.1f);
+        [SerializeField] private Vector2 m_rawPreviewSize = new(320f, 240f);
+        [SerializeField] private float m_rawPreviewScale = 0.00065f;
         [SerializeField] private bool m_showControllerRawAxes = true;
         [SerializeField] private bool m_showControllerTcpAxes = true;
 
@@ -84,6 +88,8 @@ namespace PassthroughCameraSamples.RealTrajectorySend
         private LineRenderer[] m_rightControllerRawAxes;
         private LineRenderer[] m_leftControllerTcpAxes;
         private LineRenderer[] m_rightControllerTcpAxes;
+        private RectTransform m_rawPreviewCanvasRect;
+        private RawImage m_rawPreviewImage;
         private float m_nextPoseDebugLogTime;
         private float m_nextRightEeAlignmentLogTime;
         private string m_poseDebugLogPath;
@@ -143,6 +149,8 @@ namespace PassthroughCameraSamples.RealTrajectorySend
             CreateStatusText();
             LoadUmiControllerTcpCalibrations();
             m_cameraAccess = FindOrCreateCameraAccess(m_cameraAccess);
+            CreateRawCameraPreview();
+            StartCoroutine(InitializeRawCameraPreview());
             SetStatus("Loading robot placement inputs...");
 
             yield return LoadQposText();
@@ -313,6 +321,60 @@ namespace PassthroughCameraSamples.RealTrajectorySend
             UpdateRealtimeZmqPublishing();
         }
 
+        private void CreateRawCameraPreview()
+        {
+            var canvasGo = new GameObject("RealTrajectorySendLeftRawPreview");
+            if (m_head != null)
+            {
+                canvasGo.transform.SetParent(m_head, false);
+            }
+
+            canvasGo.transform.localPosition = m_rawPreviewLocalPosition;
+            canvasGo.transform.localRotation = Quaternion.identity;
+            canvasGo.transform.localScale = Vector3.one * m_rawPreviewScale;
+            var canvas = canvasGo.AddComponent<Canvas>();
+            canvas.renderMode = RenderMode.WorldSpace;
+            canvas.overrideSorting = true;
+            canvas.sortingOrder = 10;
+            canvasGo.AddComponent<CanvasScaler>();
+            m_rawPreviewCanvasRect = canvasGo.GetComponent<RectTransform>();
+            m_rawPreviewCanvasRect.sizeDelta = m_rawPreviewSize;
+
+            var imageGo = new GameObject("LeftRawImage");
+            imageGo.transform.SetParent(canvasGo.transform, false);
+            var imageRect = imageGo.AddComponent<RectTransform>();
+            imageRect.anchorMin = Vector2.zero;
+            imageRect.anchorMax = Vector2.one;
+            imageRect.offsetMin = Vector2.zero;
+            imageRect.offsetMax = Vector2.zero;
+            m_rawPreviewImage = imageGo.AddComponent<RawImage>();
+            m_rawPreviewImage.raycastTarget = false;
+            m_rawPreviewImage.enabled = false;
+        }
+
+        private IEnumerator InitializeRawCameraPreview()
+        {
+            while (m_rawPreviewImage != null)
+            {
+                if (m_cameraAccess != null && m_cameraAccess.enabled)
+                {
+                    var texture = m_cameraAccess.GetTexture();
+                    var resolution = m_cameraAccess.CurrentResolution;
+                    if (texture != null && resolution.x > 0 && resolution.y > 0)
+                    {
+                        m_rawPreviewImage.texture = texture;
+                        m_rawPreviewCanvasRect.sizeDelta = new Vector2(
+                            m_rawPreviewSize.y * resolution.x / resolution.y,
+                            m_rawPreviewSize.y);
+                        m_rawPreviewImage.enabled = true;
+                        yield break;
+                    }
+                }
+
+                yield return null;
+            }
+        }
+
         private void OnApplicationQuit()
         {
             StopRealtimeZmqPublisher();
@@ -321,11 +383,19 @@ namespace PassthroughCameraSamples.RealTrajectorySend
         private void OnDisable()
         {
             StopRealtimeZmqPublisher();
+            if (m_rawPreviewImage != null)
+            {
+                m_rawPreviewImage.enabled = false;
+            }
         }
 
         private void OnDestroy()
         {
             StopRealtimeZmqPublisher();
+            if (m_rawPreviewCanvasRect != null)
+            {
+                Destroy(m_rawPreviewCanvasRect.gameObject);
+            }
         }
 
         private IEnumerator LoadQposText()
@@ -382,10 +452,11 @@ namespace PassthroughCameraSamples.RealTrajectorySend
 
             if (!string.IsNullOrWhiteSpace(m_robotRootName))
             {
-                var existing = GameObject.Find(m_robotRootName);
+                var existing = FindObjectsByType<Transform>(FindObjectsInactive.Include, FindObjectsSortMode.None)
+                    .FirstOrDefault(candidate => candidate.name == m_robotRootName && candidate.CompareTag("robot"));
                 if (existing != null)
                 {
-                    m_robotInstanceRoot = existing.transform;
+                    m_robotInstanceRoot = existing;
                     return true;
                 }
             }
@@ -856,7 +927,7 @@ namespace PassthroughCameraSamples.RealTrajectorySend
 
             if (TryLoadSavedVrRobotBase(out vrRobotBase, out var vrRobotBasePath))
             {
-                if (TryLoadLatestBaseCalibrationMeanTable(out vrTableMarker, out var directBasePath) &&
+                if (TryLoadLatestTableCalibrationMeanTable(out vrTableMarker, out var directBasePath) &&
                     TryLoadTableMarkerToRobotMarker(out var directTableMarkerToRobotMarker, out var directTableMarkerToRobotMarkerPath))
                 {
                     vrRobotMarker = Compose(vrTableMarker, directTableMarkerToRobotMarker);
@@ -878,10 +949,10 @@ namespace PassthroughCameraSamples.RealTrajectorySend
                 return true;
             }
 
-            if (!TryLoadLatestBaseCalibrationMeanTable(out vrTableMarker, out var basePath))
+            if (!TryLoadLatestTableCalibrationMeanTable(out vrTableMarker, out var basePath))
             {
                 m_placementLoadStatus = "placement load failed: missing T_VR_TableMarker";
-                Debug.LogWarning("RealTrajectorySend placement load failed: missing latest T_VR_TableMarker from BaseCalibration.");
+                Debug.LogWarning("RealTrajectorySend placement load failed: missing latest T_VR_TableMarker from TableCalibration.");
                 return false;
             }
 
@@ -983,10 +1054,10 @@ namespace PassthroughCameraSamples.RealTrajectorySend
             return false;
         }
 
-        private bool TryLoadLatestBaseCalibrationMeanTable(out PoseValue vrTable, out string path)
+        private bool TryLoadLatestTableCalibrationMeanTable(out PoseValue vrTable, out string path)
         {
             vrTable = new PoseValue(Vector3.zero, Quaternion.identity);
-            var sessionDir = FindLatestSessionDirectory(m_baseCalibrationCaptureDirectoryName);
+            var sessionDir = FindLatestSessionDirectory(m_tableCalibrationCaptureDirectoryName);
             if (!string.IsNullOrEmpty(sessionDir))
             {
                 var posePath = Path.Combine(sessionDir, m_meanVrTableMarkerSessionFileName);
@@ -1280,20 +1351,27 @@ namespace PassthroughCameraSamples.RealTrajectorySend
         {
             var ready = m_zmqPublisher != null && m_zmqPublisher.IsReady ? "sending" : "not sending";
             var placement = m_hasCurrentPlacementPose ? "ok" : "missing placement";
-            var camera = IsCameraReady(m_cameraAccess) ? "ok" : "waiting";
+            var cameraReady = IsCameraReady(m_cameraAccess);
+            var camera = cameraReady ? "ok" : "waiting";
             var error = string.IsNullOrEmpty(m_zmqLastError) ? "none" : m_zmqLastError;
             var image = m_zmqSendImage ? $"on, camera {camera}" : "off";
-            return
-                "RealTrajectorySend\n" +
-                $"ZMQ: {ready} ({m_zmqStatus})\n" +
-                $"seq: {m_zmqSequence}\n" +
-                $"image fresh: {m_zmqFreshCameraHz:F1} Hz\n" +
-                $"ee pose: {m_zmqEePoseHz:F1} Hz\n" +
-                $"payload: {m_zmqPayloadHz:F1} Hz (target {m_zmqPublishRateHz:F1})\n" +
-                $"ee frame: {ZmqEePoseFrameName()}\n" +
-                $"placement/image: {placement}/{image}\n" +
-                $"{m_placementLoadStatus}\n" +
-                $"error: {error}";
+            var status =
+                $"zmq/seq: {ready} ({m_zmqSequence})\n" +
+                $"image/ee/payload: {m_zmqFreshCameraHz:F1}/{m_zmqEePoseHz:F1}/{m_zmqPayloadHz:F1} Hz " +
+                $"(target {m_zmqPublishRateHz:F1})";
+            var hasIssue = !m_hasCurrentPlacementPose ||
+                           (m_zmqSendImage && !cameraReady) ||
+                           !string.IsNullOrEmpty(m_zmqLastError);
+            if (hasIssue)
+            {
+                status +=
+                    $"\nee frame: {ZmqEePoseFrameName()}\n" +
+                    $"placement/image: {placement}/{image}\n" +
+                    $"{m_placementLoadStatus}\n" +
+                    $"error: {error}";
+            }
+
+            return status;
         }
 
         private string BuildRotationAxisDifferenceStatus(PoseValue vrTableMarker, PoseValue vrRobotBase)
@@ -1921,10 +1999,10 @@ namespace PassthroughCameraSamples.RealTrajectorySend
             }
 
             m_statusText = root.AddComponent<TextMesh>();
-            m_statusText.anchor = TextAnchor.MiddleCenter;
-            m_statusText.alignment = TextAlignment.Center;
+            m_statusText.anchor = TextAnchor.UpperLeft;
+            m_statusText.alignment = TextAlignment.Left;
             m_statusText.fontSize = 42;
-            m_statusText.characterSize = 0.012f;
+            m_statusText.characterSize = 0.006f;
             m_statusText.color = Color.green;
         }
 

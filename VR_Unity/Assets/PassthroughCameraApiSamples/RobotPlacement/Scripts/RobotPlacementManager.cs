@@ -26,7 +26,7 @@ namespace PassthroughCameraSamples.RobotPlacement
             BindingFlags.Instance | BindingFlags.NonPublic);
 
         [SerializeField] private string m_robotMarkerCaptureDirectoryName = "RobotMarkerCalibrationCaptures";
-        [SerializeField] private string m_baseCalibrationCaptureDirectoryName = "BaseCalibrationCaptures";
+        [SerializeField] private string m_tableCalibrationCaptureDirectoryName = "BaseCalibrationCaptures";
         [SerializeField] private string m_tableMarkerToRobotMarkerSessionFileName = "T_TableMarker_RobotMarker.json";
         [SerializeField] private string m_meanVrTableMarkerSessionFileName = "T_VR_TableMarker.json";
         [SerializeField] private string m_robotQposStreamingRelativePath = "RobotMarkerCalibrationInputs/robot_qpos.json";
@@ -46,7 +46,7 @@ namespace PassthroughCameraSamples.RobotPlacement
         [SerializeField] private bool m_disableArticulationSimulationAfterQpos = true;
         [SerializeField] private bool m_useLiveTableMarkerPlacement;
         [SerializeField] private PassthroughCameraAccess m_cameraAccess;
-        [SerializeField] private Vector2Int m_requestedResolution = new(320, 240);
+        [SerializeField] private Vector2Int m_requestedResolution = new(1280, 960);
         [SerializeField] private int m_maxFramerate = 30;
         [SerializeField] private ArucoDictionary m_arucoDictionary = ArucoDictionary.Dict6X6_100;
         [SerializeField] private int m_tableMarkerId = 1;
@@ -1031,24 +1031,39 @@ namespace PassthroughCameraSamples.RobotPlacement
 
         private void ConfigureCameraAccess(PassthroughCameraAccess cameraAccess)
         {
-            if (cameraAccess.enabled)
+            var wasEnabled = cameraAccess.enabled;
+            var requiresRestart = wasEnabled &&
+                                  (cameraAccess.CameraPosition != PassthroughCameraAccess.CameraPositionType.Left ||
+                                   cameraAccess.RequestedResolution != m_requestedResolution ||
+                                   cameraAccess.MaxFramerate != m_maxFramerate ||
+                                   (cameraAccess.CurrentResolution != Vector2Int.zero &&
+                                    cameraAccess.CurrentResolution != m_requestedResolution));
+            if (wasEnabled && !requiresRestart)
             {
                 Debug.Log($"Using running {nameof(PassthroughCameraAccess)} with resolution {cameraAccess.CurrentResolution}.");
                 return;
             }
 
+            if (wasEnabled)
+            {
+                cameraAccess.enabled = false;
+            }
+
             cameraAccess.CameraPosition = PassthroughCameraAccess.CameraPositionType.Left;
             cameraAccess.RequestedResolution = m_requestedResolution;
             cameraAccess.MaxFramerate = m_maxFramerate;
+            if (wasEnabled)
+            {
+                cameraAccess.enabled = true;
+            }
         }
 
-        private static bool IsCameraReady(PassthroughCameraAccess cameraAccess)
+        private bool IsCameraReady(PassthroughCameraAccess cameraAccess)
         {
             return cameraAccess != null &&
                    cameraAccess.enabled &&
                    cameraAccess.GetTexture() != null &&
-                   cameraAccess.CurrentResolution.x > 0 &&
-                   cameraAccess.CurrentResolution.y > 0 &&
+                   cameraAccess.CurrentResolution == m_requestedResolution &&
                    cameraAccess.GetColors().IsCreated;
         }
 
@@ -1311,7 +1326,7 @@ namespace PassthroughCameraSamples.RobotPlacement
             return crc;
         }
 
-        private static bool TryGetCameraTimestampNsMonotonic(PassthroughCameraAccess cameraAccess, out long timestampNs)
+        private bool TryGetCameraTimestampNsMonotonic(PassthroughCameraAccess cameraAccess, out long timestampNs)
         {
             timestampNs = 0;
             if (!IsCameraReady(cameraAccess) || s_cameraTimestampNsMonotonicField == null)
@@ -1472,7 +1487,7 @@ namespace PassthroughCameraSamples.RobotPlacement
             vrRobotMarker = new PoseValue(Vector3.zero, Quaternion.identity);
             source = string.Empty;
 
-            if (!TryLoadLatestBaseCalibrationMeanTable(out vrTableMarker, out var basePath))
+            if (!TryLoadLatestTableCalibrationMeanTable(out vrTableMarker, out var basePath))
             {
                 return false;
             }
@@ -1520,10 +1535,10 @@ namespace PassthroughCameraSamples.RobotPlacement
             return false;
         }
 
-        private bool TryLoadLatestBaseCalibrationMeanTable(out PoseValue vrTable, out string path)
+        private bool TryLoadLatestTableCalibrationMeanTable(out PoseValue vrTable, out string path)
         {
             vrTable = new PoseValue(Vector3.zero, Quaternion.identity);
-            var sessionDir = FindLatestSessionDirectory(m_baseCalibrationCaptureDirectoryName);
+            var sessionDir = FindLatestSessionDirectory(m_tableCalibrationCaptureDirectoryName);
             if (!string.IsNullOrEmpty(sessionDir))
             {
                 var posePath = Path.Combine(sessionDir, m_meanVrTableMarkerSessionFileName);
@@ -1761,10 +1776,10 @@ namespace PassthroughCameraSamples.RobotPlacement
             }
 
             if (!m_useLiveTableMarkerPlacement &&
-                !TryLoadLatestBaseCalibrationMeanTable(out _, out var basePath))
+                !TryLoadLatestTableCalibrationMeanTable(out _, out var basePath))
             {
                 reasons.Add(string.IsNullOrEmpty(basePath)
-                    ? $"live table placement disabled and missing BaseCalibration session: {m_baseCalibrationCaptureDirectoryName}"
+                    ? $"live table placement disabled and missing TableCalibration session: {m_tableCalibrationCaptureDirectoryName}"
                     : $"live table placement disabled and missing {Path.GetFileName(Path.GetDirectoryName(basePath))}/{m_meanVrTableMarkerSessionFileName}");
             }
 

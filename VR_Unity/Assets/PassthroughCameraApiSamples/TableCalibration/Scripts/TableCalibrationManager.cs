@@ -13,10 +13,10 @@ using Unity.Collections;
 using UnityEngine;
 using UnityEngine.UI;
 
-namespace PassthroughCameraSamples.BaseCalibration
+namespace PassthroughCameraSamples.TableCalibration
 {
-    [MetaCodeSample("PassthroughCameraApiSamples-BaseCalibration")]
-    public class BaseCalibrationManager : MonoBehaviour
+    [MetaCodeSample("PassthroughCameraApiSamples-TableCalibration")]
+    public class TableCalibrationManager : MonoBehaviour
     {
         [SerializeField] private PassthroughCameraAccess m_cameraAccess;
         [SerializeField] private Vector2Int m_requestedResolution = new(1280, 960);
@@ -122,7 +122,7 @@ namespace PassthroughCameraSamples.BaseCalibration
             }
 
             OVRManager.instance.AllowRecenter = false;
-            Debug.Log("BaseCalibration disabled OVRManager.AllowRecenter for calibration stability.");
+            Debug.Log("TableCalibration disabled OVRManager.AllowRecenter for calibration stability.");
         }
 
         private void Update()
@@ -223,7 +223,7 @@ namespace PassthroughCameraSamples.BaseCalibration
                 }
             }
 
-            var go = new GameObject("BaseCalibrationCameraAccess");
+            var go = new GameObject("TableCalibrationCameraAccess");
             go.SetActive(false);
             var created = go.AddComponent<PassthroughCameraAccess>();
             created.enabled = false;
@@ -235,15 +235,31 @@ namespace PassthroughCameraSamples.BaseCalibration
 
         private void ConfigureCameraAccess(PassthroughCameraAccess cameraAccess)
         {
-            if (cameraAccess.enabled)
+            var wasEnabled = cameraAccess.enabled;
+            var requiresRestart = wasEnabled &&
+                                  (cameraAccess.CameraPosition != PassthroughCameraAccess.CameraPositionType.Left ||
+                                   cameraAccess.RequestedResolution != m_requestedResolution ||
+                                   cameraAccess.MaxFramerate != m_maxFramerate ||
+                                   (cameraAccess.CurrentResolution != Vector2Int.zero &&
+                                    cameraAccess.CurrentResolution != m_requestedResolution));
+            if (wasEnabled && !requiresRestart)
             {
                 Debug.Log($"Using running {nameof(PassthroughCameraAccess)} with resolution {cameraAccess.CurrentResolution}.");
                 return;
             }
 
+            if (wasEnabled)
+            {
+                cameraAccess.enabled = false;
+            }
+
             cameraAccess.CameraPosition = PassthroughCameraAccess.CameraPositionType.Left;
             cameraAccess.RequestedResolution = m_requestedResolution;
             cameraAccess.MaxFramerate = m_maxFramerate;
+            if (wasEnabled)
+            {
+                cameraAccess.enabled = true;
+            }
         }
 
         private void CreateOverlay()
@@ -252,7 +268,7 @@ namespace PassthroughCameraSamples.BaseCalibration
             m_axisPoints = new float[ArucoNative.AxisPointFloatsPerMarker];
             m_markerPose = new float[ArucoNative.PoseFloatsPerMarker];
             var centerEye = GameObject.Find("CenterEyeAnchor");
-            var canvasGo = new GameObject("BaseCalibrationOverlayCanvas");
+            var canvasGo = new GameObject("TableCalibrationOverlayCanvas");
             if (centerEye != null)
             {
                 canvasGo.transform.SetParent(centerEye.transform, false);
@@ -399,15 +415,15 @@ namespace PassthroughCameraSamples.BaseCalibration
             m_buttonMaterial = CreateMaterial(new Color(0.16f, 0.16f, 0.16f, 0.95f));
             m_buttonHoverMaterial = CreateMaterial(new Color(0.1f, 0.55f, 1f, 0.95f));
             m_buttonActiveMaterial = CreateMaterial(new Color(0.1f, 0.85f, 0.25f, 0.95f));
-            m_leftRayLine = CreateLineRenderer("BaseCalibrationLeftRay", CreateMaterial(new Color(1f, 0.2f, 1f, 0.95f)), 0.004f);
-            m_rightRayLine = CreateLineRenderer("BaseCalibrationRightRay", CreateMaterial(new Color(0.1f, 0.85f, 1f, 0.95f)), 0.004f);
+            m_leftRayLine = CreateLineRenderer("TableCalibrationLeftRay", CreateMaterial(new Color(1f, 0.2f, 1f, 0.95f)), 0.004f);
+            m_rightRayLine = CreateLineRenderer("TableCalibrationRightRay", CreateMaterial(new Color(0.1f, 0.85f, 1f, 0.95f)), 0.004f);
 
-            var root = new GameObject("BaseCalibrationSaveControls");
+            var root = new GameObject("TableCalibrationSaveControls");
             m_saveControlsRoot = root.transform;
             UpdateSaveControlsPose();
 
-            m_saveButtonRenderer = CreateSaveControlButton(root.transform, "BaseCalibrationSaveButton", new Vector3(-0.33f, 0f, 0f), "Save", SaveControlAction.Save, out m_saveButtonText);
-            m_removeRecentButtonRenderer = CreateSaveControlButton(root.transform, "BaseCalibrationRemoveRecentButton", new Vector3(0.33f, 0f, 0f), "Remove\nrecent", SaveControlAction.RemoveRecent, out m_removeRecentButtonText);
+            m_saveButtonRenderer = CreateSaveControlButton(root.transform, "TableCalibrationSaveButton", new Vector3(-0.33f, 0f, 0f), "Save", SaveControlAction.Save, out m_saveButtonText);
+            m_removeRecentButtonRenderer = CreateSaveControlButton(root.transform, "TableCalibrationRemoveRecentButton", new Vector3(0.33f, 0f, 0f), "Remove\nrecent", SaveControlAction.RemoveRecent, out m_removeRecentButtonText);
         }
 
         private Renderer CreateSaveControlButton(Transform parent, string name, Vector3 localPosition, string label, SaveControlAction action, out TextMesh textMesh)
@@ -496,11 +512,11 @@ namespace PassthroughCameraSamples.BaseCalibration
         private void EnsurePassthroughMarkerVisualLines()
         {
             m_tableMarkerBorderLines ??= CreateMarkerBorderLines(
-                "BaseCalibrationTableMarkerBorder",
+                "TableCalibrationTableMarkerBorder",
                 CreateMaterial(Color.yellow),
                 0.002f);
             m_tableMarkerAxisLines ??= CreatePoseAxisLines(
-                "BaseCalibrationTableMarkerAxis",
+                "TableCalibrationTableMarkerAxis",
                 0.0025f,
                 new[] { Color.red, Color.green, Color.blue });
         }
@@ -534,7 +550,7 @@ namespace PassthroughCameraSamples.BaseCalibration
             var material = CreateMaterial(Color.black);
             for (var i = 0; i < m_cameraBoundsDashLines.Length; i++)
             {
-                m_cameraBoundsDashLines[i] = CreateLineRenderer($"BaseCalibrationLeftCameraBoundsDash_{i:D2}", material, 0.0015f);
+                m_cameraBoundsDashLines[i] = CreateLineRenderer($"TableCalibrationLeftCameraBoundsDash_{i:D2}", material, 0.0015f);
             }
         }
 
@@ -566,7 +582,7 @@ namespace PassthroughCameraSamples.BaseCalibration
 
             if (m_lastStatusMessage != message)
             {
-                Debug.Log($"BaseCalibration status: {message}");
+                Debug.Log($"TableCalibration status: {message}");
                 m_lastStatusMessage = message;
             }
         }
@@ -578,7 +594,7 @@ namespace PassthroughCameraSamples.BaseCalibration
                 : $"texture={texture.GetType().Name} {texture.width}x{texture.height}";
             var intrinsics = m_cameraAccess.Intrinsics;
             Debug.Log(
-                $"BaseCalibration camera input: camera={m_cameraAccess.CameraPosition} " +
+                $"TableCalibration camera input: camera={m_cameraAccess.CameraPosition} " +
                 $"currentResolution={resolution.x}x{resolution.y} requested={m_requestedResolution.x}x{m_requestedResolution.y} " +
                 $"{textureInfo} focal=({intrinsics.FocalLength.x.ToString("F3", CultureInfo.InvariantCulture)}, {intrinsics.FocalLength.y.ToString("F3", CultureInfo.InvariantCulture)}) " +
                 $"principal=({intrinsics.PrincipalPoint.x.ToString("F3", CultureInfo.InvariantCulture)}, {intrinsics.PrincipalPoint.y.ToString("F3", CultureInfo.InvariantCulture)}) " +
@@ -594,7 +610,7 @@ namespace PassthroughCameraSamples.BaseCalibration
             }
 
             Debug.Log(
-                $"BaseCalibration OpenCV diagnostic: success={succeeded} " +
+                $"TableCalibration OpenCV diagnostic: success={succeeded} " +
                 $"camera={m_cameraAccess.CameraPosition} resolution={resolution.x}x{resolution.y} " +
                 $"pixels={pixelCount} updatedThisFrame={m_cameraAccess.IsUpdatedThisFrame} " +
                 $"timestamp={m_cameraAccess.Timestamp.ToString("O", CultureInfo.InvariantCulture)} " +
@@ -620,7 +636,7 @@ namespace PassthroughCameraSamples.BaseCalibration
 
             m_nextPerformanceLogTime = Time.unscaledTime + Mathf.Max(0.1f, m_performanceLogIntervalSeconds);
             Debug.Log(
-                $"BaseCalibration performance: success={succeeded} " +
+                $"TableCalibration performance: success={succeeded} " +
                 $"source={sourceResolution.x}x{sourceResolution.y} detection={detectionResolution.x}x{detectionResolution.y} " +
                 $"readbackMs={Milliseconds(readbackSeconds)} copyMs={Milliseconds(copySeconds)} " +
                 $"downsampleMs={Milliseconds(downsampleSeconds)} opencvMs={Milliseconds(opencvSeconds)} " +
@@ -653,7 +669,7 @@ namespace PassthroughCameraSamples.BaseCalibration
                 texture.SetPixels32(pixels);
                 texture.Apply(false);
                 File.WriteAllBytes(imagePath, texture.EncodeToPNG());
-                Debug.Log($"BaseCalibration saved raw OpenCV input image: {imagePath}");
+                Debug.Log($"TableCalibration saved raw OpenCV input image: {imagePath}");
                 m_savedDebugImageCount++;
             }
             finally
@@ -662,9 +678,12 @@ namespace PassthroughCameraSamples.BaseCalibration
             }
         }
 
-        private static bool IsCameraReady(PassthroughCameraAccess cameraAccess)
+        private bool IsCameraReady(PassthroughCameraAccess cameraAccess)
         {
-            return cameraAccess != null && cameraAccess.enabled && cameraAccess.IsPlaying;
+            return cameraAccess != null &&
+                   cameraAccess.enabled &&
+                   cameraAccess.IsPlaying &&
+                   cameraAccess.CurrentResolution == m_requestedResolution;
         }
 
         private static Color32[] CopyPixels(NativeArray<Color32> source, int pixelCount, ref Color32[] destination)
@@ -916,7 +935,7 @@ namespace PassthroughCameraSamples.BaseCalibration
             m_sessionMetadata.samples.Add(sample);
             UpdateSummaryAndPreview();
             SetStatus($"Saved sample {sample.sample_index:D3}\nSamples: {m_sessionMetadata.samples.Count}\n{m_lastJsonSaveStatus}");
-            Debug.Log($"Saved BaseCalibration sample #{sample.sample_index:D3}: {m_sessionDir}");
+            Debug.Log($"Saved TableCalibration sample #{sample.sample_index:D3}: {m_sessionDir}");
         }
 
         private void RemoveRecentSample()
@@ -934,7 +953,7 @@ namespace PassthroughCameraSamples.BaseCalibration
                 : m_sessionMetadata.samples[m_sessionMetadata.samples.Count - 1].sample_index + 1;
             UpdateSummaryAndPreview();
             SetStatus($"Removed sample {removed.sample_index:D3}\nSamples: {m_sessionMetadata.samples.Count}");
-            Debug.Log($"Removed BaseCalibration sample #{removed.sample_index:D3}: {m_sessionDir}");
+            Debug.Log($"Removed TableCalibration sample #{removed.sample_index:D3}: {m_sessionDir}");
         }
 
         private void UpdateSummaryAndPreview()
@@ -971,7 +990,7 @@ namespace PassthroughCameraSamples.BaseCalibration
             if (File.Exists(path))
             {
                 File.Delete(path);
-                Debug.Log($"Deleted BaseCalibration session output: {path}");
+                Debug.Log($"Deleted TableCalibration session output: {path}");
             }
         }
 
@@ -982,7 +1001,7 @@ namespace PassthroughCameraSamples.BaseCalibration
             setPath?.Invoke(path);
             var fileInfo = new FileInfo(path);
             m_lastJsonSaveStatus = $"json saved: {fileName} {fileInfo.Length} bytes @ {DateTime.Now:HH:mm:ss}";
-            Debug.Log($"BaseCalibration JSON save complete: {path}, bytes={fileInfo.Length}");
+            Debug.Log($"TableCalibration JSON save complete: {path}, bytes={fileInfo.Length}");
         }
 
         private static void SetWorldLine(LineRenderer line, Vector3 start, Vector3 end)
