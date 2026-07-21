@@ -27,7 +27,7 @@ from typing import Any
 
 import numpy as np
 
-from lerobot.common.control_utils import init_keyboard_listener, is_headless
+from lerobot.utils.keyboard_input import init_keyboard_listener, is_headless
 from lerobot.configs import parser
 from lerobot.configs.dataset import DatasetRecordConfig
 from lerobot.datasets import LeRobotDataset, VideoEncodingManager

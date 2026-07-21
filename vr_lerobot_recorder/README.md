@@ -38,11 +38,15 @@ lerobot 공개 API(`lerobot.datasets`, `lerobot.configs`, `lerobot.utils`)만 �
 ## 설치
 
 ```bash
-# lerobot 은 pyproject 의존성으로 자동 설치된다(git 핀). 이 패키지를 editable 설치:
-pip install -e .
+# Python 3.12+ 필요(lerobot 0.6.0 요구). uv 권장:
+uv venv .venv --python 3.12
+# lerobot 은 pyproject 의존성으로 git 핀(@v0.6.0)에서 자동 설치된다. 이 패키지를 editable 설치:
+#  ⚠ GIT_LFS_SKIP_SMUDGE=1 필수 — upstream v0.6.0 의 git-lfs 테스트 아티팩트 하나가
+#    원격에서 누락돼, 스킵하지 않으면 clone 체크아웃이 실패한다(패키지 소스는 LFS 아님).
+GIT_LFS_SKIP_SMUDGE=1 uv pip install --python .venv/bin/python -e .
 
-#  ⚠ lerobot 버전: 이 코드는 0.5.2 공개 API + v3.0 포맷 기준. PyPI 최신(0.4.4)은 v3 미보장 →
-#    pyproject 가 git 커밋(@v0.5.2)으로 핀한다. 태그명이 다르면 정확한 커밋 sha 로 교체할 것.
+#  lerobot 버전: v3.0 포맷 + 공개 API 기준. PyPI 는 아직 0.4.4 까지라 git 태그 @v0.6.0 으로 핀한다
+#  (v0.5.2 태그는 upstream 에 없음). 0.6.0 은 init_keyboard_listener 가 lerobot.utils.keyboard_input 로 이동.
 
 # ffmpeg (video 인코딩)
 conda install ffmpeg -c conda-forge

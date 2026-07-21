@@ -27,7 +27,7 @@ from typing import Any
 
 import numpy as np
 
-from lerobot.common.control_utils import init_keyboard_listener, is_headless
+from lerobot.utils.keyboard_input import init_keyboard_listener, is_headless
 from lerobot.cameras import make_cameras_from_configs
 from lerobot.cameras.opencv import OpenCVCameraConfig
 from lerobot.configs import parser
