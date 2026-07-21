@@ -1,0 +1,525 @@
+#usda 1.0
+(
+    customLayerData = {
+        string creator = "URDF USD Converter v0.1.2"
+    }
+    defaultPrim = "rcv_worker"
+    doc = """Generated from Composed Stage of root layer /tmp/tmplxpnkp8t/rcv_worker.usdc
+
+
+Generated from Composed Stage of root layer /tmp/urdf_import_rcv_worker_i30brfij/usdex_rcv_worker/rcv_worker.usdc
+
+
+Generated from Composed Stage of root layer /tmp/urdf_import_rcv_worker_i30brfij/temp_rcv_worker/rcv_worker.usd
+
+
+Generated from Composed Stage of root layer /home/rcv/workspace/Project_Humanoid/assets/rcv_worker/rcv_worker/payloads/base.usd
+"""
+    kilogramsPerUnit = 1
+    metersPerUnit = 1
+    subLayers = [
+        @./physics.usda@
+    ]
+    upAxis = "Z"
+)
+
+over "rcv_worker"
+{
+    over "Physics"
+    {
+        def MjcActuator "lift_joint_actuator"
+        {
+            uniform double[] mjc:biasPrm = [0, 0, -0.10000000149011612, 0, 0, 0, 0, 0, 0, 0]
+            uniform token mjc:biasType = "affine"
+            uniform double mjc:forceRange:max = 1000
+            uniform double mjc:forceRange:min = -1000
+            uniform double[] mjc:gainPrm = [0.10000000149011612, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+            uniform token mjc:gainType = "fixed"
+            custom rel mjc:target
+            prepend rel mjc:target = </rcv_worker/Physics/lift_joint>
+        }
+
+        def MjcActuator "head_joint1_actuator"
+        {
+            uniform double[] mjc:biasPrm = [0, 0, -0.10000000149011612, 0, 0, 0, 0, 0, 0, 0]
+            uniform token mjc:biasType = "affine"
+            uniform double mjc:forceRange:max = 1000
+            uniform double mjc:forceRange:min = -1000
+            uniform double[] mjc:gainPrm = [0.10000000149011612, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+            uniform token mjc:gainType = "fixed"
+            custom rel mjc:target
+            prepend rel mjc:target = </rcv_worker/Physics/head_joint1>
+        }
+
+        def MjcActuator "head_joint2_actuator"
+        {
+            uniform double[] mjc:biasPrm = [0, 0, -0.10000000149011612, 0, 0, 0, 0, 0, 0, 0]
+            uniform token mjc:biasType = "affine"
+            uniform double mjc:forceRange:max = 1000
+            uniform double mjc:forceRange:min = -1000
+            uniform double[] mjc:gainPrm = [0.10000000149011612, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+            uniform token mjc:gainType = "fixed"
+            custom rel mjc:target
+            prepend rel mjc:target = </rcv_worker/Physics/head_joint2>
+        }
+
+        def MjcActuator "arm_l_joint1_actuator"
+        {
+            uniform double[] mjc:biasPrm = [0, 0, -0.10000000149011612, 0, 0, 0, 0, 0, 0, 0]
+            uniform token mjc:biasType = "affine"
+            uniform double mjc:forceRange:max = 1000
+            uniform double mjc:forceRange:min = -1000
+            uniform double[] mjc:gainPrm = [0.10000000149011612, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+            uniform token mjc:gainType = "fixed"
+            custom rel mjc:target
+            prepend rel mjc:target = </rcv_worker/Physics/arm_l_joint1>
+        }
+
+        def MjcActuator "arm_l_joint2_actuator"
+        {
+            uniform double[] mjc:biasPrm = [0, 0, -0.10000000149011612, 0, 0, 0, 0, 0, 0, 0]
+            uniform token mjc:biasType = "affine"
+            uniform double mjc:forceRange:max = 1000
+            uniform double mjc:forceRange:min = -1000
+            uniform double[] mjc:gainPrm = [0.10000000149011612, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+            uniform token mjc:gainType = "fixed"
+            custom rel mjc:target
+            prepend rel mjc:target = </rcv_worker/Physics/arm_l_joint2>
+        }
+
+        def MjcActuator "arm_l_joint3_actuator"
+        {
+            uniform double[] mjc:biasPrm = [0, 0, -0.10000000149011612, 0, 0, 0, 0, 0, 0, 0]
+            uniform token mjc:biasType = "affine"
+            uniform double mjc:forceRange:max = 1000
+            uniform double mjc:forceRange:min = -1000
+            uniform double[] mjc:gainPrm = [0.10000000149011612, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+            uniform token mjc:gainType = "fixed"
+            custom rel mjc:target
+            prepend rel mjc:target = </rcv_worker/Physics/arm_l_joint3>
+        }
+
+        def MjcActuator "arm_l_joint4_actuator"
+        {
+            uniform double[] mjc:biasPrm = [0, 0, -0.10000000149011612, 0, 0, 0, 0, 0, 0, 0]
+            uniform token mjc:biasType = "affine"
+            uniform double mjc:forceRange:max = 1000
+            uniform double mjc:forceRange:min = -1000
+            uniform double[] mjc:gainPrm = [0.10000000149011612, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+            uniform token mjc:gainType = "fixed"
+            custom rel mjc:target
+            prepend rel mjc:target = </rcv_worker/Physics/arm_l_joint4>
+        }
+
+        def MjcActuator "arm_l_joint5_actuator"
+        {
+            uniform double[] mjc:biasPrm = [0, 0, -0.10000000149011612, 0, 0, 0, 0, 0, 0, 0]
+            uniform token mjc:biasType = "affine"
+            uniform double mjc:forceRange:max = 1000
+            uniform double mjc:forceRange:min = -1000
+            uniform double[] mjc:gainPrm = [0.10000000149011612, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+            uniform token mjc:gainType = "fixed"
+            custom rel mjc:target
+            prepend rel mjc:target = </rcv_worker/Physics/arm_l_joint5>
+        }
+
+        def MjcActuator "arm_l_joint6_actuator"
+        {
+            uniform double[] mjc:biasPrm = [0, 0, -0.10000000149011612, 0, 0, 0, 0, 0, 0, 0]
+            uniform token mjc:biasType = "affine"
+            uniform double mjc:forceRange:max = 1000
+            uniform double mjc:forceRange:min = -1000
+            uniform double[] mjc:gainPrm = [0.10000000149011612, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+            uniform token mjc:gainType = "fixed"
+            custom rel mjc:target
+            prepend rel mjc:target = </rcv_worker/Physics/arm_l_joint6>
+        }
+
+        def MjcActuator "arm_l_joint7_actuator"
+        {
+            uniform double[] mjc:biasPrm = [0, 0, -0.10000000149011612, 0, 0, 0, 0, 0, 0, 0]
+            uniform token mjc:biasType = "affine"
+            uniform double mjc:forceRange:max = 1000
+            uniform double mjc:forceRange:min = -1000
+            uniform double[] mjc:gainPrm = [0.10000000149011612, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+            uniform token mjc:gainType = "fixed"
+            custom rel mjc:target
+            prepend rel mjc:target = </rcv_worker/Physics/arm_l_joint7>
+        }
+
+        def MjcActuator "arm_r_joint1_actuator"
+        {
+            uniform double[] mjc:biasPrm = [0, 0, -0.10000000149011612, 0, 0, 0, 0, 0, 0, 0]
+            uniform token mjc:biasType = "affine"
+            uniform double mjc:forceRange:max = 1000
+            uniform double mjc:forceRange:min = -1000
+            uniform double[] mjc:gainPrm = [0.10000000149011612, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+            uniform token mjc:gainType = "fixed"
+            custom rel mjc:target
+            prepend rel mjc:target = </rcv_worker/Physics/arm_r_joint1>
+        }
+
+        def MjcActuator "arm_r_joint2_actuator"
+        {
+            uniform double[] mjc:biasPrm = [0, 0, -0.10000000149011612, 0, 0, 0, 0, 0, 0, 0]
+            uniform token mjc:biasType = "affine"
+            uniform double mjc:forceRange:max = 1000
+            uniform double mjc:forceRange:min = -1000
+            uniform double[] mjc:gainPrm = [0.10000000149011612, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+            uniform token mjc:gainType = "fixed"
+            custom rel mjc:target
+            prepend rel mjc:target = </rcv_worker/Physics/arm_r_joint2>
+        }
+
+        def MjcActuator "arm_r_joint3_actuator"
+        {
+            uniform double[] mjc:biasPrm = [0, 0, -0.10000000149011612, 0, 0, 0, 0, 0, 0, 0]
+            uniform token mjc:biasType = "affine"
+            uniform double mjc:forceRange:max = 1000
+            uniform double mjc:forceRange:min = -1000
+            uniform double[] mjc:gainPrm = [0.10000000149011612, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+            uniform token mjc:gainType = "fixed"
+            custom rel mjc:target
+            prepend rel mjc:target = </rcv_worker/Physics/arm_r_joint3>
+        }
+
+        def MjcActuator "arm_r_joint4_actuator"
+        {
+            uniform double[] mjc:biasPrm = [0, 0, -0.10000000149011612, 0, 0, 0, 0, 0, 0, 0]
+            uniform token mjc:biasType = "affine"
+            uniform double mjc:forceRange:max = 1000
+            uniform double mjc:forceRange:min = -1000
+            uniform double[] mjc:gainPrm = [0.10000000149011612, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+            uniform token mjc:gainType = "fixed"
+            custom rel mjc:target
+            prepend rel mjc:target = </rcv_worker/Physics/arm_r_joint4>
+        }
+
+        def MjcActuator "arm_r_joint5_actuator"
+        {
+            uniform double[] mjc:biasPrm = [0, 0, -0.10000000149011612, 0, 0, 0, 0, 0, 0, 0]
+            uniform token mjc:biasType = "affine"
+            uniform double mjc:forceRange:max = 1000
+            uniform double mjc:forceRange:min = -1000
+            uniform double[] mjc:gainPrm = [0.10000000149011612, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+            uniform token mjc:gainType = "fixed"
+            custom rel mjc:target
+            prepend rel mjc:target = </rcv_worker/Physics/arm_r_joint5>
+        }
+
+        def MjcActuator "arm_r_joint6_actuator"
+        {
+            uniform double[] mjc:biasPrm = [0, 0, -0.10000000149011612, 0, 0, 0, 0, 0, 0, 0]
+            uniform token mjc:biasType = "affine"
+            uniform double mjc:forceRange:max = 1000
+            uniform double mjc:forceRange:min = -1000
+            uniform double[] mjc:gainPrm = [0.10000000149011612, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+            uniform token mjc:gainType = "fixed"
+            custom rel mjc:target
+            prepend rel mjc:target = </rcv_worker/Physics/arm_r_joint6>
+        }
+
+        def MjcActuator "arm_r_joint7_actuator"
+        {
+            uniform double[] mjc:biasPrm = [0, 0, -0.10000000149011612, 0, 0, 0, 0, 0, 0, 0]
+            uniform token mjc:biasType = "affine"
+            uniform double mjc:forceRange:max = 1000
+            uniform double mjc:forceRange:min = -1000
+            uniform double[] mjc:gainPrm = [0.10000000149011612, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+            uniform token mjc:gainType = "fixed"
+            custom rel mjc:target
+            prepend rel mjc:target = </rcv_worker/Physics/arm_r_joint7>
+        }
+
+        over "world_fixed"
+        {
+        }
+
+        over "lift_joint" (
+            delete apiSchemas = ["PhysicsDriveAPI:linear", "PhysicsJointStateAPI:linear"]
+        )
+        {
+        }
+
+        over "head_joint1" (
+            delete apiSchemas = ["PhysicsDriveAPI:angular", "PhysicsJointStateAPI:angular"]
+        )
+        {
+        }
+
+        over "head_joint2" (
+            delete apiSchemas = ["PhysicsDriveAPI:angular", "PhysicsJointStateAPI:angular"]
+        )
+        {
+        }
+
+        over "arm_l_joint1" (
+            delete apiSchemas = ["PhysicsDriveAPI:angular", "PhysicsJointStateAPI:angular"]
+        )
+        {
+        }
+
+        over "arm_l_joint2" (
+            delete apiSchemas = ["PhysicsDriveAPI:angular", "PhysicsJointStateAPI:angular"]
+        )
+        {
+        }
+
+        over "arm_l_joint3" (
+            delete apiSchemas = ["PhysicsDriveAPI:angular", "PhysicsJointStateAPI:angular"]
+        )
+        {
+        }
+
+        over "arm_l_joint4" (
+            delete apiSchemas = ["PhysicsDriveAPI:angular", "PhysicsJointStateAPI:angular"]
+        )
+        {
+        }
+
+        over "arm_l_joint5" (
+            delete apiSchemas = ["PhysicsDriveAPI:angular", "PhysicsJointStateAPI:angular"]
+        )
+        {
+        }
+
+        over "arm_l_joint6" (
+            delete apiSchemas = ["PhysicsDriveAPI:angular", "PhysicsJointStateAPI:angular"]
+        )
+        {
+        }
+
+        over "arm_l_joint7" (
+            delete apiSchemas = ["PhysicsDriveAPI:angular", "PhysicsJointStateAPI:angular"]
+        )
+        {
+        }
+
+        over "arm_r_joint1" (
+            delete apiSchemas = ["PhysicsDriveAPI:angular", "PhysicsJointStateAPI:angular"]
+        )
+        {
+        }
+
+        over "arm_r_joint2" (
+            delete apiSchemas = ["PhysicsDriveAPI:angular", "PhysicsJointStateAPI:angular"]
+        )
+        {
+        }
+
+        over "arm_r_joint3" (
+            delete apiSchemas = ["PhysicsDriveAPI:angular", "PhysicsJointStateAPI:angular"]
+        )
+        {
+        }
+
+        over "arm_r_joint4" (
+            delete apiSchemas = ["PhysicsDriveAPI:angular", "PhysicsJointStateAPI:angular"]
+        )
+        {
+        }
+
+        over "arm_r_joint5" (
+            delete apiSchemas = ["PhysicsDriveAPI:angular", "PhysicsJointStateAPI:angular"]
+        )
+        {
+        }
+
+        over "arm_r_joint6" (
+            delete apiSchemas = ["PhysicsDriveAPI:angular", "PhysicsJointStateAPI:angular"]
+        )
+        {
+        }
+
+        over "arm_r_joint7" (
+            delete apiSchemas = ["PhysicsDriveAPI:angular", "PhysicsJointStateAPI:angular"]
+        )
+        {
+        }
+
+        over "gripper_l_joint"
+        {
+        }
+
+        over "gripper_r_joint"
+        {
+        }
+
+        over "left_yor_to_tcp"
+        {
+        }
+
+        over "right_yor_to_tcp"
+        {
+        }
+    }
+
+    over "Geometry"
+    {
+        over "world"
+        {
+            over "base_link"
+            {
+                over "arm_base_link"
+                {
+                    over "head_link1"
+                    {
+                        over "head_link2"
+                        {
+                        }
+
+                        over "head_link1"
+                        {
+                        }
+                    }
+
+                    over "arm_l_link1"
+                    {
+                        over "arm_l_link2"
+                        {
+                            over "arm_l_link3"
+                            {
+                                over "arm_l_link4"
+                                {
+                                    over "arm_l_link5"
+                                    {
+                                        over "arm_l_link6"
+                                        {
+                                            over "arm_l_link7"
+                                            {
+                                                over "l_gripper"
+                                                {
+                                                    over "left_tcp"
+                                                    {
+                                                        over "sphere"
+                                                        {
+                                                        }
+                                                    }
+
+                                                    over "l_gripper"
+                                                    {
+                                                    }
+                                                }
+
+                                                over "arm_l_link7"
+                                                {
+                                                }
+                                            }
+
+                                            over "arm_l_link6"
+                                            {
+                                            }
+                                        }
+
+                                        over "arm_l_link5"
+                                        {
+                                        }
+                                    }
+
+                                    over "arm_l_link4"
+                                    {
+                                    }
+                                }
+
+                                over "arm_l_link3"
+                                {
+                                }
+                            }
+
+                            over "arm_l_link2"
+                            {
+                            }
+                        }
+
+                        over "arm_l_link1"
+                        {
+                        }
+                    }
+
+                    over "arm_r_link1"
+                    {
+                        over "arm_r_link2"
+                        {
+                            over "arm_r_link3"
+                            {
+                                over "arm_r_link4"
+                                {
+                                    over "arm_r_link5"
+                                    {
+                                        over "arm_r_link6"
+                                        {
+                                            over "arm_r_link7"
+                                            {
+                                                over "r_gripper"
+                                                {
+                                                    over "right_tcp"
+                                                    {
+                                                        over "sphere"
+                                                        {
+                                                        }
+                                                    }
+
+                                                    over "r_gripper"
+                                                    {
+                                                    }
+                                                }
+
+                                                over "arm_r_link7"
+                                                {
+                                                }
+                                            }
+
+                                            over "arm_r_link6"
+                                            {
+                                            }
+                                        }
+
+                                        over "arm_r_link5"
+                                        {
+                                        }
+                                    }
+
+                                    over "arm_r_link4"
+                                    {
+                                    }
+                                }
+
+                                over "arm_r_link3"
+                                {
+                                }
+                            }
+
+                            over "arm_r_link2"
+                            {
+                            }
+                        }
+
+                        over "arm_r_link1"
+                        {
+                        }
+                    }
+
+                    over "body_arm_assy"
+                    {
+                    }
+                }
+
+                over "base_mobile_assy"
+                {
+                }
+            }
+        }
+    }
+
+    over "Materials"
+    {
+        over "tcp_red"
+        {
+        }
+    }
+
+    over "VisualMaterials"
+    {
+    }
+}
+

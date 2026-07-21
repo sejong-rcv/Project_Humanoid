@@ -1,0 +1,6 @@
+from typing import Protocol, Iterator
+from umi_verifier.types import EpisodeMeta, TrajectoryFrame
+
+class TrajectorySource(Protocol):
+    def episodes(self) -> Iterator[EpisodeMeta]: ...
+    def frames(self, episode_id: str) -> Iterator[TrajectoryFrame]: ...

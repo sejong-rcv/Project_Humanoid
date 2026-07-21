@@ -1,0 +1,105 @@
+# vr-lerobot-recorder — VR → LeRobot v3 데이터 생성기
+
+VR 텔레오퍼레이션을 subscribe 해 LeRobot v3.0 데이터셋으로 기록한다. lerobot 라이브러리는
+소스 벤더링 없이 **의존성으로 설치**(pip)하고, 이 패키지는 VR 수신·변환·기록 코드만 담는다.
+
+## 파이프라인
+
+```
+VR (publish)                           lerobot (subscribe)
+─────────────                          ──────────────────
+head-cam + left,right pose             lerobot-record-vr
+  └─ ZMQ multipart  ───────────────▶   └─ VRReceiver → LeRobotDataset
+     [JSON meta, raw pixels]
+```
+
+- 에피소드의 한 프레임 구성 (zmq 메시지 주요 구성):
+  - `observation.images.head` — head-cam RGB 이미지
+  - `observation.state` — 양손 pose 16개 (6D + gripper) float
+  - `action` — **다음 timestamp**의 pose (`action[t] = pose[t+1]`)
+  - `vr_seq` — VR publisher의 메시지 카운터 (통신 상태 디버깅용)
+- state/action 16개 레이아웃(순서 고정):
+  `left_ee.{x,y,z,qx,qy,qz,qw,gripper}` → `right_ee.{...}`.
+---
+
+## 패키지 구성 — `vr_lerobot_recorder/`
+
+| 파일 | 설명 |
+|---|---|
+| `vr_messages.py` | subscribe한 메시지 변환. `decode_message`(2-part multipart → `VRFrame`), `decode_raw_image`(raw uint8 → RGB, 알파 드롭/수직 반전), `normalize_quat`, `poses_to_values`(양손 pose → 16-key dict), `build_vr_features`(데이터셋 feature 스키마), `VR_STATE_NAMES`(16개). |
+| `vr_receiver.py` | ZMQ SUBSCRIBER. `VRReceiver`/`VRReceiverConfig`. VR PUB에 connect, 백그라운드 스레드로 최신 프레임 유지(`get_latest`), 첫 프레임 해상도 자동 감지. |
+| `record_vr.py` | **데이터셋 작성.** `FrameShifter`(1-프레임 action 시프트), `vr_record_loop`(fps-paced), `record_vr`(생성/저장/업로드). 콘솔 스크립트 **`lerobot-record-vr`**. |
+| `vr_echo.py` | 연결 점검(수신만, 기록 없음). 콘솔 스크립트 **`lerobot-vr-echo`**. |
+
+lerobot 공개 API(`lerobot.datasets`, `lerobot.configs`, `lerobot.utils`)만 사용하고 upstream 을 수정하지 않으므로, lerobot 은 의존성으로 설치한다.
+
+---
+
+## 설치
+
+```bash
+# lerobot 은 pyproject 의존성으로 자동 설치된다(git 핀). 이 패키지를 editable 설치:
+pip install -e .
+
+#  ⚠ lerobot 버전: 이 코드는 0.5.2 공개 API + v3.0 포맷 기준. PyPI 최신(0.4.4)은 v3 미보장 →
+#    pyproject 가 git 커밋(@v0.5.2)으로 핀한다. 태그명이 다르면 정확한 커밋 sha 로 교체할 것.
+
+# ffmpeg (video 인코딩)
+conda install ffmpeg -c conda-forge
+```
+
+
+---
+
+
+### 1. 연결 점검 (echo)
+
+스트림이 살아있는지 확인:
+
+```bash
+lerobot-vr-echo --address <VR_머신_IP> --port 5557
+```
+
+
+### 2. 데이터 취득
+
+
+```bash
+lerobot-record-vr \
+  --dataset.repo_id=<USER>/<DATASET_NAME> \
+  --dataset.single_task="<작업 설명>" \
+  --dataset.fps=30 \
+  --dataset.num_episodes=<N> \
+  --dataset.episode_time_s=<초> \
+  --dataset.reset_time_s=<초> \
+  --dataset.push_to_hub=true \
+  --vr.address=<VR_머신_IP> \
+  --vr.port=5557 \
+  --vr.rcvhwm=4 \
+  --vr.warmup_s=5
+```
+
+Huggingface에 데이터 따로 업로드 하는 경우:
+
+```python
+from lerobot.datasets.lerobot_dataset import LeRobotDataset
+ds = LeRobotDataset("<USER>/<DATASET_NAME>", root="~/vr_datasets/<DATASET_NAME>")
+ds.push_to_hub(tags=["vr"], private=True)
+```
+
+
+### 주요 플래그
+
+| 플래그 | 의미 |
+|---|---|
+| `--dataset.repo_id` | `{user}/{name}` |
+| `--dataset.root` | 로컬 저장 경로 (생략 시 `$HF_LEROBOT_HOME`) |
+| `--dataset.single_task` | task instruction |
+| `--dataset.fps` | 녹화 주기. **VR publish 주기보다 작아야함** |
+| `--dataset.num_episodes` / `--dataset.episode_time_s` / `--dataset.reset_time_s` | 에피소드 수 / 에피소드당 초 / 에피소드 간 리셋 초 |
+| `--vr.address` | **VR 머신 IP** |
+| `--vr.port` | VR이 bind한 포트 (기본 `5557`) |
+| `--vr.warmup_s` | 첫 프레임 수신 전 warmup (warmup중 zmq 수신 실패시 에러남) |
+| `--vr.rcvhwm` | zmq 큐 사이즈. 기본 `4`, `1`이면 최신 프레임만 |
+---
+
