@@ -1,0 +1,25 @@
+{
+  "robot_id": "rcv_worker",
+  "display_name": "rcv_worker",
+  "qpos_streaming_relative_path": "RobotMarkerCalibrationInputs/rcv_worker/robot_qpos.json",
+  "urdf_streaming_relative_path": "Robots/rcv_worker/rcv_worker.urdf",
+  "robot_base_to_right_ee_relative_path": "RobotMarkerCalibrationInputs/rcv_worker/T_RobotBase_RightEE.json",
+  "robot_marker_capture_directory_name": "RobotMarkerCalibrationCaptures/rcv_worker",
+  "robot_placement_log_directory_name": "RobotPlacementLogs/rcv_worker",
+  "robot_placement_trajectory_directory_name": "RobotPlacementTrajectories/rcv_worker",
+  "robot_root_name": "rcv_worker",
+  "robot_base_transform_name": "base_link",
+  "robot_marker_transform_name": "right_tcp",
+  "left_robot_base_transform_name": "arm_base_link",
+  "right_robot_base_transform_name": "arm_base_link",
+  "right_tcp_to_detected_marker_position_meters": {
+    "x": 0.0,
+    "y": 0.0,
+    "z": 0.0
+  },
+  "right_tcp_to_detected_marker_euler_degrees": {
+    "x": 0.0,
+    "y": -90.0,
+    "z": 0.0
+  }
+}

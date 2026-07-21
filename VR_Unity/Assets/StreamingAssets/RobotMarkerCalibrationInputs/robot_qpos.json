@@ -20,18 +20,18 @@
     "right_joint6"
   ],
   "qpos": {
-    "left_joint1": 0.0,
-    "left_joint2": 0.0,
-    "left_joint3": 0.0,
-    "left_joint4": 0.0,
-    "left_joint5": 0.0,
-    "left_joint6": 0.0,
-    "right_joint1": 1.134,
-    "right_joint2": 1.72,
-    "right_joint3": -1.944,
-    "right_joint4": 0.984,
-    "right_joint5": 0.618,
-    "right_joint6": -1.63
+    "left_joint1": -0.995,
+    "left_joint2": 2.091,
+    "left_joint3": -2.419,
+    "left_joint4": -0.991,
+    "left_joint5": 0.754,
+    "left_joint6": 1.594,
+    "right_joint1": 0.995,
+    "right_joint2": 2.091,
+    "right_joint3": -2.419,
+    "right_joint4": 0.991,
+    "right_joint5": 0.754,
+    "right_joint6": -1.594
   },
   "joint_limits": {
     "left_joint1": {

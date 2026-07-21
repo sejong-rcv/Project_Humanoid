@@ -30,7 +30,8 @@ namespace PassthroughCameraSamples.RobotPlacement
         [SerializeField] private string m_tableMarkerToRobotMarkerSessionFileName = "T_TableMarker_RobotMarker.json";
         [SerializeField] private string m_meanVrTableMarkerSessionFileName = "T_VR_TableMarker.json";
         [SerializeField] private string m_robotQposStreamingRelativePath = "RobotMarkerCalibrationInputs/robot_qpos.json";
-        [SerializeField] private string m_robotBaseToRobotMarkerOutputRelativePath = "RobotMarkerCalibrationInputs/robot_base_to_robot_marker.json";
+        [SerializeField] private string m_robotUrdfStreamingRelativePath = "Robots/my_yor/rcv_yor.urdf";
+        [SerializeField] private string m_robotBaseToRightEeRelativePath = "RobotMarkerCalibrationInputs/T_RobotBase_RightEE.json";
         [SerializeField] private GameObject m_robotPrefab;
         [SerializeField] private Transform m_robotRoot;
         [SerializeField] private string m_robotRootName = "rcv_yor";
@@ -38,20 +39,11 @@ namespace PassthroughCameraSamples.RobotPlacement
         [SerializeField] private string m_robotMarkerTransformName = "right_tcp";
         [SerializeField] private string m_leftRobotBaseTransformName = "left_base_link";
         [SerializeField] private string m_rightRobotBaseTransformName = "right_base_link";
-        [SerializeField] private bool m_exportRobotBaseToRobotMarker = true;
         [SerializeField] private Vector3 m_robotRootEulerCorrectionDegrees = Vector3.zero;
         [SerializeField] private float m_robotScale = 1f;
         [SerializeField] private bool m_useTeleportRoot = true;
         [SerializeField] private bool m_freezeRobotPhysics = true;
-        [SerializeField] private bool m_holdQposWithJointDrives = true;
         [SerializeField] private bool m_disableArticulationSimulationAfterQpos = true;
-        [SerializeField] private int m_qposSettleFixedUpdateCount = 8;
-        [SerializeField] private float m_qposSettleTimeoutSeconds = 2f;
-        [SerializeField] private float m_qposRevoluteToleranceDegrees = 1f;
-        [SerializeField] private float m_qposPrismaticToleranceMeters = 0.001f;
-        [SerializeField] private float m_holdJointStiffness = 400f;
-        [SerializeField] private float m_holdJointDamping = 40f;
-        [SerializeField] private float m_holdJointForceLimit = 870f;
         [SerializeField] private bool m_useLiveTableMarkerPlacement;
         [SerializeField] private PassthroughCameraAccess m_cameraAccess;
         [SerializeField] private Vector2Int m_requestedResolution = new(320, 240);
@@ -65,6 +57,7 @@ namespace PassthroughCameraSamples.RobotPlacement
         [SerializeField] private string m_poseDebugLogDirectoryName = "RobotPlacementLogs";
         [SerializeField] private string m_poseDebugLogFileName = "robot_placement_pose_debug.json";
         [SerializeField] private string m_tableMarkerToRobotBaseOutputFileName = "T_TableMarker_RobotBase.json";
+        [SerializeField] private string m_vrRobotBaseOutputFileName = "T_VR_RobotBase.json";
         [SerializeField] private bool m_enableControllerPlacementAdjustment = true;
         [SerializeField] private float m_rotationAdjustDegreesPerSecond = 2f;
         [SerializeField] private float m_translationAdjustMetersPerSecond = 0.005f;
@@ -105,8 +98,12 @@ namespace PassthroughCameraSamples.RobotPlacement
         private LineRenderer[] m_leftRobotBaseAxes;
         private LineRenderer[] m_rightRobotBaseAxes;
         private float m_nextPoseDebugLogTime;
+        private float m_nextRightEeAlignmentLogTime;
         private string m_poseDebugLogPath;
         private string m_tableMarkerToRobotBaseOutputPath;
+        private string m_vrRobotBaseOutputPath;
+        private string m_lastJsonSaveStatus = "json save: none";
+        private float m_nextPlacementAutosaveTime;
         private readonly PoseDebugLogFile m_poseDebugLogFile = new();
         private PoseValue m_currentVrTableMarker;
         private PoseValue m_currentVrRobotMarker;
@@ -119,7 +116,6 @@ namespace PassthroughCameraSamples.RobotPlacement
         private AdjustmentAxis m_adjustmentAxis = AdjustmentAxis.X;
         private string m_loadedQposText;
         private string m_loadedQposSource = "none";
-        private readonly Dictionary<ArticulationBody, string> m_appliedQposBodies = new();
         private PlacementInteractionMode m_interactionMode = PlacementInteractionMode.RobotBaseAdjustment;
         private readonly Dictionary<Collider, PlacementHoverAction> m_hoverActions = new();
         private PlacementHoverAction m_hoverAction = PlacementHoverAction.None;
@@ -162,11 +158,13 @@ namespace PassthroughCameraSamples.RobotPlacement
         private string m_robotBaseToLeftRobotBaseSource;
         private string m_robotBaseToRightRobotBaseSource;
         private readonly PlacementTrajectoryFile m_trajectoryFile = new();
+        private RobotProfile m_robotProfile = RobotProfile.Default();
 
         private IEnumerator Start()
         {
             StartPngWriter();
             DisableRuntimeRecenter();
+            yield return RobotProfileStore.LoadSelected(ApplyRobotProfile);
             m_head = GameObject.Find("CenterEyeAnchor")?.transform;
             m_leftController = GameObject.Find("LeftControllerAnchor")?.transform;
             m_rightController = GameObject.Find("RightControllerAnchor")?.transform;
@@ -175,9 +173,13 @@ namespace PassthroughCameraSamples.RobotPlacement
             LoadUmiControllerTcpCalibrations();
             m_cameraAccess = FindOrCreateCameraAccess(m_cameraAccess);
             SetStatus("Loading robot placement inputs...");
+            DeleteSessionStartVrRobotBaseOutput();
 
             yield return LoadQposText();
             var qpos = ParseQpos(m_loadedQposText);
+            string urdfText = null;
+            var urdfPath = CombineStreamingPath(Application.streamingAssetsPath, m_robotUrdfStreamingRelativePath);
+            yield return LoadStreamingText(urdfPath, text => urdfText = text);
             if (!TryPrepareRobotRoot(out var rootStatus))
             {
                 SetStatus(
@@ -188,30 +190,20 @@ namespace PassthroughCameraSamples.RobotPlacement
             }
 
             ConfigureRobotPhysicsForPlacement();
-            var appliedJointCount = ApplyQpos(qpos);
-            var qposSettled = appliedJointCount == 0;
-            if (appliedJointCount > 0)
+            DisableRobotArticulationSimulationAfterQpos();
+            if (PassthroughCameraSamples.RobotUrdfFkApplier.TryApplyQposToLinkTransforms(m_robotInstanceRoot, urdfText, qpos, out var appliedJointCount, out var urdfApplySummary))
             {
-                yield return WaitForQposSettle(qpos);
-                qposSettled = IsQposSettled(qpos, out var settleSummary);
-                Debug.Log($"RobotPlacement qpos settle result: settled={qposSettled}, {settleSummary}");
-                yield return null;
+                Debug.Log($"RobotPlacement applied qpos directly with URDF FK: {urdfApplySummary}, urdf={urdfPath}");
             }
-            if (qposSettled)
+            else
             {
-                DisableRobotArticulationSimulationAfterQpos();
+                m_warnings.Add($"URDF FK visual qpos apply failed: {urdfApplySummary}");
+                Debug.LogWarning($"RobotPlacement failed to apply qpos with URDF FK; no ArticulationBody fallback will be used. {urdfApplySummary}, urdf={urdfPath}");
             }
             ComputeRobotBaseToArmBaseTransforms();
-            if (appliedJointCount > 0 && !qposSettled)
-            {
-                m_warnings.Add("qpos did not settle before timeout; articulation simulation left enabled");
-                Debug.LogWarning("RobotPlacement qpos did not settle before timeout; leaving ArticulationBody simulation enabled so joint drives can continue toward qpos.");
-            }
 
-            if (qposSettled)
-            {
-                ExportRobotBaseToRobotMarker();
-            }
+            yield return LoadRobotBaseToRobotMarker();
+            LogRobotBaseToRightEeSourceComparison();
             m_hasTableMarkerToRobotMarker = TryLoadTableMarkerToRobotMarker(out m_tableMarkerToRobotMarker, out _);
             m_robotReady = true;
 
@@ -231,7 +223,26 @@ namespace PassthroughCameraSamples.RobotPlacement
                 yield break;
             }
 
-            SetStatus("Placement unavailable\n" + BuildUsageStatus());
+            SetStatus(BuildPlacementUnavailableStatus());
+        }
+
+        private void ApplyRobotProfile(RobotProfile profile)
+        {
+            m_robotProfile = profile ?? RobotProfile.Default();
+            m_robotMarkerCaptureDirectoryName = m_robotProfile.robot_marker_capture_directory_name;
+            m_robotQposStreamingRelativePath = m_robotProfile.qpos_streaming_relative_path;
+            m_robotUrdfStreamingRelativePath = m_robotProfile.urdf_streaming_relative_path;
+            m_robotBaseToRightEeRelativePath = m_robotProfile.robot_base_to_right_ee_relative_path;
+            m_robotRootName = m_robotProfile.robot_root_name;
+            m_robotBaseTransformName = m_robotProfile.robot_base_transform_name;
+            m_robotMarkerTransformName = m_robotProfile.robot_marker_transform_name;
+            m_leftRobotBaseTransformName = m_robotProfile.left_robot_base_transform_name;
+            m_rightRobotBaseTransformName = m_robotProfile.right_robot_base_transform_name;
+            m_poseDebugLogDirectoryName = m_robotProfile.robot_placement_log_directory_name;
+            m_trajectoryDirectoryName = m_robotProfile.robot_placement_trajectory_directory_name;
+            Debug.Log(
+                $"RobotPlacement selected robot profile '{m_robotProfile.robot_id}': " +
+                $"root={m_robotRootName}, marker={m_robotMarkerTransformName}, qpos={m_robotQposStreamingRelativePath}, urdf={m_robotUrdfStreamingRelativePath}");
         }
 
         private static void DisableRuntimeRecenter()
@@ -311,8 +322,18 @@ namespace PassthroughCameraSamples.RobotPlacement
                     return false;
                 }
 
-                controllerToTcp = calibration.summary.mean_controller_marker.ToPoseValue();
+                var controllerToMarker = calibration.summary.mean_controller_marker.ToPoseValue();
+                var isLeftController = controllerName == "left_controller";
+                var markerToTcp = isLeftController
+                    ? DetectedMarkerToLeftTcpPose()
+                    : DetectedMarkerToRightTcpPose();
+                var tcpName = isLeftController ? "LeftTCP" : "RightTCP";
+                controllerToTcp = Compose(controllerToMarker, markerToTcp);
                 path = bestPath;
+                Debug.Log(
+                    $"UMI calibration loaded {controllerName}: controller->marker={Format6D(controllerToMarker)}, " +
+                    $"applied marker->{tcpName} correction={Format6D(markerToTcp)}, " +
+                    $"controller->{tcpName}={Format6D(controllerToTcp)}");
                 return true;
             }
             catch (Exception e)
@@ -330,6 +351,7 @@ namespace PassthroughCameraSamples.RobotPlacement
 
         private void Update()
         {
+            UpdateSceneExitSaveRequest();
             UpdateLiveTableMarkerPlacement();
             UpdateHoverButtons();
             UpdateControllerPlacementAdjustment();
@@ -350,6 +372,17 @@ namespace PassthroughCameraSamples.RobotPlacement
             StopPngWriter();
         }
 
+        private void UpdateSceneExitSaveRequest()
+        {
+            if (!OVRInput.GetDown(OVRInput.Button.Start))
+            {
+                return;
+            }
+
+            SaveTableMarkerToRobotBaseOnSessionEnd();
+            SetStatus(BuildUsageStatus(), true);
+        }
+
         private IEnumerator LoadQposText()
         {
             var streamingPath = CombineStreamingPath(Application.streamingAssetsPath, m_robotQposStreamingRelativePath);
@@ -359,6 +392,85 @@ namespace PassthroughCameraSamples.RobotPlacement
                 m_loadedQposSource = $"streaming:{Path.GetFileName(streamingPath)}";
                 Debug.Log($"RobotPlacement loaded qpos default: {streamingPath}");
             });
+        }
+
+        private IEnumerator LoadRobotBaseToRobotMarker()
+        {
+            var path = Path.Combine(Application.persistentDataPath, m_robotBaseToRightEeRelativePath);
+            if (TryLoadRobotBaseToRightEe(path, "file"))
+            {
+                yield break;
+            }
+
+            m_warnings.Add("T_RobotBase_RightEE missing; run RobotMarkerCalibration first");
+            Debug.LogWarning(
+                $"RobotPlacement T_RobotBase_RightEE not found. " +
+                $"Run RobotMarkerCalibration first to create {path}.");
+            yield break;
+        }
+
+        private bool TryLoadRobotBaseToRightEe(string path, string source)
+        {
+            if (string.IsNullOrEmpty(path) || !File.Exists(path))
+            {
+                return false;
+            }
+
+            return TryApplyRobotBaseToRightEeText(File.ReadAllText(path), path, source);
+        }
+
+        private bool TryApplyRobotBaseToRightEeText(string json, string path, string source)
+        {
+            try
+            {
+                var metadata = JsonUtility.FromJson<PoseMetadata>(json);
+                if (!metadata.HasRotation())
+                {
+                    Debug.LogWarning($"T_RobotBase_RightEE has no valid rotation: {path}");
+                    return false;
+                }
+
+                var robotBaseToRightEe = metadata.ToPoseValue();
+                m_robotBaseToRobotMarker = Compose(robotBaseToRightEe, RightTcpToDetectedMarkerPose());
+                m_hasRobotBaseToRobotMarker = true;
+                Debug.Log(
+                    $"RobotPlacement loaded T_RobotBase_RightEE from {source}: {path}. " +
+                    $"Using T_RobotBase_RobotMarker = T_RobotBase_RightEE * T_RightEE_RobotMarker.");
+                return true;
+            }
+            catch (Exception e)
+            {
+                Debug.LogWarning($"Failed to load T_RobotBase_RightEE from {path}: {e}");
+                return false;
+            }
+        }
+
+        private void LogRobotBaseToRightEeSourceComparison()
+        {
+            var robotBase = ResolveRobotBaseTransform();
+            if (!TryComputeChildPose(robotBase, m_robotMarkerTransformName, out var unityRobotBaseToRightEe))
+            {
+                return;
+            }
+
+            if (m_hasRobotBaseToRobotMarker)
+            {
+                var loadedRobotBaseToRightEe = Compose(m_robotBaseToRobotMarker, Inverse(RightTcpToDetectedMarkerPose()));
+                var delta = Compose(Inverse(loadedRobotBaseToRightEe), unityRobotBaseToRightEe);
+                Debug.Log(
+                    $"RobotPlacement T_RobotBase_RightEE compare: " +
+                    $"json={Format6D(loadedRobotBaseToRightEe)}, " +
+                    $"unityHierarchy={Format6D(unityRobotBaseToRightEe)}, " +
+                    $"deltaPositionMm={delta.position.magnitude * 1000f:F2}, " +
+                    $"deltaRotationDeg={Quaternion.Angle(Quaternion.identity, delta.rotation):F2}. " +
+                    $"Using JSON FK so RobotPlacement matches RobotMarkerCalibration.");
+            }
+            else
+            {
+                Debug.LogWarning(
+                    $"RobotPlacement cannot compare T_RobotBase_RightEE because JSON FK is unavailable. " +
+                    $"Unity hierarchy T_RobotBase_RightEE={Format6D(unityRobotBaseToRightEe)}");
+            }
         }
 
         private void ComputeRobotBaseToArmBaseTransforms()
@@ -632,182 +744,6 @@ namespace PassthroughCameraSamples.RobotPlacement
             return string.Join("/", names);
         }
 
-        private int ApplyQpos(Dictionary<string, float> qpos)
-        {
-            if (m_robotInstanceRoot == null || qpos.Count == 0)
-            {
-                return 0;
-            }
-
-            m_appliedQposBodies.Clear();
-            var qposNames = new HashSet<string>(qpos.Keys);
-            var appliedNames = new HashSet<string>();
-            var articulationBodies = m_robotInstanceRoot.GetComponentsInChildren<ArticulationBody>(true);
-
-            foreach (var body in articulationBodies)
-            {
-                if (!TryResolveJointName(body, qposNames, out var jointName))
-                {
-                    continue;
-                }
-
-                var drive = body.xDrive;
-                if (body.jointType == ArticulationJointType.RevoluteJoint)
-                {
-                    var radians = qpos[jointName];
-                    SetJointState(body, radians);
-                    drive.target = radians * Mathf.Rad2Deg;
-                }
-                else if (body.jointType == ArticulationJointType.PrismaticJoint)
-                {
-                    var meters = qpos[jointName];
-                    SetJointState(body, meters);
-                    drive.target = meters;
-                }
-                else
-                {
-                    continue;
-                }
-
-                if (m_holdQposWithJointDrives)
-                {
-                    drive.stiffness = m_holdJointStiffness;
-                    drive.damping = m_holdJointDamping;
-                    drive.forceLimit = m_holdJointForceLimit;
-                }
-
-                body.xDrive = drive;
-                m_appliedQposBodies[body] = jointName;
-                appliedNames.Add(jointName);
-                Debug.Log(
-                    $"RobotPlacement applied qpos joint={jointName}, body={GetHierarchyPath(body.transform)}, " +
-                    $"value={qpos[jointName].ToString(CultureInfo.InvariantCulture)}, target={drive.target.ToString(CultureInfo.InvariantCulture)}");
-            }
-
-            foreach (var missingName in qposNames.Where(name => !appliedNames.Contains(name)).OrderBy(name => name))
-            {
-                m_warnings.Add($"qpos joint not found in imported robot: {missingName}");
-                Debug.LogWarning($"RobotPlacement qpos joint not found in imported robot: {missingName}");
-            }
-
-            Physics.SyncTransforms();
-            Debug.Log($"RobotPlacement applied qpos to {appliedNames.Count}/{qpos.Count} joints");
-            return appliedNames.Count;
-        }
-
-        private IEnumerator WaitForQposSettle(Dictionary<string, float> qpos)
-        {
-            var settleCount = Mathf.Max(1, m_qposSettleFixedUpdateCount);
-            for (var i = 0; i < settleCount; i++)
-            {
-                yield return new WaitForFixedUpdate();
-            }
-
-            var deadline = Time.realtimeSinceStartup + Mathf.Max(0f, m_qposSettleTimeoutSeconds);
-            while (!IsQposSettled(qpos, out _) && Time.realtimeSinceStartup < deadline)
-            {
-                yield return new WaitForFixedUpdate();
-            }
-        }
-
-        private bool IsQposSettled(Dictionary<string, float> qpos, out string summary)
-        {
-            var maxError = 0f;
-            string maxErrorJoint = null;
-            var checkedCount = 0;
-
-            foreach (var pair in m_appliedQposBodies)
-            {
-                var body = pair.Key;
-                var jointName = pair.Value;
-                if (body == null || !qpos.TryGetValue(jointName, out var target))
-                {
-                    continue;
-                }
-
-                var actual = GetJointPosition(body);
-                var error = Mathf.Abs(actual - target);
-                var tolerance = body.jointType == ArticulationJointType.RevoluteJoint
-                    ? Mathf.Max(0.01f, m_qposRevoluteToleranceDegrees) * Mathf.Deg2Rad
-                    : Mathf.Max(0.00001f, m_qposPrismaticToleranceMeters);
-
-                checkedCount++;
-                if (error > maxError)
-                {
-                    maxError = error;
-                    maxErrorJoint = jointName;
-                }
-
-                if (error > tolerance)
-                {
-                    summary =
-                        $"checked={checkedCount}, maxErrorJoint={jointName}, " +
-                        $"target={target.ToString(CultureInfo.InvariantCulture)}, " +
-                        $"actual={actual.ToString(CultureInfo.InvariantCulture)}, " +
-                        $"error={error.ToString(CultureInfo.InvariantCulture)}, " +
-                        $"tolerance={tolerance.ToString(CultureInfo.InvariantCulture)}";
-                    return false;
-                }
-            }
-
-            summary =
-                $"checked={checkedCount}, maxErrorJoint={maxErrorJoint ?? "<none>"}, " +
-                $"maxError={maxError.ToString(CultureInfo.InvariantCulture)}";
-            return checkedCount == m_appliedQposBodies.Count;
-        }
-
-        private static float GetJointPosition(ArticulationBody body)
-        {
-            var jointPosition = body.jointPosition;
-            return jointPosition.dofCount > 0 ? jointPosition[0] : 0f;
-        }
-
-        private static void SetJointState(ArticulationBody body, float value)
-        {
-            body.jointPosition = new ArticulationReducedSpace(value, 0f, 0f);
-            body.jointVelocity = new ArticulationReducedSpace(0f, 0f, 0f);
-        }
-
-        private string ExportRobotBaseToRobotMarker()
-        {
-            if (m_robotInstanceRoot == null)
-            {
-                return "robot marker export: no root";
-            }
-
-            var robotBase = ResolveRobotBaseTransform();
-            var robotMarker = FindChildByName(m_robotInstanceRoot, m_robotMarkerTransformName);
-            if (robotMarker == null)
-            {
-                var warning = $"robot marker transform not found: {m_robotMarkerTransformName}";
-                m_warnings.Add(warning);
-                Debug.LogWarning($"RobotPlacement {warning}");
-                return "robot marker export: missing";
-            }
-
-            var basePose = new PoseValue(robotBase.position, robotBase.rotation);
-            var rightTcpPose = new PoseValue(robotMarker.position, robotMarker.rotation);
-            var robotBaseToRightTcp = Compose(Inverse(basePose), rightTcpPose);
-            var robotBaseToRobotMarker = Compose(robotBaseToRightTcp, RightTcpToDetectedMarkerPose());
-            m_robotBaseToRobotMarker = robotBaseToRobotMarker;
-            m_hasRobotBaseToRobotMarker = true;
-            if (!m_exportRobotBaseToRobotMarker)
-            {
-                return $"robot marker: {m_robotMarkerTransformName} (export disabled)";
-            }
-
-            var path = Path.Combine(Application.persistentDataPath, m_robotBaseToRobotMarkerOutputRelativePath);
-            Directory.CreateDirectory(Path.GetDirectoryName(path));
-            File.WriteAllText(path, JsonUtility.ToJson(PoseMetadata.From(robotBaseToRightTcp), true));
-
-            Debug.Log(
-                $"RobotPlacement exported RobotBase_to_RightTCP from '{m_robotMarkerTransformName}' to {path}; " +
-                $"using RobotBase_to_RobotMarker = RobotBase_to_RightTCP * RightTCP_to_DetectedMarker RotY(-90deg). " +
-                $"robotBase='{robotBase.name}', position={robotBaseToRobotMarker.position}, " +
-                $"rotation={robotBaseToRobotMarker.rotation.eulerAngles}");
-            return $"robot marker: {m_robotMarkerTransformName}";
-        }
-
         private void InitializeLiveTableMarkerPlacement()
         {
             m_tableMarkerCorners = new float[ArucoNative.CornerFloatsPerMarker];
@@ -888,6 +824,7 @@ namespace PassthroughCameraSamples.RobotPlacement
                 m_robotBaseRotationAdjustment = Quaternion.identity;
                 m_robotBaseTranslationAdjustment = Vector3.zero;
                 ApplyCurrentPlacementPose("controller_reset", false, true);
+                SaveCurrentVrRobotBase("controller reset");
                 return;
             }
 
@@ -918,11 +855,17 @@ namespace PassthroughCameraSamples.RobotPlacement
             }
             if (Mathf.Approximately(direction, 0f))
             {
+                if (OVRInput.GetUp(OVRInput.RawButton.A) || OVRInput.GetUp(OVRInput.RawButton.B))
+                {
+                    SaveCurrentVrRobotBase("controller release");
+                    SetStatus(BuildUsageStatus(), true);
+                }
                 return;
             }
 
             ApplyButtonAdjustment(direction);
             ApplyCurrentPlacementPose("controller", false, false);
+            AutosaveCurrentPlacementOutputs("controller adjust");
         }
 
         private void SetCurrentPlacementPose(
@@ -949,21 +892,74 @@ namespace PassthroughCameraSamples.RobotPlacement
             CreateRobotBaseAxes(adjustedVrRobotBase);
             CreateArmRobotBaseAxes(adjustedVrRobotBase);
             UpdateLastTrajectoryVisualizationPose(adjustedVrRobotBase);
+            LogRightEeAlignment(logSource, logPlacement || forcePoseLog);
             LogPlacementPose(logSource, m_currentVrTableMarker, m_currentVrRobotMarker, adjustedVrRobotBase, forcePoseLog);
             SetStatus(BuildUsageStatus(), false);
         }
 
+        private void LogRightEeAlignment(string source, bool force)
+        {
+            if (!force && Time.unscaledTime < m_nextRightEeAlignmentLogTime)
+            {
+                return;
+            }
+
+            m_nextRightEeAlignmentLogTime = Time.unscaledTime + Mathf.Max(0.25f, m_poseDebugLogIntervalSeconds);
+            var rightEe = m_robotInstanceRoot == null ? null : FindChildByName(m_robotInstanceRoot, m_robotMarkerTransformName);
+            if (rightEe == null || !m_hasCurrentPlacementPose)
+            {
+                return;
+            }
+
+            var expectedRightEe = Compose(m_currentVrRobotMarker, Inverse(RightTcpToDetectedMarkerPose()));
+            var actualRightEe = new PoseValue(rightEe.position, rightEe.rotation);
+            var delta = Compose(Inverse(expectedRightEe), actualRightEe);
+            Debug.Log(
+                $"RobotPlacement RightEE visual alignment ({source}): " +
+                $"expectedFromMarker={Format6D(expectedRightEe)}, actualUnityRightEE={Format6D(actualRightEe)}, " +
+                $"deltaPositionMm={delta.position.magnitude * 1000f:F2}, " +
+                $"deltaRotationDeg={Quaternion.Angle(Quaternion.identity, delta.rotation):F2}");
+        }
+
         private void SaveTableMarkerToRobotBaseOnSessionEnd()
         {
-            if (m_savedTableMarkerToRobotBaseOnSessionEnd || !m_hasCurrentPlacementPose)
+            if (m_savedTableMarkerToRobotBaseOnSessionEnd)
             {
                 return;
             }
 
             m_savedTableMarkerToRobotBaseOnSessionEnd = true;
+            Debug.Log("RobotPlacement session end: not writing T_TableMarker_RobotBase; manual edits are represented by T_VR_RobotBase only.");
+        }
+
+        private void AutosaveCurrentPlacementOutputs(string reason)
+        {
+            if (Time.unscaledTime < m_nextPlacementAutosaveTime)
+            {
+                return;
+            }
+
+            m_nextPlacementAutosaveTime = Time.unscaledTime + 0.25f;
+            SaveCurrentVrRobotBase(reason);
+        }
+
+        private bool SaveCurrentVrRobotBase(string reason)
+        {
+            if (!m_hasCurrentPlacementPose)
+            {
+                m_lastJsonSaveStatus = "json save skipped: no placement pose";
+                Debug.LogWarning($"RobotPlacement skipped T_VR_RobotBase save ({reason}): no current placement pose.");
+                return false;
+            }
+
             var adjustedVrRobotBase = ApplyRuntimeRotationAdjustment(m_currentVrRobotBase);
-            WriteTableMarkerToRobotBaseOutput(m_currentVrTableMarker, adjustedVrRobotBase);
-            Debug.Log($"RobotPlacement saved session-end T_TableMarker_RobotBase to {m_tableMarkerToRobotBaseOutputPath}");
+            if (!WriteVrRobotBaseOutput(adjustedVrRobotBase, reason))
+            {
+                return false;
+            }
+
+            Debug.Log($"RobotPlacement saved T_VR_RobotBase ({reason}) to {m_vrRobotBaseOutputPath}");
+            return true;
         }
 
         private PoseValue ApplyRuntimeRotationAdjustment(PoseValue vrRobotBase)
@@ -1481,31 +1477,6 @@ namespace PassthroughCameraSamples.RobotPlacement
                 return false;
             }
 
-            if (TryLoadSavedTableMarkerToRobotBase(out var savedTableMarkerToRobotBase, out var savedRobotBasePath))
-            {
-                vrRobotBase = Compose(vrTableMarker, savedTableMarkerToRobotBase);
-                if (TryLoadTableMarkerToRobotMarker(out var savedTableMarkerToRobotMarker, out _))
-                {
-                    vrRobotMarker = Compose(vrTableMarker, savedTableMarkerToRobotMarker);
-                }
-                else if (m_hasRobotBaseToRobotMarker)
-                {
-                    vrRobotMarker = Compose(vrRobotBase, m_robotBaseToRobotMarker);
-                }
-                else
-                {
-                    vrRobotMarker = vrRobotBase;
-                }
-
-                source =
-                    $"base: {Path.GetFileName(Path.GetDirectoryName(basePath))}\n" +
-                    $"robot-base override: {Path.GetFileName(savedRobotBasePath)}";
-                Debug.Log(
-                    $"RobotPlacement loaded saved T_TableMarker_RobotBase override. " +
-                    $"baseSession={basePath}, savedRobotBase={savedRobotBasePath}");
-                return true;
-            }
-
             if (!TryLoadTableMarkerToRobotMarker(out var tableMarkerToRobotMarker, out var tableMarkerToRobotMarkerPath))
             {
                 return false;
@@ -1516,22 +1487,18 @@ namespace PassthroughCameraSamples.RobotPlacement
                 return false;
             }
 
+            var tableMarkerToRobotBase = Compose(tableMarkerToRobotMarker, Inverse(m_robotBaseToRobotMarker));
             vrRobotMarker = Compose(vrTableMarker, tableMarkerToRobotMarker);
-            vrRobotBase = Compose(vrRobotMarker, Inverse(m_robotBaseToRobotMarker));
+            vrRobotBase = Compose(vrTableMarker, tableMarkerToRobotBase);
+            WriteTableMarkerToRobotBasePose(tableMarkerToRobotBase, "marker-chain initial");
             source =
                 $"base: {Path.GetFileName(Path.GetDirectoryName(basePath))}\n" +
                 $"table-marker: {Path.GetFileName(tableMarkerToRobotMarkerPath)}";
             Debug.Log(
-                $"RobotPlacement computed T_VR_RobotBase = T_VR_TableMarker * T_TableMarker_RobotMarker * inverse(T_RobotBase_RobotMarker). " +
+                $"RobotPlacement computed T_VR_RobotBase directly from " +
+                $"T_VR_TableMarker * T_TableMarker_RobotMarker * inverse(T_RobotBase_RobotMarker). " +
                 $"baseSession={basePath}, tableMarkerToRobotMarker={tableMarkerToRobotMarkerPath}");
             return true;
-        }
-
-        private bool TryLoadSavedTableMarkerToRobotBase(out PoseValue tableMarkerToRobotBase, out string path)
-        {
-            var directory = Path.Combine(Application.persistentDataPath, m_poseDebugLogDirectoryName);
-            path = Path.Combine(directory, m_tableMarkerToRobotBaseOutputFileName);
-            return TryLoadPoseFile(path, out tableMarkerToRobotBase);
         }
 
         private bool TryLoadTableMarkerToRobotMarker(out PoseValue tableMarkerToRobotMarker, out string path)
@@ -1772,9 +1739,39 @@ namespace PassthroughCameraSamples.RobotPlacement
                 $"Adjust mode: Y rot/trans, X axis, A/B +/- ({m_adjustmentMode} {m_adjustmentAxis})\n" +
                 $"TCP calibration L/R: {(m_hasLeftControllerToTcp ? "ok" : "missing")}/{(m_hasRightControllerToTcp ? "ok" : "missing")}\n" +
                 $"Record delay/trim: {m_recordingStartDelaySeconds:F1}s/{m_recordingTrimTailSeconds:F1}s\n" +
-                "RobotBase override: save on scene exit, load on next start\n" +
+                $"RobotPlacement output: {m_lastJsonSaveStatus}\n" +
                 $"trajectory records: {recordingCount}, current: {currentRecording}, samples: {sampleCount}, png queue: {pendingPngWrites}" +
                 lastRecordingStats;
+        }
+
+        private string BuildPlacementUnavailableStatus()
+        {
+            var reasons = new List<string>();
+            if (!m_hasRobotBaseToRobotMarker)
+            {
+                reasons.Add($"missing {m_robotBaseToRightEeRelativePath}; run RobotMarkerCalibration");
+            }
+
+            if (!m_hasTableMarkerToRobotMarker)
+            {
+                var sessionDir = FindLatestSessionDirectory(m_robotMarkerCaptureDirectoryName);
+                reasons.Add(string.IsNullOrEmpty(sessionDir)
+                    ? $"missing RobotMarkerCalibration session: {m_robotMarkerCaptureDirectoryName}"
+                    : $"missing {Path.GetFileName(sessionDir)}/{m_tableMarkerToRobotMarkerSessionFileName}");
+            }
+
+            if (!m_useLiveTableMarkerPlacement &&
+                !TryLoadLatestBaseCalibrationMeanTable(out _, out var basePath))
+            {
+                reasons.Add(string.IsNullOrEmpty(basePath)
+                    ? $"live table placement disabled and missing BaseCalibration session: {m_baseCalibrationCaptureDirectoryName}"
+                    : $"live table placement disabled and missing {Path.GetFileName(Path.GetDirectoryName(basePath))}/{m_meanVrTableMarkerSessionFileName}");
+            }
+
+            var reasonText = reasons.Count == 0
+                ? "reason: no saved placement pose and live table placement did not start"
+                : string.Join("\n", reasons);
+            return "Placement unavailable\n" + reasonText + "\n" + BuildUsageStatus();
         }
 
         private string BuildRotationAxisDifferenceStatus(PoseValue vrTableMarker, PoseValue vrRobotBase)
@@ -1808,7 +1805,29 @@ namespace PassthroughCameraSamples.RobotPlacement
             File.WriteAllText(m_poseDebugLogPath, JsonUtility.ToJson(m_poseDebugLogFile, true));
         }
 
-        private void WriteTableMarkerToRobotBaseOutput(PoseValue vrTableMarker, PoseValue vrRobotBase)
+        private void DeleteSessionStartVrRobotBaseOutput()
+        {
+            var directory = Path.Combine(Application.persistentDataPath, m_poseDebugLogDirectoryName);
+            m_vrRobotBaseOutputPath = Path.Combine(directory, m_vrRobotBaseOutputFileName);
+            if (!File.Exists(m_vrRobotBaseOutputPath))
+            {
+                Debug.Log($"RobotPlacement session start: no previous T_VR_RobotBase to delete at {m_vrRobotBaseOutputPath}");
+                return;
+            }
+
+            try
+            {
+                File.Delete(m_vrRobotBaseOutputPath);
+                Debug.Log($"RobotPlacement session start deleted previous T_VR_RobotBase: {m_vrRobotBaseOutputPath}");
+            }
+            catch (Exception e)
+            {
+                m_warnings.Add($"failed to delete previous T_VR_RobotBase: {e.GetType().Name}");
+                Debug.LogWarning($"RobotPlacement failed to delete previous T_VR_RobotBase at {m_vrRobotBaseOutputPath}: {e}");
+            }
+        }
+
+        private bool WriteTableMarkerToRobotBasePose(PoseValue tableMarkerToRobotBase, string reason)
         {
             if (string.IsNullOrEmpty(m_tableMarkerToRobotBaseOutputPath))
             {
@@ -1817,8 +1836,53 @@ namespace PassthroughCameraSamples.RobotPlacement
                 m_tableMarkerToRobotBaseOutputPath = Path.Combine(directory, m_tableMarkerToRobotBaseOutputFileName);
             }
 
-            var tableMarkerToRobotBase = Compose(Inverse(vrTableMarker), vrRobotBase);
-            File.WriteAllText(m_tableMarkerToRobotBaseOutputPath, JsonUtility.ToJson(PoseMetadata.From(tableMarkerToRobotBase), true));
+            try
+            {
+                File.WriteAllText(m_tableMarkerToRobotBaseOutputPath, JsonUtility.ToJson(PoseMetadata.From(tableMarkerToRobotBase), true));
+                var fileInfo = new FileInfo(m_tableMarkerToRobotBaseOutputPath);
+                m_lastJsonSaveStatus =
+                    $"json saved: {Path.GetFileName(m_tableMarkerToRobotBaseOutputPath)} " +
+                    $"{fileInfo.Length} bytes @ {DateTime.Now:HH:mm:ss}";
+                Debug.Log(
+                    $"RobotPlacement JSON save complete: {m_tableMarkerToRobotBaseOutputPath}, " +
+                    $"reason={reason}, bytes={fileInfo.Length}, T_TableMarker_RobotBase={FormatSe3(tableMarkerToRobotBase)} 6D={Format6D(tableMarkerToRobotBase)}");
+                return true;
+            }
+            catch (Exception e)
+            {
+                m_lastJsonSaveStatus = $"json save failed: {e.GetType().Name}";
+                Debug.LogError($"RobotPlacement failed to save T_TableMarker_RobotBase to {m_tableMarkerToRobotBaseOutputPath}: {e}");
+                return false;
+            }
+        }
+
+        private bool WriteVrRobotBaseOutput(PoseValue vrRobotBase, string reason)
+        {
+            var directory = Path.Combine(Application.persistentDataPath, m_poseDebugLogDirectoryName);
+            Directory.CreateDirectory(directory);
+            if (string.IsNullOrEmpty(m_vrRobotBaseOutputPath))
+            {
+                m_vrRobotBaseOutputPath = Path.Combine(directory, m_vrRobotBaseOutputFileName);
+            }
+
+            try
+            {
+                File.WriteAllText(m_vrRobotBaseOutputPath, JsonUtility.ToJson(PoseMetadata.From(vrRobotBase), true));
+                var fileInfo = new FileInfo(m_vrRobotBaseOutputPath);
+                m_lastJsonSaveStatus =
+                    $"json saved: {Path.GetFileName(m_vrRobotBaseOutputPath)} " +
+                    $"{fileInfo.Length} bytes @ {fileInfo.LastWriteTime:HH:mm:ss}";
+                Debug.Log(
+                    $"RobotPlacement JSON save complete: {m_vrRobotBaseOutputPath}, " +
+                    $"reason={reason}, bytes={fileInfo.Length}, T_VR_RobotBase={FormatSe3(vrRobotBase)} 6D={Format6D(vrRobotBase)}");
+                return true;
+            }
+            catch (Exception e)
+            {
+                m_lastJsonSaveStatus = $"json save failed: {e.GetType().Name}";
+                Debug.LogError($"RobotPlacement failed to save T_VR_RobotBase to {m_vrRobotBaseOutputPath}: {e}");
+                return false;
+            }
         }
 
         private void ToggleTrajectoryRecording()
@@ -2755,9 +2819,22 @@ namespace PassthroughCameraSamples.RobotPlacement
             return new PoseValue(inverseRotation * -pose.position, inverseRotation);
         }
 
-        private static PoseValue RightTcpToDetectedMarkerPose()
+        private PoseValue RightTcpToDetectedMarkerPose()
         {
-            return new PoseValue(Vector3.zero, Quaternion.AngleAxis(-90f, Vector3.up));
+            return new PoseValue(
+                m_robotProfile.right_tcp_to_detected_marker_position_meters,
+                m_robotProfile.RightTcpToDetectedMarkerRotation());
+        }
+
+        private PoseValue DetectedMarkerToRightTcpPose()
+        {
+            return Inverse(RightTcpToDetectedMarkerPose());
+        }
+
+        private PoseValue DetectedMarkerToLeftTcpPose()
+        {
+            var leftTcpLocalYFlip = new PoseValue(Vector3.zero, Quaternion.Euler(0f, 180f, 0f));
+            return Compose(DetectedMarkerToRightTcpPose(), leftTcpLocalYFlip);
         }
 
         private static PoseValue AveragePoses(List<PoseValue> poses)

@@ -78,11 +78,17 @@ namespace PassthroughCameraSamples.StartScene
         private List<RectTransform>[] m_insertedElements;
         private Vector3 m_menuOffset;
         private OVRCameraRig m_rig;
+        private Transform m_centerEye;
         private Dictionary<string, ToggleGroup> m_radioGroups = new();
         private LaserPointer m_lp;
 
         public bool IsHorizontal = false;
         public bool UsePanelCentricRelayout = false;
+        [SerializeField]
+        private bool m_followHead = true;
+        private Vector3 m_headLocalOffset = new(0f, -0.15f, 4.0f);
+        [SerializeField]
+        private float m_headFollowSharpness = 18f;
 
         public void Awake()
         {
@@ -91,6 +97,7 @@ namespace PassthroughCameraSamples.StartScene
             m_menuOffset = transform.position;
             gameObject.SetActive(false);
             m_rig = FindFirstObjectByType<OVRCameraRig>();
+            m_centerEye = ResolveHeadTransform();
             for (var i = 0; i < m_toEnable.Count; ++i)
             {
                 m_toEnable[i].SetActive(false);
@@ -135,11 +142,18 @@ namespace PassthroughCameraSamples.StartScene
         {
             Relayout();
             gameObject.SetActive(true);
-            transform.position = m_rig.transform.TransformPoint(m_menuOffset);
-            var newEulerRot = m_rig.transform.rotation.eulerAngles;
-            newEulerRot.x = 0.0f;
-            newEulerRot.z = 0.0f;
-            transform.eulerAngles = newEulerRot;
+            if (m_followHead)
+            {
+                PositionAtHead(true);
+            }
+            else if (m_rig != null)
+            {
+                transform.position = m_rig.transform.TransformPoint(m_menuOffset);
+                var newEulerRot = m_rig.transform.rotation.eulerAngles;
+                newEulerRot.x = 0.0f;
+                newEulerRot.z = 0.0f;
+                transform.eulerAngles = newEulerRot;
+            }
 
             if (m_reEnable == null || m_reEnable.Length < m_toDisable.Count) m_reEnable = new bool[m_toDisable.Count];
             m_reEnable.Initialize();
@@ -164,6 +178,59 @@ namespace PassthroughCameraSamples.StartScene
             {
                 m_targetContentPanels[i].gameObject.SetActive(m_insertedElements[i].Count > 0);
             }
+        }
+
+        private void LateUpdate()
+        {
+            if (m_followHead && gameObject.activeSelf)
+            {
+                PositionAtHead(false);
+            }
+        }
+
+        private void PositionAtHead(bool instant)
+        {
+            var head = ResolveHeadTransform();
+            if (head == null)
+            {
+                return;
+            }
+
+            var flatForward = Vector3.ProjectOnPlane(head.forward, Vector3.up);
+            if (flatForward.sqrMagnitude < 0.0001f)
+            {
+                flatForward = Vector3.forward;
+            }
+
+            flatForward.Normalize();
+            var targetPosition =
+                head.position +
+                head.right * m_headLocalOffset.x +
+                Vector3.up * m_headLocalOffset.y +
+                flatForward * m_headLocalOffset.z;
+            var targetRotation = Quaternion.LookRotation(flatForward, Vector3.up);
+            if (instant || m_headFollowSharpness <= 0f)
+            {
+                transform.SetPositionAndRotation(targetPosition, targetRotation);
+                return;
+            }
+
+            var t = 1f - Mathf.Exp(-m_headFollowSharpness * Time.unscaledDeltaTime);
+            transform.position = Vector3.Lerp(transform.position, targetPosition, t);
+            transform.rotation = Quaternion.Slerp(transform.rotation, targetRotation, t);
+        }
+
+        private Transform ResolveHeadTransform()
+        {
+            if (m_centerEye != null)
+            {
+                return m_centerEye;
+            }
+
+            m_centerEye = Camera.main != null
+                ? Camera.main.transform
+                : GameObject.Find("CenterEyeAnchor")?.transform;
+            return m_centerEye;
         }
 
         public void Hide()

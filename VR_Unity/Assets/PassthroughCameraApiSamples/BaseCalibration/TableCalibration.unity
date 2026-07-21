@@ -14553,7 +14553,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   m_cameraAccess: {fileID: 59405327}
-  m_requestedResolution: {x: 320, y: 240}
+  m_requestedResolution: {x: 1280, y: 960}
   m_maxFramerate: 30
   m_arucoDictionary: 1
   m_targetMarkerId: 1
@@ -14571,7 +14571,7 @@ MonoBehaviour:
   m_saveButtonLocalPosition: {x: 0, y: 0.05, z: 1.2}
   m_captureDirectoryName: BaseCalibrationCaptures
   m_meanVrTableMarkerOutputFileName: T_VR_TableMarker.json
-  m_detectionDownsampleFactor: 2
+  m_detectionDownsampleFactor: 1
   m_performanceLogIntervalSeconds: 1
   m_debugImageSaveCount: 0
   m_debugImageSaveIntervalSeconds: 1

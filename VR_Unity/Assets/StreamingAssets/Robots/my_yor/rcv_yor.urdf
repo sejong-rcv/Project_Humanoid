@@ -137,12 +137,12 @@
     <child link="lift_column" />
   </joint>
   <joint name="lift_column_to_stage1" type="fixed">
-    <origin xyz="0.05526 0.47088 0" rpy="0 -0 0" />
+    <origin xyz="0.05526 0.54212 0" rpy="0 -0 0" />
     <parent link="lift_column" />
     <child link="lift_stage1" />
   </joint>
   <joint name="stage1_to_stage2" type="fixed">
-    <origin xyz="9.71445e-17 0.341078 2.77556e-17" rpy="6.4601e-17 -7.7554e-18 1.29024e-33" />
+    <origin xyz="9.71445e-17 0.35 2.77556e-17" rpy="6.4601e-17 -7.7554e-18 1.29024e-33" />
     <parent link="lift_stage1" />
     <child link="lift_stage2" />
   </joint>
@@ -396,7 +396,7 @@
     </visual>
   </link>
   <joint name="left_yor_to_tcp" type="fixed">
-    <origin xyz="0.01326 0.01 0.178" rpy="0 0 0" />
+    <origin xyz="0.01326 -0.01 0.178" rpy="0 0 0" />
     <parent link="left_yor_gripper" />
     <child link="left_tcp" />
   </joint>
@@ -640,7 +640,7 @@
     </visual>
   </link>
   <joint name="right_yor_to_tcp" type="fixed">
-    <origin xyz="0.01326 -0.01 0.178" rpy="0 0 0" />
+    <origin xyz="0.01326 0.01 0.178" rpy="0 0 0" />
     <parent link="right_yor_gripper" />
     <child link="right_tcp" />
   </joint>

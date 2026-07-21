@@ -19,7 +19,7 @@ namespace PassthroughCameraSamples.BaseCalibration
     public class BaseCalibrationManager : MonoBehaviour
     {
         [SerializeField] private PassthroughCameraAccess m_cameraAccess;
-        [SerializeField] private Vector2Int m_requestedResolution = new(320, 240);
+        [SerializeField] private Vector2Int m_requestedResolution = new(1280, 960);
         [SerializeField] private int m_maxFramerate = 30;
         [SerializeField] private ArucoDictionary m_arucoDictionary = ArucoDictionary.Dict6X6_100;
         [SerializeField] private int m_targetMarkerId = 1;
@@ -37,7 +37,7 @@ namespace PassthroughCameraSamples.BaseCalibration
         [SerializeField] private Vector3 m_saveButtonLocalPosition = new(0f, 0.05f, 1.2f);
         [SerializeField] private string m_captureDirectoryName = "BaseCalibrationCaptures";
         [SerializeField] private string m_meanVrTableMarkerOutputFileName = "T_VR_TableMarker.json";
-        [SerializeField] private int m_detectionDownsampleFactor = 2;
+        [SerializeField] private int m_detectionDownsampleFactor = 1;
         [SerializeField] private float m_performanceLogIntervalSeconds = 1f;
         [SerializeField] private int m_debugImageSaveCount;
         [SerializeField] private float m_debugImageSaveIntervalSeconds = 1f;
@@ -45,6 +45,8 @@ namespace PassthroughCameraSamples.BaseCalibration
         [SerializeField] private int m_cameraBoundsDashesPerEdge = 16;
 
         private RectTransform m_markerRoot;
+        private RawImage m_cameraRawImage;
+        private Text m_cameraFovText;
         private Text m_statusText;
         private MarkerOverlay m_markerOverlay;
         private Transform m_head;
@@ -77,6 +79,7 @@ namespace PassthroughCameraSamples.BaseCalibration
         private float m_hoverStartedAt;
         private int m_nextSampleIndex;
         private string m_lastStatusMessage;
+        private string m_lastJsonSaveStatus;
         private string m_lastNativeDiagnostic;
         private int m_savedDebugImageCount;
         private float m_nextDebugImageSaveTime;
@@ -105,6 +108,7 @@ namespace PassthroughCameraSamples.BaseCalibration
 
             var texture = m_cameraAccess.GetTexture();
             var resolution = m_cameraAccess.CurrentResolution;
+            m_cameraRawImage.texture = texture;
             SetOverlayAspect(resolution.x, resolution.y);
             LogCameraInputConfiguration(texture, resolution);
             SetStatus($"Table marker ID {m_targetMarkerId}\nSamples: 0");
@@ -125,6 +129,7 @@ namespace PassthroughCameraSamples.BaseCalibration
         {
             UpdateSaveControlsPose();
             UpdateRayVisuals();
+            UpdateRawCameraPreview();
 
             if (!IsCameraReady(m_cameraAccess))
             {
@@ -271,8 +276,33 @@ namespace PassthroughCameraSamples.BaseCalibration
             imageRect.anchorMax = Vector2.one;
             imageRect.offsetMin = Vector2.zero;
             imageRect.offsetMax = Vector2.zero;
-            var rawImage = imageGo.AddComponent<RawImage>();
-            rawImage.enabled = false;
+            m_cameraRawImage = imageGo.AddComponent<RawImage>();
+            m_cameraRawImage.raycastTarget = false;
+            m_cameraRawImage.uvRect = new Rect(
+                m_overlayFlipX ? 1f : 0f,
+                m_overlayFlipY ? 1f : 0f,
+                m_overlayFlipX ? -1f : 1f,
+                m_overlayFlipY ? -1f : 1f);
+            m_cameraRawImage.enabled = false;
+
+            var fovTextGo = new GameObject("CameraFovText");
+            fovTextGo.transform.SetParent(canvasGo.transform, false);
+            var fovTextRect = fovTextGo.AddComponent<RectTransform>();
+            fovTextRect.anchorMin = new Vector2(1f, 0.5f);
+            fovTextRect.anchorMax = new Vector2(1f, 0.5f);
+            fovTextRect.pivot = new Vector2(0f, 0.5f);
+            fovTextRect.anchoredPosition = new Vector2(24f, 0f);
+            fovTextRect.sizeDelta = new Vector2(320f, 160f);
+            m_cameraFovText = fovTextGo.AddComponent<Text>();
+            m_cameraFovText.alignment = TextAnchor.MiddleLeft;
+            m_cameraFovText.font = Resources.GetBuiltinResource<Font>("Arial.ttf");
+            m_cameraFovText.fontSize = 30;
+            m_cameraFovText.color = Color.white;
+            m_cameraFovText.verticalOverflow = VerticalWrapMode.Overflow;
+            m_cameraFovText.enabled = false;
+            var fovTextOutline = fovTextGo.AddComponent<Outline>();
+            fovTextOutline.effectColor = Color.black;
+            fovTextOutline.effectDistance = new Vector2(2f, -2f);
 
             var markerRootGo = new GameObject("MarkerOverlay");
             markerRootGo.transform.SetParent(imageGo.transform, false);
@@ -299,6 +329,47 @@ namespace PassthroughCameraSamples.BaseCalibration
             m_statusText.fontSize = 28;
             m_statusText.color = Color.green;
             m_statusText.verticalOverflow = VerticalWrapMode.Overflow;
+        }
+
+        private void UpdateRawCameraPreview()
+        {
+            if (m_cameraRawImage == null)
+            {
+                return;
+            }
+
+            var showPreview = IsCameraReady(m_cameraAccess) &&
+                              (OVRInput.Get(OVRInput.RawButton.A) || OVRInput.Get(OVRInput.RawButton.X));
+            if (showPreview && m_cameraRawImage.texture == null)
+            {
+                m_cameraRawImage.texture = m_cameraAccess.GetTexture();
+            }
+
+            var previewVisible = showPreview && m_cameraRawImage.texture != null;
+            m_cameraRawImage.enabled = previewVisible;
+            UpdateCameraFovText(previewVisible);
+        }
+
+        private void UpdateCameraFovText(bool visible)
+        {
+            if (m_cameraFovText == null)
+            {
+                return;
+            }
+
+            m_cameraFovText.enabled = visible;
+            if (!visible)
+            {
+                return;
+            }
+
+            var leftRay = m_cameraAccess.ViewportPointToRay(new Vector2(0f, 0.5f));
+            var rightRay = m_cameraAccess.ViewportPointToRay(new Vector2(1f, 0.5f));
+            var bottomRay = m_cameraAccess.ViewportPointToRay(new Vector2(0.5f, 0f));
+            var topRay = m_cameraAccess.ViewportPointToRay(new Vector2(0.5f, 1f));
+            var horizontalFov = Vector3.Angle(leftRay.direction, rightRay.direction);
+            var verticalFov = Vector3.Angle(bottomRay.direction, topRay.direction);
+            m_cameraFovText.text = $"LEFT CAMERA FOV\nH  {horizontalFov:F2} deg\nV  {verticalFov:F2} deg";
         }
 
         private void CreateSession()
@@ -844,7 +915,7 @@ namespace PassthroughCameraSamples.BaseCalibration
             };
             m_sessionMetadata.samples.Add(sample);
             UpdateSummaryAndPreview();
-            SetStatus($"Saved sample {sample.sample_index:D3}\nSamples: {m_sessionMetadata.samples.Count}");
+            SetStatus($"Saved sample {sample.sample_index:D3}\nSamples: {m_sessionMetadata.samples.Count}\n{m_lastJsonSaveStatus}");
             Debug.Log($"Saved BaseCalibration sample #{sample.sample_index:D3}: {m_sessionDir}");
         }
 
@@ -909,7 +980,9 @@ namespace PassthroughCameraSamples.BaseCalibration
             var path = Path.Combine(m_sessionDir, fileName);
             File.WriteAllText(path, JsonUtility.ToJson(PoseMetadata.From(pose), true));
             setPath?.Invoke(path);
-            Debug.Log($"Wrote BaseCalibration session output: {path}");
+            var fileInfo = new FileInfo(path);
+            m_lastJsonSaveStatus = $"json saved: {fileName} {fileInfo.Length} bytes @ {DateTime.Now:HH:mm:ss}";
+            Debug.Log($"BaseCalibration JSON save complete: {path}, bytes={fileInfo.Length}");
         }
 
         private static void SetWorldLine(LineRenderer line, Vector3 start, Vector3 end)
