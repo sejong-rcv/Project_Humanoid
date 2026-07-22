@@ -33,6 +33,7 @@ namespace PassthroughCameraSamples.UMICalibration
         [SerializeField] private Vector3 m_previewLocalPosition = new(0f, 0f, 1.1f);
         [SerializeField] private Vector2 m_previewSize = new(960f, 720f);
         [SerializeField] private float m_previewScale = 0.001f;
+        [SerializeField] private Vector3 m_statusLocalPosition = new(-0.48f, 0.27f, 1.1f);
 
         private bool m_captureInProgress;
         private string m_sessionId;
@@ -40,6 +41,12 @@ namespace PassthroughCameraSamples.UMICalibration
         private int m_nextCaptureIndex = 1;
         private TextMesh m_statusText;
         private Coroutine m_clearStatusCoroutine;
+        private Transform m_leftController;
+        private Transform m_rightController;
+        private PoseValue m_leftFirstCapturePose;
+        private PoseValue m_rightFirstCapturePose;
+        private bool m_hasLeftFirstCapturePose;
+        private bool m_hasRightFirstCapturePose;
         private readonly UMICalibrationOutput m_output = new();
         private readonly Dictionary<string, int> m_perCameraCounts = new();
         private float[] m_markerCorners;
@@ -62,6 +69,8 @@ namespace PassthroughCameraSamples.UMICalibration
             DisableRuntimeRecenter();
             m_leftCameraAccess = FindOrCreateCameraAccess(PassthroughCameraAccess.CameraPositionType.Left, m_leftCameraAccess);
             m_rightCameraAccess = FindOrCreateCameraAccess(PassthroughCameraAccess.CameraPositionType.Right, m_rightCameraAccess);
+            m_leftController = GameObject.Find("LeftControllerAnchor")?.transform;
+            m_rightController = GameObject.Find("RightControllerAnchor")?.transform;
             m_markerCorners = new float[ArucoNative.CornerFloatsPerMarker];
             m_axisPoints = new float[ArucoNative.AxisPointFloatsPerMarker];
             m_markerPose = new float[ArucoNative.PoseFloatsPerMarker];
@@ -81,6 +90,7 @@ namespace PassthroughCameraSamples.UMICalibration
         {
             UpdateRawCameraPreview();
             UpdateLiveMarkerDetection();
+            UpdateIdleStatus();
 
             if (m_captureInProgress)
             {
@@ -272,6 +282,7 @@ namespace PassthroughCameraSamples.UMICalibration
 
             if (savedCount > 0)
             {
+                RememberFirstCapturePose(controllerPose.ToPoseValue());
                 UpdateSummary();
                 WriteCalibrationOutput();
                 ShowStatus($"Saved\n#{captureIndex:D3}\n+{savedCount}", 2f);
@@ -486,6 +497,25 @@ namespace PassthroughCameraSamples.UMICalibration
             return targetController == TargetController.Left ? "left_controller" : "right_controller";
         }
 
+        private void RememberFirstCapturePose(PoseValue controllerPose)
+        {
+            if (m_targetController == TargetController.Left)
+            {
+                if (!m_hasLeftFirstCapturePose)
+                {
+                    m_leftFirstCapturePose = controllerPose;
+                    m_hasLeftFirstCapturePose = true;
+                }
+                return;
+            }
+
+            if (!m_hasRightFirstCapturePose)
+            {
+                m_rightFirstCapturePose = controllerPose;
+                m_hasRightFirstCapturePose = true;
+            }
+        }
+
         private void CreateCameraPreview()
         {
             var centerEye = GameObject.Find("CenterEyeAnchor");
@@ -653,16 +683,63 @@ namespace PassthroughCameraSamples.UMICalibration
 
             var go = new GameObject("UMICalibrationStatusText");
             go.transform.SetParent(centerEye.transform, false);
-            go.transform.localPosition = new Vector3(0f, -0.22f, 1.1f);
+            go.transform.localPosition = m_statusLocalPosition;
             go.transform.localRotation = Quaternion.identity;
-            go.transform.localScale = Vector3.one * 0.01f;
 
             m_statusText = go.AddComponent<TextMesh>();
-            m_statusText.anchor = TextAnchor.MiddleCenter;
-            m_statusText.alignment = TextAlignment.Center;
-            m_statusText.fontSize = 48;
+            m_statusText.anchor = TextAnchor.UpperLeft;
+            m_statusText.alignment = TextAlignment.Left;
+            m_statusText.fontSize = 42;
+            m_statusText.characterSize = 0.006f;
             m_statusText.color = Color.green;
-            m_statusText.text = "Y: save right  B: save left\nHold either trigger: raw camera";
+            m_statusText.text = BuildIdleStatus();
+        }
+
+        private void UpdateIdleStatus()
+        {
+            if (m_statusText == null || m_captureInProgress || m_clearStatusCoroutine != null)
+            {
+                return;
+            }
+
+            m_statusText.text = BuildIdleStatus();
+        }
+
+        private string BuildIdleStatus()
+        {
+            m_leftController ??= GameObject.Find("LeftControllerAnchor")?.transform;
+            m_rightController ??= GameObject.Find("RightControllerAnchor")?.transform;
+            var status =
+                $"Y: save right  B: save left  samples: {m_output.sample_count}\n" +
+                "trigger: raw camera\n" +
+                $"L {ControllerPoseSummary(m_leftController)}\n" +
+                $"R {ControllerPoseSummary(m_rightController)}";
+            if (m_hasLeftFirstCapturePose)
+            {
+                status += $"\nL first {PoseSummary(m_leftFirstCapturePose)}";
+            }
+            if (m_hasRightFirstCapturePose)
+            {
+                status += $"\nR first {PoseSummary(m_rightFirstCapturePose)}";
+            }
+            return status;
+        }
+
+        private static string ControllerPoseSummary(Transform controller)
+        {
+            if (controller == null)
+            {
+                return "pose: unavailable";
+            }
+
+            return PoseSummary(new PoseValue(controller.position, controller.rotation));
+        }
+
+        private static string PoseSummary(PoseValue pose)
+        {
+            return
+                $"p({pose.position.x:F3},{pose.position.y:F3},{pose.position.z:F3}) " +
+                $"q({pose.rotation.x:F3},{pose.rotation.y:F3},{pose.rotation.z:F3},{pose.rotation.w:F3})";
         }
 
         private void ShowStatus(string message, float clearAfterSeconds = 0f)
@@ -688,7 +765,7 @@ namespace PassthroughCameraSamples.UMICalibration
             yield return new WaitForSeconds(seconds);
             if (m_statusText != null)
             {
-                m_statusText.text = $"Y: right  B: left\nHold trigger: camera\nsamples: {m_output.sample_count}";
+                m_statusText.text = BuildIdleStatus();
             }
             m_clearStatusCoroutine = null;
         }

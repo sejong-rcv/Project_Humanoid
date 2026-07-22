@@ -28,7 +28,7 @@ namespace PassthroughCameraSamples.RealTrajectorySend
             BindingFlags.Instance | BindingFlags.NonPublic);
 
         [SerializeField] private string m_robotMarkerCaptureDirectoryName = "RobotMarkerCalibrationCaptures";
-        [SerializeField] private string m_tableCalibrationCaptureDirectoryName = "BaseCalibrationCaptures";
+        [SerializeField] private string m_tableCalibrationCaptureDirectoryName = "TableCalibrationCaptures";
         [SerializeField] private string m_tableMarkerToRobotMarkerSessionFileName = "T_TableMarker_RobotMarker.json";
         [SerializeField] private string m_meanVrTableMarkerSessionFileName = "T_VR_TableMarker.json";
         [SerializeField] private string m_robotQposStreamingRelativePath = "RobotMarkerCalibrationInputs/robot_qpos.json";
@@ -113,15 +113,18 @@ namespace PassthroughCameraSamples.RealTrajectorySend
         private float m_zmqPayloadHz;
         private float m_zmqFreshCameraHz;
         private float m_zmqUpdateHz;
+        private float m_zmqEeRotationDifferenceDeg;
+        private bool m_hasZmqEeRotationDifference;
         private float m_nextZmqPoseLogTime;
         private byte[] m_zmqCachedImageBytes;
         private int m_zmqCachedImageWidth;
         private int m_zmqCachedImageHeight;
         private int m_zmqCachedImageChannels;
         private DateTime m_zmqCachedCameraTimestampUtc;
-        private long m_zmqCachedCameraTimestampNsMonotonic;
-        private bool m_zmqHasCachedCameraTimestamp;
-        private bool m_zmqHasCachedImage;
+        private long m_zmqLastObservedCameraTimestampNsMonotonic;
+        private PoseValue m_zmqCachedLeftTcp;
+        private PoseValue m_zmqCachedRightTcp;
+        private bool m_zmqHasPendingCameraBundle;
         private string m_zmqLastError = "";
         private bool m_hasLeftControllerToTcp;
         private bool m_hasRightControllerToTcp;
@@ -1355,10 +1358,14 @@ namespace PassthroughCameraSamples.RealTrajectorySend
             var camera = cameraReady ? "ok" : "waiting";
             var error = string.IsNullOrEmpty(m_zmqLastError) ? "none" : m_zmqLastError;
             var image = m_zmqSendImage ? $"on, camera {camera}" : "off";
+            var eeRotationDifference = m_hasZmqEeRotationDifference
+                ? $"{m_zmqEeRotationDifferenceDeg:F1} deg"
+                : "--";
             var status =
                 $"zmq/seq: {ready} ({m_zmqSequence})\n" +
                 $"image/ee/payload: {m_zmqFreshCameraHz:F1}/{m_zmqEePoseHz:F1}/{m_zmqPayloadHz:F1} Hz " +
-                $"(target {m_zmqPublishRateHz:F1})";
+                $"(target {m_zmqPublishRateHz:F1})\n" +
+                $"ee rotation diff: {eeRotationDifference} (0 = parallel)";
             var hasIssue = !m_hasCurrentPlacementPose ||
                            (m_zmqSendImage && !cameraReady) ||
                            !string.IsNullOrEmpty(m_zmqLastError);
@@ -1407,6 +1414,9 @@ namespace PassthroughCameraSamples.RealTrajectorySend
         private void StartRealtimeZmqPublisher()
         {
             StopRealtimeZmqPublisher();
+            m_zmqHasPendingCameraBundle = false;
+            m_zmqLastObservedCameraTimestampNsMonotonic = 0;
+            m_hasZmqEeRotationDifference = false;
             m_zmqPublisher = new RealtimeZmqPublisher();
             if (m_zmqPublisher.TryBind(m_zmqBindAddress, out var status))
             {
@@ -1457,20 +1467,39 @@ namespace PassthroughCameraSamples.RealTrajectorySend
                 return;
             }
 
-            if (m_zmqHasCachedImage && !m_cameraAccess.IsUpdatedThisFrame)
+            if (!m_cameraAccess.IsUpdatedThisFrame)
             {
                 return;
             }
 
+            if (!TryGetCameraTimestampNsMonotonic(m_cameraAccess, out var cameraTimestampNsMonotonic) ||
+                cameraTimestampNsMonotonic <= 0)
+            {
+                m_zmqLastError = "camera monotonic timestamp unavailable";
+                return;
+            }
+
+            if (cameraTimestampNsMonotonic == m_zmqLastObservedCameraTimestampNsMonotonic)
+            {
+                return;
+            }
+
+            m_zmqLastObservedCameraTimestampNsMonotonic = cameraTimestampNsMonotonic;
+            m_zmqWindowFreshCameraFrameCount++;
+            var cameraTimestampUtc = m_cameraAccess.Timestamp.ToUniversalTime();
             if (!TryReadCameraBytesForZmq(
                     out var imageBytes,
                     out var width,
                     out var height,
-                    out var channels,
-                    out var updatedThisFrame,
-                    out var cameraTimestampUtc,
-                    out var cameraTimestampNsMonotonic))
+                    out var channels))
             {
+                return;
+            }
+
+            var cameraTimestampSeconds = cameraTimestampNsMonotonic * 1e-9;
+            if (!TryReadArmTcpForZmq(true, cameraTimestampSeconds, out var leftTcp, out var rightTcp))
+            {
+                m_zmqLastError = "missing timestamp-aligned left/right TCP pose";
                 return;
             }
 
@@ -1479,13 +1508,10 @@ namespace PassthroughCameraSamples.RealTrajectorySend
             m_zmqCachedImageHeight = height;
             m_zmqCachedImageChannels = channels;
             m_zmqCachedCameraTimestampUtc = cameraTimestampUtc;
-            m_zmqCachedCameraTimestampNsMonotonic = cameraTimestampNsMonotonic;
-            m_zmqHasCachedCameraTimestamp = cameraTimestampNsMonotonic > 0;
-            m_zmqHasCachedImage = true;
-            if (updatedThisFrame)
-            {
-                m_zmqWindowFreshCameraFrameCount++;
-            }
+            m_zmqCachedLeftTcp = leftTcp;
+            m_zmqCachedRightTcp = rightTcp;
+            m_zmqHasPendingCameraBundle = true;
+            m_zmqWindowEePoseCount++;
         }
 
         private static float NextScheduledTime(float previousNextTime, float now, float interval)
@@ -1509,38 +1535,30 @@ namespace PassthroughCameraSamples.RealTrajectorySend
 
             var unixSeconds = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() / 1000.0;
             var hasCameraTimestamp = false;
-            var cameraTimestampSeconds = 0.0;
             byte[] imageBytes = null;
             string json;
+            PoseValue leftTcp;
+            PoseValue rightTcp;
             if (m_zmqSendImage)
             {
-                if (!m_zmqHasCachedImage)
+                if (!m_zmqHasPendingCameraBundle)
                 {
-                    m_zmqLastError = "camera not ready";
-                    return;
-                }
-
-                if (!m_zmqHasCachedCameraTimestamp)
-                {
-                    m_zmqLastError = "camera monotonic timestamp unavailable";
                     return;
                 }
 
                 imageBytes = m_zmqCachedImageBytes;
                 hasCameraTimestamp = true;
-                cameraTimestampSeconds = m_zmqCachedCameraTimestampNsMonotonic * 1e-9;
                 unixSeconds = (m_zmqCachedCameraTimestampUtc.ToUniversalTime() - DateTime.UnixEpoch).TotalSeconds;
+                leftTcp = m_zmqCachedLeftTcp;
+                rightTcp = m_zmqCachedRightTcp;
             }
-
-            if (!TryReadArmTcpForZmq(hasCameraTimestamp, cameraTimestampSeconds, out var leftTcp, out var rightTcp))
+            else if (!TryReadArmTcpForZmq(false, 0.0, out leftTcp, out rightTcp))
             {
-                m_zmqLastError = hasCameraTimestamp
-                    ? "missing timestamp-aligned left/right TCP pose"
-                    : "missing left/right TCP pose";
+                m_zmqLastError = "missing left/right TCP pose";
                 return;
             }
 
-            var seq = ++m_zmqSequence;
+            var seq = m_zmqSequence + 1;
             if (m_zmqSendImage)
             {
                 json = BuildZmqJson(
@@ -1558,12 +1576,25 @@ namespace PassthroughCameraSamples.RealTrajectorySend
             }
 
             var jsonBytes = Encoding.UTF8.GetBytes(json);
-            m_zmqWindowEePoseCount++;
+            if (!m_zmqSendImage)
+            {
+                m_zmqWindowEePoseCount++;
+            }
+
             if (m_zmqPublisher.TrySend(jsonBytes, imageBytes, out var status))
             {
+                m_zmqSequence = seq;
                 m_zmqStatus = status;
                 m_zmqLastError = "";
                 m_zmqWindowPayloadCount++;
+                m_zmqEeRotationDifferenceDeg = Quaternion.Angle(
+                    NormalizeQuaternion(leftTcp.rotation),
+                    NormalizeQuaternion(rightTcp.rotation));
+                m_hasZmqEeRotationDifference = true;
+                if (hasCameraTimestamp)
+                {
+                    m_zmqHasPendingCameraBundle = false;
+                }
                 LogTransmittedRobotFrameEePose(seq, leftTcp, rightTcp);
             }
             else
@@ -1670,18 +1701,12 @@ namespace PassthroughCameraSamples.RealTrajectorySend
             out byte[] image,
             out int width,
             out int height,
-            out int channels,
-            out bool updatedThisFrame,
-            out DateTime cameraTimestampUtc,
-            out long cameraTimestampNsMonotonic)
+            out int channels)
         {
             image = null;
             width = 0;
             height = 0;
             channels = 0;
-            updatedThisFrame = false;
-            cameraTimestampUtc = default;
-            cameraTimestampNsMonotonic = 0;
             if (!IsCameraReady(m_cameraAccess))
             {
                 return false;
@@ -1693,9 +1718,6 @@ namespace PassthroughCameraSamples.RealTrajectorySend
             width = resolution.x;
             height = resolution.y;
             channels = m_zmqSendRgb ? 3 : 4;
-            updatedThisFrame = m_cameraAccess.IsUpdatedThisFrame;
-            cameraTimestampUtc = m_cameraAccess.Timestamp.ToUniversalTime();
-            TryGetCameraTimestampNsMonotonic(m_cameraAccess, out cameraTimestampNsMonotonic);
             image = m_zmqSendRgb
                 ? CopyRgbBytes(pixels, pixelCount)
                 : CopyRgbaBytes(pixels, pixelCount);

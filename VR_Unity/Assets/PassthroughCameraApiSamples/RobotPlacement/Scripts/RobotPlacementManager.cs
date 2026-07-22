@@ -26,7 +26,7 @@ namespace PassthroughCameraSamples.RobotPlacement
             BindingFlags.Instance | BindingFlags.NonPublic);
 
         [SerializeField] private string m_robotMarkerCaptureDirectoryName = "RobotMarkerCalibrationCaptures";
-        [SerializeField] private string m_tableCalibrationCaptureDirectoryName = "BaseCalibrationCaptures";
+        [SerializeField] private string m_tableCalibrationCaptureDirectoryName = "TableCalibrationCaptures";
         [SerializeField] private string m_tableMarkerToRobotMarkerSessionFileName = "T_TableMarker_RobotMarker.json";
         [SerializeField] private string m_meanVrTableMarkerSessionFileName = "T_VR_TableMarker.json";
         [SerializeField] private string m_robotQposStreamingRelativePath = "RobotMarkerCalibrationInputs/robot_qpos.json";

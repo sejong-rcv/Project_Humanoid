@@ -129,7 +129,7 @@ session metadata: vr_robot_base samples
 
 ### 결과물
 ```text
-BaseCalibrationCaptures/{session_id}/
+TableCalibrationCaptures/{session_id}/
 T_VR_TableMarker.json
 ```
 
@@ -148,7 +148,7 @@ T_VR_TableMarker.json
 ```text
 RobotMarkerCalibrationInputs/{robot_id}/T_RobotBase_RightEE.json
 RobotMarkerCalibrationInputs/{robot_id}/robot_qpos.json
-BaseCalibrationCaptures/**/T_VR_TableMarker.json
+TableCalibrationCaptures/**/T_VR_TableMarker.json
 RobotMarkerCalibrationCaptures/{robot_id}/**/T_TableMarker_RobotMarker.json
 UMICalibrationCaptures/**/controller_marker_calibration_*_controller.json
 ```

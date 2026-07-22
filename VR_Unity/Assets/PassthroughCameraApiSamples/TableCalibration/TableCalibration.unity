@@ -14569,7 +14569,7 @@ MonoBehaviour:
   m_hoverActivationSeconds: 2
   m_rayMaxDistance: 5
   m_saveButtonLocalPosition: {x: 0, y: 0.05, z: 1.2}
-  m_captureDirectoryName: BaseCalibrationCaptures
+  m_captureDirectoryName: TableCalibrationCaptures
   m_meanVrTableMarkerOutputFileName: T_VR_TableMarker.json
   m_detectionDownsampleFactor: 1
   m_performanceLogIntervalSeconds: 1

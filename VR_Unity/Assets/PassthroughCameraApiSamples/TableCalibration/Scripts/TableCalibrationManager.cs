@@ -35,7 +35,7 @@ namespace PassthroughCameraSamples.TableCalibration
         [SerializeField] private float m_hoverActivationSeconds = 2f;
         [SerializeField] private float m_rayMaxDistance = 5f;
         [SerializeField] private Vector3 m_saveButtonLocalPosition = new(0f, 0.05f, 1.2f);
-        [SerializeField] private string m_captureDirectoryName = "BaseCalibrationCaptures";
+        [SerializeField] private string m_captureDirectoryName = "TableCalibrationCaptures";
         [SerializeField] private string m_meanVrTableMarkerOutputFileName = "T_VR_TableMarker.json";
         [SerializeField] private int m_detectionDownsampleFactor = 1;
         [SerializeField] private float m_performanceLogIntervalSeconds = 1f;
