@@ -14562,8 +14562,6 @@ MonoBehaviour:
   m_axisLengthMeters: 0.02
   m_targetController: 1
   m_captureDirectoryName: UMICalibrationCaptures
-  m_saveDebugComparisonPacket: 1
-  m_debugComparisonDirectoryName: debug_compare
   m_statusLocalPosition: {x: -0.48, y: 0.27, z: 1.1}
 --- !u!4 &782307910003
 Transform:

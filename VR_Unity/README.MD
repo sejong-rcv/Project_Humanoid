@@ -65,11 +65,9 @@ Assets/StreamingAssets/RobotProfiles/rcv_worker.json
 ```text
 UMICalibrationCaptures/controller_marker_calibration_left_controller.json
 UMICalibrationCaptures/controller_marker_calibration_right_controller.json
-UMICalibrationCaptures/debug_compare/
 ```
 
 - calibration JSON의 `mean_controller_marker`: controller 기준 detected marker pose
-- `debug_compare/`: camera별 raw/detection 비교 packet (`m_saveDebugComparisonPacket` 활성 시)
 
 ### RealTrajectorySend 연계
 - UMI Calibration 결과는 physical controller 기준으로 저장:
