@@ -8,7 +8,7 @@ using UnityEngine.EventSystems;
 namespace PassthroughCameraSamples.StartScene
 {
     [MetaCodeSample("PassthroughCameraApiSamples-StartScene")]
-    public class HandedInputSelector : MonoBehaviour
+    public class StartSceneInputService : MonoBehaviour
     {
         private OVRCameraRig m_cameraRig;
         private OVRInputModule m_inputModule;

@@ -1,16 +1,17 @@
 // Copyright (c) Meta Platforms, Inc. and affiliates.
 // Original Source code from Oculus Starter Samples (https://github.com/oculus-samples/Unity-StarterSamples)
 
+using System;
 using System.Collections.Generic;
+using System.IO;
 using Meta.XR.Samples;
-using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
 
 namespace PassthroughCameraSamples.StartScene
 {
     [MetaCodeSample("PassthroughCameraApiSamples-StartScene")]
-    public class DebugUIBuilder : MonoBehaviour
+    public class StartSceneView : MonoBehaviour
     {
         // room for extension:
         // support update funcs
@@ -27,25 +28,13 @@ namespace PassthroughCameraSamples.StartScene
         private RectTransform m_buttonPrefab = null;
 
         [SerializeField]
-        private RectTransform[] m_additionalButtonPrefab = null;
-
-        [SerializeField]
         private RectTransform m_labelPrefab = null;
-
-        [SerializeField]
-        private RectTransform m_sliderPrefab = null;
 
         [SerializeField]
         private RectTransform m_dividerPrefab = null;
 
         [SerializeField]
-        private RectTransform m_togglePrefab = null;
-
-        [SerializeField]
         private RectTransform m_radioPrefab = null;
-
-        [SerializeField]
-        private RectTransform m_textPrefab = null;
 
         [SerializeField]
         private GameObject m_uiHelpersToInstantiate = null;
@@ -61,15 +50,11 @@ namespace PassthroughCameraSamples.StartScene
         [SerializeField]
         private List<GameObject> m_toDisable = null;
 
-        public static DebugUIBuilder Instance;
+        public static StartSceneView Instance;
 
         public delegate void OnClick();
 
         public delegate void OnToggleValueChange(Toggle t);
-
-        public delegate void OnSlider(float f);
-
-        public delegate bool ActiveUpdate();
 
         public float ElementSpacing = 16.0f;
         public float MarginH = 16.0f;
@@ -82,8 +67,6 @@ namespace PassthroughCameraSamples.StartScene
         private Dictionary<string, ToggleGroup> m_radioGroups = new();
         private LaserPointer m_lp;
 
-        public bool IsHorizontal = false;
-        public bool UsePanelCentricRelayout = false;
         [SerializeField]
         private bool m_followHead = true;
         private Vector3 m_headLocalOffset = new(0f, -0.15f, 4.0f);
@@ -125,7 +108,7 @@ namespace PassthroughCameraSamples.StartScene
             if (!m_lp)
             {
                 Debug.LogError("Debug UI requires use of a LaserPointer and will not function without it. " +
-                            "Add one to your scene, or assign the UIHelpers prefab to the DebugUIBuilder in the inspector.");
+                            "Add one to your scene, or assign the UIHelpers prefab to the StartSceneView in the inspector.");
                 return;
             }
 
@@ -269,62 +252,8 @@ namespace PassthroughCameraSamples.StartScene
                     var r = elems[elemIdx];
                     r.anchoredPosition = new Vector2(x, y);
 
-                    if (IsHorizontal)
-                    {
-                        x += r.rect.width + ElementSpacing;
-                    }
-                    else
-                    {
-                        y -= r.rect.height + ElementSpacing;
-                    }
+                    y -= r.rect.height + ElementSpacing;
 
-                    maxWidth = Mathf.Max(r.rect.width + 2 * MarginH, maxWidth);
-                }
-
-                canvasRect.SetSizeWithCurrentAnchors(RectTransform.Axis.Horizontal, maxWidth);
-                canvasRect.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, -y + MarginV);
-            }
-        }
-
-        private void PanelCentricRelayout()
-        {
-            if (!IsHorizontal)
-            {
-                Debug.Log("Error:Panel Centeric relayout is implemented only for horizontal panels");
-                return;
-            }
-
-            for (var panelIdx = 0; panelIdx < m_targetContentPanels.Length; ++panelIdx)
-            {
-                var canvasRect = m_targetContentPanels[panelIdx].GetComponent<RectTransform>();
-                var elems = m_insertedElements[panelIdx];
-                var elemCount = elems.Count;
-                var x = MarginH;
-                _ = -MarginV;
-                var maxWidth = x;
-                for (var elemIdx = 0; elemIdx < elemCount; ++elemIdx)
-                {
-                    var r = elems[elemIdx];
-                    maxWidth += r.rect.width + ElementSpacing;
-                }
-
-                maxWidth -= ElementSpacing;
-                maxWidth += MarginH;
-                var totalmaxWidth = maxWidth;
-                x = -0.5f * totalmaxWidth;
-                var y = -MarginV;
-                //Offset the UI  elements half of total lenght of the panel.
-                for (var elemIdx = 0; elemIdx < elemCount; ++elemIdx)
-                {
-                    var r = elems[elemIdx];
-                    if (elemIdx == 0)
-                    {
-                        x += MarginH;
-                    }
-
-                    x += 0.5f * r.rect.width;
-                    r.anchoredPosition = new Vector2(x, y);
-                    x += r.rect.width * 0.5f + ElementSpacing;
                     maxWidth = Mathf.Max(r.rect.width + 2 * MarginH, maxWidth);
                 }
 
@@ -335,14 +264,7 @@ namespace PassthroughCameraSamples.StartScene
 
         private void Relayout()
         {
-            if (UsePanelCentricRelayout)
-            {
-                PanelCentricRelayout();
-            }
-            else
-            {
-                StackedRelayout();
-            }
+            StackedRelayout();
         }
 
         private void AddRect(RectTransform r, int targetCanvas)
@@ -363,26 +285,60 @@ namespace PassthroughCameraSamples.StartScene
             }
         }
 
-        public RectTransform AddButton(string label, OnClick handler = null, int buttonIndex = -1, int targetCanvas = 0,
-            bool highResolutionText = false)
+        internal void BuildMenu(IReadOnlyList<RobotProfile> robotProfiles, string selectedRobotId,
+            IReadOnlyList<Tuple<int, string>> scenes, Action<string> onRobotSelected, Action<int> onSceneSelected)
         {
-            var buttonRT = buttonIndex == -1
-                ? Instantiate(m_buttonPrefab).GetComponent<RectTransform>()
-                : Instantiate(m_additionalButtonPrefab[buttonIndex]).GetComponent<RectTransform>();
+            if (robotProfiles != null && robotProfiles.Count > 0)
+            {
+                _ = AddLabel("Robot", DEBUG_PANE_LEFT);
+                foreach (var profile in robotProfiles)
+                {
+                    var robotId = profile.robot_id;
+                    var radio = AddRadio(
+                        profile.DisplayName,
+                        "RobotProfile",
+                        toggle =>
+                        {
+                            if (toggle.isOn)
+                            {
+                                onRobotSelected?.Invoke(robotId);
+                            }
+                        },
+                        DEBUG_PANE_LEFT);
+                    var toggle = radio.GetComponentInChildren<Toggle>();
+                    if (toggle != null)
+                    {
+                        toggle.isOn = robotId == selectedRobotId;
+                    }
+                }
+
+                _ = AddDivider(DEBUG_PANE_LEFT);
+            }
+
+            if (scenes != null && scenes.Count > 0)
+            {
+                _ = AddLabel("Passthrough Sample Scenes", DEBUG_PANE_LEFT);
+                foreach (var scene in scenes)
+                {
+                    var sceneIndex = scene.Item1;
+                    _ = AddButton(
+                        Path.GetFileNameWithoutExtension(scene.Item2),
+                        () => onSceneSelected?.Invoke(sceneIndex),
+                        DEBUG_PANE_LEFT);
+                }
+            }
+
+            _ = AddLabel("Press ☰ at any time to return to scene selection", DEBUG_PANE_CENTER);
+        }
+
+        public RectTransform AddButton(string label, OnClick handler = null, int targetCanvas = 0)
+        {
+            var buttonRT = Instantiate(m_buttonPrefab).GetComponent<RectTransform>();
             var button = buttonRT.GetComponentInChildren<Button>();
             if (handler != null)
                 button.onClick.AddListener(delegate { handler(); });
 
-
-            if (highResolutionText)
-            {
-                ((TextMeshProUGUI)buttonRT.GetComponentsInChildren(typeof(TextMeshProUGUI), true)[0]).text = label;
-            }
-            else
-            {
-                ((Text)buttonRT.GetComponentsInChildren(typeof(Text), true)[0]).text = label;
-            }
-
+            ((Text)buttonRT.GetComponentsInChildren(typeof(Text), true)[0]).text = label;
             AddRect(buttonRT, targetCanvas);
             return buttonRT;
         }
@@ -395,47 +351,10 @@ namespace PassthroughCameraSamples.StartScene
             return rt;
         }
 
-        public RectTransform AddSlider(string label, float min, float max, OnSlider onValueChanged,
-            bool wholeNumbersOnly = false, int targetCanvas = 0)
-        {
-            var rt = Instantiate(m_sliderPrefab);
-            var s = rt.GetComponentInChildren<Slider>();
-            s.minValue = min;
-            s.maxValue = max;
-            s.onValueChanged.AddListener(delegate (float f) { onValueChanged(f); });
-            s.wholeNumbers = wholeNumbersOnly;
-            AddRect(rt, targetCanvas);
-            return rt;
-        }
-
         public RectTransform AddDivider(int targetCanvas = 0)
         {
             var rt = Instantiate(m_dividerPrefab);
             AddRect(rt, targetCanvas);
-            return rt;
-        }
-
-        public RectTransform AddToggle(string label, OnToggleValueChange onValueChanged, int targetCanvas = 0)
-        {
-            var rt = Instantiate(m_togglePrefab);
-            AddRect(rt, targetCanvas);
-            var buttonText = rt.GetComponentInChildren<Text>();
-            buttonText.text = label;
-            var t = rt.GetComponentInChildren<Toggle>();
-            t.onValueChanged.AddListener(delegate { onValueChanged(t); });
-            return rt;
-        }
-
-        public RectTransform AddToggle(string label, OnToggleValueChange onValueChanged, bool defaultValue,
-            int targetCanvas = 0)
-        {
-            var rt = Instantiate(m_togglePrefab);
-            AddRect(rt, targetCanvas);
-            var buttonText = rt.GetComponentInChildren<Text>();
-            buttonText.text = label;
-            var t = rt.GetComponentInChildren<Toggle>();
-            t.isOn = defaultValue;
-            t.onValueChanged.AddListener(delegate { onValueChanged(t); });
             return rt;
         }
 
@@ -466,21 +385,5 @@ namespace PassthroughCameraSamples.StartScene
             return rt;
         }
 
-        public RectTransform AddTextField(string label, int targetCanvas = 0)
-        {
-            var textRT = Instantiate(m_textPrefab).GetComponent<RectTransform>();
-            var inputField = textRT.GetComponentInChildren<InputField>();
-            inputField.text = label;
-            AddRect(textRT, targetCanvas);
-            return textRT;
-        }
-
-        public void ToggleLaserPointer(bool isOn)
-        {
-            if (m_lp)
-            {
-                m_lp.enabled = isOn;
-            }
-        }
     }
 }

@@ -7,7 +7,7 @@ using UnityEngine.Networking;
 
 namespace PassthroughCameraSamples
 {
-    internal static class RobotProfileStore
+    internal static class RobotProfileService
     {
         public const string DefaultRobotId = "rcv_worker";
         public const string PlayerPrefsKey = "PassthroughCameraSamples.SelectedRobotProfileId";
@@ -190,7 +190,7 @@ namespace PassthroughCameraSamples
         {
             return new RobotProfile
             {
-                robot_id = RobotProfileStore.DefaultRobotId,
+                robot_id = RobotProfileService.DefaultRobotId,
                 display_name = "rcv_worker",
                 qpos_streaming_relative_path = "RobotMarkerCalibrationInputs/rcv_worker/robot_qpos.json",
                 urdf_streaming_relative_path = "Robots/rcv_worker/rcv_worker.urdf",

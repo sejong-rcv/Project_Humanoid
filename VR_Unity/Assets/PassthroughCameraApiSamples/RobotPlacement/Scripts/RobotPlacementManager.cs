@@ -164,7 +164,7 @@ namespace PassthroughCameraSamples.RobotPlacement
         {
             StartPngWriter();
             DisableRuntimeRecenter();
-            yield return RobotProfileStore.LoadSelected(ApplyRobotProfile);
+            yield return RobotProfileService.LoadSelected(ApplyRobotProfile);
             m_head = GameObject.Find("CenterEyeAnchor")?.transform;
             m_leftController = GameObject.Find("LeftControllerAnchor")?.transform;
             m_rightController = GameObject.Find("RightControllerAnchor")?.transform;

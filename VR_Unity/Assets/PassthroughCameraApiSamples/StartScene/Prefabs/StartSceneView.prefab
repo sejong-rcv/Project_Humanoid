@@ -240,7 +240,7 @@ GameObject:
   - component: {fileID: 114778957838386506}
   - component: {fileID: 114798580912857824}
   m_Layer: 5
-  m_Name: CanvasWithDebug
+  m_Name: StartSceneView
   m_TagString: Untagged
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
@@ -344,13 +344,9 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   m_buttonPrefab: {fileID: 224949956480874824, guid: aa84e2bd72d699a4db1fe9b0b0186c33, type: 3}
-  m_additionalButtonPrefab: []
   m_labelPrefab: {fileID: 224113878955223432, guid: b70f270c689802248940829a132bb9cc, type: 3}
-  m_sliderPrefab: {fileID: 224231512797991306, guid: fd44cad6bf2970e47939ef98a48a9190, type: 3}
   m_dividerPrefab: {fileID: 224381450234172052, guid: 61d9c2baaf4c42944ae89394cdca96a1, type: 3}
-  m_togglePrefab: {fileID: 224432059304816160, guid: 8ff769690226dec4ea7ad1cea633b2c3, type: 3}
   m_radioPrefab: {fileID: 224432059304816160, guid: a508804a6c02d1c44885f209b9996929, type: 3}
-  m_textPrefab: {fileID: 0}
   m_uiHelpersToInstantiate: {fileID: 1732808951507650, guid: a9d2de84afb308a4796cc671d3432b4d, type: 3}
   m_targetContentPanels:
   - {fileID: 224850501658498312}
@@ -361,9 +357,6 @@ MonoBehaviour:
   ElementSpacing: 16
   MarginH: 16
   MarginV: 16
-  LaserBeamBehavior: 2
-  IsHorizontal: 0
-  UsePanelCentricRelayout: 0
 --- !u!114 &114798580912857824
 MonoBehaviour:
   m_ObjectHideFlags: 0
