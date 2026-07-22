@@ -38,6 +38,17 @@ def visualize_dataset(dataset: LeRobotDataset, episode: int, view: bool, output_
         if f"observation.images.{name}" in dataset.features
     ]
 
+    for side in ("left_ee", "right_ee"):
+        rr.log(
+            f"robot/{side}/axes",
+            rr.Arrows3D(
+                origins=[[0.0, 0.0, 0.0]] * 3,
+                vectors=[[0.10, 0.0, 0.0], [0.0, 0.10, 0.0], [0.0, 0.0, 0.10]],
+                colors=[[255, 0, 0], [0, 255, 0], [0, 128, 255]],
+            ),
+            static=True,
+        )
+
     first_index = None
     for frame in tqdm(dataset, desc="Logging frames"):
         index = int(frame["index"])
@@ -59,7 +70,6 @@ def visualize_dataset(dataset: LeRobotDataset, episode: int, view: bool, output_
                 rr.Transform3D(
                     translation=state[offset : offset + 3],
                     quaternion=rr.Quaternion(xyzw=state[offset + 3 : offset + 7]),
-                    axis_length=0.10,
                 ),
             )
             for dimension in range(8):
