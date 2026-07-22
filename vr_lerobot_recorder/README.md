@@ -8,25 +8,25 @@ VR 텔레오퍼레이션을 subscribe 해 LeRobot v3.0 데이터셋으로 기록
 ```
 VR (publish)                           lerobot (subscribe)
 ─────────────                          ──────────────────
-head-cam + left,right pose             lerobot-record-vr
+head-cam + left,right,head pose        lerobot-record-vr
   └─ ZMQ multipart  ───────────────▶   └─ VRReceiver → LeRobotDataset
      [JSON meta, raw pixels]
 ```
 
 - 에피소드의 한 프레임 구성 (zmq 메시지 주요 구성):
   - `observation.images.head` — head-cam RGB 이미지
-  - `observation.state` — 양손 pose 16개 (6D + gripper) float
-  - `action` — **다음 timestamp**의 pose (`action[t] = pose[t+1]`)
+  - `observation.state` — 양손 pose 16개 + head pose 7개 = 23개 float
+  - `action` — **다음 timestamp**의 23D pose (`action[t] = pose[t+1]`)
   - `vr_seq` — VR publisher의 메시지 카운터 (통신 상태 디버깅용)
-- state/action 16개 레이아웃(순서 고정):
-  `left_ee.{x,y,z,qx,qy,qz,qw,gripper}` → `right_ee.{...}`.
+- state/action 23개 레이아웃(순서 고정):
+  `left_ee.{x,y,z,qx,qy,qz,qw,gripper}` → `right_ee.{...}` → `head.{x,y,z,qx,qy,qz,qw}`.
 ---
 
 ## 패키지 구성 — `vr_lerobot_recorder/`
 
 | 파일 | 설명 |
 |---|---|
-| `vr_messages.py` | subscribe한 메시지 변환. `decode_message`(2-part multipart → `VRFrame`), `decode_raw_image`(raw uint8 → RGB, 알파 드롭/수직 반전), `normalize_quat`, `poses_to_values`(양손 pose → 16-key dict), `build_vr_features`(데이터셋 feature 스키마), `VR_STATE_NAMES`(16개). |
+| `vr_messages.py` | subscribe한 메시지 변환. `decode_message`(2-part multipart → `VRFrame`), `decode_raw_image`(raw uint8 → RGB, 알파 드롭/수직 반전), `normalize_quat`, `poses_to_values`(양손+head pose → 23-key dict), `build_vr_features`(데이터셋 feature 스키마), `VR_STATE_NAMES`(23개). |
 | `vr_receiver.py` | ZMQ SUBSCRIBER. `VRReceiver`/`VRReceiverConfig`. VR PUB에 connect, 백그라운드 스레드로 최신 프레임 유지(`get_latest`), 첫 프레임 해상도 자동 감지. |
 | `record_vr.py` | **데이터셋 작성.** `FrameShifter`(1-프레임 action 시프트), `vr_record_loop`(fps-paced), `record_vr`(생성/저장/업로드). 콘솔 스크립트 **`lerobot-record-vr`**. |
 | `vr_echo.py` | 연결 점검(수신만, 기록 없음). 콘솔 스크립트 **`lerobot-vr-echo`**. |
@@ -106,4 +106,3 @@ ds.push_to_hub(tags=["vr"], private=True)
 | `--vr.warmup_s` | 첫 프레임 수신 전 warmup (warmup중 zmq 수신 실패시 에러남) |
 | `--vr.rcvhwm` | zmq 큐 사이즈. 기본 `4`, `1`이면 최신 프레임만 |
 ---
-

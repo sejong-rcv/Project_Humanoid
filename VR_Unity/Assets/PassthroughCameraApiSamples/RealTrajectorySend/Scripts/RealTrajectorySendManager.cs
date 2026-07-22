@@ -124,6 +124,13 @@ namespace PassthroughCameraSamples.RealTrajectorySend
         private long m_zmqLastObservedCameraTimestampNsMonotonic;
         private PoseValue m_zmqCachedLeftTcp;
         private PoseValue m_zmqCachedRightTcp;
+        private PoseValue m_zmqCachedHead;
+        private PoseValue m_latestLeftTcpVr;
+        private PoseValue m_latestRightTcpVr;
+        private PoseValue m_latestHeadVr;
+        private bool m_hasLatestLeftTcpVr;
+        private bool m_hasLatestRightTcpVr;
+        private bool m_hasLatestHeadVr;
         private bool m_zmqHasPendingCameraBundle;
         private string m_zmqLastError = "";
         private bool m_hasLeftControllerToTcp;
@@ -1365,7 +1372,8 @@ namespace PassthroughCameraSamples.RealTrajectorySend
                 $"zmq/seq: {ready} ({m_zmqSequence})\n" +
                 $"image/ee/payload: {m_zmqFreshCameraHz:F1}/{m_zmqEePoseHz:F1}/{m_zmqPayloadHz:F1} Hz " +
                 $"(target {m_zmqPublishRateHz:F1})\n" +
-                $"ee rotation diff: {eeRotationDifference} (0 = parallel)";
+                $"ee rotation diff: {eeRotationDifference} (0 = parallel)\n" +
+                BuildRobotPoseDistanceStatus();
             var hasIssue = !m_hasCurrentPlacementPose ||
                            (m_zmqSendImage && !cameraReady) ||
                            !string.IsNullOrEmpty(m_zmqLastError);
@@ -1379,6 +1387,28 @@ namespace PassthroughCameraSamples.RealTrajectorySend
             }
 
             return status;
+        }
+
+        private string BuildRobotPoseDistanceStatus()
+        {
+            var leftTcp = FindChildByName(m_robotInstanceRoot, "left_tcp");
+            var rightTcp = FindChildByName(m_robotInstanceRoot, "right_tcp");
+            var robotHead = FindChildByName(m_robotInstanceRoot, "head_link2");
+            var leftDistance = m_hasLatestLeftTcpVr && rightTcp != null
+                ? Vector3.Distance(m_latestLeftTcpVr.position, rightTcp.position).ToString("F3", CultureInfo.InvariantCulture)
+                : "--";
+            var rightDistance = m_hasLatestRightTcpVr && leftTcp != null
+                ? Vector3.Distance(m_latestRightTcpVr.position, leftTcp.position).ToString("F3", CultureInfo.InvariantCulture)
+                : "--";
+            var headDistance = m_hasLatestHeadVr && robotHead != null
+                ? Vector3.Distance(m_latestHeadVr.position, robotHead.position).ToString("F3", CultureInfo.InvariantCulture)
+                : "--";
+            var headHeightDifferenceCm = m_hasLatestHeadVr && robotHead != null
+                ? (Mathf.Abs(m_latestHeadVr.position.y - robotHead.position.y) * 100f).ToString("F1", CultureInfo.InvariantCulture)
+                : "--";
+            return
+                $"distance l_ee/r_ee/head: {leftDistance}/{rightDistance}/{headDistance} m " +
+                $"head_h: {headHeightDifferenceCm} cm";
         }
 
         private string BuildRotationAxisDifferenceStatus(PoseValue vrTableMarker, PoseValue vrRobotBase)
@@ -1497,9 +1527,9 @@ namespace PassthroughCameraSamples.RealTrajectorySend
             }
 
             var cameraTimestampSeconds = cameraTimestampNsMonotonic * 1e-9;
-            if (!TryReadArmTcpForZmq(true, cameraTimestampSeconds, out var leftTcp, out var rightTcp))
+            if (!TryReadArmTcpForZmq(true, cameraTimestampSeconds, out var leftTcp, out var rightTcp, out var head))
             {
-                m_zmqLastError = "missing timestamp-aligned left/right TCP pose";
+                m_zmqLastError = "missing timestamp-aligned left/right TCP or head pose";
                 return;
             }
 
@@ -1510,6 +1540,7 @@ namespace PassthroughCameraSamples.RealTrajectorySend
             m_zmqCachedCameraTimestampUtc = cameraTimestampUtc;
             m_zmqCachedLeftTcp = leftTcp;
             m_zmqCachedRightTcp = rightTcp;
+            m_zmqCachedHead = head;
             m_zmqHasPendingCameraBundle = true;
             m_zmqWindowEePoseCount++;
         }
@@ -1539,6 +1570,7 @@ namespace PassthroughCameraSamples.RealTrajectorySend
             string json;
             PoseValue leftTcp;
             PoseValue rightTcp;
+            PoseValue head;
             if (m_zmqSendImage)
             {
                 if (!m_zmqHasPendingCameraBundle)
@@ -1551,10 +1583,11 @@ namespace PassthroughCameraSamples.RealTrajectorySend
                 unixSeconds = (m_zmqCachedCameraTimestampUtc.ToUniversalTime() - DateTime.UnixEpoch).TotalSeconds;
                 leftTcp = m_zmqCachedLeftTcp;
                 rightTcp = m_zmqCachedRightTcp;
+                head = m_zmqCachedHead;
             }
-            else if (!TryReadArmTcpForZmq(false, 0.0, out leftTcp, out rightTcp))
+            else if (!TryReadArmTcpForZmq(false, 0.0, out leftTcp, out rightTcp, out head))
             {
-                m_zmqLastError = "missing left/right TCP pose";
+                m_zmqLastError = "missing left/right TCP or head pose";
                 return;
             }
 
@@ -1568,11 +1601,12 @@ namespace PassthroughCameraSamples.RealTrajectorySend
                     m_zmqCachedImageHeight,
                     m_zmqCachedImageChannels,
                     leftTcp,
-                    rightTcp);
+                    rightTcp,
+                    head);
             }
             else
             {
-                json = BuildZmqPoseOnlyJson(seq, unixSeconds, leftTcp, rightTcp);
+                json = BuildZmqPoseOnlyJson(seq, unixSeconds, leftTcp, rightTcp, head);
             }
 
             var jsonBytes = Encoding.UTF8.GetBytes(json);
@@ -1648,10 +1682,12 @@ namespace PassthroughCameraSamples.RealTrajectorySend
             bool useControllerTimestamp,
             double controllerTimestampSeconds,
             out PoseValue leftTcpUrdf,
-            out PoseValue rightTcpUrdf)
+            out PoseValue rightTcpUrdf,
+            out PoseValue headUrdf)
         {
             leftTcpUrdf = PoseValue.Identity;
             rightTcpUrdf = PoseValue.Identity;
+            headUrdf = PoseValue.Identity;
             if (!m_hasCurrentPlacementPose)
             {
                 return false;
@@ -1663,12 +1699,31 @@ namespace PassthroughCameraSamples.RealTrajectorySend
             var rightController = useControllerTimestamp
                 ? ReadControllerPoseAtTime(OVRPlugin.Node.ControllerRight, controllerTimestampSeconds)
                 : ReadTransformPose(m_rightController);
+            var head = useControllerTimestamp
+                ? ReadControllerPoseAtTime(OVRPlugin.Node.Head, controllerTimestampSeconds)
+                : ReadTransformPose(m_head);
             UpdateControllerRawAxes(leftController, rightController);
             var leftTcpVr = ControllerTcpPose(leftController, m_hasLeftControllerToTcp, m_leftControllerToTcp);
             var rightTcpVr = ControllerTcpPose(rightController, m_hasRightControllerToTcp, m_rightControllerToTcp);
+            m_hasLatestLeftTcpVr = leftTcpVr.valid;
+            m_hasLatestRightTcpVr = rightTcpVr.valid;
+            m_hasLatestHeadVr = head.valid;
+            if (m_hasLatestLeftTcpVr)
+            {
+                m_latestLeftTcpVr = leftTcpVr.ToPoseValue();
+            }
+            if (m_hasLatestRightTcpVr)
+            {
+                m_latestRightTcpVr = rightTcpVr.ToPoseValue();
+            }
+            if (m_hasLatestHeadVr)
+            {
+                m_latestHeadVr = head.ToPoseValue();
+            }
             UpdateControllerTcpAxes(leftTcpVr, rightTcpVr);
             var leftTcpTable = TableMarkerPoseFromVrPose(leftTcpVr);
             var rightTcpTable = TableMarkerPoseFromVrPose(rightTcpVr);
+            var headTable = TableMarkerPoseFromVrPose(head);
             var tableMarkerToRobotBase = CurrentTableMarkerToRobotBase();
             var leftReference = tableMarkerToRobotBase;
             var rightReference = tableMarkerToRobotBase;
@@ -1685,15 +1740,18 @@ namespace PassthroughCameraSamples.RealTrajectorySend
             // ZMQ output is intentionally crossed: physical right drives robot left, and physical left drives robot right.
             var leftTcpUnity = PoseInReferenceFrame(rightTcpTable, leftReference, hasLeftReference);
             var rightTcpUnity = PoseInReferenceFrame(leftTcpTable, rightReference, hasRightReference);
+            var headUnity = PoseInReferenceFrame(headTable, leftReference, hasLeftReference);
             var leftTcpMetadata = RobotBasePoseToUrdfPose(leftTcpUnity);
             var rightTcpMetadata = RobotBasePoseToUrdfPose(rightTcpUnity);
-            if (!leftTcpMetadata.valid || !rightTcpMetadata.valid)
+            var headMetadata = RobotBasePoseToUrdfPose(headUnity);
+            if (!leftTcpMetadata.valid || !rightTcpMetadata.valid || !headMetadata.valid)
             {
                 return false;
             }
 
             leftTcpUrdf = leftTcpMetadata.ToPoseValue();
             rightTcpUrdf = rightTcpMetadata.ToPoseValue();
+            headUrdf = headMetadata.ToPoseValue();
             return true;
         }
 
@@ -1724,7 +1782,7 @@ namespace PassthroughCameraSamples.RealTrajectorySend
             return true;
         }
 
-        private string BuildZmqJson(long seq, double unixSeconds, int width, int height, int channels, PoseValue leftTcpUrdf, PoseValue rightTcpUrdf)
+        private string BuildZmqJson(long seq, double unixSeconds, int width, int height, int channels, PoseValue leftTcpUrdf, PoseValue rightTcpUrdf, PoseValue head)
         {
             return
                 "{" +
@@ -1734,11 +1792,12 @@ namespace PassthroughCameraSamples.RealTrajectorySend
                 $"\"buttons\":{BuildControllerButtonsJson()}," +
                 $"\"image\":{{\"h\":{height},\"w\":{width},\"c\":{channels},\"order\":\"{(channels == 3 ? "RGB" : "RGBA")}\",\"flip_v\":{(m_zmqImageFlipV ? "true" : "false")}}}," +
                 $"\"left\":{PoseToZmqJson(leftTcpUrdf)}," +
-                $"\"right\":{PoseToZmqJson(rightTcpUrdf)}" +
+                $"\"right\":{PoseToZmqJson(rightTcpUrdf)}," +
+                $"\"head\":{PoseToZmqJson(head)}" +
                 "}";
         }
 
-        private string BuildZmqPoseOnlyJson(long seq, double unixSeconds, PoseValue leftTcpUrdf, PoseValue rightTcpUrdf)
+        private string BuildZmqPoseOnlyJson(long seq, double unixSeconds, PoseValue leftTcpUrdf, PoseValue rightTcpUrdf, PoseValue head)
         {
             return
                 "{" +
@@ -1747,7 +1806,8 @@ namespace PassthroughCameraSamples.RealTrajectorySend
                 $"\"ee_frame\":\"{ZmqEePoseFrameName()}\"," +
                 $"\"buttons\":{BuildControllerButtonsJson()}," +
                 $"\"left\":{PoseToZmqJson(leftTcpUrdf)}," +
-                $"\"right\":{PoseToZmqJson(rightTcpUrdf)}" +
+                $"\"right\":{PoseToZmqJson(rightTcpUrdf)}," +
+                $"\"head\":{PoseToZmqJson(head)}" +
                 "}";
         }
 

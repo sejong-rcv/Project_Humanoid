@@ -21,7 +21,7 @@ from typing import Any
 
 import numpy as np
 
-# Fixed, ordered 16-float state/action layout. gripper is always 0.0 in v1.
+# Fixed, ordered 23-float state/action layout. Hand grippers are always 0.0 in v1.
 VR_STATE_NAMES: list[str] = [
     "left_ee.x",
     "left_ee.y",
@@ -39,12 +39,19 @@ VR_STATE_NAMES: list[str] = [
     "right_ee.qz",
     "right_ee.qw",
     "right_ee.gripper",
+    "head.x",
+    "head.y",
+    "head.z",
+    "head.qx",
+    "head.qy",
+    "head.qz",
+    "head.qw",
 ]
 
 
 @dataclass
 class VRFrame:
-    """A single decoded VR frame: head image + both controller poses."""
+    """A single decoded VR frame: head image + both hand poses + head pose."""
 
     image_rgb: np.ndarray  # (H, W, 3) uint8
     pose_values: dict[str, float] = field(default_factory=dict)  # keys == VR_STATE_NAMES
@@ -80,8 +87,8 @@ def normalize_quat(quat: Sequence[float]) -> tuple[float, float, float, float]:
     return (x / norm, y / norm, z / norm, w / norm)
 
 
-def poses_to_values(left: dict[str, Any], right: dict[str, Any]) -> dict[str, float]:
-    """Flatten both controller poses into the 16-key state/action dict (gripper=0.0)."""
+def poses_to_values(left: dict[str, Any], right: dict[str, Any], head: dict[str, Any]) -> dict[str, float]:
+    """Flatten both hand poses and head pose into the ordered 23-key state/action dict."""
     values: dict[str, float] = {}
     for side, ctrl in (("left", left), ("right", right)):
         pos = ctrl["pos"]
@@ -94,6 +101,15 @@ def poses_to_values(left: dict[str, Any], right: dict[str, Any]) -> dict[str, fl
         values[f"{side}_ee.qz"] = qz
         values[f"{side}_ee.qw"] = qw
         values[f"{side}_ee.gripper"] = 0.0
+    head_pos = head["pos"]
+    head_qx, head_qy, head_qz, head_qw = normalize_quat(head["quat"])
+    values["head.x"] = float(head_pos[0])
+    values["head.y"] = float(head_pos[1])
+    values["head.z"] = float(head_pos[2])
+    values["head.qx"] = head_qx
+    values["head.qy"] = head_qy
+    values["head.qz"] = head_qz
+    values["head.qw"] = head_qw
     return values
 
 
@@ -107,7 +123,7 @@ def decode_message(meta: dict, image_bytes: bytes) -> VRFrame:
     flip_v = img_meta.get("flip_v", False)
     return VRFrame(
         image_rgb=decode_raw_image(image_bytes, h=h, w=w, c=c, order=order, flip_v=flip_v),
-        pose_values=poses_to_values(meta["left"], meta["right"]),
+        pose_values=poses_to_values(meta["left"], meta["right"], meta["head"]),
         t_capture=float(meta.get("t_capture", 0.0)),
         seq=meta.get("seq"),
         ep=meta.get("ep"),

@@ -7,7 +7,7 @@
 ## 0. 한 줄 요약
 
 매 프레임 **ZMQ multipart 2-part 메시지**를 ZMQ `PUB` 소켓으로 발행한다.
-- **Part 0**: JSON (utf-8) — 타임스탬프, 이미지 메타, 양손 컨트롤러 pose
+- **Part 0**: JSON (utf-8) — 타임스탬프, 이미지 메타, 양손 TCP pose, head pose
 - **Part 1**: Raw pixel bytes (uint8) — 이미지 raw 픽셀 버퍼
 
 ## 1. 전송 방식 (Transport)
@@ -36,7 +36,8 @@
   "t_capture": 1718000000.123,
   "image": {"h": 480, "w": 640, "c": 4, "order": "RGBA", "flip_v": true},
   "left":  {"pos": [0.12, -0.03, 0.45], "quat": [0.0, 0.0, 0.0, 1.0]},
-  "right": {"pos": [0.10,  0.05, 0.42], "quat": [0.0, 0.0, 0.0, 1.0]}
+  "right": {"pos": [0.10,  0.05, 0.42], "quat": [0.0, 0.0, 0.0, 1.0]},
+  "head":  {"pos": [0.00,  0.00, 1.65], "quat": [0.0, 0.0, 0.0, 1.0]}
 }
 ```
 
@@ -57,18 +58,19 @@
 | └ `order` | string | 권장 | 채널 순서. `"RGB"`, `"RGBA"`, `"BGR"`, `"BGRA"` 중 하나. 기본값 `"RGB"`. |
 | └ `flip_v` | bool | 권장 | `true` = 픽셀 버퍼가 bottom-up (row 0이 이미지 하단). lerobot이 수직 반전. 기본값 `false`. |
 | `left` / `right` | object | **필수** | 각 컨트롤러의 pose. |
+| `head` | object | **필수** | VR HMD pose. 로봇별 lift/waist 목표 변환 전의 canonical body target. |
 | └ `pos` | float[3] | **필수** | `[x, y, z]`, **단위 미터**. |
 | └ `quat` | float[4] | **필수** | **`[x, y, z, w]` (scalar-last), 정규화된 단위 쿼터니언**. |
 
 **보내지 않는 것:** gripper. v1에서는 lerobot이 gripper 값을 `0.0`으로 채웁니다.
 
-> `image`, `left`, `right` 키는 lerobot 디코더가 필수로 읽으므로 **철자·중첩을 정확히** 맞춰주세요.
+> `image`, `left`, `right`, `head` 키는 lerobot 디코더가 필수로 읽으므로 **철자·중첩을 정확히** 맞춰주세요.
 > `seq`, `t_capture` 는 없어도 되지만 권장합니다.
 
 ## 4. 발행 주기 & 동기화
 
 - **발행 주기 ≥ 녹화 fps.** 녹화가 30fps면 **~60Hz** 권장.
-- 이미지와 양손 pose는 **반드시 한 메시지(2-part)**에 묶어 같은 `t_capture`로 보냅니다.
+- 이미지, 양손 pose, head pose는 **반드시 한 메시지(2-part)**에 묶어 같은 `t_capture`로 보냅니다.
 - `t_capture`는 캡처 직후의 실제 시각으로. NTP 동기화된 시계면 신선도 판단이 정확해집니다.
 
 ## 5. 좌표계 & 단위 (⚠️ Unity 주의)
@@ -111,9 +113,10 @@ RGBA 전송보다 RGB-on-wire(VR 측에서 알파 제거)가 대역폭을 33% �
 - [ ] 메시지 = 프레임당 **2-part multipart**: Part 0 = JSON (utf-8), Part 1 = raw uint8 pixels
 - [ ] `image.h`, `image.w`, `image.c`, `image.order`, `image.flip_v` 정확히 명시
 - [ ] Part 1 길이 = `h * w * c` bytes (정확히)
-- [ ] `t_capture` = 단일 UNIX epoch 초(float), 이미지+양손 동일 시점
+- [ ] `t_capture` = 단일 UNIX epoch 초(float), 이미지+양손+head 동일 시점
 - [ ] `seq` 단조 증가(권장)
 - [ ] `pos` 미터, `quat` `[x,y,z,w]` 정규화
+- [ ] `head` pose 포함 및 양손과 동일한 RobotBase/URDF 기준
 - [ ] 좌표계(원점·축·핸디드니스) 문서화
 - [ ] 해상도 고정, 매 프레임 동일
 - [ ] 발행 주기 ≥ 녹화 fps(권장 2배)
@@ -141,12 +144,14 @@ while True:
     frame_rgb = get_head_frame_rgb()         # (H, W, 3) uint8, row 0 = 이미지 상단
     lp, lq = get_left_pose()                 # ([x,y,z] meters, [x,y,z,w] normalized)
     rp, rq = get_right_pose()
+    hp, hq = get_head_pose()
     meta = {
         "t_capture": time.time(),
         "seq": seq,
         "image": {"h": h, "w": w, "c": c, "order": "RGB", "flip_v": False},
         "left":  {"pos": lp, "quat": lq},
         "right": {"pos": rp, "quat": rq},
+        "head":  {"pos": hp, "quat": hq},
     }
     sock.send_multipart([json.dumps(meta).encode("utf-8"), frame_rgb.tobytes()])
     time.sleep(1 / 60)                        # ~60Hz
@@ -172,6 +177,8 @@ var meta = new {
                   quat = new[]{ lT.rotation.x, lT.rotation.y, lT.rotation.z, lT.rotation.w } },
     right = new { pos = new[]{ rT.position.x, rT.position.y, rT.position.z },
                   quat = new[]{ rT.rotation.x, rT.rotation.y, rT.rotation.z, rT.rotation.w } },
+    head = new { pos = new[]{ hT.position.x, hT.position.y, hT.position.z },
+                 quat = new[]{ hT.rotation.x, hT.rotation.y, hT.rotation.z, hT.rotation.w } },
 };
 byte[] jsonBytes = System.Text.Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(meta));
 pub.SendMoreFrame(jsonBytes).SendFrame(rawBytes);
@@ -195,7 +202,7 @@ lerobot-record-vr \
 
 색상 순서는 메시지의 `image.order` 필드로 자동 처리됩니다. 별도 플래그 불필요.
 
-- 녹화 한 프레임: `observation.images.head` (RGB), `observation.state`(현재 양손 pose 16), `action`(다음 tick pose, 1-프레임 시프트). gripper 열은 v1에서 0.
+- 녹화 한 프레임: `observation.images.head` (RGB), `observation.state`(현재 양손+head pose 23), `action`(다음 tick의 23D pose, 1-프레임 시프트). 손 gripper 열은 v1에서 0.
 - 키보드: → 에피소드 종료, ← 재녹화, Esc 정지.
 
 ## 10. 빠른 연결 점검
@@ -203,16 +210,16 @@ lerobot-record-vr \
 1. VR에서 publisher를 켠다.
 2. lerobot 머신에서 `--display_data=true`로 `lerobot-record-vr`를 짧게 돌려, **Rerun에 head cam 영상과 pose 스칼라가 뜨는지** 확인.
 3. 색상 테스트: R 채널이 강한 프레임(예: 빨강 솔리드 배경)을 보내 `observation.images.head` 채널 0(R)이 큰지 확인. 뒤바뀌면 `image.order`를 다시 확인.
-4. 양손 컨트롤러를 움직여 `observation.left_ee.*` / `right_ee.*` 플롯이 따라 움직이는지 확인.
+4. 양손 컨트롤러와 HMD를 움직여 `left_ee.*` / `right_ee.*` / `head.*` state/action 값이 따라 움직이는지 확인.
 
 ---
 
 ## 부록: 핵심 불변식 요약
 
 - 한 메시지 = 2-part multipart: `[JSON bytes, raw uint8 pixels]`
-- JSON: `{ seq?, t_capture?, image{h,w,c,order,flip_v}, left{pos,quat}, right{pos,quat} }`
+- JSON: `{ seq?, t_capture?, image{h,w,c,order,flip_v}, left{pos,quat}, right{pos,quat}, head{pos,quat} }`
 - `pos` 미터 · `quat` `[x,y,z,w]` 정규화 · raw pixels `h*w*c` bytes
-- 발행 ≥ 녹화 fps · 이미지와 양손은 같은 메시지(같은 `t_capture`)
+- 발행 ≥ 녹화 fps · 이미지와 양손+head는 같은 메시지(같은 `t_capture`)
 - 색상: `image.order` 필드로 명시 (RGB/RGBA/BGR/BGRA); `flip_v=true` = bottom-up
 - Unity: `GetRawTextureData()` → RGBA32 + `flip_v=true`; lerobot이 자동 처리
 - gripper·좌표 변환·tracking valid 활용은 v1 범위 밖(후속)
