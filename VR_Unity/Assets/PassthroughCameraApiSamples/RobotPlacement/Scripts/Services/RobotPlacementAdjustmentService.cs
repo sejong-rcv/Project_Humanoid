@@ -15,6 +15,7 @@ namespace PassthroughCameraSamples.RobotPlacement
         private AdjustmentMode m_mode = AdjustmentMode.Rotation;
         private AdjustmentAxis m_axis = AdjustmentAxis.X;
         private float m_nextAutosaveTime;
+        private bool m_resetChordActive;
 
         public string ModeName => m_mode.ToString();
         public string AxisName => m_axis.ToString();
@@ -42,8 +43,11 @@ namespace PassthroughCameraSamples.RobotPlacement
                 return NeutralUpdate(initialVrRobotBase);
             }
 
-            if (OVRInput.Get(OVRInput.RawButton.A) && OVRInput.Get(OVRInput.RawButton.B))
+            var aHeld = OVRInput.Get(OVRInput.RawButton.A);
+            var bHeld = OVRInput.Get(OVRInput.RawButton.B);
+            if (aHeld && bHeld)
             {
+                m_resetChordActive = true;
                 m_rotationAdjustment = Quaternion.identity;
                 m_translationAdjustment = Vector3.zero;
                 return new RobotPlacementAdjustmentUpdate(
@@ -53,6 +57,16 @@ namespace PassthroughCameraSamples.RobotPlacement
                     true,
                     CurrentPose(initialVrRobotBase),
                     "controller reset");
+            }
+
+            if (m_resetChordActive)
+            {
+                if (!aHeld && !bHeld)
+                {
+                    m_resetChordActive = false;
+                }
+
+                return NeutralUpdate(initialVrRobotBase);
             }
 
             if (OVRInput.GetDown(OVRInput.RawButton.Y))
@@ -82,11 +96,11 @@ namespace PassthroughCameraSamples.RobotPlacement
             }
 
             var direction = 0f;
-            if (OVRInput.Get(OVRInput.RawButton.A))
+            if (aHeld)
             {
                 direction += 1f;
             }
-            if (OVRInput.Get(OVRInput.RawButton.B))
+            if (bHeld)
             {
                 direction -= 1f;
             }
