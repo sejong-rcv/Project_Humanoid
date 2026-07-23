@@ -429,6 +429,15 @@ namespace PassthroughCameraSamples
                 return FailedUpdate(error);
             }
 
+            var pairDirectory = PairDirectory(
+                tableSessionId,
+                robotMarkerSessionId);
+            var originalPath = Path.Combine(
+                pairDirectory,
+                OriginalFileName);
+            var adjustedPath = Path.Combine(
+                pairDirectory,
+                AdjustedFileName);
             if (!TryReadPose(
                     Path.Combine(
                         tableSessionDirectory,
@@ -451,7 +460,11 @@ namespace PassthroughCameraSamples
                     out var robotBaseToRightEe,
                     out error))
             {
-                return FailedUpdate(error);
+                return FailedPairGeneration(
+                    error,
+                    pairDirectory,
+                    originalPath,
+                    adjustedPath);
             }
 
             if (!TryNormalizePose(
@@ -462,7 +475,11 @@ namespace PassthroughCameraSamples
                     out _,
                     out error))
             {
-                return FailedUpdate(error);
+                return FailedPairGeneration(
+                    error,
+                    pairDirectory,
+                    originalPath,
+                    adjustedPath);
             }
 
             var robotBaseToRobotMarker = Compose(
@@ -477,22 +494,17 @@ namespace PassthroughCameraSamples
                 vrTableMarker,
                 tableMarkerToRobotBase);
 
-            var pairDirectory = PairDirectory(
-                tableSessionId,
-                robotMarkerSessionId);
-            var originalPath = Path.Combine(
-                pairDirectory,
-                OriginalFileName);
-            var adjustedPath = Path.Combine(
-                pairDirectory,
-                AdjustedFileName);
             if (!TryReplacePose(
                     originalPath,
                     vrRobotBase,
                     adjustedPath,
                     out error))
             {
-                return FailedUpdate(error, pairDirectory);
+                return FailedPairGeneration(
+                    error,
+                    pairDirectory,
+                    originalPath,
+                    adjustedPath);
             }
 
             return SuccessfulUpdate(
@@ -500,6 +512,16 @@ namespace PassthroughCameraSamples
                 false,
                 pairDirectory,
                 $"Wrote calibration pair original: {originalPath}");
+        }
+
+        private static CalibrationPairUpdateResult FailedPairGeneration(
+            string error,
+            string pairDirectory,
+            string originalPath,
+            string adjustedPath)
+        {
+            InvalidatePairFiles(adjustedPath, originalPath);
+            return FailedUpdate(error, pairDirectory);
         }
 
         private bool TryFindLatestSession(

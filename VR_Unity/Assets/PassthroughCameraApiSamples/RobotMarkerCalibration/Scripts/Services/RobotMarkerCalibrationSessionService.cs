@@ -145,7 +145,6 @@ namespace PassthroughCameraSamples.RobotMarkerCalibration
                     previousRelation,
                     previousOutputPath,
                     previousJsonSaveStatus);
-                DeleteFailedOutput();
                 var failureStatus =
                     $"Save failed: {exception.GetType().Name}";
                 Debug.LogError(
@@ -212,7 +211,6 @@ namespace PassthroughCameraSamples.RobotMarkerCalibration
                     previousRelation,
                     previousOutputPath,
                     previousJsonSaveStatus);
-                DeleteFailedOutput();
                 var failureStatus =
                     $"Remove failed: {exception.GetType().Name}";
                 Debug.LogError(
@@ -248,26 +246,6 @@ namespace PassthroughCameraSamples.RobotMarkerCalibration
             m_metadata.table_marker_to_robot_marker = relation;
             m_metadata.table_marker_to_robot_marker_output_path = outputPath;
             m_lastJsonSaveStatus = jsonSaveStatus;
-        }
-
-        private void DeleteFailedOutput()
-        {
-            var path = Path.Combine(
-                SessionDirectory,
-                m_outputFileName);
-            try
-            {
-                if (File.Exists(path))
-                {
-                    File.Delete(path);
-                }
-            }
-            catch (Exception exception)
-            {
-                Debug.LogError(
-                    $"RobotMarkerCalibration failed to remove incomplete output " +
-                    $"{path}: {exception}");
-            }
         }
 
         private void UpdateSummaryAndOutput()
@@ -316,19 +294,132 @@ namespace PassthroughCameraSamples.RobotMarkerCalibration
                 Directory.CreateDirectory(directory);
             }
 
-            File.WriteAllText(
-                path,
-                JsonUtility.ToJson(PoseMetadata.From(m_meanTableMarkerToRobotMarker), true));
-            RecordJsonSaveComplete(path);
+            var json = JsonUtility.ToJson(PoseMetadata.From(m_meanTableMarkerToRobotMarker), true);
+            var fileLength = WriteTextTransactionally(path, json);
+            RecordJsonSaveComplete(path, fileLength);
             m_metadata.table_marker_to_robot_marker_output_path = path;
         }
 
-        private void RecordJsonSaveComplete(string path)
+        private static long WriteTextTransactionally(
+            string path,
+            string contents)
         {
-            var fileInfo = new FileInfo(path);
+            var directory = Path.GetDirectoryName(path);
+            if (!string.IsNullOrEmpty(directory))
+            {
+                Directory.CreateDirectory(directory);
+            }
+
+            var fileName = Path.GetFileName(path);
+            var transactionId = Guid.NewGuid().ToString("N");
+            var temporaryPath = Path.Combine(
+                directory ?? string.Empty,
+                $".{fileName}.{transactionId}.tmp");
+            var backupPath = Path.Combine(
+                directory ?? string.Empty,
+                $".{fileName}.{transactionId}.bak");
+            var hadDestination = File.Exists(path);
+            var committed = false;
+            try
+            {
+                File.WriteAllText(temporaryPath, contents);
+                if (hadDestination)
+                {
+                    ReplaceExistingFile(
+                        temporaryPath,
+                        path,
+                        backupPath);
+                }
+                else
+                {
+                    File.Move(temporaryPath, path);
+                }
+
+                committed = true;
+                var fileLength = new FileInfo(path).Length;
+                if (File.Exists(backupPath))
+                {
+                    File.Delete(backupPath);
+                }
+
+                return fileLength;
+            }
+            catch
+            {
+                try
+                {
+                    if (File.Exists(backupPath))
+                    {
+                        if (File.Exists(path))
+                        {
+                            File.Delete(path);
+                        }
+
+                        File.Move(backupPath, path);
+                    }
+                    else if (committed &&
+                             !hadDestination &&
+                             File.Exists(path))
+                    {
+                        File.Delete(path);
+                    }
+                }
+                catch (Exception rollbackException)
+                {
+                    Debug.LogError(
+                        $"RobotMarkerCalibration output rollback failed: " +
+                        $"{rollbackException.GetType().Name}: " +
+                        $"{rollbackException.Message}");
+                }
+
+                throw;
+            }
+            finally
+            {
+                TryDeleteTransactionFile(temporaryPath);
+            }
+        }
+
+        private static void ReplaceExistingFile(
+            string temporaryPath,
+            string path,
+            string backupPath)
+        {
+            try
+            {
+                File.Replace(temporaryPath, path, backupPath);
+            }
+            catch (PlatformNotSupportedException)
+            {
+                File.Move(path, backupPath);
+                File.Move(temporaryPath, path);
+            }
+        }
+
+        private static void TryDeleteTransactionFile(string path)
+        {
+            try
+            {
+                if (File.Exists(path))
+                {
+                    File.Delete(path);
+                }
+            }
+            catch (Exception exception)
+            {
+                Debug.LogError(
+                    $"RobotMarkerCalibration transaction cleanup failed: " +
+                    $"{exception.GetType().Name}: {exception.Message}");
+            }
+        }
+
+        private void RecordJsonSaveComplete(
+            string path,
+            long fileLength)
+        {
             m_lastJsonSaveStatus =
-                $"json saved: {Path.GetFileName(path)} {fileInfo.Length} bytes @ {DateTime.Now:HH:mm:ss}";
-            Debug.Log($"RobotMarkerCalibration JSON save complete: {path}, bytes={fileInfo.Length}");
+                $"json saved: {Path.GetFileName(path)} {fileLength} bytes @ {DateTime.Now:HH:mm:ss}";
+            Debug.Log($"RobotMarkerCalibration JSON save complete: {path}, bytes={fileLength}");
         }
 
         private void DeleteSessionOutput()

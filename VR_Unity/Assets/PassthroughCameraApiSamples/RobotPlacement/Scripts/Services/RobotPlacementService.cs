@@ -38,7 +38,14 @@ namespace PassthroughCameraSamples.RobotPlacement
         public string CalibrationStatus =>
             $"Table={(m_hasTableCalibration ? "ok" : "missing")}, " +
             $"RobotMarker={(m_hasRobotMarkerCalibration ? "ok" : "missing")}, " +
-            $"RobotBaseRightEE={(m_hasRobotBaseToRobotMarker ? "ok" : "missing")}";
+            $"RobotBaseRightEE={RobotBaseRightEeStatus}";
+
+        private string RobotBaseRightEeStatus =>
+            m_hasRobotBaseToRobotMarker
+                ? "ok"
+                : string.IsNullOrEmpty(m_robotBaseToRightEeError)
+                    ? "missing"
+                    : "diagnostic unavailable";
 
         public RobotPlacementService(
             RobotProfile profile,
@@ -73,6 +80,9 @@ namespace PassthroughCameraSamples.RobotPlacement
         {
             IsPrepared = false;
             PreparationError = "";
+            m_hasRobotBaseToRobotMarker = false;
+            m_robotBaseToRobotMarker = PoseValue.Identity;
+            m_robotBaseToRightEeError = "";
 
             var qposPath = CombineStreamingPath(
                 Application.streamingAssetsPath,
@@ -152,6 +162,10 @@ namespace PassthroughCameraSamples.RobotPlacement
             {
                 m_robotBaseToRightEeError = poseError;
                 IsPrepared = true;
+                Debug.LogWarning(
+                    $"RobotPlacement mounting comparison unavailable: " +
+                    $"{poseError}. Pair placement remains available because " +
+                    "the pair original already includes the mount transform.");
                 yield break;
             }
 
@@ -178,13 +192,11 @@ namespace PassthroughCameraSamples.RobotPlacement
             m_hasTableCalibration = false;
             m_hasRobotMarkerCalibration = false;
 
-            if (!IsPrepared || !m_hasRobotBaseToRobotMarker)
+            if (!IsPrepared)
             {
-                error = !string.IsNullOrEmpty(m_robotBaseToRightEeError)
-                    ? m_robotBaseToRightEeError
-                    : string.IsNullOrEmpty(PreparationError)
-                        ? "robot preparation is incomplete"
-                        : PreparationError;
+                error = string.IsNullOrEmpty(PreparationError)
+                    ? "robot preparation is incomplete"
+                    : PreparationError;
                 return false;
             }
 

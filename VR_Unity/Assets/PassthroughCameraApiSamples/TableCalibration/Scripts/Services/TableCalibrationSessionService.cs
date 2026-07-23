@@ -72,6 +72,9 @@ namespace PassthroughCameraSamples.TableCalibration
             var previousSampleCount = m_sessionMetadata.samples.Count;
             var previousNextSampleIndex = m_nextSampleIndex;
             var previousSummary = m_sessionMetadata.summary;
+            var previousOutputPath =
+                m_sessionMetadata.mean_vr_table_marker_output_path;
+            var previousJsonSaveStatus = m_lastJsonSaveStatus;
             var sample = new CalibrationSampleMetadata
             {
                 sample_index = m_nextSampleIndex,
@@ -122,10 +125,10 @@ namespace PassthroughCameraSamples.TableCalibration
 
                 m_nextSampleIndex = previousNextSampleIndex;
                 m_sessionMetadata.summary = previousSummary;
-                m_sessionMetadata.mean_vr_table_marker_output_path = string.Empty;
-                TryInvalidateSessionOutput();
+                m_sessionMetadata.mean_vr_table_marker_output_path =
+                    previousOutputPath;
+                m_lastJsonSaveStatus = previousJsonSaveStatus;
                 var status = $"Save failed: {exception.GetType().Name}";
-                m_lastJsonSaveStatus = status;
                 Debug.LogError(
                     $"TableCalibration {status}: {exception.Message}");
                 return new TableCalibrationSaveResult(
@@ -150,6 +153,9 @@ namespace PassthroughCameraSamples.TableCalibration
             var previousSampleCount = m_sessionMetadata.samples.Count;
             var previousNextSampleIndex = m_nextSampleIndex;
             var previousSummary = m_sessionMetadata.summary;
+            var previousOutputPath =
+                m_sessionMetadata.mean_vr_table_marker_output_path;
+            var previousJsonSaveStatus = m_lastJsonSaveStatus;
             var removed = m_sessionMetadata.samples[previousSampleCount - 1];
             try
             {
@@ -177,10 +183,10 @@ namespace PassthroughCameraSamples.TableCalibration
 
                 m_nextSampleIndex = previousNextSampleIndex;
                 m_sessionMetadata.summary = previousSummary;
-                m_sessionMetadata.mean_vr_table_marker_output_path = string.Empty;
-                TryInvalidateSessionOutput();
+                m_sessionMetadata.mean_vr_table_marker_output_path =
+                    previousOutputPath;
+                m_lastJsonSaveStatus = previousJsonSaveStatus;
                 var status = $"Remove failed: {exception.GetType().Name}";
-                m_lastJsonSaveStatus = status;
                 Debug.LogError(
                     $"TableCalibration {status}: {exception.Message}");
                 return new TableCalibrationRemoveResult(
@@ -232,34 +238,127 @@ namespace PassthroughCameraSamples.TableCalibration
             }
         }
 
-        private void TryInvalidateSessionOutput()
+        private void WriteSessionPoseOutput(string fileName, TableCalibrationPose pose, Action<string> setPath)
         {
-            var path = Path.Combine(m_sessionDirectory, m_outputFileName);
+            var path = Path.Combine(m_sessionDirectory, fileName);
+            var json = JsonUtility.ToJson(PoseMetadata.From(pose), true);
+            var fileLength = WriteTextTransactionally(path, json);
+            setPath?.Invoke(path);
+            m_lastJsonSaveStatus = $"json saved: {fileName} {fileLength} bytes @ {DateTime.Now:HH:mm:ss}";
+            Debug.Log($"TableCalibration JSON save complete: {path}, bytes={fileLength}");
+        }
+
+        private static long WriteTextTransactionally(
+            string path,
+            string contents)
+        {
+            var directory = Path.GetDirectoryName(path);
+            if (!string.IsNullOrEmpty(directory))
+            {
+                Directory.CreateDirectory(directory);
+            }
+
+            var fileName = Path.GetFileName(path);
+            var transactionId = Guid.NewGuid().ToString("N");
+            var temporaryPath = Path.Combine(
+                directory ?? string.Empty,
+                $".{fileName}.{transactionId}.tmp");
+            var backupPath = Path.Combine(
+                directory ?? string.Empty,
+                $".{fileName}.{transactionId}.bak");
+            var hadDestination = File.Exists(path);
+            var committed = false;
+            try
+            {
+                File.WriteAllText(temporaryPath, contents);
+                if (hadDestination)
+                {
+                    ReplaceExistingFile(
+                        temporaryPath,
+                        path,
+                        backupPath);
+                }
+                else
+                {
+                    File.Move(temporaryPath, path);
+                }
+
+                committed = true;
+                var fileLength = new FileInfo(path).Length;
+                if (File.Exists(backupPath))
+                {
+                    File.Delete(backupPath);
+                }
+
+                return fileLength;
+            }
+            catch
+            {
+                try
+                {
+                    if (File.Exists(backupPath))
+                    {
+                        if (File.Exists(path))
+                        {
+                            File.Delete(path);
+                        }
+
+                        File.Move(backupPath, path);
+                    }
+                    else if (committed &&
+                             !hadDestination &&
+                             File.Exists(path))
+                    {
+                        File.Delete(path);
+                    }
+                }
+                catch (Exception rollbackException)
+                {
+                    Debug.LogError(
+                        $"TableCalibration output rollback failed: " +
+                        $"{rollbackException.GetType().Name}: " +
+                        $"{rollbackException.Message}");
+                }
+
+                throw;
+            }
+            finally
+            {
+                TryDeleteTransactionFile(temporaryPath);
+            }
+        }
+
+        private static void ReplaceExistingFile(
+            string temporaryPath,
+            string path,
+            string backupPath)
+        {
+            try
+            {
+                File.Replace(temporaryPath, path, backupPath);
+            }
+            catch (PlatformNotSupportedException)
+            {
+                File.Move(path, backupPath);
+                File.Move(temporaryPath, path);
+            }
+        }
+
+        private static void TryDeleteTransactionFile(string path)
+        {
             try
             {
                 if (File.Exists(path))
                 {
                     File.Delete(path);
-                    Debug.Log(
-                        $"Invalidated TableCalibration session output: {path}");
                 }
             }
             catch (Exception exception)
             {
                 Debug.LogError(
-                    $"TableCalibration output invalidation failed: " +
+                    $"TableCalibration transaction cleanup failed: " +
                     $"{exception.GetType().Name}: {exception.Message}");
             }
-        }
-
-        private void WriteSessionPoseOutput(string fileName, TableCalibrationPose pose, Action<string> setPath)
-        {
-            var path = Path.Combine(m_sessionDirectory, fileName);
-            File.WriteAllText(path, JsonUtility.ToJson(PoseMetadata.From(pose), true));
-            setPath?.Invoke(path);
-            var fileInfo = new FileInfo(path);
-            m_lastJsonSaveStatus = $"json saved: {fileName} {fileInfo.Length} bytes @ {DateTime.Now:HH:mm:ss}";
-            Debug.Log($"TableCalibration JSON save complete: {path}, bytes={fileInfo.Length}");
         }
 
         private static TableCalibrationPose AveragePoses(List<TableCalibrationPose> poses)
