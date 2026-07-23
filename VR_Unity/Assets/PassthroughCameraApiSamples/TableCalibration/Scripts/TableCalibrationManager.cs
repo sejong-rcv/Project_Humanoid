@@ -36,6 +36,8 @@ namespace PassthroughCameraSamples.TableCalibration
         private TableCalibrationCameraService m_cameraService;
         private TableCalibrationMarkerService m_markerService;
         private TableCalibrationSessionService m_sessionService;
+        private RobotProfile m_robotProfile;
+        private CalibrationPairService m_pairService;
         private TableCalibrationMarkerObservation m_currentMarker;
         private ArucoDictionary m_currentDetectionDictionary;
         private float m_nextDetectionTime;
@@ -122,6 +124,7 @@ namespace PassthroughCameraSamples.TableCalibration
         private IEnumerator Start()
         {
             DisableRuntimeRecenter();
+            yield return RobotProfileService.LoadSelected(ApplyRobotProfile);
             var head = GameObject.Find("CenterEyeAnchor")?.transform;
             var leftController = GameObject.Find("LeftControllerAnchor")?.transform;
             var rightController = GameObject.Find("RightControllerAnchor")?.transform;
@@ -190,25 +193,64 @@ namespace PassthroughCameraSamples.TableCalibration
             m_view.StatusRequested -= ShowStatus;
         }
 
-        private void SaveCurrentSample()
+        private bool SaveCurrentSample()
         {
             if (!m_hasCurrentMarker || m_currentMarker == null)
             {
                 ShowStatus("No marker to save");
-                return;
+                return false;
             }
 
-            ShowStatus(m_sessionService.SaveCurrentSample(m_currentMarker));
+            var save = m_sessionService.SaveCurrentSample(m_currentMarker);
+            var pair = save.saved
+                ? m_pairService.RefreshFromTableSession(save.sessionDirectory)
+                : default;
+            ShowStatus(AppendPairStatus(save.status, pair));
+            return save.saved;
         }
 
-        private void RemoveRecentSample()
+        private bool RemoveRecentSample()
         {
-            ShowStatus(m_sessionService.RemoveRecentSample());
+            var remove = m_sessionService.RemoveRecentSample();
+            var pair = remove.removed
+                ? remove.sampleCount > 0
+                    ? m_pairService.RefreshFromTableSession(remove.sessionDirectory)
+                    : m_pairService.InvalidateTableSession(remove.sessionDirectory)
+                : default;
+            ShowStatus(AppendPairStatus(remove.status, pair));
+            return remove.removed;
+        }
+
+        private static string AppendPairStatus(
+            string calibrationStatus,
+            CalibrationPairUpdateResult pair)
+        {
+            if (string.IsNullOrEmpty(pair.status))
+            {
+                return calibrationStatus;
+            }
+
+            var pairLabel = pair.succeeded
+                ? pair.pairWritten
+                    ? "pair saved"
+                    : pair.counterpartMissing
+                        ? "pair pending"
+                        : "pair updated"
+                : "pair failed";
+            return $"{calibrationStatus}\n{pairLabel}: {pair.status}";
         }
 
         #endregion
 
         #region Service Setup
+
+        private void ApplyRobotProfile(RobotProfile profile)
+        {
+            m_robotProfile = profile ?? RobotProfile.Default();
+            Debug.Log(
+                $"TableCalibration selected robot profile " +
+                $"'{m_robotProfile.robot_id}'.");
+        }
 
         private void CreateServices()
         {
@@ -230,6 +272,11 @@ namespace PassthroughCameraSamples.TableCalibration
                 m_arucoDictionary,
                 m_targetMarkerId,
                 m_markerSizeMeters);
+            m_pairService = new CalibrationPairService(
+                Application.persistentDataPath,
+                m_robotProfile,
+                m_captureDirectoryName,
+                m_meanVrTableMarkerOutputFileName);
         }
 
         private void CreateView(

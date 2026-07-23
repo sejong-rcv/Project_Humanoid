@@ -57,11 +57,16 @@ namespace PassthroughCameraSamples.TableCalibration
             Debug.Log($"Base calibration output will be saved to: {m_sessionDirectory}");
         }
 
-        public string SaveCurrentSample(TableCalibrationMarkerObservation observation)
+        public TableCalibrationSaveResult SaveCurrentSample(
+            TableCalibrationMarkerObservation observation)
         {
             if (observation == null)
             {
-                return "No marker to save";
+                return new TableCalibrationSaveResult(
+                    false,
+                    m_sessionDirectory,
+                    m_sessionMetadata.samples.Count,
+                    "No marker to save");
             }
 
             var sample = new CalibrationSampleMetadata
@@ -90,14 +95,24 @@ namespace PassthroughCameraSamples.TableCalibration
             m_sessionMetadata.samples.Add(sample);
             UpdateSummaryAndPreview();
             Debug.Log($"Saved TableCalibration sample #{sample.sample_index:D3}: {m_sessionDirectory}");
-            return $"Saved sample {sample.sample_index:D3}\nSamples: {m_sessionMetadata.samples.Count}\n{m_lastJsonSaveStatus}";
+            return new TableCalibrationSaveResult(
+                true,
+                m_sessionDirectory,
+                m_sessionMetadata.samples.Count,
+                $"Saved sample {sample.sample_index:D3}\n" +
+                $"Samples: {m_sessionMetadata.samples.Count}\n" +
+                m_lastJsonSaveStatus);
         }
 
-        public string RemoveRecentSample()
+        public TableCalibrationRemoveResult RemoveRecentSample()
         {
             if (m_sessionMetadata.samples.Count == 0)
             {
-                return "No sample to remove";
+                return new TableCalibrationRemoveResult(
+                    false,
+                    m_sessionDirectory,
+                    0,
+                    "No sample to remove");
             }
 
             var removed = m_sessionMetadata.samples[m_sessionMetadata.samples.Count - 1];
@@ -107,7 +122,12 @@ namespace PassthroughCameraSamples.TableCalibration
                 : m_sessionMetadata.samples[m_sessionMetadata.samples.Count - 1].sample_index + 1;
             UpdateSummaryAndPreview();
             Debug.Log($"Removed TableCalibration sample #{removed.sample_index:D3}: {m_sessionDirectory}");
-            return $"Removed sample {removed.sample_index:D3}\nSamples: {m_sessionMetadata.samples.Count}";
+            return new TableCalibrationRemoveResult(
+                true,
+                m_sessionDirectory,
+                m_sessionMetadata.samples.Count,
+                $"Removed sample {removed.sample_index:D3}\n" +
+                $"Samples: {m_sessionMetadata.samples.Count}");
         }
 
         private void UpdateSummaryAndPreview()
@@ -309,6 +329,46 @@ namespace PassthroughCameraSamples.TableCalibration
             };
 
             public Quaternion ToQuaternion() => new(x, y, z, w);
+        }
+    }
+
+    internal readonly struct TableCalibrationSaveResult
+    {
+        public readonly bool saved;
+        public readonly string sessionDirectory;
+        public readonly int sampleCount;
+        public readonly string status;
+
+        public TableCalibrationSaveResult(
+            bool saved,
+            string sessionDirectory,
+            int sampleCount,
+            string status)
+        {
+            this.saved = saved;
+            this.sessionDirectory = sessionDirectory;
+            this.sampleCount = sampleCount;
+            this.status = status;
+        }
+    }
+
+    internal readonly struct TableCalibrationRemoveResult
+    {
+        public readonly bool removed;
+        public readonly string sessionDirectory;
+        public readonly int sampleCount;
+        public readonly string status;
+
+        public TableCalibrationRemoveResult(
+            bool removed,
+            string sessionDirectory,
+            int sampleCount,
+            string status)
+        {
+            this.removed = removed;
+            this.sessionDirectory = sessionDirectory;
+            this.sampleCount = sampleCount;
+            this.status = status;
         }
     }
 }

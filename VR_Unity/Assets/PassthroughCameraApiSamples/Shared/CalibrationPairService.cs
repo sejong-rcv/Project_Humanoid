@@ -669,7 +669,6 @@ namespace PassthroughCameraSamples
             error = string.Empty;
             var directory = Path.GetDirectoryName(destinationPath);
             var temporaryPath = string.Empty;
-            var replacementReady = false;
             try
             {
                 Directory.CreateDirectory(directory);
@@ -689,7 +688,6 @@ namespace PassthroughCameraSamples
                     throw new InvalidDataException(validationError);
                 }
 
-                replacementReady = true;
                 if (!string.IsNullOrEmpty(adjustedPathToInvalidate) &&
                     File.Exists(adjustedPathToInvalidate))
                 {
@@ -707,8 +705,7 @@ namespace PassthroughCameraSamples
             }
             catch (Exception exception)
             {
-                if (replacementReady &&
-                    !string.IsNullOrEmpty(adjustedPathToInvalidate))
+                if (!string.IsNullOrEmpty(adjustedPathToInvalidate))
                 {
                     DisableAdjustedOverride(
                         adjustedPathToInvalidate,
