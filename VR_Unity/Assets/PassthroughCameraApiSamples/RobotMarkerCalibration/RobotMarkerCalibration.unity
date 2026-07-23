@@ -11493,6 +11493,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: 
   m_cameraAccess: {fileID: 59405327}
   m_requestedResolution: {x: 1280, y: 960}
+  m_maxFramerate: 30
   m_arucoDictionary: 1
   m_robotMarkerId: 0
   m_robotMarkerSizeMeters: 0.04

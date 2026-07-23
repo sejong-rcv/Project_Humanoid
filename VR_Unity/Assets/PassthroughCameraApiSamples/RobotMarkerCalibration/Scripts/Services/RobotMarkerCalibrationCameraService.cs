@@ -9,14 +9,17 @@ namespace PassthroughCameraSamples.RobotMarkerCalibration
     internal sealed class RobotMarkerCalibrationCameraService
     {
         private readonly Vector2Int m_requestedResolution;
+        private readonly int m_maxFramerate;
 
         public PassthroughCameraAccess Camera { get; }
 
         public RobotMarkerCalibrationCameraService(
             PassthroughCameraAccess configuredCamera,
-            Vector2Int requestedResolution)
+            Vector2Int requestedResolution,
+            int maxFramerate)
         {
             m_requestedResolution = requestedResolution;
+            m_maxFramerate = maxFramerate;
             Camera = FindOrCreateCameraAccess(configuredCamera);
         }
 
@@ -76,6 +79,7 @@ namespace PassthroughCameraSamples.RobotMarkerCalibration
             var requiresRestart = wasEnabled &&
                                   (cameraAccess.CameraPosition != PassthroughCameraAccess.CameraPositionType.Left ||
                                    cameraAccess.RequestedResolution != m_requestedResolution ||
+                                   cameraAccess.MaxFramerate != m_maxFramerate ||
                                    (cameraAccess.CurrentResolution != Vector2Int.zero &&
                                     cameraAccess.CurrentResolution != m_requestedResolution));
             if (wasEnabled && !requiresRestart)
@@ -90,6 +94,7 @@ namespace PassthroughCameraSamples.RobotMarkerCalibration
 
             cameraAccess.CameraPosition = PassthroughCameraAccess.CameraPositionType.Left;
             cameraAccess.RequestedResolution = m_requestedResolution;
+            cameraAccess.MaxFramerate = m_maxFramerate;
             if (wasEnabled)
             {
                 cameraAccess.enabled = true;
