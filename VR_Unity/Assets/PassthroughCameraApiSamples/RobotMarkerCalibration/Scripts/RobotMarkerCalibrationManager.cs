@@ -69,8 +69,7 @@ namespace PassthroughCameraSamples.RobotMarkerCalibration
                 return;
             }
 
-            if (!m_view.IsSaveHoverActive &&
-                !m_view.IsSaving &&
+            if (!m_view.IsSaving &&
                 Time.unscaledTime >= m_nextDetectionTime)
             {
                 SubmitNormalDetection();
