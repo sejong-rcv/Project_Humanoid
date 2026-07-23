@@ -37,6 +37,24 @@ def visualize_dataset(dataset: LeRobotDataset, episode: int, view: bool, output_
         for name in ("head", "cam0", "cam1", "cam2", "cam3")
         if f"observation.images.{name}" in dataset.features
     ]
+    state_names = dataset.features["observation.state"].get("names") or []
+    has_head_pose = "head.x" in state_names
+    pose_layout = [(0, "left_ee", 8), (8, "right_ee", 8)]
+    if has_head_pose:
+        pose_layout.append((16, "head", 7))
+
+    for side in ("left_ee", "right_ee", "head"):
+        if side == "head" and not has_head_pose:
+            continue
+        rr.log(
+            f"robot/{side}/axes",
+            rr.Arrows3D(
+                origins=[[0.0, 0.0, 0.0]] * 3,
+                vectors=[[0.10, 0.0, 0.0], [0.0, 0.10, 0.0], [0.0, 0.0, 0.10]],
+                colors=[[255, 0, 0], [0, 255, 0], [0, 128, 255]],
+            ),
+            static=True,
+        )
 
     first_index = None
     for frame in tqdm(dataset, desc="Logging frames"):
@@ -53,16 +71,15 @@ def visualize_dataset(dataset: LeRobotDataset, episode: int, view: bool, output_
 
         state = frame["observation.state"].numpy()
         action = frame["action"].numpy()
-        for offset, side in ((0, "left_ee"), (8, "right_ee")):
+        for offset, side, dimension_count in pose_layout:
             rr.log(
                 f"robot/{side}",
                 rr.Transform3D(
                     translation=state[offset : offset + 3],
                     quaternion=rr.Quaternion(xyzw=state[offset + 3 : offset + 7]),
-                    axis_length=0.10,
                 ),
             )
-            for dimension in range(8):
+            for dimension in range(dimension_count):
                 rr.log(f"state/{side}/{dimension}", rr.Scalars(float(state[offset + dimension])))
                 rr.log(f"action/{side}/{dimension}", rr.Scalars(float(action[offset + dimension])))
 

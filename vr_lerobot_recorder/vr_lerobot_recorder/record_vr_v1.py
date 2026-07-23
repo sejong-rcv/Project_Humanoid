@@ -14,9 +14,9 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Record a LeRobotDataset from a VR stream (head cam + both controller poses) over ZMQ.
+"""Record a LeRobotDataset from a VR stream (head cam + both hand poses + head pose) over ZMQ.
 
-No robot, no IK: controller poses are recorded directly as ``observation.state`` and (with a
+No robot, no IK: hand and head poses are recorded directly as ``observation.state`` and (with a
 1-frame shift) as ``action``; the VR head cam is ``observation.images.head``.
 """
 
