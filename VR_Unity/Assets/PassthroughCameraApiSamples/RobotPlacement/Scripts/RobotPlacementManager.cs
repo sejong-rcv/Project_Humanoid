@@ -35,6 +35,7 @@ namespace PassthroughCameraSamples.RobotPlacement
         private RobotPlacementAdjustmentService m_adjustmentService;
         private RobotPlacementView m_view;
         private RobotPlacementPose m_initialPlacement;
+        private PoseValue m_currentVrRobotBase;
         private bool m_hasInitialPlacement;
 
         #region Core Logic
@@ -64,10 +65,21 @@ namespace PassthroughCameraSamples.RobotPlacement
             var update = m_adjustmentService.Poll(m_initialPlacement.originalVrRobotBase);
             if (update.resetRequested)
             {
-                m_placementService.DeleteAdjusted(
+                var deleted = m_placementService.DeleteAdjusted(
                     m_initialPlacement.pair,
                     update.saveReason);
-                ApplyPlacement(m_initialPlacement.originalVrRobotBase, false);
+                if (deleted)
+                {
+                    ApplyPlacement(
+                        m_initialPlacement.originalVrRobotBase,
+                        false);
+                }
+                else
+                {
+                    m_adjustmentService.Initialize(
+                        m_initialPlacement.originalVrRobotBase,
+                        m_currentVrRobotBase);
+                }
             }
             else
             {
@@ -98,6 +110,7 @@ namespace PassthroughCameraSamples.RobotPlacement
         {
             m_placementService.PlaceRobotBase(vrRobotBase, logPlacement);
             m_view.UpdateRobotBaseAxes(vrRobotBase);
+            m_currentVrRobotBase = vrRobotBase;
         }
 
         private void RefreshStatus(bool log)

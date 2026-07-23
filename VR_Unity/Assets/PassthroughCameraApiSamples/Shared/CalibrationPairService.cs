@@ -18,6 +18,7 @@ namespace PassthroughCameraSamples
         private const string OriginalFileName = "T_VR_RobotBase.json";
         private const string AdjustedFileName =
             "T_VR_RobotBase_adjusted.json";
+        private const string InvalidMarkerFileName = ".pair-invalid";
 
         private readonly string m_persistentDataPath;
         private readonly RobotProfile m_profile;
@@ -271,6 +272,26 @@ namespace PassthroughCameraSamples
                 return false;
             }
 
+            var pairDirectory = PairDirectory(
+                tableSessionId,
+                robotMarkerSessionId);
+            var originalPath = Path.Combine(
+                pairDirectory,
+                OriginalFileName);
+            var adjustedPath = Path.Combine(
+                pairDirectory,
+                AdjustedFileName);
+            var invalidMarkerPath = Path.Combine(
+                pairDirectory,
+                InvalidMarkerFileName);
+            if (InvalidMarkerExists(invalidMarkerPath))
+            {
+                error =
+                    $"Calibration pair is marked invalid: " +
+                    invalidMarkerPath;
+                return false;
+            }
+
             if (!TryReadPose(
                     Path.Combine(
                         tableSessionDirectory,
@@ -289,15 +310,6 @@ namespace PassthroughCameraSamples
                 return false;
             }
 
-            var pairDirectory = PairDirectory(
-                tableSessionId,
-                robotMarkerSessionId);
-            var originalPath = Path.Combine(
-                pairDirectory,
-                OriginalFileName);
-            var adjustedPath = Path.Combine(
-                pairDirectory,
-                AdjustedFileName);
             if (!TryReadPose(
                     originalPath,
                     "T_VR_RobotBase",
@@ -341,6 +353,17 @@ namespace PassthroughCameraSamples
         {
             if (!TryValidateSelectionPaths(selection, out status))
             {
+                return false;
+            }
+
+            var invalidMarkerPath = Path.Combine(
+                selection.pairDirectory,
+                InvalidMarkerFileName);
+            if (InvalidMarkerExists(invalidMarkerPath))
+            {
+                status =
+                    $"Calibration pair is marked invalid: " +
+                    invalidMarkerPath;
                 return false;
             }
 
@@ -438,6 +461,22 @@ namespace PassthroughCameraSamples
             var adjustedPath = Path.Combine(
                 pairDirectory,
                 AdjustedFileName);
+            var invalidMarkerPath = Path.Combine(
+                pairDirectory,
+                InvalidMarkerFileName);
+            if (!TryEnsureInvalidMarker(
+                    pairDirectory,
+                    invalidMarkerPath,
+                    out error))
+            {
+                return FailedPairGeneration(
+                    $"Failed to create calibration pair invalid marker " +
+                    $"{invalidMarkerPath}: {error}",
+                    pairDirectory,
+                    originalPath,
+                    adjustedPath);
+            }
+
             if (!TryReadPose(
                     Path.Combine(
                         tableSessionDirectory,
@@ -472,7 +511,7 @@ namespace PassthroughCameraSamples
                         m_profile.right_tcp_to_detected_marker_position_meters,
                         m_profile.RightTcpToDetectedMarkerRotation()),
                     "T_RightEE_RobotMarker",
-                    out _,
+                    out var rightEeToRobotMarker,
                     out error))
             {
                 return FailedPairGeneration(
@@ -484,9 +523,7 @@ namespace PassthroughCameraSamples
 
             var robotBaseToRobotMarker = Compose(
                 robotBaseToRightEe,
-                new Pose(
-                    m_profile.right_tcp_to_detected_marker_position_meters,
-                    m_profile.RightTcpToDetectedMarkerRotation()));
+                rightEeToRobotMarker);
             var tableMarkerToRobotBase = Compose(
                 tableMarkerToRobotMarker,
                 Inverse(robotBaseToRobotMarker));
@@ -507,6 +544,18 @@ namespace PassthroughCameraSamples
                     adjustedPath);
             }
 
+            if (!TryClearInvalidMarker(
+                    invalidMarkerPath,
+                    out error))
+            {
+                return FailedPairGeneration(
+                    $"Failed to clear calibration pair invalid marker " +
+                    $"{invalidMarkerPath}: {error}",
+                    pairDirectory,
+                    originalPath,
+                    adjustedPath);
+            }
+
             return SuccessfulUpdate(
                 true,
                 false,
@@ -520,8 +569,92 @@ namespace PassthroughCameraSamples
             string originalPath,
             string adjustedPath)
         {
-            InvalidatePairFiles(adjustedPath, originalPath);
+            if (!TryInvalidatePairFiles(
+                    adjustedPath,
+                    originalPath,
+                    out var invalidationError))
+            {
+                error +=
+                    $" Exact pair invalidation also failed: " +
+                    invalidationError;
+            }
+
             return FailedUpdate(error, pairDirectory);
+        }
+
+        private static bool InvalidMarkerExists(string path)
+        {
+            return File.Exists(path) ||
+                   Directory.Exists(path);
+        }
+
+        private static bool TryEnsureInvalidMarker(
+            string pairDirectory,
+            string markerPath,
+            out string error)
+        {
+            error = string.Empty;
+            if (InvalidMarkerExists(markerPath))
+            {
+                return true;
+            }
+
+            try
+            {
+                Directory.CreateDirectory(pairDirectory);
+                File.WriteAllText(
+                    markerPath,
+                    "Calibration pair regeneration is incomplete.");
+                if (!InvalidMarkerExists(markerPath))
+                {
+                    error =
+                        $"Marker was not created: {markerPath}";
+                    return false;
+                }
+
+                return true;
+            }
+            catch (Exception exception)
+            {
+                error =
+                    $"{exception.GetType().Name}: " +
+                    exception.Message;
+                return false;
+            }
+        }
+
+        private static bool TryClearInvalidMarker(
+            string markerPath,
+            out string error)
+        {
+            error = string.Empty;
+            try
+            {
+                if (File.Exists(markerPath))
+                {
+                    File.Delete(markerPath);
+                }
+                else if (Directory.Exists(markerPath))
+                {
+                    Directory.Delete(markerPath, true);
+                }
+
+                if (InvalidMarkerExists(markerPath))
+                {
+                    error =
+                        $"Marker still exists: {markerPath}";
+                    return false;
+                }
+
+                return true;
+            }
+            catch (Exception exception)
+            {
+                error =
+                    $"{exception.GetType().Name}: " +
+                    exception.Message;
+                return false;
+            }
         }
 
         private bool TryFindLatestSession(
@@ -633,10 +766,22 @@ namespace PassthroughCameraSamples
 
             try
             {
-                var metadata = JsonUtility.FromJson<PoseMetadata>(
-                    File.ReadAllText(path));
+                var metadata = PoseMetadata.MissingSentinel();
+                JsonUtility.FromJsonOverwrite(
+                    File.ReadAllText(path),
+                    metadata);
+                if (!metadata.TryToPose(
+                        out var rawPose,
+                        out var missingField))
+                {
+                    error =
+                        $"{label} is missing required field " +
+                        $"{missingField}.";
+                    return false;
+                }
+
                 return TryNormalizePose(
-                    metadata.ToPose(),
+                    rawPose,
                     label,
                     out pose,
                     out error);
@@ -665,12 +810,9 @@ namespace PassthroughCameraSamples
                 return false;
             }
 
-            var magnitudeSquared =
-                pose.rotation.x * pose.rotation.x +
-                pose.rotation.y * pose.rotation.y +
-                pose.rotation.z * pose.rotation.z +
-                pose.rotation.w * pose.rotation.w;
-            if (magnitudeSquared <= 1e-8f)
+            if (!TryNormalizeQuaternion(
+                    pose.rotation,
+                    out var normalizedRotation))
             {
                 error = $"{label} has an invalid zero rotation.";
                 return false;
@@ -678,7 +820,7 @@ namespace PassthroughCameraSamples
 
             normalized = new Pose(
                 pose.position,
-                NormalizeQuaternion(pose.rotation));
+                normalizedRotation);
             return true;
         }
 
@@ -727,16 +869,23 @@ namespace PassthroughCameraSamples
             }
             catch (Exception exception)
             {
-                if (!string.IsNullOrEmpty(adjustedPathToInvalidate))
-                {
-                    InvalidatePairFiles(
-                        adjustedPathToInvalidate,
-                        destinationPath);
-                }
-
-                error =
+                var replacementError =
                     $"Failed to replace {destinationPath}: " +
                     $"{exception.GetType().Name}: {exception.Message}";
+                if (!string.IsNullOrEmpty(adjustedPathToInvalidate))
+                {
+                    if (!TryInvalidatePairFiles(
+                            adjustedPathToInvalidate,
+                            destinationPath,
+                            out var invalidationError))
+                    {
+                        replacementError +=
+                            $" Exact pair invalidation also failed: " +
+                            invalidationError;
+                    }
+                }
+
+                error = replacementError;
                 return false;
             }
             finally
@@ -745,12 +894,73 @@ namespace PassthroughCameraSamples
             }
         }
 
-        private static void InvalidatePairFiles(
+        private static bool TryInvalidatePairFiles(
             string adjustedPath,
-            string originalPath)
+            string originalPath,
+            out string error)
         {
-            TryDeleteFile(adjustedPath);
-            TryDeleteFile(originalPath);
+            var errors = new List<string>();
+            if (!TryDeleteRequiredPairFile(
+                    adjustedPath,
+                    out var adjustedError))
+            {
+                errors.Add(adjustedError);
+            }
+            if (!TryDeleteRequiredPairFile(
+                    originalPath,
+                    out var originalError))
+            {
+                errors.Add(originalError);
+            }
+
+            error = string.Join(" ", errors);
+            return errors.Count == 0;
+        }
+
+        private static bool TryDeleteRequiredPairFile(
+            string path,
+            out string error)
+        {
+            error = string.Empty;
+            if (string.IsNullOrEmpty(path))
+            {
+                return true;
+            }
+
+            if (Directory.Exists(path))
+            {
+                error =
+                    $"Required calibration pair file path is an unexpected " +
+                    $"directory: {path}.";
+                return false;
+            }
+
+            try
+            {
+                if (File.Exists(path))
+                {
+                    File.Delete(path);
+                }
+
+                if (File.Exists(path) ||
+                    Directory.Exists(path))
+                {
+                    error =
+                        $"Required calibration pair file still exists: " +
+                        path;
+                    return false;
+                }
+
+                return true;
+            }
+            catch (Exception exception)
+            {
+                error =
+                    $"Failed to delete required calibration pair file " +
+                    $"{path}: {exception.GetType().Name}: " +
+                    exception.Message;
+                return false;
+            }
         }
 
         private static void TryDeleteFile(string path)
@@ -873,18 +1083,67 @@ namespace PassthroughCameraSamples
         private static Quaternion NormalizeQuaternion(
             Quaternion value)
         {
-            var magnitude = Math.Sqrt(
-                value.x * value.x +
-                value.y * value.y +
-                value.z * value.z +
-                value.w * value.w);
-            return magnitude > 1e-8
-                ? new Quaternion(
-                    (float)(value.x / magnitude),
-                    (float)(value.y / magnitude),
-                    (float)(value.z / magnitude),
-                    (float)(value.w / magnitude))
+            return TryNormalizeQuaternion(
+                value,
+                out var normalized)
+                ? normalized
                 : Quaternion.identity;
+        }
+
+        private static bool TryNormalizeQuaternion(
+            Quaternion value,
+            out Quaternion normalized)
+        {
+            normalized = default;
+            var x = (double)value.x;
+            var y = (double)value.y;
+            var z = (double)value.z;
+            var w = (double)value.w;
+            var magnitudeSquared =
+                x * x +
+                y * y +
+                z * z +
+                w * w;
+            if (double.IsNaN(magnitudeSquared) ||
+                double.IsInfinity(magnitudeSquared) ||
+                magnitudeSquared <= 1e-8d)
+            {
+                return false;
+            }
+
+            var magnitude = Math.Sqrt(magnitudeSquared);
+            if (double.IsNaN(magnitude) ||
+                double.IsInfinity(magnitude) ||
+                magnitude <= 0d)
+            {
+                return false;
+            }
+
+            normalized = new Quaternion(
+                (float)(x / magnitude),
+                (float)(y / magnitude),
+                (float)(z / magnitude),
+                (float)(w / magnitude));
+            if (!IsFinite(normalized))
+            {
+                normalized = default;
+                return false;
+            }
+
+            var normalizedMagnitudeSquared =
+                (double)normalized.x * normalized.x +
+                (double)normalized.y * normalized.y +
+                (double)normalized.z * normalized.z +
+                (double)normalized.w * normalized.w;
+            if (double.IsNaN(normalizedMagnitudeSquared) ||
+                double.IsInfinity(normalizedMagnitudeSquared) ||
+                normalizedMagnitudeSquared <= 1e-8d)
+            {
+                normalized = default;
+                return false;
+            }
+
+            return true;
         }
 
         private static bool IsFinite(Vector3 value)
@@ -954,7 +1213,7 @@ namespace PassthroughCameraSamples
         }
 
         [Serializable]
-        private struct PoseMetadata
+        private sealed class PoseMetadata
         {
             public SerializableVector3 position;
             public SerializableQuaternion rotation_xyzw;
@@ -970,20 +1229,89 @@ namespace PassthroughCameraSamples
                 };
             }
 
-            public Pose ToPose()
+            public static PoseMetadata MissingSentinel()
             {
-                return new Pose(
+                return new PoseMetadata
+                {
+                    position =
+                        SerializableVector3.MissingSentinel(),
+                    rotation_xyzw =
+                        SerializableQuaternion.MissingSentinel()
+                };
+            }
+
+            public bool TryToPose(
+                out Pose pose,
+                out string missingField)
+            {
+                pose = default;
+                missingField = string.Empty;
+                if (position == null ||
+                    position.AllMissing)
+                {
+                    missingField = "position";
+                    return false;
+                }
+                if (float.IsNaN(position.x))
+                {
+                    missingField = "position.x";
+                    return false;
+                }
+                if (float.IsNaN(position.y))
+                {
+                    missingField = "position.y";
+                    return false;
+                }
+                if (float.IsNaN(position.z))
+                {
+                    missingField = "position.z";
+                    return false;
+                }
+                if (rotation_xyzw == null ||
+                    rotation_xyzw.AllMissing)
+                {
+                    missingField = "rotation_xyzw";
+                    return false;
+                }
+                if (float.IsNaN(rotation_xyzw.x))
+                {
+                    missingField = "rotation_xyzw.x";
+                    return false;
+                }
+                if (float.IsNaN(rotation_xyzw.y))
+                {
+                    missingField = "rotation_xyzw.y";
+                    return false;
+                }
+                if (float.IsNaN(rotation_xyzw.z))
+                {
+                    missingField = "rotation_xyzw.z";
+                    return false;
+                }
+                if (float.IsNaN(rotation_xyzw.w))
+                {
+                    missingField = "rotation_xyzw.w";
+                    return false;
+                }
+
+                pose = new Pose(
                     position.ToVector3(),
                     rotation_xyzw.ToQuaternion());
+                return true;
             }
         }
 
         [Serializable]
-        private struct SerializableVector3
+        private sealed class SerializableVector3
         {
             public float x;
             public float y;
             public float z;
+
+            public bool AllMissing =>
+                float.IsNaN(x) &&
+                float.IsNaN(y) &&
+                float.IsNaN(z);
 
             public static SerializableVector3 From(Vector3 value)
             {
@@ -995,6 +1323,16 @@ namespace PassthroughCameraSamples
                 };
             }
 
+            public static SerializableVector3 MissingSentinel()
+            {
+                return new SerializableVector3
+                {
+                    x = float.NaN,
+                    y = float.NaN,
+                    z = float.NaN
+                };
+            }
+
             public Vector3 ToVector3()
             {
                 return new Vector3(x, y, z);
@@ -1002,12 +1340,18 @@ namespace PassthroughCameraSamples
         }
 
         [Serializable]
-        private struct SerializableQuaternion
+        private sealed class SerializableQuaternion
         {
             public float x;
             public float y;
             public float z;
             public float w;
+
+            public bool AllMissing =>
+                float.IsNaN(x) &&
+                float.IsNaN(y) &&
+                float.IsNaN(z) &&
+                float.IsNaN(w);
 
             public static SerializableQuaternion From(
                 Quaternion value)
@@ -1018,6 +1362,17 @@ namespace PassthroughCameraSamples
                     y = value.y,
                     z = value.z,
                     w = value.w
+                };
+            }
+
+            public static SerializableQuaternion MissingSentinel()
+            {
+                return new SerializableQuaternion
+                {
+                    x = float.NaN,
+                    y = float.NaN,
+                    z = float.NaN,
+                    w = float.NaN
                 };
             }
 
