@@ -15,6 +15,9 @@ namespace PassthroughCameraSamples.StartScene
     [MetaCodeSample("PassthroughCameraApiSamples-StartScene")]
     public class StartSceneManager : MonoBehaviour
     {
+        private StartSceneView m_view;
+        private StartSceneHoverService m_hoverService;
+
         private IEnumerator Start()
         {
             List<RobotProfile> robotProfiles = null;
@@ -30,8 +33,28 @@ namespace PassthroughCameraSamples.StartScene
 
             var selectedRobotId = ResolveSelectedRobotId(robotProfiles);
             var view = StartSceneView.Instance;
-            view.BuildMenu(robotProfiles, selectedRobotId, scenes, SelectRobotProfile, LoadScene);
+            view.BuildMenu(robotProfiles, selectedRobotId, scenes, SelectRobotProfile);
+            m_view = view;
+            m_hoverService = new StartSceneHoverService(2f);
             view.Show();
+        }
+
+        private void Update()
+        {
+            if (m_view == null || m_hoverService == null)
+            {
+                return;
+            }
+
+            var hasTarget = m_view.TryGetHoveredScene(out var sceneIndex);
+            var update = m_hoverService.Poll(
+                hasTarget ? sceneIndex : (int?)null,
+                Time.unscaledTime);
+            m_view.ShowSceneHoverProgress(update);
+            if (update.activated)
+            {
+                LoadScene(update.sceneIndex.Value);
+            }
         }
 
         private static string ResolveSelectedRobotId(IReadOnlyList<RobotProfile> robotProfiles)

@@ -13,6 +13,8 @@ namespace PassthroughCameraSamples.StartScene
     [MetaCodeSample("PassthroughCameraApiSamples-StartScene")]
     public class StartSceneView : MonoBehaviour
     {
+        private const int SceneHoverProgressSteps = 20;
+
         // room for extension:
         // support update funcs
         // fix bug where it seems to appear at a random offset
@@ -66,6 +68,12 @@ namespace PassthroughCameraSamples.StartScene
         private Transform m_centerEye;
         private Dictionary<string, ToggleGroup> m_radioGroups = new();
         private LaserPointer m_lp;
+        private readonly RaycastHit[] m_sceneHoverHits = new RaycastHit[16];
+        private readonly Dictionary<Collider, SceneHoverButton> m_sceneHoverButtons = new();
+        private readonly Dictionary<int, SceneHoverButton> m_sceneHoverButtonsBySceneIndex = new();
+        private int m_sceneHoverLayerMask;
+        private SceneHoverButton m_displayedSceneHoverButton;
+        private int m_displayedSceneHoverStep = -1;
 
         [SerializeField]
         private bool m_followHead = true;
@@ -286,7 +294,7 @@ namespace PassthroughCameraSamples.StartScene
         }
 
         internal void BuildMenu(IReadOnlyList<RobotProfile> robotProfiles, string selectedRobotId,
-            IReadOnlyList<Tuple<int, string>> scenes, Action<string> onRobotSelected, Action<int> onSceneSelected)
+            IReadOnlyList<Tuple<int, string>> scenes, Action<string> onRobotSelected)
         {
             if (robotProfiles != null && robotProfiles.Count > 0)
             {
@@ -321,14 +329,144 @@ namespace PassthroughCameraSamples.StartScene
                 foreach (var scene in scenes)
                 {
                     var sceneIndex = scene.Item1;
-                    _ = AddButton(
-                        Path.GetFileNameWithoutExtension(scene.Item2),
-                        () => onSceneSelected?.Invoke(sceneIndex),
+                    var originalLabel = Path.GetFileNameWithoutExtension(scene.Item2);
+                    var buttonRT = AddButton(
+                        originalLabel,
+                        null,
                         DEBUG_PANE_LEFT);
+                    var collider = buttonRT.gameObject.AddComponent<BoxCollider>();
+                    collider.center = new Vector3(
+                        buttonRT.rect.center.x,
+                        buttonRT.rect.center.y,
+                        0f);
+                    collider.size = new Vector3(
+                        buttonRT.rect.width,
+                        buttonRT.rect.height,
+                        1f);
+                    m_sceneHoverLayerMask |= 1 << buttonRT.gameObject.layer;
+
+                    var sceneHoverButton = new SceneHoverButton(
+                        sceneIndex,
+                        originalLabel,
+                        buttonRT.GetComponentInChildren<Text>(),
+                        BuildSceneHoverLabels(originalLabel));
+                    m_sceneHoverButtons.Add(collider, sceneHoverButton);
+                    m_sceneHoverButtonsBySceneIndex.Add(sceneIndex, sceneHoverButton);
                 }
             }
 
             _ = AddLabel("Press ☰ at any time to return to scene selection", DEBUG_PANE_CENTER);
+        }
+
+        public bool TryGetHoveredScene(out int sceneIndex)
+        {
+            sceneIndex = -1;
+            if (m_rig == null || m_sceneHoverLayerMask == 0)
+            {
+                return false;
+            }
+
+            var hasRight = TryGetHoveredScene(m_rig.rightHandAnchor, out var rightSceneIndex, out _);
+            var hasLeft = TryGetHoveredScene(m_rig.leftHandAnchor, out var leftSceneIndex, out _);
+            if (hasRight)
+            {
+                sceneIndex = rightSceneIndex;
+                return true;
+            }
+
+            if (hasLeft)
+            {
+                sceneIndex = leftSceneIndex;
+                return true;
+            }
+
+            return false;
+        }
+
+        public void ShowSceneHoverProgress(StartSceneHoverUpdate update)
+        {
+            if (!update.sceneIndex.HasValue ||
+                !m_sceneHoverButtonsBySceneIndex.TryGetValue(
+                    update.sceneIndex.Value,
+                    out var sceneHoverButton))
+            {
+                ResetSceneHoverProgress();
+                return;
+            }
+
+            if (m_displayedSceneHoverButton != sceneHoverButton)
+            {
+                ResetSceneHoverProgress();
+                m_displayedSceneHoverButton = sceneHoverButton;
+            }
+
+            var progressStep = Mathf.Clamp(
+                Mathf.CeilToInt(update.remaining * 10f),
+                0,
+                SceneHoverProgressSteps);
+            if (m_displayedSceneHoverStep == progressStep)
+            {
+                return;
+            }
+
+            sceneHoverButton.label.text = sceneHoverButton.progressLabels[progressStep];
+            m_displayedSceneHoverStep = progressStep;
+        }
+
+        public void ResetSceneHoverProgress()
+        {
+            if (m_displayedSceneHoverButton != null)
+            {
+                m_displayedSceneHoverButton.label.text =
+                    m_displayedSceneHoverButton.originalLabel;
+            }
+
+            m_displayedSceneHoverButton = null;
+            m_displayedSceneHoverStep = -1;
+        }
+
+        private bool TryGetHoveredScene(
+            Transform rayTransform,
+            out int sceneIndex,
+            out float nearestDistance)
+        {
+            sceneIndex = -1;
+            nearestDistance = float.PositiveInfinity;
+            if (rayTransform == null)
+            {
+                return false;
+            }
+
+            var hitCount = Physics.RaycastNonAlloc(
+                rayTransform.position,
+                rayTransform.forward,
+                m_sceneHoverHits,
+                5f,
+                m_sceneHoverLayerMask,
+                QueryTriggerInteraction.Ignore);
+            for (var hitIndex = 0; hitIndex < hitCount; ++hitIndex)
+            {
+                var hit = m_sceneHoverHits[hitIndex];
+                if (m_sceneHoverButtons.TryGetValue(hit.collider, out var sceneHoverButton) &&
+                    hit.distance < nearestDistance)
+                {
+                    sceneIndex = sceneHoverButton.sceneIndex;
+                    nearestDistance = hit.distance;
+                }
+            }
+
+            return sceneIndex >= 0;
+        }
+
+        private static string[] BuildSceneHoverLabels(string originalLabel)
+        {
+            var labels = new string[SceneHoverProgressSteps + 1];
+            for (var step = 0; step <= SceneHoverProgressSteps; ++step)
+            {
+                labels[step] = $"{originalLabel}\nOpen in {step / 10f:F1}s";
+            }
+
+            return labels;
         }
 
         public RectTransform AddButton(string label, OnClick handler = null, int targetCanvas = 0)
@@ -383,6 +521,26 @@ namespace PassthroughCameraSamples.StartScene
             tb.isOn = isFirst;
             tb.onValueChanged.AddListener(delegate { handler(tb); });
             return rt;
+        }
+
+        private sealed class SceneHoverButton
+        {
+            public readonly int sceneIndex;
+            public readonly string originalLabel;
+            public readonly Text label;
+            public readonly string[] progressLabels;
+
+            public SceneHoverButton(
+                int sceneIndex,
+                string originalLabel,
+                Text label,
+                string[] progressLabels)
+            {
+                this.sceneIndex = sceneIndex;
+                this.originalLabel = originalLabel;
+                this.label = label;
+                this.progressLabels = progressLabels;
+            }
         }
 
     }
