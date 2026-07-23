@@ -20,6 +20,7 @@ namespace PassthroughCameraSamples.ArucoDetection
         public const int PoseFloatsPerMarker = 6;
         private static bool s_loggedMissingPlugin;
         private static bool s_pluginUnavailable;
+        private static readonly object s_nativeGate = new();
 
         public static string LastErrorMessage { get; private set; }
 
@@ -102,14 +103,17 @@ namespace PassthroughCameraSamples.ArucoDetection
             try
             {
                 LastErrorMessage = null;
-                markerCount = DetectArucoMarkers(
-                    handle.AddrOfPinnedObject(),
-                    width,
-                    height,
-                    (int)dictionary,
-                    markerIds.Length,
-                    markerIds,
-                    markerCorners);
+                lock (s_nativeGate)
+                {
+                    markerCount = DetectArucoMarkers(
+                        handle.AddrOfPinnedObject(),
+                        width,
+                        height,
+                        (int)dictionary,
+                        markerIds.Length,
+                        markerIds,
+                        markerCorners);
+                }
                 return markerCount >= 0;
             }
             catch (DllNotFoundException e)
@@ -182,22 +186,25 @@ namespace PassthroughCameraSamples.ArucoDetection
             try
             {
                 LastErrorMessage = null;
-                var result = DetectArucoMarkerPose(
-                    handle.AddrOfPinnedObject(),
-                    width,
-                    height,
-                    (int)dictionary,
-                    targetMarkerId,
-                    markerSizeMeters,
-                    fx,
-                    fy,
-                    cx,
-                    cy,
-                    axisLengthMeters,
-                    markerCorners,
-                    axisPoints,
-                    pose);
-                return result == 1;
+                lock (s_nativeGate)
+                {
+                    var result = DetectArucoMarkerPose(
+                        handle.AddrOfPinnedObject(),
+                        width,
+                        height,
+                        (int)dictionary,
+                        targetMarkerId,
+                        markerSizeMeters,
+                        fx,
+                        fy,
+                        cx,
+                        cy,
+                        axisLengthMeters,
+                        markerCorners,
+                        axisPoints,
+                        pose);
+                    return result == 1;
+                }
             }
             catch (DllNotFoundException e)
             {
@@ -230,8 +237,11 @@ namespace PassthroughCameraSamples.ArucoDetection
             var buffer = new StringBuilder(512);
             try
             {
-                var length = GetLastDiagnosticNative(buffer, buffer.Capacity);
-                return length >= 0 ? buffer.ToString() : "UnityOpenCV diagnostic unavailable.";
+                lock (s_nativeGate)
+                {
+                    var length = GetLastDiagnosticNative(buffer, buffer.Capacity);
+                    return length >= 0 ? buffer.ToString() : "UnityOpenCV diagnostic unavailable.";
+                }
             }
             catch (DllNotFoundException e)
             {

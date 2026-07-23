@@ -6,6 +6,7 @@ using Meta.XR;
 using PassthroughCameraSamples.ArucoDetection;
 using Unity.Collections;
 using UnityEngine;
+using Stopwatch = System.Diagnostics.Stopwatch;
 
 namespace PassthroughCameraSamples.TableCalibration
 {
@@ -21,7 +22,8 @@ namespace PassthroughCameraSamples.TableCalibration
         private readonly float[] m_markerPose = new float[ArucoNative.PoseFloatsPerMarker];
         private string m_lastNativeDiagnostic;
         private float m_nextPerformanceLogTime;
-        private Color32[] m_pixels;
+        private Color32[] m_normalPixels;
+        private Color32[] m_savePixels;
 
         public ArucoDictionary Dictionary => m_dictionary;
 
@@ -39,52 +41,77 @@ namespace PassthroughCameraSamples.TableCalibration
             m_performanceLogIntervalSeconds = performanceLogIntervalSeconds;
         }
 
-        public TableCalibrationDetectionResult Detect(PassthroughCameraAccess camera)
+        public bool TryCapture(
+            PassthroughCameraAccess camera,
+            bool forSave,
+            out TableCalibrationDetectionInput input,
+            out string error)
         {
             var frameStartedAt = Time.realtimeSinceStartupAsDouble;
             var resolution = camera.CurrentResolution;
             var pixelCount = resolution.x * resolution.y;
+            var timestampBefore = camera.Timestamp;
             var colors = camera.GetColors();
             var readbackFinishedAt = Time.realtimeSinceStartupAsDouble;
-            var pixels = CopyPixels(colors, pixelCount, ref m_pixels);
+            var pixels = forSave
+                ? CopyPixels(colors, pixelCount, ref m_savePixels)
+                : CopyPixels(colors, pixelCount, ref m_normalPixels);
             var copyFinishedAt = Time.realtimeSinceStartupAsDouble;
+            var timestampAfter = camera.Timestamp;
+            if (!ArucoDetectionCapture.IsTimestampStable(timestampBefore, timestampAfter))
+            {
+                input = default;
+                error = "Camera timestamp changed during pixel capture";
+                return false;
+            }
 
-            // Detection is intentionally fixed to the requested full-resolution frame.
-            var detectionPixels = pixels;
-            var detectionResolution = resolution;
-            var downsampleFinishedAt = Time.realtimeSinceStartupAsDouble;
-            var cameraMatrix = CameraMatrixFromIntrinsics(camera, resolution);
+            var cameraPose = camera.GetCameraPose();
+            input = new TableCalibrationDetectionInput(
+                pixels,
+                resolution,
+                CameraMatrixFromIntrinsics(camera, resolution),
+                timestampAfter.ToString("O", CultureInfo.InvariantCulture),
+                new TableCalibrationPose(cameraPose.position, cameraPose.rotation),
+                readbackFinishedAt - frameStartedAt,
+                copyFinishedAt - readbackFinishedAt);
+            error = null;
+            return true;
+        }
+
+        public TableCalibrationDetectionResult Detect(TableCalibrationDetectionInput input)
+        {
+            var detectionStartedAt = Stopwatch.GetTimestamp();
             var succeeded = ArucoNative.TryDetectMarkerPose(
-                detectionPixels,
-                resolution.x,
-                resolution.y,
+                input.pixels,
+                input.resolution.x,
+                input.resolution.y,
                 m_dictionary,
                 m_markerId,
                 m_markerSizeMeters,
-                cameraMatrix.fx,
-                cameraMatrix.fy,
-                cameraMatrix.cx,
-                cameraMatrix.cy,
+                input.cameraMatrix.fx,
+                input.cameraMatrix.fy,
+                input.cameraMatrix.cx,
+                input.cameraMatrix.cy,
                 m_axisLengthMeters,
                 m_markerCorners,
                 m_axisPoints,
                 m_markerPose);
-            var opencvFinishedAt = Time.realtimeSinceStartupAsDouble;
-            var postProcessingFinishedAt = Time.realtimeSinceStartupAsDouble;
-            var observation = succeeded ? CreateObservation(camera, resolution, cameraMatrix) : null;
+            var opencvSeconds =
+                (Stopwatch.GetTimestamp() - detectionStartedAt) / (double)Stopwatch.Frequency;
+            var observation = succeeded ? CreateObservation(input) : null;
 
             return new TableCalibrationDetectionResult(
                 succeeded,
                 observation,
-                resolution,
-                detectionResolution,
-                detectionPixels.Length,
-                readbackFinishedAt - frameStartedAt,
-                copyFinishedAt - readbackFinishedAt,
-                downsampleFinishedAt - copyFinishedAt,
-                opencvFinishedAt - downsampleFinishedAt,
-                postProcessingFinishedAt - opencvFinishedAt,
-                postProcessingFinishedAt - frameStartedAt);
+                input.resolution,
+                input.resolution,
+                input.pixels.Length,
+                input.readbackSeconds,
+                input.copySeconds,
+                0.0,
+                opencvSeconds,
+                0.0,
+                input.readbackSeconds + input.copySeconds + opencvSeconds);
         }
 
         public string BuildFailureStatus(int sampleCount)
@@ -135,29 +162,25 @@ namespace PassthroughCameraSamples.TableCalibration
         }
 
         private TableCalibrationMarkerObservation CreateObservation(
-            PassthroughCameraAccess camera,
-            Vector2Int resolution,
-            TableCalibrationCameraMatrix cameraMatrix)
+            TableCalibrationDetectionInput input)
         {
-            var cameraPose = camera.GetCameraPose();
             var cameraMarkerPosition = new Vector3(m_markerPose[3], m_markerPose[4], m_markerPose[5]);
             var cameraMarkerRotation = RotationFromRvec(m_markerPose[0], m_markerPose[1], m_markerPose[2]);
-            var worldCamera = new TableCalibrationPose(cameraPose.position, cameraPose.rotation);
             var cameraMarker = new TableCalibrationPose(cameraMarkerPosition, cameraMarkerRotation);
             return new TableCalibrationMarkerObservation
             {
-                resolution = resolution,
-                cameraMatrix = cameraMatrix,
-                cameraTimestamp = camera.Timestamp.ToString("O", CultureInfo.InvariantCulture),
-                cameraPosition = cameraPose.position,
-                cameraRotation = cameraPose.rotation,
+                resolution = input.resolution,
+                cameraMatrix = input.cameraMatrix,
+                cameraTimestamp = input.cameraTimestamp,
+                cameraPosition = input.worldCamera.position,
+                cameraRotation = input.worldCamera.rotation,
                 markerCorners = CopyFloatArray(m_markerCorners),
                 axisPoints = CopyFloatArray(m_axisPoints),
                 cameraMarkerRvec = new[] { m_markerPose[0], m_markerPose[1], m_markerPose[2] },
                 cameraMarkerTvec = new[] { m_markerPose[3], m_markerPose[4], m_markerPose[5] },
                 unityCameraMarkerPosition = cameraMarkerPosition,
                 unityCameraMarkerRotation = cameraMarkerRotation,
-                vrTableMarker = TableCalibrationPose.Compose(worldCamera, cameraMarker)
+                vrTableMarker = TableCalibrationPose.Compose(input.worldCamera, cameraMarker)
             };
         }
 
@@ -225,6 +248,35 @@ namespace PassthroughCameraSamples.TableCalibration
         private static string Milliseconds(double seconds)
         {
             return (seconds * 1000.0).ToString("F2", CultureInfo.InvariantCulture);
+        }
+    }
+
+    internal readonly struct TableCalibrationDetectionInput
+    {
+        public readonly Color32[] pixels;
+        public readonly Vector2Int resolution;
+        public readonly TableCalibrationCameraMatrix cameraMatrix;
+        public readonly string cameraTimestamp;
+        public readonly TableCalibrationPose worldCamera;
+        public readonly double readbackSeconds;
+        public readonly double copySeconds;
+
+        public TableCalibrationDetectionInput(
+            Color32[] pixels,
+            Vector2Int resolution,
+            TableCalibrationCameraMatrix cameraMatrix,
+            string cameraTimestamp,
+            TableCalibrationPose worldCamera,
+            double readbackSeconds,
+            double copySeconds)
+        {
+            this.pixels = pixels;
+            this.resolution = resolution;
+            this.cameraMatrix = cameraMatrix;
+            this.cameraTimestamp = cameraTimestamp;
+            this.worldCamera = worldCamera;
+            this.readbackSeconds = readbackSeconds;
+            this.copySeconds = copySeconds;
         }
     }
 
