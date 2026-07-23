@@ -35291,7 +35291,6 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: edd02dc0243d4912b263b04310919794, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
-  m_robotMarkerCaptureDirectoryName: RobotMarkerCalibrationCaptures
   m_tableCalibrationCaptureDirectoryName: TableCalibrationCaptures
   m_tableMarkerToRobotMarkerSessionFileName: T_TableMarker_RobotMarker.json
   m_meanVrTableMarkerSessionFileName: T_VR_TableMarker.json
@@ -35311,9 +35310,6 @@ MonoBehaviour:
   m_requestedResolution: {x: 320, y: 240}
   m_maxFramerate: 30
   m_axisLengthMeters: 0.18
-  m_poseDebugLogDirectoryName: RobotPlacementLogs
-  m_tableMarkerToRobotBaseInputFileName: T_TableMarker_RobotBase.json
-  m_vrRobotBaseInputFileName: T_VR_RobotBase.json
   m_statusLocalPosition: {x: -0.48, y: 0.27, z: 1.1}
   m_umiCalibrationDirectoryName: UMICalibrationCaptures
   m_zmqBindAddress: tcp://*:5557

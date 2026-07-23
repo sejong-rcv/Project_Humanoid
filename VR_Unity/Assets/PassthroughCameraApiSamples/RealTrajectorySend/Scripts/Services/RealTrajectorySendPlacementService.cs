@@ -14,10 +14,7 @@ namespace PassthroughCameraSamples.RealTrajectorySend
 {
     internal sealed class RealTrajectorySendPlacementService
     {
-        private readonly string m_robotMarkerCaptureDirectoryName;
-        private readonly string m_tableCalibrationCaptureDirectoryName;
-        private readonly string m_tableMarkerToRobotMarkerSessionFileName;
-        private readonly string m_meanVrTableMarkerSessionFileName;
+        private readonly CalibrationPairService m_pairService;
         private readonly string m_robotQposStreamingRelativePath;
         private readonly string m_robotUrdfStreamingRelativePath;
         private readonly GameObject m_robotPrefab;
@@ -30,9 +27,6 @@ namespace PassthroughCameraSamples.RealTrajectorySend
         private readonly bool m_useTeleportRoot;
         private readonly bool m_freezeRobotPhysics;
         private readonly bool m_disableArticulationSimulationAfterQpos;
-        private readonly string m_poseDebugLogDirectoryName;
-        private readonly string m_tableMarkerToRobotBaseInputFileName;
-        private readonly string m_vrRobotBaseInputFileName;
         private Transform m_robotInstanceRoot;
 
         public bool IsPrepared { get; private set; }
@@ -46,10 +40,7 @@ namespace PassthroughCameraSamples.RealTrajectorySend
         public Transform RobotHeadTransform => FindChildByName(m_robotInstanceRoot, "head_link2");
 
         public RealTrajectorySendPlacementService(
-            string robotMarkerCaptureDirectoryName,
-            string tableCalibrationCaptureDirectoryName,
-            string tableMarkerToRobotMarkerSessionFileName,
-            string meanVrTableMarkerSessionFileName,
+            CalibrationPairService pairService,
             string robotQposStreamingRelativePath,
             string robotUrdfStreamingRelativePath,
             GameObject robotPrefab,
@@ -61,15 +52,9 @@ namespace PassthroughCameraSamples.RealTrajectorySend
             float robotScale,
             bool useTeleportRoot,
             bool freezeRobotPhysics,
-            bool disableArticulationSimulationAfterQpos,
-            string poseDebugLogDirectoryName,
-            string tableMarkerToRobotBaseInputFileName,
-            string vrRobotBaseInputFileName)
+            bool disableArticulationSimulationAfterQpos)
         {
-            m_robotMarkerCaptureDirectoryName = robotMarkerCaptureDirectoryName;
-            m_tableCalibrationCaptureDirectoryName = tableCalibrationCaptureDirectoryName;
-            m_tableMarkerToRobotMarkerSessionFileName = tableMarkerToRobotMarkerSessionFileName;
-            m_meanVrTableMarkerSessionFileName = meanVrTableMarkerSessionFileName;
+            m_pairService = pairService;
             m_robotQposStreamingRelativePath = robotQposStreamingRelativePath;
             m_robotUrdfStreamingRelativePath = robotUrdfStreamingRelativePath;
             m_robotPrefab = robotPrefab;
@@ -82,9 +67,6 @@ namespace PassthroughCameraSamples.RealTrajectorySend
             m_useTeleportRoot = useTeleportRoot;
             m_freezeRobotPhysics = freezeRobotPhysics;
             m_disableArticulationSimulationAfterQpos = disableArticulationSimulationAfterQpos;
-            m_poseDebugLogDirectoryName = poseDebugLogDirectoryName;
-            m_tableMarkerToRobotBaseInputFileName = tableMarkerToRobotBaseInputFileName;
-            m_vrRobotBaseInputFileName = vrRobotBaseInputFileName;
         }
 
         public IEnumerator PrepareRobot()
@@ -334,214 +316,36 @@ namespace PassthroughCameraSamples.RealTrajectorySend
             vrTableMarker = PoseValue.Identity;
             vrRobotBase = PoseValue.Identity;
 
-            if (TryLoadSavedVrRobotBase(out vrRobotBase, out var vrRobotBasePath))
+            if (!m_pairService.TryResolveCurrentPair(
+                    out var selection,
+                    out var error))
             {
-                var hasTableAxis =
-                    TryLoadLatestTableCalibrationMeanTable(
-                        out vrTableMarker,
-                        out _) &&
-                    TryLoadTableMarkerToRobotMarker(out _, out _);
-                if (!hasTableAxis)
-                {
-                    vrTableMarker = PoseValue.Identity;
-                }
-
-                Debug.Log(
-                    $"RealTrajectorySend loaded T_VR_RobotBase from RobotPlacement adjustment output " +
-                    $"and placed RobotBase directly: {vrRobotBasePath}");
-                return true;
-            }
-
-            if (!TryLoadLatestTableCalibrationMeanTable(
-                    out vrTableMarker,
-                    out _))
-            {
-                PlacementLoadStatus =
-                    "placement load failed: missing T_VR_TableMarker";
+                PlacementLoadStatus = $"placement load failed: {error}";
                 Debug.LogWarning(
-                    "RealTrajectorySend placement load failed: " +
-                    "missing latest T_VR_TableMarker from TableCalibration.");
+                    $"RealTrajectorySend placement load failed: {error}");
                 return false;
             }
 
-            if (!TryLoadSavedTableMarkerToRobotBase(
-                    out var tableMarkerToRobotBase,
-                    out var tableMarkerToRobotBasePath))
-            {
-                return false;
-            }
-
-            vrRobotBase = Compose(vrTableMarker, tableMarkerToRobotBase);
-            Debug.Log(
-                $"RealTrajectorySend loaded T_TableMarker_RobotBase from RobotPlacement output " +
-                $"and composed T_VR_RobotBase = T_VR_TableMarker * " +
-                $"T_TableMarker_RobotBase: {tableMarkerToRobotBasePath}");
-            return true;
-        }
-
-        private bool TryLoadSavedVrRobotBase(
-            out PoseValue vrRobotBase,
-            out string path)
-        {
-            var directory =
-                Path.Combine(Application.persistentDataPath, m_poseDebugLogDirectoryName);
-            path = Path.Combine(directory, m_vrRobotBaseInputFileName);
-            if (!File.Exists(path))
-            {
-                vrRobotBase = PoseValue.Identity;
-                Debug.Log(
-                    $"RealTrajectorySend T_VR_RobotBase not found; " +
-                    $"falling back to T_TableMarker_RobotBase: {path}");
-                return false;
-            }
-
-            if (!TryLoadPoseFile(path, out vrRobotBase))
-            {
-                PlacementLoadStatus = $"placement load failed: invalid {path}";
-                Debug.LogWarning(
-                    $"RealTrajectorySend placement load failed: " +
-                    $"invalid T_VR_RobotBase at {path}");
-                return false;
-            }
-
-            var fileInfo = new FileInfo(path);
+            vrTableMarker = ToPoseValue(selection.vrTableMarker);
+            vrRobotBase = ToPoseValue(selection.effectiveVrRobotBase);
+            var sourcePath = selection.hasAdjusted
+                ? selection.adjustedPath
+                : selection.originalPath;
+            var fileInfo = new FileInfo(sourcePath);
             PlacementLoadStatus =
-                $"placement loaded direct: {Path.GetFileName(path)} " +
+                $"placement loaded pair: {Path.GetFileName(sourcePath)} " +
                 $"{fileInfo.Length} bytes @ {fileInfo.LastWriteTime:HH:mm:ss}";
             Debug.Log(
-                $"RealTrajectorySend T_VR_RobotBase load complete: {path}, " +
-                $"bytes={fileInfo.Length}, lastWrite={fileInfo.LastWriteTime:O}");
+                $"RealTrajectorySend loaded calibration pair " +
+                $"table={selection.tableSessionId}, " +
+                $"robot={selection.robotMarkerSessionId}, " +
+                $"source={sourcePath}");
             return true;
         }
 
-        private bool TryLoadSavedTableMarkerToRobotBase(
-            out PoseValue tableMarkerToRobotBase,
-            out string path)
+        private static PoseValue ToPoseValue(Pose pose)
         {
-            var directory =
-                Path.Combine(Application.persistentDataPath, m_poseDebugLogDirectoryName);
-            path = Path.Combine(directory, m_tableMarkerToRobotBaseInputFileName);
-            if (!File.Exists(path))
-            {
-                PlacementLoadStatus = $"placement load failed: missing {path}";
-                Debug.LogWarning(
-                    $"RealTrajectorySend placement load failed: " +
-                    $"missing T_TableMarker_RobotBase at {path}");
-                tableMarkerToRobotBase = PoseValue.Identity;
-                return false;
-            }
-
-            if (!TryLoadPoseFile(path, out tableMarkerToRobotBase))
-            {
-                PlacementLoadStatus = $"placement load failed: invalid {path}";
-                Debug.LogWarning(
-                    $"RealTrajectorySend placement load failed: " +
-                    $"invalid T_TableMarker_RobotBase at {path}");
-                return false;
-            }
-
-            var fileInfo = new FileInfo(path);
-            PlacementLoadStatus =
-                $"placement loaded: {Path.GetFileName(path)} " +
-                $"{fileInfo.Length} bytes @ {fileInfo.LastWriteTime:HH:mm:ss}";
-            Debug.Log(
-                $"RealTrajectorySend placement load complete: {path}, " +
-                $"bytes={fileInfo.Length}, lastWrite={fileInfo.LastWriteTime:O}");
-            return true;
-        }
-
-        private bool TryLoadTableMarkerToRobotMarker(
-            out PoseValue tableMarkerToRobotMarker,
-            out string path)
-        {
-            tableMarkerToRobotMarker = PoseValue.Identity;
-            var sessionDirectory =
-                FindLatestSessionDirectory(m_robotMarkerCaptureDirectoryName);
-            if (!string.IsNullOrEmpty(sessionDirectory))
-            {
-                path = Path.Combine(
-                    sessionDirectory,
-                    m_tableMarkerToRobotMarkerSessionFileName);
-                if (TryLoadPoseFile(path, out tableMarkerToRobotMarker))
-                {
-                    return true;
-                }
-            }
-
-            path = string.IsNullOrEmpty(sessionDirectory)
-                ? null
-                : Path.Combine(
-                    sessionDirectory,
-                    m_tableMarkerToRobotMarkerSessionFileName);
-            return false;
-        }
-
-        private bool TryLoadLatestTableCalibrationMeanTable(
-            out PoseValue vrTable,
-            out string path)
-        {
-            vrTable = PoseValue.Identity;
-            var sessionDirectory =
-                FindLatestSessionDirectory(m_tableCalibrationCaptureDirectoryName);
-            if (!string.IsNullOrEmpty(sessionDirectory))
-            {
-                var posePath =
-                    Path.Combine(sessionDirectory, m_meanVrTableMarkerSessionFileName);
-                if (TryLoadPoseFile(posePath, out vrTable))
-                {
-                    path = posePath;
-                    return true;
-                }
-            }
-
-            path = string.IsNullOrEmpty(sessionDirectory)
-                ? null
-                : Path.Combine(
-                    sessionDirectory,
-                    m_meanVrTableMarkerSessionFileName);
-            return false;
-        }
-
-        private static bool TryLoadPoseFile(string path, out PoseValue pose)
-        {
-            pose = PoseValue.Identity;
-            if (string.IsNullOrEmpty(path) || !File.Exists(path))
-            {
-                return false;
-            }
-
-            try
-            {
-                var metadata =
-                    JsonUtility.FromJson<PoseMetadata>(File.ReadAllText(path));
-                if (!metadata.HasRotation())
-                {
-                    Debug.LogWarning($"Pose file has no valid rotation: {path}");
-                    return false;
-                }
-
-                pose = metadata.ToPoseValue();
-                return true;
-            }
-            catch (Exception e)
-            {
-                Debug.LogWarning($"Failed to load pose file {path}: {e}");
-                return false;
-            }
-        }
-
-        private static string FindLatestSessionDirectory(string directoryName)
-        {
-            var root = Path.Combine(Application.persistentDataPath, directoryName);
-            if (!Directory.Exists(root))
-            {
-                return null;
-            }
-
-            return Directory
-                .GetDirectories(root)
-                .OrderByDescending(File.GetLastWriteTimeUtc)
-                .FirstOrDefault();
+            return new PoseValue(pose.position, pose.rotation);
         }
 
         private static Dictionary<string, float> ParseQpos(string json)

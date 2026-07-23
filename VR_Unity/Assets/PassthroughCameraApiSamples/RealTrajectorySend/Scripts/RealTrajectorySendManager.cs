@@ -10,7 +10,6 @@ namespace PassthroughCameraSamples.RealTrajectorySend
     [MetaCodeSample("PassthroughCameraApiSamples-RealTrajectorySend")]
     public class RealTrajectorySendManager : MonoBehaviour
     {
-        [SerializeField] private string m_robotMarkerCaptureDirectoryName = "RobotMarkerCalibrationCaptures";
         [SerializeField] private string m_tableCalibrationCaptureDirectoryName = "TableCalibrationCaptures";
         [SerializeField] private string m_tableMarkerToRobotMarkerSessionFileName = "T_TableMarker_RobotMarker.json";
         [SerializeField] private string m_meanVrTableMarkerSessionFileName = "T_VR_TableMarker.json";
@@ -30,9 +29,6 @@ namespace PassthroughCameraSamples.RealTrajectorySend
         [SerializeField] private Vector2Int m_requestedResolution = new(320, 240);
         [SerializeField] private int m_maxFramerate = 30;
         [SerializeField] private float m_axisLengthMeters = 0.18f;
-        [SerializeField] private string m_poseDebugLogDirectoryName = "RobotPlacementLogs";
-        [SerializeField] private string m_tableMarkerToRobotBaseInputFileName = "T_TableMarker_RobotBase.json";
-        [SerializeField] private string m_vrRobotBaseInputFileName = "T_VR_RobotBase.json";
         [SerializeField] private Vector3 m_statusLocalPosition = new(-0.48f, 0.27f, 1.1f);
         [SerializeField] private string m_umiCalibrationDirectoryName = "UMICalibrationCaptures";
         [SerializeField] private string m_zmqBindAddress = "tcp://*:5557";
@@ -99,13 +95,11 @@ namespace PassthroughCameraSamples.RealTrajectorySend
         private void ApplyRobotProfile(RobotProfile profile)
         {
             m_robotProfile = profile ?? RobotProfile.Default();
-            m_robotMarkerCaptureDirectoryName = m_robotProfile.robot_marker_capture_directory_name;
             m_robotQposStreamingRelativePath = m_robotProfile.qpos_streaming_relative_path;
             m_robotUrdfStreamingRelativePath = m_robotProfile.urdf_streaming_relative_path;
             m_robotRootName = m_robotProfile.robot_root_name;
             m_robotBaseTransformName = m_robotProfile.robot_base_transform_name;
             m_robotMarkerTransformName = m_robotProfile.robot_marker_transform_name;
-            m_poseDebugLogDirectoryName = m_robotProfile.robot_placement_log_directory_name;
             Debug.Log(
                 $"RealTrajectorySend selected robot profile '{m_robotProfile.robot_id}': " +
                 $"root={m_robotRootName}, marker={m_robotMarkerTransformName}, qpos={m_robotQposStreamingRelativePath}, urdf={m_robotUrdfStreamingRelativePath}");
@@ -224,11 +218,14 @@ namespace PassthroughCameraSamples.RealTrajectorySend
                 m_cameraAccess,
                 m_requestedResolution,
                 m_maxFramerate);
-            m_placementService = new RealTrajectorySendPlacementService(
-                m_robotMarkerCaptureDirectoryName,
+            var pairService = new CalibrationPairService(
+                Application.persistentDataPath,
+                m_robotProfile,
                 m_tableCalibrationCaptureDirectoryName,
-                m_tableMarkerToRobotMarkerSessionFileName,
                 m_meanVrTableMarkerSessionFileName,
+                m_tableMarkerToRobotMarkerSessionFileName);
+            m_placementService = new RealTrajectorySendPlacementService(
+                pairService,
                 m_robotQposStreamingRelativePath,
                 m_robotUrdfStreamingRelativePath,
                 m_robotPrefab,
@@ -240,10 +237,7 @@ namespace PassthroughCameraSamples.RealTrajectorySend
                 m_robotScale,
                 m_useTeleportRoot,
                 m_freezeRobotPhysics,
-                m_disableArticulationSimulationAfterQpos,
-                m_poseDebugLogDirectoryName,
-                m_tableMarkerToRobotBaseInputFileName,
-                m_vrRobotBaseInputFileName);
+                m_disableArticulationSimulationAfterQpos);
             m_controllerPoseService = new RealTrajectorySendControllerPoseService(
                 m_leftController,
                 m_rightController,
