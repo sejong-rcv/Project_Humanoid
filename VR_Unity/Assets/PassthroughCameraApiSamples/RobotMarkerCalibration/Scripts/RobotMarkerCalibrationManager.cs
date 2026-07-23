@@ -45,6 +45,9 @@ namespace PassthroughCameraSamples.RobotMarkerCalibration
         private RobotMarkerCalibrationKinematicsService m_kinematicsService;
         private RobotMarkerCalibrationSessionService m_sessionService;
         private CalibrationPairService m_pairService;
+        private ArucoDetectionWorker<
+            RobotMarkerCalibrationDetectionInput,
+            RobotMarkerCalibrationDetectionResult> m_detectionWorker;
         private RobotMarkerCalibrationMarkerObservation m_currentRobotMarker;
         private RobotMarkerCalibrationMarkerObservation m_currentTableMarker;
         private RobotProfile m_robotProfile = RobotProfile.Default();
@@ -58,19 +61,20 @@ namespace PassthroughCameraSamples.RobotMarkerCalibration
         {
             m_view.UpdateControlsPoseAndRays();
             UpdateRawCameraPreview();
+            m_view.PollSaveHover();
+            PollDetectionResults();
 
             if (!m_cameraService.IsReady())
             {
-                m_view.PollSaveHover();
                 return;
             }
 
-            if (Time.unscaledTime >= m_nextDetectionTime)
+            if (!m_view.IsSaveHoverActive &&
+                !m_view.IsSaving &&
+                Time.unscaledTime >= m_nextDetectionTime)
             {
-                DetectMarkers();
+                SubmitNormalDetection();
             }
-
-            m_view.PollSaveHover();
         }
 
         private void UpdateRawCameraPreview()
@@ -86,18 +90,68 @@ namespace PassthroughCameraSamples.RobotMarkerCalibration
             m_view.UpdateRawCameraPreview(texture, resolution, cameraReady);
         }
 
-        private void DetectMarkers()
+        private void SubmitNormalDetection()
         {
             m_nextDetectionTime = Time.unscaledTime + Mathf.Max(0.01f, m_detectionIntervalSeconds);
+            if (m_detectionWorker.IsBusy)
+            {
+                return;
+            }
 
-            var result = m_markerService.Detect(m_cameraService.Camera);
+            if (!m_markerService.TryCapture(
+                    m_cameraService.Camera,
+                    false,
+                    out var input,
+                    out var error))
+            {
+                ShowStatus(error);
+                return;
+            }
+
+            _ = m_detectionWorker.TrySubmitNormal(input);
+        }
+
+        private void PollDetectionResults()
+        {
+            while (m_detectionWorker.TryTakeCompleted(out var completed))
+            {
+                if (!completed.Succeeded)
+                {
+                    ShowStatus($"Detection worker error\n{completed.Error.Message}");
+                    if (completed.Kind == ArucoDetectionJobKind.Save)
+                    {
+                        m_view.CompleteSaving(false);
+                    }
+
+                    continue;
+                }
+
+                if (completed.Kind == ArucoDetectionJobKind.Save)
+                {
+                    CompleteSave(completed.Result);
+                }
+                else
+                {
+                    ApplyDetectionResult(completed.Result, true);
+                }
+            }
+        }
+
+        private void ApplyDetectionResult(
+            RobotMarkerCalibrationDetectionResult result,
+            bool showDetectionStatus)
+        {
             m_currentRobotMarker = result.robotObservation;
             m_currentTableMarker = result.tableObservation;
             m_view.UpdateMarkerVisuals(m_currentRobotMarker, m_currentTableMarker);
             UpdateAxisDiagnostic(result.succeeded);
-            ShowStatus(result.succeeded
-                ? BuildDetectionSuccessStatus()
-                : m_markerService.BuildFailureStatus(m_sessionService.SampleCount));
+            if (showDetectionStatus)
+            {
+                ShowStatus(result.succeeded
+                    ? BuildDetectionSuccessStatus()
+                    : m_markerService.BuildFailureStatus(m_sessionService.SampleCount));
+            }
+
             m_markerService.LogDetectionPerformance(result);
             m_markerService.LogDetectionDiagnostic(m_cameraService.Camera, result);
             m_markerService.SaveDebugCameraImage(result);
@@ -142,7 +196,7 @@ namespace PassthroughCameraSamples.RobotMarkerCalibration
             return status;
         }
 
-        private bool SaveCurrentSample()
+        private bool SaveCapturedSample()
         {
             if (m_currentRobotMarker == null || m_currentTableMarker == null)
             {
@@ -283,6 +337,7 @@ namespace PassthroughCameraSamples.RobotMarkerCalibration
         private void OnDestroy()
         {
             UnbindView();
+            m_detectionWorker?.Dispose();
         }
 
         private static void DisableRuntimeRecenter()
@@ -302,7 +357,7 @@ namespace PassthroughCameraSamples.RobotMarkerCalibration
 
         private void BindView()
         {
-            m_view.SaveRequested += SaveCurrentSample;
+            m_view.SaveRequested += BeginSaveCurrentSample;
             m_view.RemoveRecentRequested += RemoveRecentSample;
             m_view.StatusRequested += ShowStatus;
         }
@@ -314,9 +369,51 @@ namespace PassthroughCameraSamples.RobotMarkerCalibration
                 return;
             }
 
-            m_view.SaveRequested -= SaveCurrentSample;
+            m_view.SaveRequested -= BeginSaveCurrentSample;
             m_view.RemoveRecentRequested -= RemoveRecentSample;
             m_view.StatusRequested -= ShowStatus;
+        }
+
+        private bool BeginSaveCurrentSample()
+        {
+            if (!m_cameraService.IsReady())
+            {
+                ShowStatus("Camera not ready to save");
+                return false;
+            }
+
+            if (!m_markerService.TryCapture(
+                    m_cameraService.Camera,
+                    true,
+                    out var input,
+                    out var error))
+            {
+                ShowStatus(error);
+                return false;
+            }
+
+            var accepted = m_detectionWorker.TrySubmitSave(input);
+            if (accepted)
+            {
+                ShowStatus("Saving latest camera frame...");
+            }
+
+            return accepted;
+        }
+
+        private void CompleteSave(RobotMarkerCalibrationDetectionResult result)
+        {
+            ApplyDetectionResult(result, false);
+            if (!result.succeeded ||
+                result.robotObservation == null ||
+                result.tableObservation == null)
+            {
+                ShowStatus(m_markerService.BuildFailureStatus(m_sessionService.SampleCount));
+                m_view.CompleteSaving(false);
+                return;
+            }
+
+            m_view.CompleteSaving(SaveCapturedSample());
         }
 
         private void ShowStatus(string message)
@@ -392,6 +489,9 @@ namespace PassthroughCameraSamples.RobotMarkerCalibration
                 m_debugImageSaveCount,
                 m_debugImageSaveIntervalSeconds,
                 m_sessionService.SessionDirectory);
+            m_detectionWorker = new ArucoDetectionWorker<
+                RobotMarkerCalibrationDetectionInput,
+                RobotMarkerCalibrationDetectionResult>(m_markerService.Detect);
         }
 
         private void CreateView(

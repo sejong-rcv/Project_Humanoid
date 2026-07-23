@@ -57,6 +57,7 @@ namespace PassthroughCameraSamples.RobotMarkerCalibration
         private bool m_hoveringSaveButton;
         private bool m_blockSaveButton;
         private bool m_showRetryFailure;
+        private bool m_saveInProgress;
         private SaveControlAction m_hoveredSaveControl = SaveControlAction.None;
         private float m_hoverStartedAt;
 
@@ -66,6 +67,11 @@ namespace PassthroughCameraSamples.RobotMarkerCalibration
 
         public bool RequiresCameraTexture =>
             m_previewVisible && m_cameraRawImage != null && m_cameraRawImage.texture == null;
+        public bool IsSaveHoverActive =>
+            m_hoveringSaveButton &&
+            m_hoveredSaveControl == SaveControlAction.Save &&
+            !m_saveInProgress;
+        public bool IsSaving => m_saveInProgress;
 
         public RobotMarkerCalibrationView(
             Transform head,
@@ -293,6 +299,12 @@ namespace PassthroughCameraSamples.RobotMarkerCalibration
                            TryRaycastSaveControl(m_leftController, out action);
             SetSaveControlMaterials(hovering, action);
 
+            if (m_saveInProgress)
+            {
+                SetSaveControlText(SaveControlAction.Save, "Saving...");
+                return;
+            }
+
             if (!hovering)
             {
                 m_hoveringSaveButton = false;
@@ -341,6 +353,15 @@ namespace PassthroughCameraSamples.RobotMarkerCalibration
                 : RemoveRecentRequested?.Invoke() ?? false;
             if (succeeded)
             {
+                if (action == SaveControlAction.Save)
+                {
+                    m_saveInProgress = true;
+                    m_showRetryFailure = false;
+                    m_blockSaveButton = true;
+                    SetSaveControlText(SaveControlAction.Save, "Saving...");
+                    return;
+                }
+
                 m_showRetryFailure = false;
                 m_blockSaveButton = true;
                 m_hoveringSaveButton = false;
@@ -356,6 +377,27 @@ namespace PassthroughCameraSamples.RobotMarkerCalibration
                     action,
                     $"{label} failed\nRetry {m_hoverActivationSeconds:F1}s");
             }
+        }
+
+        public void CompleteSaving(bool succeeded)
+        {
+            m_saveInProgress = false;
+            if (succeeded)
+            {
+                m_showRetryFailure = false;
+                m_blockSaveButton = true;
+                m_hoveringSaveButton = false;
+                m_hoveredSaveControl = SaveControlAction.Save;
+                SetSaveControlText(SaveControlAction.Save, "Saved");
+                return;
+            }
+
+            m_showRetryFailure = true;
+            m_blockSaveButton = false;
+            m_hoverStartedAt = Time.unscaledTime;
+            SetSaveControlText(
+                SaveControlAction.Save,
+                $"Save failed\nRetry {m_hoverActivationSeconds:F1}s");
         }
 
         private void CreateOverlay(Vector3 localPosition, float overlayScale, float lineThickness)

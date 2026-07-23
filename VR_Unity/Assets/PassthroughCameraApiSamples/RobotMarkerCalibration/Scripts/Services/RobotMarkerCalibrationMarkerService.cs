@@ -7,6 +7,7 @@ using Meta.XR;
 using PassthroughCameraSamples.ArucoDetection;
 using Unity.Collections;
 using UnityEngine;
+using Stopwatch = System.Diagnostics.Stopwatch;
 
 namespace PassthroughCameraSamples.RobotMarkerCalibration
 {
@@ -32,7 +33,8 @@ namespace PassthroughCameraSamples.RobotMarkerCalibration
         private int m_savedDebugImageCount;
         private float m_nextDebugImageSaveTime;
         private float m_nextPerformanceLogTime;
-        private Color32[] m_pixels;
+        private Color32[] m_normalPixels;
+        private Color32[] m_savePixels;
 
         public ArucoDictionary Dictionary => m_dictionary;
 
@@ -60,71 +62,89 @@ namespace PassthroughCameraSamples.RobotMarkerCalibration
             m_sessionDirectory = sessionDirectory;
         }
 
-        public RobotMarkerCalibrationDetectionResult Detect(PassthroughCameraAccess camera)
+        public bool TryCapture(
+            PassthroughCameraAccess camera,
+            bool forSave,
+            out RobotMarkerCalibrationDetectionInput input,
+            out string error)
         {
             var frameStartedAt = Time.realtimeSinceStartupAsDouble;
             var resolution = camera.CurrentResolution;
+            var pixelCount = resolution.x * resolution.y;
+            var timestampBefore = camera.Timestamp;
             var colors = camera.GetColors();
             var readbackFinishedAt = Time.realtimeSinceStartupAsDouble;
-            var pixels = CopyPixels(colors, resolution.x * resolution.y, ref m_pixels);
+            var pixels = forSave
+                ? CopyPixels(colors, pixelCount, ref m_savePixels)
+                : CopyPixels(colors, pixelCount, ref m_normalPixels);
             var copyFinishedAt = Time.realtimeSinceStartupAsDouble;
+            var timestampAfter = camera.Timestamp;
+            if (!ArucoDetectionCapture.IsTimestampStable(timestampBefore, timestampAfter))
+            {
+                input = default;
+                error = "Camera timestamp changed during pixel capture";
+                return false;
+            }
 
-            // Detection is intentionally fixed to the requested full-resolution frame.
-            var detectionResolution = resolution;
-            var downsampleFinishedAt = copyFinishedAt;
-            var cameraMatrix = CameraMatrixFromIntrinsics(camera, resolution);
-            var robotSucceeded = ArucoNative.TryDetectMarkerPose(
+            var cameraPose = camera.GetCameraPose();
+            input = new RobotMarkerCalibrationDetectionInput(
                 pixels,
-                resolution.x,
-                resolution.y,
+                resolution,
+                CameraMatrixFromIntrinsics(camera, resolution),
+                timestampAfter.ToString("O", CultureInfo.InvariantCulture),
+                new RobotMarkerCalibrationPose(cameraPose.position, cameraPose.rotation),
+                readbackFinishedAt - frameStartedAt,
+                copyFinishedAt - readbackFinishedAt);
+            error = null;
+            return true;
+        }
+
+        public RobotMarkerCalibrationDetectionResult Detect(
+            RobotMarkerCalibrationDetectionInput input)
+        {
+            var detectionStartedAt = Stopwatch.GetTimestamp();
+            var robotSucceeded = ArucoNative.TryDetectMarkerPose(
+                input.pixels,
+                input.resolution.x,
+                input.resolution.y,
                 m_dictionary,
                 m_robotMarkerId,
                 m_robotMarkerSizeMeters,
-                cameraMatrix.fx,
-                cameraMatrix.fy,
-                cameraMatrix.cx,
-                cameraMatrix.cy,
+                input.cameraMatrix.fx,
+                input.cameraMatrix.fy,
+                input.cameraMatrix.cx,
+                input.cameraMatrix.cy,
                 m_axisLengthMeters,
                 m_robotMarkerCorners,
                 m_robotAxisPoints,
                 m_robotMarkerPose);
             var tableSucceeded = ArucoNative.TryDetectMarkerPose(
-                pixels,
-                resolution.x,
-                resolution.y,
+                input.pixels,
+                input.resolution.x,
+                input.resolution.y,
                 m_dictionary,
                 m_tableMarkerId,
                 m_tableMarkerSizeMeters,
-                cameraMatrix.fx,
-                cameraMatrix.fy,
-                cameraMatrix.cx,
-                cameraMatrix.cy,
+                input.cameraMatrix.fx,
+                input.cameraMatrix.fy,
+                input.cameraMatrix.cx,
+                input.cameraMatrix.cy,
                 m_axisLengthMeters,
                 m_tableMarkerCorners,
                 m_tableAxisPoints,
                 m_tableMarkerPose);
-            var opencvFinishedAt = Time.realtimeSinceStartupAsDouble;
-            var postProcessingFinishedAt = Time.realtimeSinceStartupAsDouble;
-
-            var cameraPose = camera.GetCameraPose();
-            var worldCamera = new RobotMarkerCalibrationPose(cameraPose.position, cameraPose.rotation);
-            var cameraTimestamp = camera.Timestamp.ToString("O", CultureInfo.InvariantCulture);
+            var opencvSeconds =
+                (Stopwatch.GetTimestamp() - detectionStartedAt) / (double)Stopwatch.Frequency;
             var robotObservation = robotSucceeded
                 ? CreateObservation(
-                    resolution,
-                    cameraMatrix,
-                    cameraTimestamp,
-                    worldCamera,
+                    input,
                     m_robotMarkerCorners,
                     m_robotAxisPoints,
                     m_robotMarkerPose)
                 : null;
             var tableObservation = tableSucceeded
                 ? CreateObservation(
-                    resolution,
-                    cameraMatrix,
-                    cameraTimestamp,
-                    worldCamera,
+                    input,
                     m_tableMarkerCorners,
                     m_tableAxisPoints,
                     m_tableMarkerPose)
@@ -135,16 +155,16 @@ namespace PassthroughCameraSamples.RobotMarkerCalibration
                 tableSucceeded,
                 robotObservation,
                 tableObservation,
-                pixels,
-                resolution,
-                detectionResolution,
-                pixels.Length,
-                readbackFinishedAt - frameStartedAt,
-                copyFinishedAt - readbackFinishedAt,
-                downsampleFinishedAt - copyFinishedAt,
-                opencvFinishedAt - downsampleFinishedAt,
-                postProcessingFinishedAt - opencvFinishedAt,
-                postProcessingFinishedAt - frameStartedAt);
+                input.pixels,
+                input.resolution,
+                input.resolution,
+                input.pixels.Length,
+                input.readbackSeconds,
+                input.copySeconds,
+                0.0,
+                opencvSeconds,
+                0.0,
+                input.readbackSeconds + input.copySeconds + opencvSeconds);
         }
 
         public string BuildFailureStatus(int sampleCount)
@@ -229,10 +249,7 @@ namespace PassthroughCameraSamples.RobotMarkerCalibration
         }
 
         private static RobotMarkerCalibrationMarkerObservation CreateObservation(
-            Vector2Int resolution,
-            RobotMarkerCalibrationCameraMatrix cameraMatrix,
-            string cameraTimestamp,
-            RobotMarkerCalibrationPose worldCamera,
+            RobotMarkerCalibrationDetectionInput input,
             float[] markerCorners,
             float[] axisPoints,
             float[] markerPose)
@@ -242,16 +259,16 @@ namespace PassthroughCameraSamples.RobotMarkerCalibration
             var cameraMarker = new RobotMarkerCalibrationPose(cameraMarkerPosition, cameraMarkerRotation);
             return new RobotMarkerCalibrationMarkerObservation
             {
-                resolution = resolution,
-                cameraMatrix = cameraMatrix,
-                cameraTimestamp = cameraTimestamp,
-                cameraPosition = worldCamera.position,
-                cameraRotation = worldCamera.rotation,
+                resolution = input.resolution,
+                cameraMatrix = input.cameraMatrix,
+                cameraTimestamp = input.cameraTimestamp,
+                cameraPosition = input.worldCamera.position,
+                cameraRotation = input.worldCamera.rotation,
                 markerCorners = CopyFloatArray(markerCorners),
                 axisPoints = CopyFloatArray(axisPoints),
                 cameraMarkerRvec = new[] { markerPose[0], markerPose[1], markerPose[2] },
                 cameraMarkerTvec = new[] { markerPose[3], markerPose[4], markerPose[5] },
-                vrMarker = RobotMarkerCalibrationPose.Compose(worldCamera, cameraMarker)
+                vrMarker = RobotMarkerCalibrationPose.Compose(input.worldCamera, cameraMarker)
             };
         }
 
@@ -321,6 +338,35 @@ namespace PassthroughCameraSamples.RobotMarkerCalibration
         private static string Milliseconds(double seconds)
         {
             return (seconds * 1000.0).ToString("F2", CultureInfo.InvariantCulture);
+        }
+    }
+
+    internal readonly struct RobotMarkerCalibrationDetectionInput
+    {
+        public readonly Color32[] pixels;
+        public readonly Vector2Int resolution;
+        public readonly RobotMarkerCalibrationCameraMatrix cameraMatrix;
+        public readonly string cameraTimestamp;
+        public readonly RobotMarkerCalibrationPose worldCamera;
+        public readonly double readbackSeconds;
+        public readonly double copySeconds;
+
+        public RobotMarkerCalibrationDetectionInput(
+            Color32[] pixels,
+            Vector2Int resolution,
+            RobotMarkerCalibrationCameraMatrix cameraMatrix,
+            string cameraTimestamp,
+            RobotMarkerCalibrationPose worldCamera,
+            double readbackSeconds,
+            double copySeconds)
+        {
+            this.pixels = pixels;
+            this.resolution = resolution;
+            this.cameraMatrix = cameraMatrix;
+            this.cameraTimestamp = cameraTimestamp;
+            this.worldCamera = worldCamera;
+            this.readbackSeconds = readbackSeconds;
+            this.copySeconds = copySeconds;
         }
     }
 
