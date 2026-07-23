@@ -19,6 +19,8 @@ namespace PassthroughCameraSamples
         private const string AdjustedFileName =
             "T_VR_RobotBase_adjusted.json";
         private const string InvalidMarkerFileName = ".pair-invalid";
+        private const string RefreshPendingMarkerFileName =
+            ".pair-refresh-pending";
 
         private readonly string m_persistentDataPath;
         private readonly RobotProfile m_profile;
@@ -28,6 +30,7 @@ namespace PassthroughCameraSamples
         private readonly string m_robotMarkerCaptureDirectoryName;
         private readonly string m_robotBaseToRightEeRelativePath;
         private readonly string m_pairRoot;
+        private readonly string m_refreshPendingMarkerFileName;
 
         public CalibrationPairService(
             string persistentDataPath,
@@ -41,6 +44,12 @@ namespace PassthroughCameraSamples
             m_persistentDataPath = persistentDataPath ?? string.Empty;
             m_profile = profile ?? RobotProfile.Default();
             var fallbackProfile = RobotProfile.Default();
+            var profileId = ValueOrFallback(
+                m_profile.robot_id,
+                fallbackProfile.robot_id);
+            m_refreshPendingMarkerFileName =
+                $"{RefreshPendingMarkerFileName}." +
+                Uri.EscapeDataString(profileId);
             m_tableCaptureDirectoryName = ValueOrFallback(
                 tableCaptureDirectoryName,
                 DefaultTableCaptureDirectoryName);
@@ -77,6 +86,27 @@ namespace PassthroughCameraSamples
                 return FailedUpdate(error);
             }
 
+            if (!TryEnsureRefreshPendingMarker(
+                    tableSessionDirectory,
+                    out error))
+            {
+                var invalidation =
+                    InvalidateTableSession(tableSessionDirectory);
+                var status =
+                    $"Failed to mark TableCalibration pair refresh pending: " +
+                    error;
+                if (!invalidation.succeeded)
+                {
+                    status +=
+                        $" Existing pair invalidation also failed: " +
+                        invalidation.status;
+                }
+
+                return FailedUpdate(
+                    status,
+                    invalidation.pairDirectory);
+            }
+
             if (!TryFindLatestSession(
                     RobotMarkerCaptureRoot,
                     m_robotMarkerPoseFileName,
@@ -104,6 +134,28 @@ namespace PassthroughCameraSamples
                     out var error))
             {
                 return FailedUpdate(error);
+            }
+
+            if (!TryEnsureRefreshPendingMarker(
+                    robotMarkerSessionDirectory,
+                    out error))
+            {
+                var invalidation =
+                    InvalidateRobotMarkerSession(
+                        robotMarkerSessionDirectory);
+                var status =
+                    $"Failed to mark RobotMarkerCalibration pair refresh " +
+                    $"pending: {error}";
+                if (!invalidation.succeeded)
+                {
+                    status +=
+                        $" Existing pair invalidation also failed: " +
+                        invalidation.status;
+                }
+
+                return FailedUpdate(
+                    status,
+                    invalidation.pairDirectory);
             }
 
             if (!TryFindLatestSession(
@@ -272,6 +324,19 @@ namespace PassthroughCameraSamples
                 return false;
             }
 
+            if (TryGetRefreshPendingMarker(
+                    tableSessionDirectory,
+                    out var refreshPendingMarkerPath) ||
+                TryGetRefreshPendingMarker(
+                    robotMarkerSessionDirectory,
+                    out refreshPendingMarkerPath))
+            {
+                error =
+                    $"Calibration pair refresh is pending: " +
+                    refreshPendingMarkerPath;
+                return false;
+            }
+
             var pairDirectory = PairDirectory(
                 tableSessionId,
                 robotMarkerSessionId);
@@ -353,6 +418,25 @@ namespace PassthroughCameraSamples
         {
             if (!TryValidateSelectionPaths(selection, out status))
             {
+                return false;
+            }
+
+            var tableSessionDirectory = Path.Combine(
+                TableCaptureRoot,
+                selection.tableSessionId);
+            var robotMarkerSessionDirectory = Path.Combine(
+                RobotMarkerCaptureRoot,
+                selection.robotMarkerSessionId);
+            if (TryGetRefreshPendingMarker(
+                    tableSessionDirectory,
+                    out var refreshPendingMarkerPath) ||
+                TryGetRefreshPendingMarker(
+                    robotMarkerSessionDirectory,
+                    out refreshPendingMarkerPath))
+            {
+                status =
+                    $"Calibration pair refresh is pending: " +
+                    refreshPendingMarkerPath;
                 return false;
             }
 
@@ -544,6 +628,19 @@ namespace PassthroughCameraSamples
                     adjustedPath);
             }
 
+            if (!TryClearRefreshPendingMarkers(
+                    tableSessionDirectory,
+                    robotMarkerSessionDirectory,
+                    out error))
+            {
+                return FailedPairGeneration(
+                    $"Failed to clear calibration session refresh marker: " +
+                    error,
+                    pairDirectory,
+                    originalPath,
+                    adjustedPath);
+            }
+
             if (!TryClearInvalidMarker(
                     invalidMarkerPath,
                     out error))
@@ -586,6 +683,62 @@ namespace PassthroughCameraSamples
         {
             return File.Exists(path) ||
                    Directory.Exists(path);
+        }
+
+        private bool TryEnsureRefreshPendingMarker(
+            string sessionDirectory,
+            out string error)
+        {
+            return TryEnsureInvalidMarker(
+                sessionDirectory,
+                Path.Combine(
+                    sessionDirectory,
+                    m_refreshPendingMarkerFileName),
+                out error);
+        }
+
+        private bool TryGetRefreshPendingMarker(
+            string sessionDirectory,
+            out string markerPath)
+        {
+            markerPath = Path.Combine(
+                sessionDirectory,
+                m_refreshPendingMarkerFileName);
+            return InvalidMarkerExists(markerPath);
+        }
+
+        private bool TryClearRefreshPendingMarkers(
+            string tableSessionDirectory,
+            string robotMarkerSessionDirectory,
+            out string error)
+        {
+            var errors = new List<string>();
+            var tableMarkerPath = Path.Combine(
+                tableSessionDirectory,
+                m_refreshPendingMarkerFileName);
+            if (!TryClearInvalidMarker(
+                    tableMarkerPath,
+                    out var tableError))
+            {
+                errors.Add(
+                    $"TableCalibration marker {tableMarkerPath}: " +
+                    tableError);
+            }
+
+            var robotMarkerPath = Path.Combine(
+                robotMarkerSessionDirectory,
+                m_refreshPendingMarkerFileName);
+            if (!TryClearInvalidMarker(
+                    robotMarkerPath,
+                    out var robotError))
+            {
+                errors.Add(
+                    $"RobotMarkerCalibration marker {robotMarkerPath}: " +
+                    robotError);
+            }
+
+            error = string.Join(" ", errors);
+            return errors.Count == 0;
         }
 
         private static bool TryEnsureInvalidMarker(
