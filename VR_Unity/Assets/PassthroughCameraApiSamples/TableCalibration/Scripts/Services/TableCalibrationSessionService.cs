@@ -69,9 +69,12 @@ namespace PassthroughCameraSamples.TableCalibration
                     "No marker to save");
             }
 
+            var previousSampleCount = m_sessionMetadata.samples.Count;
+            var previousNextSampleIndex = m_nextSampleIndex;
+            var previousSummary = m_sessionMetadata.summary;
             var sample = new CalibrationSampleMetadata
             {
-                sample_index = m_nextSampleIndex++,
+                sample_index = m_nextSampleIndex,
                 saved_utc = DateTime.UtcNow.ToString("O", CultureInfo.InvariantCulture),
                 unity_time = Time.time,
                 realtime_since_startup = Time.realtimeSinceStartup,
@@ -92,16 +95,45 @@ namespace PassthroughCameraSamples.TableCalibration
                 marker_corners = observation.markerCorners,
                 axis_points = observation.axisPoints
             };
-            m_sessionMetadata.samples.Add(sample);
-            UpdateSummaryAndPreview();
-            Debug.Log($"Saved TableCalibration sample #{sample.sample_index:D3}: {m_sessionDirectory}");
-            return new TableCalibrationSaveResult(
-                true,
-                m_sessionDirectory,
-                m_sessionMetadata.samples.Count,
-                $"Saved sample {sample.sample_index:D3}\n" +
-                $"Samples: {m_sessionMetadata.samples.Count}\n" +
-                m_lastJsonSaveStatus);
+            try
+            {
+                m_nextSampleIndex++;
+                m_sessionMetadata.samples.Add(sample);
+                UpdateSummaryAndPreview();
+                Debug.Log(
+                    $"Saved TableCalibration sample #{sample.sample_index:D3}: " +
+                    m_sessionDirectory);
+                return new TableCalibrationSaveResult(
+                    true,
+                    m_sessionDirectory,
+                    m_sessionMetadata.samples.Count,
+                    $"Saved sample {sample.sample_index:D3}\n" +
+                    $"Samples: {m_sessionMetadata.samples.Count}\n" +
+                    m_lastJsonSaveStatus);
+            }
+            catch (Exception exception)
+            {
+                if (m_sessionMetadata.samples.Count > previousSampleCount)
+                {
+                    m_sessionMetadata.samples.RemoveRange(
+                        previousSampleCount,
+                        m_sessionMetadata.samples.Count - previousSampleCount);
+                }
+
+                m_nextSampleIndex = previousNextSampleIndex;
+                m_sessionMetadata.summary = previousSummary;
+                m_sessionMetadata.mean_vr_table_marker_output_path = string.Empty;
+                TryInvalidateSessionOutput();
+                var status = $"Save failed: {exception.GetType().Name}";
+                m_lastJsonSaveStatus = status;
+                Debug.LogError(
+                    $"TableCalibration {status}: {exception.Message}");
+                return new TableCalibrationSaveResult(
+                    false,
+                    m_sessionDirectory,
+                    m_sessionMetadata.samples.Count,
+                    status);
+            }
         }
 
         public TableCalibrationRemoveResult RemoveRecentSample()
@@ -115,19 +147,48 @@ namespace PassthroughCameraSamples.TableCalibration
                     "No sample to remove");
             }
 
-            var removed = m_sessionMetadata.samples[m_sessionMetadata.samples.Count - 1];
-            m_sessionMetadata.samples.RemoveAt(m_sessionMetadata.samples.Count - 1);
-            m_nextSampleIndex = m_sessionMetadata.samples.Count == 0
-                ? 0
-                : m_sessionMetadata.samples[m_sessionMetadata.samples.Count - 1].sample_index + 1;
-            UpdateSummaryAndPreview();
-            Debug.Log($"Removed TableCalibration sample #{removed.sample_index:D3}: {m_sessionDirectory}");
-            return new TableCalibrationRemoveResult(
-                true,
-                m_sessionDirectory,
-                m_sessionMetadata.samples.Count,
-                $"Removed sample {removed.sample_index:D3}\n" +
-                $"Samples: {m_sessionMetadata.samples.Count}");
+            var previousSampleCount = m_sessionMetadata.samples.Count;
+            var previousNextSampleIndex = m_nextSampleIndex;
+            var previousSummary = m_sessionMetadata.summary;
+            var removed = m_sessionMetadata.samples[previousSampleCount - 1];
+            try
+            {
+                m_sessionMetadata.samples.RemoveAt(previousSampleCount - 1);
+                m_nextSampleIndex = m_sessionMetadata.samples.Count == 0
+                    ? 0
+                    : m_sessionMetadata.samples[m_sessionMetadata.samples.Count - 1].sample_index + 1;
+                UpdateSummaryAndPreview();
+                Debug.Log(
+                    $"Removed TableCalibration sample #{removed.sample_index:D3}: " +
+                    m_sessionDirectory);
+                return new TableCalibrationRemoveResult(
+                    true,
+                    m_sessionDirectory,
+                    m_sessionMetadata.samples.Count,
+                    $"Removed sample {removed.sample_index:D3}\n" +
+                    $"Samples: {m_sessionMetadata.samples.Count}");
+            }
+            catch (Exception exception)
+            {
+                if (m_sessionMetadata.samples.Count < previousSampleCount)
+                {
+                    m_sessionMetadata.samples.Add(removed);
+                }
+
+                m_nextSampleIndex = previousNextSampleIndex;
+                m_sessionMetadata.summary = previousSummary;
+                m_sessionMetadata.mean_vr_table_marker_output_path = string.Empty;
+                TryInvalidateSessionOutput();
+                var status = $"Remove failed: {exception.GetType().Name}";
+                m_lastJsonSaveStatus = status;
+                Debug.LogError(
+                    $"TableCalibration {status}: {exception.Message}");
+                return new TableCalibrationRemoveResult(
+                    false,
+                    m_sessionDirectory,
+                    m_sessionMetadata.samples.Count,
+                    status);
+            }
         }
 
         private void UpdateSummaryAndPreview()
@@ -168,6 +229,26 @@ namespace PassthroughCameraSamples.TableCalibration
             {
                 File.Delete(path);
                 Debug.Log($"Deleted TableCalibration session output: {path}");
+            }
+        }
+
+        private void TryInvalidateSessionOutput()
+        {
+            var path = Path.Combine(m_sessionDirectory, m_outputFileName);
+            try
+            {
+                if (File.Exists(path))
+                {
+                    File.Delete(path);
+                    Debug.Log(
+                        $"Invalidated TableCalibration session output: {path}");
+                }
+            }
+            catch (Exception exception)
+            {
+                Debug.LogError(
+                    $"TableCalibration output invalidation failed: " +
+                    $"{exception.GetType().Name}: {exception.Message}");
             }
         }
 

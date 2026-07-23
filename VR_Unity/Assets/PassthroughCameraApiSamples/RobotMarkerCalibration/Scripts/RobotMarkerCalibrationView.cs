@@ -56,6 +56,7 @@ namespace PassthroughCameraSamples.RobotMarkerCalibration
         private bool m_hasTableMarker;
         private bool m_hoveringSaveButton;
         private bool m_blockSaveButton;
+        private bool m_showRetryFailure;
         private SaveControlAction m_hoveredSaveControl = SaveControlAction.None;
         private float m_hoverStartedAt;
 
@@ -296,6 +297,7 @@ namespace PassthroughCameraSamples.RobotMarkerCalibration
             {
                 m_hoveringSaveButton = false;
                 m_blockSaveButton = false;
+                m_showRetryFailure = false;
                 m_hoveredSaveControl = SaveControlAction.None;
                 SetSaveControlText(SaveControlAction.Save, "Save");
                 SetSaveControlText(SaveControlAction.RemoveRecent, "Remove\nrecent");
@@ -308,6 +310,7 @@ namespace PassthroughCameraSamples.RobotMarkerCalibration
                 m_hoveringSaveButton = true;
                 m_hoveredSaveControl = action;
                 m_hoverStartedAt = Time.unscaledTime;
+                m_showRetryFailure = false;
                 if (actionChanged)
                 {
                     m_blockSaveButton = false;
@@ -323,7 +326,10 @@ namespace PassthroughCameraSamples.RobotMarkerCalibration
             var elapsed = Time.unscaledTime - m_hoverStartedAt;
             var remaining = Mathf.Max(0f, m_hoverActivationSeconds - elapsed);
             var label = action == SaveControlAction.Save ? "Save" : "Remove";
-            SetSaveControlText(action, $"{label} in\n{remaining:F1}s");
+            var countdownText = m_showRetryFailure
+                ? $"{label} failed\nRetry {remaining:F1}s"
+                : $"{label} in\n{remaining:F1}s";
+            SetSaveControlText(action, countdownText);
             StatusRequested?.Invoke($"{label}\n{elapsed:F1}/{m_hoverActivationSeconds:F1}s");
             if (elapsed < m_hoverActivationSeconds)
             {
@@ -335,6 +341,7 @@ namespace PassthroughCameraSamples.RobotMarkerCalibration
                 : RemoveRecentRequested?.Invoke() ?? false;
             if (succeeded)
             {
+                m_showRetryFailure = false;
                 m_blockSaveButton = true;
                 m_hoveringSaveButton = false;
                 SetSaveControlText(
@@ -343,12 +350,11 @@ namespace PassthroughCameraSamples.RobotMarkerCalibration
             }
             else
             {
+                m_showRetryFailure = true;
                 m_hoverStartedAt = Time.unscaledTime;
                 SetSaveControlText(
                     action,
-                    action == SaveControlAction.Save
-                        ? "Save failed"
-                        : "Remove failed");
+                    $"{label} failed\nRetry {m_hoverActivationSeconds:F1}s");
             }
         }
 

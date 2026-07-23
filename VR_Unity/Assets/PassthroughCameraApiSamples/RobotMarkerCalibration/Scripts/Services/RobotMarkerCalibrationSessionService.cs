@@ -90,6 +90,13 @@ namespace PassthroughCameraSamples.RobotMarkerCalibration
                     "Need both markers to save");
             }
 
+            var previousNextSampleIndex = m_nextSampleIndex;
+            var previousMean = m_meanTableMarkerToRobotMarker;
+            var previousSummary = m_metadata.summary;
+            var previousRelation = m_metadata.table_marker_to_robot_marker;
+            var previousOutputPath =
+                m_metadata.table_marker_to_robot_marker_output_path;
+            var previousJsonSaveStatus = m_lastJsonSaveStatus;
             var sample = new CalibrationSampleMetadata
             {
                 sample_index = m_nextSampleIndex++,
@@ -124,7 +131,37 @@ namespace PassthroughCameraSamples.RobotMarkerCalibration
                 table_axis_points = tableMarker.axisPoints
             };
             m_metadata.samples.Add(sample);
-            UpdateSummaryAndOutput();
+            try
+            {
+                UpdateSummaryAndOutput();
+            }
+            catch (Exception exception)
+            {
+                m_metadata.samples.RemoveAt(m_metadata.samples.Count - 1);
+                RestoreState(
+                    previousNextSampleIndex,
+                    previousMean,
+                    previousSummary,
+                    previousRelation,
+                    previousOutputPath,
+                    previousJsonSaveStatus);
+                DeleteFailedOutput();
+                var failureStatus =
+                    $"Save failed: {exception.GetType().Name}";
+                Debug.LogError(
+                    $"RobotMarkerCalibration {failureStatus}: {exception}");
+                return new RobotMarkerCalibrationSaveResult(
+                    false,
+                    -1,
+                    false,
+                    new RobotMarkerCalibrationPose(
+                        Vector3.zero,
+                        Quaternion.identity),
+                    SessionDirectory,
+                    m_metadata.samples.Count,
+                    failureStatus);
+            }
+
             var status = $"Saved sample {sample.sample_index:D3}\nSamples: {m_metadata.samples.Count}{LastJsonSaveStatusSuffix}";
             Debug.Log($"Saved RobotMarkerCalibration sample #{sample.sample_index:D3}: {SessionDirectory}");
             return new RobotMarkerCalibrationSaveResult(
@@ -149,12 +186,45 @@ namespace PassthroughCameraSamples.RobotMarkerCalibration
                     "No sample to remove");
             }
 
+            var previousNextSampleIndex = m_nextSampleIndex;
+            var previousMean = m_meanTableMarkerToRobotMarker;
+            var previousSummary = m_metadata.summary;
+            var previousRelation = m_metadata.table_marker_to_robot_marker;
+            var previousOutputPath =
+                m_metadata.table_marker_to_robot_marker_output_path;
+            var previousJsonSaveStatus = m_lastJsonSaveStatus;
             var removed = m_metadata.samples[m_metadata.samples.Count - 1];
             m_metadata.samples.RemoveAt(m_metadata.samples.Count - 1);
             m_nextSampleIndex = m_metadata.samples.Count == 0
                 ? 0
                 : m_metadata.samples[m_metadata.samples.Count - 1].sample_index + 1;
-            UpdateSummaryAndOutput();
+            try
+            {
+                UpdateSummaryAndOutput();
+            }
+            catch (Exception exception)
+            {
+                m_metadata.samples.Add(removed);
+                RestoreState(
+                    previousNextSampleIndex,
+                    previousMean,
+                    previousSummary,
+                    previousRelation,
+                    previousOutputPath,
+                    previousJsonSaveStatus);
+                DeleteFailedOutput();
+                var failureStatus =
+                    $"Remove failed: {exception.GetType().Name}";
+                Debug.LogError(
+                    $"RobotMarkerCalibration {failureStatus}: {exception}");
+                return new RobotMarkerCalibrationRemoveResult(
+                    false,
+                    -1,
+                    SessionDirectory,
+                    m_metadata.samples.Count,
+                    failureStatus);
+            }
+
             Debug.Log($"Removed RobotMarkerCalibration sample #{removed.sample_index:D3}: {SessionDirectory}");
             return new RobotMarkerCalibrationRemoveResult(
                 true,
@@ -162,6 +232,42 @@ namespace PassthroughCameraSamples.RobotMarkerCalibration
                 SessionDirectory,
                 m_metadata.samples.Count,
                 $"Removed sample {removed.sample_index:D3}\nSamples: {m_metadata.samples.Count}");
+        }
+
+        private void RestoreState(
+            int nextSampleIndex,
+            RobotMarkerCalibrationPose mean,
+            CalibrationSummaryMetadata summary,
+            PoseMetadata relation,
+            string outputPath,
+            string jsonSaveStatus)
+        {
+            m_nextSampleIndex = nextSampleIndex;
+            m_meanTableMarkerToRobotMarker = mean;
+            m_metadata.summary = summary;
+            m_metadata.table_marker_to_robot_marker = relation;
+            m_metadata.table_marker_to_robot_marker_output_path = outputPath;
+            m_lastJsonSaveStatus = jsonSaveStatus;
+        }
+
+        private void DeleteFailedOutput()
+        {
+            var path = Path.Combine(
+                SessionDirectory,
+                m_outputFileName);
+            try
+            {
+                if (File.Exists(path))
+                {
+                    File.Delete(path);
+                }
+            }
+            catch (Exception exception)
+            {
+                Debug.LogError(
+                    $"RobotMarkerCalibration failed to remove incomplete output " +
+                    $"{path}: {exception}");
+            }
         }
 
         private void UpdateSummaryAndOutput()

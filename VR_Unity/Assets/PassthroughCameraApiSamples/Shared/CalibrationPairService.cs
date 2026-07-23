@@ -707,7 +707,7 @@ namespace PassthroughCameraSamples
             {
                 if (!string.IsNullOrEmpty(adjustedPathToInvalidate))
                 {
-                    DisableAdjustedOverride(
+                    InvalidatePairFiles(
                         adjustedPathToInvalidate,
                         destinationPath);
                 }
@@ -723,15 +723,12 @@ namespace PassthroughCameraSamples
             }
         }
 
-        private static void DisableAdjustedOverride(
+        private static void InvalidatePairFiles(
             string adjustedPath,
             string originalPath)
         {
             TryDeleteFile(adjustedPath);
-            if (File.Exists(adjustedPath))
-            {
-                TryDeleteFile(originalPath);
-            }
+            TryDeleteFile(originalPath);
         }
 
         private static void TryDeleteFile(string path)
