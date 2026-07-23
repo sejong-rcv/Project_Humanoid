@@ -9,6 +9,32 @@ RobotPlacement
 RealTrajectorySend
 ```
 
+# 코드 구조
+
+각 scene은 필요한 범위에서 다음 구조를 사용한다.
+
+```text
+{Scene}Manager.cs
+{Scene}View.cs
+Services/{Scene}{Feature}Service.cs
+Shared/{SharedFeature}.cs
+```
+
+- `Manager`: Unity lifecycle, View event 연결, Service 호출 순서만 담당
+- `View`: UI, hover 입력, marker/축 visualization 담당
+- `Service`: marker detection, calibration 계산, 저장, ZMQ 등 실제 기능 담당
+- `Shared`: robot profile, calibration pair, ArUco worker 등 scene 공통 기능
+
+Manager의 핵심 로직은 `Scene Flow`, `Core Logic`, `View Wiring`, `Service Setup` 영역으로 나눠 읽는다.
+
+# Table/Robot marker 검출 공통
+
+- camera/detection 해상도: `1280x960`
+- 검출 요청 주기: `20 Hz`
+- OpenCV 검출은 worker thread에서 실행
+- Save hover 중에도 실시간 marker detection 유지
+- hover 완료 순간 전용 camera frame + camera pose/timestamp를 고정한 뒤 저장
+
 # StartScene
 
 ![StartScene](startscene.png)
@@ -26,11 +52,6 @@ RealTrajectorySend
 로봇별 기본 구조:
 
 ```text
-Assets/Robots/my_yor/
-Assets/StreamingAssets/Robots/my_yor/rcv_yor.urdf
-Assets/StreamingAssets/RobotMarkerCalibrationInputs/my_yor/robot_qpos.json
-Assets/StreamingAssets/RobotProfiles/my_yor.json
-
 Assets/Robots/rcv_worker/
 Assets/StreamingAssets/Robots/rcv_worker/rcv_worker.urdf
 Assets/StreamingAssets/RobotMarkerCalibrationInputs/rcv_worker/robot_qpos.json
@@ -105,11 +126,13 @@ RobotMarkerCalibrationInputs/{robot_id}/T_RobotBase_RightEE.json
 RobotMarkerCalibrationCaptures/{robot_id}/{session_id}/
 T_TableMarker_RobotMarker.json
 session metadata: vr_robot_base samples
+RobotPlacementLogs/{robot_id}/pairs/{table_session_id}/{robot_marker_session_id}/T_VR_RobotBase.json
 ```
 
 - `T_RobotBase_RightEE.json`: qpos + URDF FK로 계산한 robot base 기준 RightEE pose
 - `T_TableMarker_RobotMarker.json`: table marker 기준 robot marker pose
 - `vr_robot_base`: 저장하지 않는 preview/metadata용 robot base 추정값
+- 유효한 최신 TableCalibration session이 있으면 두 session 조합의 원본 `T_VR_RobotBase.json`을 자동 생성
 
 # TableCalibration
 
@@ -129,16 +152,19 @@ session metadata: vr_robot_base samples
 ```text
 TableCalibrationCaptures/{session_id}/
 T_VR_TableMarker.json
+RobotPlacementLogs/{robot_id}/pairs/{table_session_id}/{robot_marker_session_id}/T_VR_RobotBase.json
 ```
 
 - `T_VR_TableMarker.json`: VR/world 기준 table marker pose
 - 가상 robot placement와 trajectory data collection의 workspace 기준 frame
+- 유효한 최신 RobotMarkerCalibration session이 있으면 두 session 조합의 원본 `T_VR_RobotBase.json`을 자동 생성
 
 # RobotPlacement
 
 ### 역할
-- calibration 기반 robot model placement
+- TableCalibration + RobotMarkerCalibration session 조합 기반 robot model placement
 - `robot_qpos.json` joint 값 적용
+- 원본 배치는 유지하고 controller 보정 결과를 별도 JSON으로 저장
 
 ### 사용 방법
 - 입력:
@@ -146,44 +172,48 @@ T_VR_TableMarker.json
 ```text
 RobotMarkerCalibrationInputs/{robot_id}/T_RobotBase_RightEE.json
 RobotMarkerCalibrationInputs/{robot_id}/robot_qpos.json
-TableCalibrationCaptures/**/T_VR_TableMarker.json
-RobotMarkerCalibrationCaptures/{robot_id}/**/T_TableMarker_RobotMarker.json
-UMICalibrationCaptures/**/controller_marker_calibration_*_controller.json
+Robots/{robot_id}/{robot_urdf}.urdf
+RobotPlacementLogs/{robot_id}/pairs/{table_session_id}/{robot_marker_session_id}/T_VR_RobotBase.json
 ```
 
-- scene 진입 후 robot pose 확인
-- 왼쪽 hover 버튼에 ray 2초: `Adjust` / `Trajectory` mode 전환
-- 오른쪽 hover 버튼에 ray 2초: recording start / stop
-- recording start 후 3초 delay
-- recording stop 시 마지막 3초 trim
-- adjust mode: `Y` rot/trans, `X` axis, `A/B` +/- 조정
+- scene 진입 시 최신 TableCalibration + RobotMarkerCalibration 조합을 선택
+- `T_VR_RobotBase_adjusted.json`이 있으면 adjusted pose, 없으면 원본 pose 적용
+- `Y`: rotation/translation 전환
+- `X`: X/Y/Z 보정 축 전환
+- `A/B` hold: 선택한 방향으로 +/- 보정
+- `A+B`: adjusted JSON 삭제 후 원본 pose로 reset
+- 보정 중 0.25초 간격 및 버튼을 놓는 순간 adjusted JSON 저장
+- recording/trajectory 기능은 없음
 
 ### 결과물
-- Unity scene 내 robot pose
-- debug/log output:
 
 ```text
-RobotPlacementLogs/{robot_id}/
-RobotPlacementLogs/{robot_id}/T_TableMarker_RobotBase.json
-RobotPlacementTrajectories/{robot_id}/
+RobotPlacementLogs/{robot_id}/pairs/{table_session_id}/{robot_marker_session_id}/
+T_VR_RobotBase.json
+T_VR_RobotBase_adjusted.json
 ```
+
+- `T_VR_RobotBase.json`: calibration으로 자동 생성된 원본이며 RobotPlacement에서 수정하지 않음
+- `T_VR_RobotBase_adjusted.json`: controller로 수정한 pose, 없으면 원본 사용
 
 # RealTrajectorySend
 
 ### 역할
-- latest `T_VR_TableMarker.json` + `RobotPlacementLogs/{robot_id}/T_TableMarker_RobotBase.json` 기준 robot model placement
+- 최신 calibration pair의 effective robot base 기준 robot model placement
 - physical right controller를 robot/JSON `left`, physical left controller를 robot/JSON `right`로 교차하여 UMI TCP pose publish
-- camera image ZMQ publish
+- timestamp가 맞는 camera image + 양쪽 TCP + Head pose ZMQ publish
 - 외부 receiver, lerobot, IK solver 입력 stream
 
 ### 사용 방법
-- scene 진입 후 publish 시작
-- table marker, robot base, UMI TCP calibration 정상 상태 확인
+- scene 진입 후 `tcp://*:5557`, 목표 `30 Hz`로 publish 시작
+- camera 요청 해상도: `320x240`, 최대 `30 FPS`
+- calibration pair, UMI calibration, camera 상태 확인
 
 ### Visualization
 - Unity visualization은 physical controller 기준을 유지:
   - `LeftControllerRaw` / `RightControllerRaw`: 보정 전 controller pose
   - `LeftTCP` / `RightTCP`: controller -> marker calibration + marker -> TCP 보정 결과
+  - `RobotLeftEE` / `RobotRightEE`: 배치된 robot의 양쪽 EE
   - 축 색상: red `+X`, green `+Y`, blue `+Z` (Unity world 표시)
 
 ### 좌표 및 전송 규칙
@@ -211,9 +241,43 @@ buttons
 image
 left
 right
+head
 ```
 
-- `ee_frame`: `robot_base` 또는 `arm_base` (`RealTrajectorySend.unity` 기본값: `robot_base`)
+- `ee_frame`: 항상 `robot_base`
 - `left`, `right`: 위 교차 적용 후 robot/URDF convention으로 변환한 TCP pose
+- `head`: camera timestamp에 맞춘 Head pose를 robot base frame으로 변환한 값
 - Unity -> robot/URDF axis mapping: `X=Unity Z`, `Y=-Unity X`, `Z=Unity Y`
 - `raw_image_bytes`: `image.w/h/c/order/flip_v` 기준 복원
+
+# Quest calibration 백업/복원
+
+도구:
+
+```text
+Tools/BackUpCalibration/quest_artifact_sync.py
+```
+
+최신 runtime calibration 전체 백업:
+
+```bash
+python3 Tools/BackUpCalibration/quest_artifact_sync.py backup
+```
+
+가장 최신 로컬 백업 복원:
+
+```bash
+python3 Tools/BackUpCalibration/quest_artifact_sync.py restore
+```
+
+특정 백업 복원:
+
+```bash
+python3 Tools/BackUpCalibration/quest_artifact_sync.py restore \
+  Tools/BackUpCalibration/backup_YYYYMMDD_HHMMSS
+```
+
+- 기본 백업 위치: `Tools/BackUpCalibration`
+- backup은 앱을 종료하지 않음
+- restore는 앱을 force-stop하고 기존 calibration을 `pre_restore_*`로 먼저 백업
+- restore 결과는 새 최신 session ID로 삽입되어 다음 앱 실행부터 사용
