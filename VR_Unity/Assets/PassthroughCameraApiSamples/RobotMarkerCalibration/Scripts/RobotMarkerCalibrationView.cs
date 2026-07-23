@@ -59,8 +59,8 @@ namespace PassthroughCameraSamples.RobotMarkerCalibration
         private SaveControlAction m_hoveredSaveControl = SaveControlAction.None;
         private float m_hoverStartedAt;
 
-        public event Action SaveRequested;
-        public event Action RemoveRecentRequested;
+        public event Func<bool> SaveRequested;
+        public event Func<bool> RemoveRecentRequested;
         public event Action<string> StatusRequested;
 
         public bool RequiresCameraTexture =>
@@ -330,18 +330,26 @@ namespace PassthroughCameraSamples.RobotMarkerCalibration
                 return;
             }
 
-            if (action == SaveControlAction.Save)
+            var succeeded = action == SaveControlAction.Save
+                ? SaveRequested?.Invoke() ?? false
+                : RemoveRecentRequested?.Invoke() ?? false;
+            if (succeeded)
             {
-                SaveRequested?.Invoke();
+                m_blockSaveButton = true;
+                m_hoveringSaveButton = false;
+                SetSaveControlText(
+                    action,
+                    action == SaveControlAction.Save ? "Saved" : "Removed");
             }
             else
             {
-                RemoveRecentRequested?.Invoke();
+                m_hoverStartedAt = Time.unscaledTime;
+                SetSaveControlText(
+                    action,
+                    action == SaveControlAction.Save
+                        ? "Save failed"
+                        : "Remove failed");
             }
-
-            m_blockSaveButton = true;
-            m_hoveringSaveButton = false;
-            SetSaveControlText(action, action == SaveControlAction.Save ? "Saved" : "Removed");
         }
 
         private void CreateOverlay(Vector3 localPosition, float overlayScale, float lineThickness)

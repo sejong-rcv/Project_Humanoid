@@ -85,6 +85,8 @@ namespace PassthroughCameraSamples.RobotMarkerCalibration
                     -1,
                     false,
                     new RobotMarkerCalibrationPose(Vector3.zero, Quaternion.identity),
+                    SessionDirectory,
+                    m_metadata.samples.Count,
                     "Need both markers to save");
             }
 
@@ -130,6 +132,8 @@ namespace PassthroughCameraSamples.RobotMarkerCalibration
                 sample.sample_index,
                 hasRobotBaseEstimate,
                 vrRobotBase,
+                SessionDirectory,
+                m_metadata.samples.Count,
                 status);
         }
 
@@ -137,7 +141,12 @@ namespace PassthroughCameraSamples.RobotMarkerCalibration
         {
             if (m_metadata.samples.Count == 0)
             {
-                return new RobotMarkerCalibrationRemoveResult(false, -1, "No sample to remove");
+                return new RobotMarkerCalibrationRemoveResult(
+                    false,
+                    -1,
+                    SessionDirectory,
+                    0,
+                    "No sample to remove");
             }
 
             var removed = m_metadata.samples[m_metadata.samples.Count - 1];
@@ -150,6 +159,8 @@ namespace PassthroughCameraSamples.RobotMarkerCalibration
             return new RobotMarkerCalibrationRemoveResult(
                 true,
                 removed.sample_index,
+                SessionDirectory,
+                m_metadata.samples.Count,
                 $"Removed sample {removed.sample_index:D3}\nSamples: {m_metadata.samples.Count}");
         }
 
@@ -425,6 +436,8 @@ namespace PassthroughCameraSamples.RobotMarkerCalibration
         public readonly int sampleIndex;
         public readonly bool hasRobotBaseEstimate;
         public readonly RobotMarkerCalibrationPose robotBaseEstimate;
+        public readonly string sessionDirectory;
+        public readonly int sampleCount;
         public readonly string status;
 
         public RobotMarkerCalibrationSaveResult(
@@ -432,12 +445,16 @@ namespace PassthroughCameraSamples.RobotMarkerCalibration
             int sampleIndex,
             bool hasRobotBaseEstimate,
             RobotMarkerCalibrationPose robotBaseEstimate,
+            string sessionDirectory,
+            int sampleCount,
             string status)
         {
             this.saved = saved;
             this.sampleIndex = sampleIndex;
             this.hasRobotBaseEstimate = hasRobotBaseEstimate;
             this.robotBaseEstimate = robotBaseEstimate;
+            this.sessionDirectory = sessionDirectory;
+            this.sampleCount = sampleCount;
             this.status = status;
         }
     }
@@ -446,12 +463,21 @@ namespace PassthroughCameraSamples.RobotMarkerCalibration
     {
         public readonly bool removed;
         public readonly int removedSampleIndex;
+        public readonly string sessionDirectory;
+        public readonly int sampleCount;
         public readonly string status;
 
-        public RobotMarkerCalibrationRemoveResult(bool removed, int removedSampleIndex, string status)
+        public RobotMarkerCalibrationRemoveResult(
+            bool removed,
+            int removedSampleIndex,
+            string sessionDirectory,
+            int sampleCount,
+            string status)
         {
             this.removed = removed;
             this.removedSampleIndex = removedSampleIndex;
+            this.sessionDirectory = sessionDirectory;
+            this.sampleCount = sampleCount;
             this.status = status;
         }
     }

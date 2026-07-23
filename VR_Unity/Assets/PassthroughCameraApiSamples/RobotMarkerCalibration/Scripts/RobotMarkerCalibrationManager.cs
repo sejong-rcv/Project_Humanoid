@@ -43,6 +43,7 @@ namespace PassthroughCameraSamples.RobotMarkerCalibration
         private RobotMarkerCalibrationMarkerService m_markerService;
         private RobotMarkerCalibrationKinematicsService m_kinematicsService;
         private RobotMarkerCalibrationSessionService m_sessionService;
+        private CalibrationPairService m_pairService;
         private RobotMarkerCalibrationMarkerObservation m_currentRobotMarker;
         private RobotMarkerCalibrationMarkerObservation m_currentTableMarker;
         private RobotProfile m_robotProfile = RobotProfile.Default();
@@ -140,12 +141,12 @@ namespace PassthroughCameraSamples.RobotMarkerCalibration
             return status;
         }
 
-        private void SaveCurrentSample()
+        private bool SaveCurrentSample()
         {
             if (m_currentRobotMarker == null || m_currentTableMarker == null)
             {
                 ShowStatus("Need both markers to save");
-                return;
+                return false;
             }
 
             var tableMarkerToRobotMarker = m_kinematicsService.ComputeTableMarkerToRobotMarker(
@@ -168,7 +169,11 @@ namespace PassthroughCameraSamples.RobotMarkerCalibration
                 LogSavePreviewDiagnostic(result);
             }
 
-            ShowStatus(result.status);
+            var pair = result.saved
+                ? m_pairService.RefreshFromRobotMarkerSession(result.sessionDirectory)
+                : default;
+            ShowStatus(AppendPairStatus(result.status, pair));
+            return result.saved;
         }
 
         private void LogSavePreviewDiagnostic(RobotMarkerCalibrationSaveResult result)
@@ -193,7 +198,7 @@ namespace PassthroughCameraSamples.RobotMarkerCalibration
                 $"angleDeg={Quaternion.Angle(Quaternion.identity, previewDelta.rotation):F1}");
         }
 
-        private void RemoveRecentSample()
+        private bool RemoveRecentSample()
         {
             var result = m_sessionService.RemoveRecentSample();
             if (result.removed)
@@ -201,7 +206,32 @@ namespace PassthroughCameraSamples.RobotMarkerCalibration
                 m_view.RemoveRobotBaseEstimateAxis(result.removedSampleIndex);
             }
 
-            ShowStatus(result.status);
+            var pair = result.removed
+                ? result.sampleCount > 0
+                    ? m_pairService.RefreshFromRobotMarkerSession(result.sessionDirectory)
+                    : m_pairService.InvalidateRobotMarkerSession(result.sessionDirectory)
+                : default;
+            ShowStatus(AppendPairStatus(result.status, pair));
+            return result.removed;
+        }
+
+        private static string AppendPairStatus(
+            string calibrationStatus,
+            CalibrationPairUpdateResult pair)
+        {
+            if (string.IsNullOrEmpty(pair.status))
+            {
+                return calibrationStatus;
+            }
+
+            var pairLabel = pair.succeeded
+                ? pair.pairWritten
+                    ? "pair saved"
+                    : pair.counterpartMissing
+                        ? "pair pending"
+                        : "pair updated"
+                : "pair failed";
+            return $"{calibrationStatus}\n{pairLabel}: {pair.status}";
         }
 
         #endregion
@@ -333,6 +363,10 @@ namespace PassthroughCameraSamples.RobotMarkerCalibration
                 m_robotMarkerSizeMeters,
                 m_tableMarkerId,
                 m_tableMarkerSizeMeters);
+            m_pairService = new CalibrationPairService(
+                Application.persistentDataPath,
+                m_robotProfile,
+                robotMarkerPoseFileName: m_tableMarkerToRobotMarkerOutputFileName);
         }
 
         private void CreateKinematicsService()
