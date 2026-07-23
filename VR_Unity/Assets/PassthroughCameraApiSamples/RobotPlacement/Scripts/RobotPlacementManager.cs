@@ -24,10 +24,6 @@ namespace PassthroughCameraSamples.RobotPlacement
         [SerializeField] private bool m_freezeRobotPhysics = true;
         [SerializeField] private bool m_disableArticulationSimulationAfterQpos = true;
         [SerializeField] private float m_axisLengthMeters = 0.18f;
-        [SerializeField] private string m_tableMarkerToRobotBaseOutputFileName =
-            "T_TableMarker_RobotBase.json";
-        [SerializeField] private string m_vrRobotBaseOutputFileName =
-            "T_VR_RobotBase.json";
         [SerializeField] private bool m_enableControllerPlacementAdjustment = true;
         [SerializeField] private float m_rotationAdjustDegreesPerSecond = 2f;
         [SerializeField] private float m_translationAdjustMetersPerSecond = 0.005f;
@@ -53,32 +49,46 @@ namespace PassthroughCameraSamples.RobotPlacement
                 return;
             }
 
+            m_adjustmentService.Initialize(
+                m_initialPlacement.originalVrRobotBase,
+                m_initialPlacement.effectiveVrRobotBase);
             m_hasInitialPlacement = true;
             m_view.UpdateTableMarkerAxes(m_initialPlacement.vrTableMarker);
             m_view.UpdateRobotMarkerAxes(m_initialPlacement.vrRobotMarker);
-            ApplyPlacement(m_initialPlacement.vrRobotBase, true);
+            ApplyPlacement(m_initialPlacement.effectiveVrRobotBase, true);
             RefreshStatus(true);
         }
 
         private void ProcessPlacementAdjustment()
         {
-            var update =
-                m_adjustmentService.Poll(m_initialPlacement.vrRobotBase);
-            if (update.poseChanged)
+            var update = m_adjustmentService.Poll(m_initialPlacement.originalVrRobotBase);
+            if (update.resetRequested)
             {
-                ApplyPlacement(update.pose, false);
-            }
-
-            if (update.saveRequested)
-            {
-                m_placementService.SaveVrRobotBase(
-                    update.pose,
+                m_placementService.DeleteAdjusted(
+                    m_initialPlacement.pair,
                     update.saveReason);
+                ApplyPlacement(m_initialPlacement.originalVrRobotBase, false);
+            }
+            else
+            {
+                if (update.poseChanged)
+                {
+                    ApplyPlacement(update.pose, false);
+                }
+
+                if (update.saveRequested)
+                {
+                    m_placementService.SaveAdjusted(
+                        m_initialPlacement.pair,
+                        update.pose,
+                        update.saveReason);
+                }
             }
 
             if (update.poseChanged ||
                 update.statusChanged ||
-                update.saveRequested)
+                update.saveRequested ||
+                update.resetRequested)
             {
                 RefreshStatus(false);
             }
@@ -192,9 +202,7 @@ namespace PassthroughCameraSamples.RobotPlacement
                 m_robotScale,
                 m_useTeleportRoot,
                 m_freezeRobotPhysics,
-                m_disableArticulationSimulationAfterQpos,
-                m_tableMarkerToRobotBaseOutputFileName,
-                m_vrRobotBaseOutputFileName);
+                m_disableArticulationSimulationAfterQpos);
             m_adjustmentService = new RobotPlacementAdjustmentService(
                 m_enableControllerPlacementAdjustment,
                 m_rotationAdjustDegreesPerSecond,

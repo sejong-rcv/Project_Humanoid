@@ -5,7 +5,6 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
-using System.Linq;
 using System.Text.RegularExpressions;
 using UnityEngine;
 using UnityEngine.Networking;
@@ -15,18 +14,14 @@ namespace PassthroughCameraSamples.RobotPlacement
     internal sealed class RobotPlacementService
     {
         private readonly RobotProfile m_profile;
+        private readonly CalibrationPairService m_pairService;
         private readonly GameObject m_robotPrefab;
         private readonly Transform m_configuredRobotRoot;
-        private readonly string m_tableCalibrationCaptureDirectoryName;
-        private readonly string m_tableMarkerToRobotMarkerSessionFileName;
-        private readonly string m_meanVrTableMarkerSessionFileName;
         private readonly Vector3 m_robotRootEulerCorrectionDegrees;
         private readonly float m_robotScale;
         private readonly bool m_useTeleportRoot;
         private readonly bool m_freezeRobotPhysics;
         private readonly bool m_disableArticulationSimulationAfterQpos;
-        private readonly string m_tableMarkerToRobotBaseOutputFileName;
-        private readonly string m_vrRobotBaseOutputFileName;
 
         private Transform m_robotInstanceRoot;
         private PoseValue m_robotBaseToRobotMarker = PoseValue.Identity;
@@ -56,23 +51,22 @@ namespace PassthroughCameraSamples.RobotPlacement
             float robotScale,
             bool useTeleportRoot,
             bool freezeRobotPhysics,
-            bool disableArticulationSimulationAfterQpos,
-            string tableMarkerToRobotBaseOutputFileName,
-            string vrRobotBaseOutputFileName)
+            bool disableArticulationSimulationAfterQpos)
         {
             m_profile = profile ?? RobotProfile.Default();
+            m_pairService = new CalibrationPairService(
+                Application.persistentDataPath,
+                m_profile,
+                tableCalibrationCaptureDirectoryName,
+                meanVrTableMarkerSessionFileName,
+                tableMarkerToRobotMarkerSessionFileName);
             m_robotPrefab = robotPrefab;
             m_configuredRobotRoot = configuredRobotRoot;
-            m_tableCalibrationCaptureDirectoryName = tableCalibrationCaptureDirectoryName;
-            m_tableMarkerToRobotMarkerSessionFileName = tableMarkerToRobotMarkerSessionFileName;
-            m_meanVrTableMarkerSessionFileName = meanVrTableMarkerSessionFileName;
             m_robotRootEulerCorrectionDegrees = robotRootEulerCorrectionDegrees;
             m_robotScale = robotScale;
             m_useTeleportRoot = useTeleportRoot;
             m_freezeRobotPhysics = freezeRobotPhysics;
             m_disableArticulationSimulationAfterQpos = disableArticulationSimulationAfterQpos;
-            m_tableMarkerToRobotBaseOutputFileName = tableMarkerToRobotBaseOutputFileName;
-            m_vrRobotBaseOutputFileName = vrRobotBaseOutputFileName;
         }
 
         public IEnumerator PrepareRobot()
@@ -194,77 +188,34 @@ namespace PassthroughCameraSamples.RobotPlacement
                 return false;
             }
 
-            var tableSession = FindLatestSessionDirectory(
-                m_tableCalibrationCaptureDirectoryName);
-            if (string.IsNullOrEmpty(tableSession))
-            {
-                error =
-                    "missing TableCalibration session: " +
-                    Path.Combine(
-                    Application.persistentDataPath,
-                    m_tableCalibrationCaptureDirectoryName);
-                return false;
-            }
-
-            var vrTableMarkerPath = Path.Combine(
-                tableSession,
-                m_meanVrTableMarkerSessionFileName);
-            if (!TryLoadInputPose(
-                    vrTableMarkerPath,
-                    "T_VR_TableMarker",
-                    out var vrTableMarker,
+            if (!m_pairService.TryResolveCurrentPair(
+                    out var pair,
                     out error))
             {
                 return false;
             }
+
             m_hasTableCalibration = true;
-
-            var robotMarkerSession = FindLatestSessionDirectory(
-                m_profile.robot_marker_capture_directory_name);
-            if (string.IsNullOrEmpty(robotMarkerSession))
-            {
-                error =
-                    "missing RobotMarkerCalibration session: " +
-                    Path.Combine(
-                    Application.persistentDataPath,
-                    m_profile.robot_marker_capture_directory_name);
-                return false;
-            }
-
-            var tableMarkerToRobotMarkerPath = Path.Combine(
-                robotMarkerSession,
-                m_tableMarkerToRobotMarkerSessionFileName);
-            if (!TryLoadInputPose(
-                    tableMarkerToRobotMarkerPath,
-                    "T_TableMarker_RobotMarker",
-                    out var tableMarkerToRobotMarker,
-                    out error))
-            {
-                return false;
-            }
             m_hasRobotMarkerCalibration = true;
 
-            var tableMarkerToRobotBase = Compose(
-                tableMarkerToRobotMarker,
-                Inverse(m_robotBaseToRobotMarker));
-            var vrRobotMarker = Compose(vrTableMarker, tableMarkerToRobotMarker);
-            var vrRobotBase = Compose(vrTableMarker, tableMarkerToRobotBase);
-
-            WritePose(
-                TableMarkerToRobotBaseOutputPath,
-                tableMarkerToRobotBase,
-                "marker-chain initial",
-                "T_TableMarker_RobotBase");
+            var vrTableMarker = ToPoseValue(pair.vrTableMarker);
+            var vrRobotMarker = ToPoseValue(pair.vrRobotMarker);
+            var originalVrRobotBase = ToPoseValue(pair.originalVrRobotBase);
+            var effectiveVrRobotBase = ToPoseValue(pair.effectiveVrRobotBase);
 
             placement = new RobotPlacementPose(
+                pair,
                 vrTableMarker,
                 vrRobotMarker,
-                vrRobotBase);
+                originalVrRobotBase,
+                effectiveVrRobotBase);
             Debug.Log(
-                $"RobotPlacement initial sources: T_VR_TableMarker={vrTableMarkerPath}, " +
-                $"T_TableMarker_RobotMarker={tableMarkerToRobotMarkerPath}; " +
-                $"T_TableMarker_RobotBase={FormatPose(tableMarkerToRobotBase)}, " +
-                $"T_VR_RobotBase={FormatPose(vrRobotBase)}");
+                $"RobotPlacement pair selected: " +
+                $"tableSession={pair.tableSessionId}, " +
+                $"robotMarkerSession={pair.robotMarkerSessionId}, " +
+                $"original={pair.originalPath}, adjusted={pair.adjustedPath}, " +
+                $"hasAdjusted={pair.hasAdjusted}; " +
+                $"effective={FormatPose(effectiveVrRobotBase)}");
             return true;
         }
 
@@ -307,22 +258,71 @@ namespace PassthroughCameraSamples.RobotPlacement
             }
         }
 
-        public bool SaveVrRobotBase(PoseValue vrRobotBase, string reason)
+        public bool SaveAdjusted(
+            CalibrationPairSelection pair,
+            PoseValue vrRobotBase,
+            string reason)
         {
             if (!IsPrepared)
             {
-                LastJsonSaveStatus = "json save skipped: robot not prepared";
+                LastJsonSaveStatus =
+                    "adjusted pair save skipped: robot not prepared";
                 Debug.LogWarning(
-                    $"RobotPlacement skipped T_VR_RobotBase save ({reason}): " +
+                    $"RobotPlacement skipped adjusted pair save ({reason}): " +
                     "robot preparation is incomplete.");
                 return false;
             }
 
-            return WritePose(
-                VrRobotBaseOutputPath,
-                vrRobotBase,
-                reason,
-                "T_VR_RobotBase");
+            var saved = m_pairService.SaveAdjusted(
+                pair,
+                ToPose(vrRobotBase),
+                out var status);
+            LastJsonSaveStatus = status;
+            if (saved)
+            {
+                Debug.Log(
+                    $"RobotPlacement saved adjusted pair ({reason}): " +
+                    $"{status}, {FormatPose(vrRobotBase)}");
+            }
+            else
+            {
+                Debug.LogWarning(
+                    $"RobotPlacement failed adjusted pair save ({reason}): " +
+                    status);
+            }
+
+            return saved;
+        }
+
+        public bool DeleteAdjusted(
+            CalibrationPairSelection pair,
+            string reason)
+        {
+            var deleted = m_pairService.DeleteAdjusted(pair, out var status);
+            LastJsonSaveStatus = status;
+            if (deleted)
+            {
+                Debug.Log(
+                    $"RobotPlacement reset adjusted pair ({reason}): {status}");
+            }
+            else
+            {
+                Debug.LogWarning(
+                    $"RobotPlacement failed adjusted pair reset ({reason}): " +
+                    status);
+            }
+
+            return deleted;
+        }
+
+        private static PoseValue ToPoseValue(Pose pose)
+        {
+            return new PoseValue(pose.position, pose.rotation);
+        }
+
+        private static Pose ToPose(PoseValue pose)
+        {
+            return new Pose(pose.position, pose.rotation);
         }
 
         internal static PoseValue Compose(PoseValue a, PoseValue b)
@@ -339,17 +339,6 @@ namespace PassthroughCameraSamples.RobotPlacement
                 inverseRotation * -pose.position,
                 inverseRotation);
         }
-
-        private string OutputDirectory =>
-            Path.Combine(
-                Application.persistentDataPath,
-                m_profile.robot_placement_log_directory_name);
-
-        private string TableMarkerToRobotBaseOutputPath =>
-            Path.Combine(OutputDirectory, m_tableMarkerToRobotBaseOutputFileName);
-
-        private string VrRobotBaseOutputPath =>
-            Path.Combine(OutputDirectory, m_vrRobotBaseOutputFileName);
 
         private void FailPreparation(string error)
         {
@@ -554,36 +543,6 @@ namespace PassthroughCameraSamples.RobotPlacement
             return true;
         }
 
-        private bool WritePose(
-            string path,
-            PoseValue pose,
-            string reason,
-            string transformName)
-        {
-            try
-            {
-                Directory.CreateDirectory(Path.GetDirectoryName(path));
-                File.WriteAllText(
-                    path,
-                    JsonUtility.ToJson(InputPoseMetadata.From(pose), true));
-                var fileInfo = new FileInfo(path);
-                LastJsonSaveStatus =
-                    $"json saved: {Path.GetFileName(path)} " +
-                    $"{fileInfo.Length} bytes @ {fileInfo.LastWriteTime:HH:mm:ss}";
-                Debug.Log(
-                    $"RobotPlacement saved {transformName}: path={path}, " +
-                    $"reason={reason}, bytes={fileInfo.Length}, {FormatPose(pose)}");
-                return true;
-            }
-            catch (Exception e)
-            {
-                LastJsonSaveStatus = $"json save failed: {e.GetType().Name}";
-                Debug.LogError(
-                    $"RobotPlacement failed to save {transformName} to {path}: {e}");
-                return false;
-            }
-        }
-
         private static bool TryLoadInputPose(
             string path,
             string transformName,
@@ -620,19 +579,6 @@ namespace PassthroughCameraSamples.RobotPlacement
                 Debug.LogWarning($"RobotPlacement {error}");
                 return false;
             }
-        }
-
-        private string FindLatestSessionDirectory(string directoryName)
-        {
-            var root = Path.Combine(Application.persistentDataPath, directoryName);
-            if (!Directory.Exists(root))
-            {
-                return null;
-            }
-
-            return Directory.GetDirectories(root)
-                .OrderByDescending(File.GetLastWriteTimeUtc)
-                .FirstOrDefault();
         }
 
         private static Dictionary<string, float> ParseQpos(
@@ -827,18 +773,24 @@ namespace PassthroughCameraSamples.RobotPlacement
 
     internal readonly struct RobotPlacementPose
     {
+        public readonly CalibrationPairSelection pair;
         public readonly PoseValue vrTableMarker;
         public readonly PoseValue vrRobotMarker;
-        public readonly PoseValue vrRobotBase;
+        public readonly PoseValue originalVrRobotBase;
+        public readonly PoseValue effectiveVrRobotBase;
 
         public RobotPlacementPose(
+            CalibrationPairSelection pair,
             PoseValue vrTableMarker,
             PoseValue vrRobotMarker,
-            PoseValue vrRobotBase)
+            PoseValue originalVrRobotBase,
+            PoseValue effectiveVrRobotBase)
         {
+            this.pair = pair;
             this.vrTableMarker = vrTableMarker;
             this.vrRobotMarker = vrRobotMarker;
-            this.vrRobotBase = vrRobotBase;
+            this.originalVrRobotBase = originalVrRobotBase;
+            this.effectiveVrRobotBase = effectiveVrRobotBase;
         }
     }
 }

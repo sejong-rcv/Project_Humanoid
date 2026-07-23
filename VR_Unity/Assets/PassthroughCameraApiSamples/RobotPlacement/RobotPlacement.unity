@@ -23142,8 +23142,6 @@ MonoBehaviour:
   m_freezeRobotPhysics: 1
   m_disableArticulationSimulationAfterQpos: 1
   m_axisLengthMeters: 0.18
-  m_tableMarkerToRobotBaseOutputFileName: T_TableMarker_RobotBase.json
-  m_vrRobotBaseOutputFileName: T_VR_RobotBase.json
   m_enableControllerPlacementAdjustment: 1
   m_rotationAdjustDegreesPerSecond: 2
   m_translationAdjustMetersPerSecond: 0.005

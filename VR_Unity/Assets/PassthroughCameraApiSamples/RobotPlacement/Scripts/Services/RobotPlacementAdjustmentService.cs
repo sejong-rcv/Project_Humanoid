@@ -29,6 +29,12 @@ namespace PassthroughCameraSamples.RobotPlacement
             m_translationAdjustMetersPerSecond = translationAdjustMetersPerSecond;
         }
 
+        public void Initialize(PoseValue original, PoseValue effective)
+        {
+            m_translationAdjustment = effective.position - original.position;
+            m_rotationAdjustment = Quaternion.Inverse(original.rotation) * effective.rotation;
+        }
+
         public RobotPlacementAdjustmentUpdate Poll(PoseValue initialVrRobotBase)
         {
             if (!m_enabled)
@@ -42,6 +48,7 @@ namespace PassthroughCameraSamples.RobotPlacement
                 m_translationAdjustment = Vector3.zero;
                 return new RobotPlacementAdjustmentUpdate(
                     true,
+                    false,
                     true,
                     true,
                     CurrentPose(initialVrRobotBase),
@@ -56,6 +63,7 @@ namespace PassthroughCameraSamples.RobotPlacement
                 return new RobotPlacementAdjustmentUpdate(
                     true,
                     false,
+                    false,
                     true,
                     CurrentPose(initialVrRobotBase),
                     "");
@@ -66,6 +74,7 @@ namespace PassthroughCameraSamples.RobotPlacement
                 m_axis = NextAxis(m_axis);
                 return new RobotPlacementAdjustmentUpdate(
                     true,
+                    false,
                     false,
                     true,
                     CurrentPose(initialVrRobotBase),
@@ -88,6 +97,7 @@ namespace PassthroughCameraSamples.RobotPlacement
                     return new RobotPlacementAdjustmentUpdate(
                         false,
                         true,
+                        false,
                         true,
                         CurrentPose(initialVrRobotBase),
                         "controller release");
@@ -106,6 +116,7 @@ namespace PassthroughCameraSamples.RobotPlacement
             return new RobotPlacementAdjustmentUpdate(
                 true,
                 saveRequested,
+                false,
                 false,
                 CurrentPose(initialVrRobotBase),
                 saveRequested ? "controller adjust" : "");
@@ -147,6 +158,7 @@ namespace PassthroughCameraSamples.RobotPlacement
         private static RobotPlacementAdjustmentUpdate NeutralUpdate(PoseValue initialVrRobotBase)
         {
             return new RobotPlacementAdjustmentUpdate(
+                false,
                 false,
                 false,
                 false,
@@ -211,6 +223,7 @@ namespace PassthroughCameraSamples.RobotPlacement
     {
         public readonly bool poseChanged;
         public readonly bool saveRequested;
+        public readonly bool resetRequested;
         public readonly bool statusChanged;
         public readonly PoseValue pose;
         public readonly string saveReason;
@@ -218,12 +231,14 @@ namespace PassthroughCameraSamples.RobotPlacement
         public RobotPlacementAdjustmentUpdate(
             bool poseChanged,
             bool saveRequested,
+            bool resetRequested,
             bool statusChanged,
             PoseValue pose,
             string saveReason)
         {
             this.poseChanged = poseChanged;
             this.saveRequested = saveRequested;
+            this.resetRequested = resetRequested;
             this.statusChanged = statusChanged;
             this.pose = pose;
             this.saveReason = saveReason;
