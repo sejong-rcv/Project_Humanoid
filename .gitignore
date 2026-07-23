@@ -90,3 +90,9 @@ lerobot/
 
 # editable 설치 빌드 부산물
 *.egg-info/
+
+.github/
+
+# Local Quest calibration backups
+backupcalibration/*
+!backupcalibration/.gitkeep
