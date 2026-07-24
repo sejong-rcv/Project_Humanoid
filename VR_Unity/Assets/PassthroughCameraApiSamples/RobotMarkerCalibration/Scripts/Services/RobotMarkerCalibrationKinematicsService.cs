@@ -64,26 +64,46 @@ namespace PassthroughCameraSamples.RobotMarkerCalibration
                 yield break;
             }
 
-            var directory = Path.GetDirectoryName(outputPath);
-            if (!string.IsNullOrEmpty(directory))
-            {
-                Directory.CreateDirectory(directory);
-            }
-
             var metadata = PoseFileMetadata.From(
                 robotBaseToRightEe,
                 m_profile.robot_base_transform_name,
                 m_profile.robot_marker_transform_name,
                 m_profile.urdf_streaming_relative_path,
                 m_profile.qpos_streaming_relative_path);
-            File.WriteAllText(outputPath, JsonUtility.ToJson(metadata, true));
-            var jsonSaveStatus = RecordJsonSaveComplete(outputPath);
-
             var robotBaseToDetectedMarker = RobotMarkerCalibrationPose.Compose(
                 robotBaseToRightEe,
                 RightTcpToDetectedMarkerPose());
             var source =
                 $"computed_qpos_urdf + {m_profile.robot_marker_transform_name}_to_detected_marker from robot profile {m_profile.robot_id}";
+            string jsonSaveStatus;
+            try
+            {
+                var directory = Path.GetDirectoryName(outputPath);
+                if (!string.IsNullOrEmpty(directory))
+                {
+                    Directory.CreateDirectory(directory);
+                }
+
+                File.WriteAllText(outputPath, JsonUtility.ToJson(metadata, true));
+                jsonSaveStatus = RecordJsonSaveComplete(outputPath);
+            }
+            catch (Exception exception)
+            {
+                jsonSaveStatus =
+                    $"json save failed: {exception.GetType().Name}: {exception.Message}";
+                Result = new RobotMarkerCalibrationKinematicsResult(
+                    false,
+                    robotBaseToRightEe,
+                    robotBaseToDetectedMarker,
+                    outputPath,
+                    source,
+                    jsonSaveStatus);
+                Debug.LogError(
+                    $"RobotMarkerCalibration could not write {outputPath}. " +
+                    $"{exception.GetType().Name}: {exception.Message}");
+                yield break;
+            }
+
             Result = new RobotMarkerCalibrationKinematicsResult(
                 true,
                 robotBaseToRightEe,
