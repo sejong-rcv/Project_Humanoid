@@ -239,6 +239,7 @@ class AdbClient:
 
     def push(self, local_path, remote_path):
         self.run("push", str(Path(local_path)), remote_absolute(remote_path))
+        self.shell("chmod", "660", remote_absolute(remote_path))
 
     def touch(self, path):
         self.shell("touch", remote_absolute(path))
