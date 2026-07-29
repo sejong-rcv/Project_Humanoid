@@ -96,3 +96,14 @@ lerobot/
 # Local Quest calibration backups
 backupcalibration/*
 !backupcalibration/.gitkeep
+
+# 외부 리포 클론 (robotis-git/ai_worker) — 자체 .git 보유, 이 리포에 포함 안 함
+ai_worker/
+
+# 대용량 배경 에셋 (417MB, GitHub 100MB 제한 초과)
+assets/ai_worker_bg.usdz
+
+# colcon 빌드 산출물 (rcv_worker_replay)
+data_verifier/rcv_worker_replay/build/
+data_verifier/rcv_worker_replay/install/
+data_verifier/rcv_worker_replay/log/

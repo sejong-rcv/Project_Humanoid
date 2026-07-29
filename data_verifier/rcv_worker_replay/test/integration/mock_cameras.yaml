@@ -1,0 +1,5 @@
+head: /mock_cams/head/image_raw
+left_wrist_a: /mock_cams/left_wrist_a/image_raw
+left_wrist_b: /mock_cams/left_wrist_b/image_raw
+right_wrist_a: /mock_cams/right_wrist_a/image_raw
+right_wrist_b: /mock_cams/right_wrist_b/image_raw

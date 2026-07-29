@@ -288,6 +288,14 @@ def _author_drive_gains(stage, root_path: str, cfg) -> int:
             s, d = kp, kd
         elif name in lock:
             s, d = LOCK_DRIVE_STIFFNESS, LOCK_DRIVE_DAMPING
+            # 미러 실행(잠금 관절을 드라이브로 움직임)용 config-gated 오버라이드 —
+            # 키 부재 시 기존 LOCK 상수 그대로라 기존 파이프라인 동작 불변.
+            if name == "lift_joint":
+                s = float(cfg["physics"].get("lift_drive_stiffness", s))
+                d = float(cfg["physics"].get("lift_drive_damping", d))
+            elif name.startswith("head_joint"):
+                s = float(cfg["physics"].get("head_drive_stiffness", s))
+                d = float(cfg["physics"].get("head_drive_damping", d))
         else:
             continue
         for inst in ("angular", "linear"):

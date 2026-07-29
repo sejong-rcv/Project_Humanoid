@@ -95,7 +95,7 @@ physics:
   # 실제 물리로 검증(spec Tier2). 검증됨: 링크 22/22 disableGravity, world gravity 무관하게 추종.
   disable_robot_gravity: true
 ik:
-  zmq_addr: tcp://127.0.0.1:5560
+  zmq_addr: tcp://0.0.0.0:5560
   request_timeout_ms: 10000  # 단건(stream/ping) 요청 여유 + retries 2회
   batch_ms_per_frame: 250    # solve_batch RCVTIMEO = max(request_timeout_ms, 이 값 * n_frames) —
                               # 큰 배치는 단건 타임아웃만으론 부족해 프레임 수에 비례해 스케일한다

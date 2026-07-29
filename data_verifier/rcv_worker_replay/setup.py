@@ -20,7 +20,9 @@ setup(
     entry_points={
         'console_scripts': [
             'replay_episode = rcv_worker_replay.replay_node:main',
+            'replay_episode_lift = rcv_worker_replay.replay_node_lift:main',
             'replay_player = rcv_worker_replay.player:main',
+            'rollout_recorder = rcv_worker_replay.rollout_recorder:main',
         ],
     },
 )
