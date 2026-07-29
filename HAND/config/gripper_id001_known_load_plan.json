@@ -1,0 +1,116 @@
+{
+  "device": "/dev/ttyUSB0",
+  "baud_rate": 57600,
+  "motor_id": 1,
+  "gravity_m_s2": 9.80665,
+  "lever_arm_m": 0.025,
+  "load_mass_kg": 0.3,
+  "known_load_N": 2.941995,
+  "known_torque_magnitude_Nm": 0.073549875,
+  "target_position_raw": 2325,
+  "method": "two_point_incremental",
+  "repeats_per_condition": 3,
+  "conditions": [
+    {
+      "direction": "close",
+      "external_load_tendency": "open",
+      "mass_kg": 0.0,
+      "known_motor_torque_Nm": 0.0
+    },
+    {
+      "direction": "close",
+      "external_load_tendency": "open",
+      "mass_kg": 0.3,
+      "known_motor_torque_Nm": 0.073549875
+    },
+    {
+      "direction": "open",
+      "external_load_tendency": "close",
+      "mass_kg": 0.0,
+      "known_motor_torque_Nm": 0.0
+    },
+    {
+      "direction": "open",
+      "external_load_tendency": "close",
+      "mass_kg": 0.3,
+      "known_motor_torque_Nm": -0.073549875
+    }
+  ],
+  "notes": [
+    "Keep the lever installed for both unloaded and loaded measurements so its own weight is canceled.",
+    "The load line of action must be perpendicular to the 25 mm lever arm.",
+    "Apply the load so the motor counter-torque has the sign recorded above.",
+    "A single nonzero mass gives only a provisional two-point calibration; validate later with additional load levels."
+  ],
+  "zero_load_acquisition": {
+    "close_log": "hardware_logs/load_zero_close.csv",
+    "open_log": "hardware_logs/load_zero_open.csv",
+    "samples_per_direction": 300,
+    "repeats_per_direction": 3,
+    "current_A_mean_close": 0.0,
+    "current_A_mean_open": 0.0,
+    "position_raw": 2325,
+    "torque_enable_after": 0,
+    "bus_watchdog_after": 0,
+    "hardware_error_after": 0
+  },
+  "open_tendency_load_acquisition": {
+    "log": "hardware_logs/load_300g_open_tendency.csv",
+    "direction": "close",
+    "known_motor_torque_Nm": 0.073549875,
+    "samples": 300,
+    "repeats": 3,
+    "target_position_raw": 2298,
+    "final_position_raw": 2295,
+    "current_A_mean": 0.02,
+    "current_A_std": 0.0009273618495495705,
+    "repeat_current_A_means": [
+      0.02031,
+      0.01986,
+      0.01983
+    ],
+    "current_raw_min": 17,
+    "current_raw_max": 22,
+    "pwm_raw_abs_max": 12,
+    "temperature_C_max": 26.0,
+    "input_voltage_V_min": 5.2,
+    "torque_enable_after": 0,
+    "bus_watchdog_after": 0,
+    "hardware_error_after": 0,
+    "provisional_positive_Kt_eff_Nm_per_A": 3.67749375
+  },
+  "close_tendency_load_acquisition": {
+    "log": "hardware_logs/load_300g_close_tendency.csv",
+    "direction": "open",
+    "known_motor_torque_Nm": -0.073549875,
+    "samples": 300,
+    "repeats": 3,
+    "target_position_raw": 2300,
+    "final_position_raw": 2302,
+    "current_A_mean": -0.019476666666666666,
+    "current_A_std": 0.0009571427386875074,
+    "repeat_current_A_means": [
+      -0.01939,
+      -0.01934,
+      -0.0197
+    ],
+    "current_raw_min": -23,
+    "current_raw_max": -17,
+    "pwm_raw_abs_max": 9,
+    "temperature_C_max": 26.0,
+    "input_voltage_V_min": 5.2,
+    "torque_enable_after": 0,
+    "bus_watchdog_after": 0,
+    "hardware_error_after": 0,
+    "provisional_negative_Kt_eff_Nm_per_A": 3.776307119630327
+  },
+  "fit": {
+    "input": "hardware_logs/known_load_fit_points.csv",
+    "output": "config/gripper_id001_torque_calibration_provisional.json",
+    "positive_Kt_eff_Nm_per_A": 3.6766076875473024,
+    "positive_bias_Nm": 8.86062452698048e-06,
+    "negative_Kt_eff_Nm_per_A": 3.77580236173955,
+    "negative_bias_Nm": -4.915500593019595e-06,
+    "status": "provisional_single_nonzero_load"
+  }
+}

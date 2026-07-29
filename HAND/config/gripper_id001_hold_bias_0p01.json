@@ -1,0 +1,69 @@
+{
+  "units": {
+    "position_rad_per_count": 0.0015339807878856412,
+    "velocity_rad_s_per_count": 0.023980823922402087,
+    "current_A_per_count": 0.001,
+    "pwm_ratio_per_count": 0.00113,
+    "voltage_V_per_count": 0.1,
+    "temperature_C_per_count": 1.0
+  },
+  "signs": {
+    "position_sign": 1,
+    "current_sign": 1,
+    "closing_direction": 1,
+    "external_torque_sign": -1,
+    "position_zero_raw": 2065,
+    "verified": true
+  },
+  "filters": {
+    "ema_alpha": 0.2,
+    "torque_deadzone": 0.01,
+    "maximum_external_torque": 0.3,
+    "velocity_threshold": 0.06,
+    "contact_on_threshold": 0.05,
+    "contact_off_threshold": 0.03
+  },
+  "admittance": {
+    "virtual_inertia": 0.02,
+    "active_stiffness": 2.0,
+    "damping_ratio": 1.0,
+    "explicit_damping": null,
+  "closing_torque_bias": 0.01,
+    "control_dt": 0.02
+  },
+  "safety": {
+    "minimum_position": 0.0,
+    "maximum_position": 1.3821166898849626,
+    "joint_limit_margin": 0.01,
+    "maximum_compliance_offset": 0.25,
+    "maximum_reference_velocity": 0.5,
+    "maximum_reference_acceleration": 5.0,
+    "maximum_current": 0.5,
+    "maximum_pwm": 0.8,
+    "maximum_temperature": 55.0,
+    "maximum_external_torque": 0.3,
+    "measurement_timeout": 0.1,
+    "maximum_control_dt": 0.1
+  },
+  "state_machine": {
+    "approach_velocity": 0.2,
+    "slow_close_velocity": 0.06
+  },
+  "hardware": {
+    "model": "XC330-M288-T",
+    "protocol_version": 2.0,
+    "device": "/dev/ttyUSB0",
+    "baud_rate": 57600,
+    "operating_mode": 3,
+    "motor_id": 1,
+    "control_frequency_hz": 50.0
+  },
+  "bimanual": {
+    "enabled": false,
+    "left_motor_id": null,
+    "right_motor_id": null,
+    "balance_gain_rad_per_Nm": 0.0,
+    "maximum_balance_offset": 0.03,
+    "maximum_balance_velocity": 0.03
+  }
+}

@@ -1,6 +1,6 @@
 [submodule "third_party/curobo"]
-	path = third_party/curobo
+	path = UMI/third_party/curobo
 	url = https://github.com/NVlabs/curobo
 [submodule "VR_UMI_data_converter/universal_manipulation_interface"]
-	path = VR_UMI_data_converter/universal_manipulation_interface
+	path = UMI/VR_UMI_data_converter/universal_manipulation_interface
 	url = https://github.com/real-stanford/universal_manipulation_interface.git

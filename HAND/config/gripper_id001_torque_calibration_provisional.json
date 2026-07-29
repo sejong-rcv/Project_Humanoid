@@ -1,0 +1,22 @@
+{
+  "metadata": {
+    "sample_count": 12,
+    "status": "provisional_single_nonzero_load",
+    "source": "hardware_logs/known_load_fit_points.csv",
+    "lever_arm_m": 0.025,
+    "load_mass_kg": 0.3,
+    "known_torque_magnitude_Nm": 0.073549875,
+    "repeats_per_condition": 3,
+    "supply_voltage_V": 5.2,
+    "temperature_C": 26.0,
+    "warning": "Validate with additional nonzero load levels before production use."
+  },
+  "negative": {
+    "bias_Nm": -4.915500593019595e-06,
+    "kt_eff_Nm_per_A": 3.77580236173955
+  },
+  "positive": {
+    "bias_Nm": 8.86062452698048e-06,
+    "kt_eff_Nm_per_A": 3.6766076875473024
+  }
+}

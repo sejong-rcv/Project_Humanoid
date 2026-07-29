@@ -1,0 +1,15 @@
+{
+  "controller_config": "gripper_id001_high_load_0p5.json",
+  "torque_calibration": "gripper_id001_torque_calibration_provisional.json",
+  "baseline": "gripper_id001_free_motion_baseline_provisional.json",
+  "duration_s": 90.0,
+  "compliance_duration_s": 60.0,
+  "maximum_travel_counts": 500,
+  "external_torque_limit_Nm": 0.5,
+  "current_limit_A": 0.18,
+  "pwm_limit_raw": 150,
+  "goal_pwm_raw": 133,
+  "temperature_limit_C": 40.0,
+  "output": "../hardware_logs/compliance_latest.csv",
+  "overwrite": true
+}
