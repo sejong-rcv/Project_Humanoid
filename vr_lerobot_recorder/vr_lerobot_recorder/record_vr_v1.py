@@ -14,10 +14,11 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Record a LeRobotDataset from a VR stream (head cam + both hand poses + head pose) over ZMQ.
+"""Record a LeRobotDataset from a VR pose stream and local USB cameras.
 
 No robot, no IK: hand and head poses are recorded directly as ``observation.state`` and (with a
-1-frame shift) as ``action``; the VR head cam is ``observation.images.head``.
+1-frame shift) as ``action``. ``use_vr_head_image`` selects the VR image or the local OpenCV
+camera named ``head`` for ``observation.images.head``.
 """
 
 import logging
@@ -43,10 +44,11 @@ from vr_lerobot_recorder.vr_receiver import VRReceiver, VRReceiverConfig
 
 
 USB_CAMERA_CONFIGS = {
-    "cam0": OpenCVCameraConfig(index_or_path=0, width=320, height=240, fps=30),
-    "cam1": OpenCVCameraConfig(index_or_path=1, width=320, height=240, fps=30),
-    "cam2": OpenCVCameraConfig(index_or_path=2, width=320, height=240, fps=30),
-    "cam3": OpenCVCameraConfig(index_or_path=3, width=320, height=240, fps=30),
+    "wrist_right_post": OpenCVCameraConfig(index_or_path=3, width=320, height=240, fps=30),
+    "wrist_right_cur":  OpenCVCameraConfig(index_or_path=0, width=320, height=240, fps=30),
+    "wrist_left_post":  OpenCVCameraConfig(index_or_path=2, width=320, height=240, fps=30),
+    "wrist_left_cur":   OpenCVCameraConfig(index_or_path=1, width=320, height=240, fps=30),
+    "head":             OpenCVCameraConfig(index_or_path=4, width=320, height=240, fps=30),
 }
 
 
@@ -103,6 +105,7 @@ def vr_record_loop(
     display_data: bool = False,
     display_compressed_images: bool = False,
     get_timeout_ms: float = 1000,
+    use_vr_head_image: bool = True,
 ) -> None:
     """Run one fps-paced loop. If ``dataset`` is None, runs an idle/reset phase (no frames written)."""
     control_interval = 1.0 / fps
@@ -141,7 +144,7 @@ def vr_record_loop(
 
         camera_frames = {}
         for name, camera in cameras.items():
-            frame = camera.read_latest(max_age_ms=100)
+            frame = camera.read_latest(max_age_ms=200)
             if dataset is not None and frame is last_camera_frames.get(name):
                 logging.warning(
                     f"LeRobot frame_index={observation_frame_index}: "
@@ -150,7 +153,11 @@ def vr_record_loop(
             last_camera_frames[name] = frame
             camera_frames[name] = frame
 
-        obs_values = {"head": vr.image_rgb, **camera_frames, **vr.pose_values}
+        obs_values = {**camera_frames, **vr.pose_values}
+        if use_vr_head_image:
+            if vr.image_rgb is None:
+                raise RuntimeError("VR head image is enabled, but the publisher sent a pose-only message.")
+            obs_values["head"] = vr.image_rgb
 
         if display_data:
             log_rerun_data(
@@ -179,6 +186,8 @@ def vr_record_loop(
 class RecordVRConfig:
     dataset: DatasetRecordConfig
     vr: VRReceiverConfig = field(default_factory=VRReceiverConfig)
+    # True: ZMQ VR image is observation.images.head. False: local OpenCV camera named "head" is used.
+    use_vr_head_image: bool = False
     # Shift action one frame ahead of the observation (action[t] = pose[t+1]).
     shift_action: bool = True
     # Visualize observations + actions live in Rerun.
@@ -211,14 +220,26 @@ def record_vr(cfg: RecordVRConfig) -> LeRobotDataset:
     image_writer_threads = cfg.dataset.num_image_writer_threads_per_camera
 
     receiver = VRReceiver(cfg.vr)
-    cameras = make_cameras_from_configs(USB_CAMERA_CONFIGS)
+    camera_configs = dict(USB_CAMERA_CONFIGS)
+    if cfg.use_vr_head_image:
+        camera_configs.pop("head", None)
+    elif "head" not in camera_configs:
+        raise ValueError('use_vr_head_image=False requires USB_CAMERA_CONFIGS["head"].')
+    cameras = make_cameras_from_configs(camera_configs)
     dataset: LeRobotDataset | None = None
     listener = None
     try:
         receiver.connect()  # connect first so the feature resolution matches the actual stream
         for camera in cameras.values():
             camera.connect()
-        features = build_vr_features(receiver.width, receiver.height, use_video=cfg.dataset.video)
+        if cfg.use_vr_head_image and (receiver.width is None or receiver.height is None):
+            raise ValueError("use_vr_head_image=True requires the Unity publisher to send an image.")
+        features = build_vr_features(
+            receiver.width,
+            receiver.height,
+            use_video=cfg.dataset.video,
+            include_vr_head_image=cfg.use_vr_head_image,
+        )
         for name, camera in cameras.items():
             features[f"observation.images.{name}"] = {
                 "dtype": "video" if cfg.dataset.video else "image",
@@ -276,6 +297,7 @@ def record_vr(cfg: RecordVRConfig) -> LeRobotDataset:
                     display_data=cfg.display_data,
                     display_compressed_images=display_compressed_images,
                     get_timeout_ms=cfg.vr.timeout_ms,
+                    use_vr_head_image=cfg.use_vr_head_image,
                 )
 
                 if (
@@ -295,6 +317,7 @@ def record_vr(cfg: RecordVRConfig) -> LeRobotDataset:
                         display_data=cfg.display_data,
                         display_compressed_images=display_compressed_images,
                         get_timeout_ms=cfg.vr.timeout_ms,
+                        use_vr_head_image=cfg.use_vr_head_image,
                     )
 
                 if events["rerecord_episode"]:
