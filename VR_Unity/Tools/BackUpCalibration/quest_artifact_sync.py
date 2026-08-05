@@ -28,6 +28,8 @@ ROBOT_MOUNT_FILE = "T_RobotBase_RightEE.json"
 ROBOT_PLACEMENT_ROOT = "RobotPlacementLogs"
 PAIR_ORIGINAL_FILE = "T_VR_RobotBase.json"
 PAIR_ADJUSTED_FILE = "T_VR_RobotBase_adjusted.json"
+ROBOT_MARKER_ADJUSTMENT_ROOT = "robot-marker-adjustments"
+ROBOT_MARKER_ADJUSTMENT_FILE = "T_RobotBaseOriginal_RobotBaseAdjusted.json"
 UMI_ROOT = "UMICalibrationCaptures"
 UMI_LEFT_FILE = "controller_marker_calibration_left_controller.json"
 UMI_RIGHT_FILE = "controller_marker_calibration_right_controller.json"
@@ -393,6 +395,13 @@ def discover_artifacts(adb):
         )
         pair_original = relative_join(pair_root, PAIR_ORIGINAL_FILE)
         pair_adjusted = relative_join(pair_root, PAIR_ADJUSTED_FILE)
+        robot_marker_adjustment = relative_join(
+            ROBOT_PLACEMENT_ROOT,
+            profile,
+            ROBOT_MARKER_ADJUSTMENT_ROOT,
+            robot_session_id,
+            ROBOT_MARKER_ADJUSTMENT_FILE,
+        )
 
         files.append(artifact_entry(adb, robot_path, "robot_marker", profile))
         files.append(artifact_entry(adb, mount_path, "mount", profile))
@@ -402,6 +411,15 @@ def discover_artifacts(adb):
         if adb.is_file(pair_adjusted):
             files.append(
                 artifact_entry(adb, pair_adjusted, "pair_adjusted", profile)
+            )
+        if adb.is_file(robot_marker_adjustment):
+            files.append(
+                artifact_entry(
+                    adb,
+                    robot_marker_adjustment,
+                    "robot_marker_adjustment",
+                    profile,
+                )
             )
         profiles[profile] = {
             "robot_session_id": robot_session_id,
@@ -571,6 +589,7 @@ def validate_manifest(backup_dir):
         "mount",
         "pair_original",
         "pair_adjusted",
+        "robot_marker_adjustment",
     }
     for entry in files:
         if not isinstance(entry, dict):
@@ -675,6 +694,14 @@ def choose_restore_session_id(adb, profile_ids, now=None):
                     session_id,
                 )
             )
+            paths.append(
+                relative_join(
+                    ROBOT_PLACEMENT_ROOT,
+                    profile,
+                    ROBOT_MARKER_ADJUSTMENT_ROOT,
+                    session_id,
+                )
+            )
         if not any(adb.exists(path) for path in paths):
             return session_id
         suffix += 1
@@ -726,6 +753,14 @@ def _restore_destination(role, profile, session_id):
             session_id,
             PAIR_ADJUSTED_FILE,
         )
+    if role == "robot_marker_adjustment":
+        return relative_join(
+            ROBOT_PLACEMENT_ROOT,
+            profile,
+            ROBOT_MARKER_ADJUSTMENT_ROOT,
+            session_id,
+            ROBOT_MARKER_ADJUSTMENT_FILE,
+        )
     raise SyncError(f"unsupported restore role: {role}")
 
 
@@ -772,6 +807,7 @@ def restore_backup(adb, backup_dir, output_root, now=None):
     touch_priority = {
         "mount": 0,
         "pair_adjusted": 1,
+        "robot_marker_adjustment": 1,
         "pair_original": 2,
         "umi_left": 3,
         "umi_right": 3,
@@ -792,6 +828,14 @@ def restore_backup(adb, backup_dir, output_root, now=None):
                 profile,
                 "pairs",
                 session_id,
+                session_id,
+            )
+        )
+        directories.append(
+            relative_join(
+                ROBOT_PLACEMENT_ROOT,
+                profile,
+                ROBOT_MARKER_ADJUSTMENT_ROOT,
                 session_id,
             )
         )

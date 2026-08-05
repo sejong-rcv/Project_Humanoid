@@ -130,7 +130,9 @@ namespace PassthroughCameraSamples.TableCalibration
                 m_view.HideMarkerVisual();
             }
 
-            if (showDetectionStatus)
+            if (showDetectionStatus &&
+                !m_view.IsControlHoverActive &&
+                !m_view.IsSaving)
             {
                 ShowStatus(result.succeeded
                     ? $"Table marker {m_targetMarkerId}\n{m_currentDetectionDictionary}\nSamples: {m_sessionService.SampleCount}"
@@ -267,7 +269,7 @@ namespace PassthroughCameraSamples.TableCalibration
             var accepted = m_detectionWorker.TrySubmitSave(input);
             if (accepted)
             {
-                ShowStatus("Saving latest camera frame...");
+                ShowStatus($"Samples: {m_sessionService.SampleCount}");
             }
 
             return accepted;
@@ -287,7 +289,18 @@ namespace PassthroughCameraSamples.TableCalibration
             var pair = save.saved
                 ? m_pairService.RefreshFromTableSession(save.sessionDirectory)
                 : default;
-            ShowStatus(AppendPairStatus(save.status, pair));
+            if (save.saved)
+            {
+                ShowStatus($"Samples: {save.sampleCount}");
+                if (!string.IsNullOrEmpty(pair.status))
+                {
+                    Debug.Log($"TableCalibration {AppendPairStatus(save.status, pair)}");
+                }
+            }
+            else
+            {
+                ShowStatus(AppendPairStatus(save.status, pair));
+            }
             m_view.CompleteSaving(save.saved);
         }
 

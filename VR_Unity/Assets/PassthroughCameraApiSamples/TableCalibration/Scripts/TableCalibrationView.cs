@@ -53,10 +53,8 @@ namespace PassthroughCameraSamples.TableCalibration
 
         public bool RequiresCameraTexture =>
             m_previewVisible && m_cameraRawImage != null && m_cameraRawImage.texture == null;
-        public bool IsSaveHoverActive =>
-            m_hoveringSaveButton &&
-            m_hoveredSaveControl == SaveControlAction.Save &&
-            !m_saveInProgress;
+        public bool IsControlHoverActive =>
+            m_hoveringSaveButton && !m_saveInProgress;
         public bool IsSaving => m_saveInProgress;
 
         public TableCalibrationView(

@@ -35317,6 +35317,7 @@ MonoBehaviour:
   m_zmqSendImage: 1
   m_zmqSendRgb: 1
   m_zmqImageFlipV: 1
+  m_showRawCameraPreview: 0
   m_rawPreviewLocalPosition: {x: 0.34, y: 0.2, z: 1.1}
   m_rawPreviewSize: {x: 320, y: 240}
   m_rawPreviewScale: 0.00065

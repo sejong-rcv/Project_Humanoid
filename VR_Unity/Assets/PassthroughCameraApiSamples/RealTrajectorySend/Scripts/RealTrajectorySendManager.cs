@@ -36,6 +36,7 @@ namespace PassthroughCameraSamples.RealTrajectorySend
         [SerializeField] private bool m_zmqSendImage = true;
         [SerializeField] private bool m_zmqSendRgb = true;
         [SerializeField] private bool m_zmqImageFlipV = true;
+        [SerializeField] private bool m_showRawCameraPreview;
         [SerializeField] private Vector3 m_rawPreviewLocalPosition = new(0.34f, 0.2f, 1.1f);
         [SerializeField] private Vector2 m_rawPreviewSize = new(320f, 240f);
         [SerializeField] private float m_rawPreviewScale = 0.00065f;
@@ -69,8 +70,11 @@ namespace PassthroughCameraSamples.RealTrajectorySend
             m_controllerPoseService.LoadUmiControllerTcpCalibrations();
             m_cameraService.Initialize();
             m_cameraAccess = m_cameraService.Camera;
-            m_view.CreateRawCameraPreview();
-            StartCoroutine(m_view.InitializeRawCameraPreview(m_cameraService.Camera));
+            if (m_showRawCameraPreview)
+            {
+                m_view.CreateRawCameraPreview();
+                StartCoroutine(m_view.InitializeRawCameraPreview(m_cameraService.Camera));
+            }
             SetStatus("Loading robot placement inputs...");
 
             yield return m_placementService.PrepareRobot();

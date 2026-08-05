@@ -26,6 +26,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
+import cv2
 import numpy as np
 
 from lerobot.utils.keyboard_input import init_keyboard_listener, is_headless
@@ -43,12 +44,17 @@ from vr_lerobot_recorder.vr_messages import build_vr_features
 from vr_lerobot_recorder.vr_receiver import VRReceiver, VRReceiverConfig
 
 
+HEAD_CAPTURE_SIZE = (640, 480)
+HEAD_OUTPUT_SIZE = (320, 240)
+
+
 USB_CAMERA_CONFIGS = {
-    "wrist_right_post": OpenCVCameraConfig(index_or_path=3, width=320, height=240, fps=30),
-    "wrist_right_cur":  OpenCVCameraConfig(index_or_path=0, width=320, height=240, fps=30),
+    "wrist_right_post": OpenCVCameraConfig(index_or_path=4, width=320, height=240, fps=30),
+    "wrist_right_cur":  OpenCVCameraConfig(index_or_path=3, width=320, height=240, fps=30),
     "wrist_left_post":  OpenCVCameraConfig(index_or_path=2, width=320, height=240, fps=30),
     "wrist_left_cur":   OpenCVCameraConfig(index_or_path=1, width=320, height=240, fps=30),
-    "head":             OpenCVCameraConfig(index_or_path=4, width=320, height=240, fps=30),
+    # Open at 4:3 640x480, then downscale in software to preserve its wider mode's composition.
+    "head":             OpenCVCameraConfig(index_or_path=0, width=HEAD_CAPTURE_SIZE[0], height=HEAD_CAPTURE_SIZE[1], fps=30),
 }
 
 
@@ -151,6 +157,8 @@ def vr_record_loop(
                     f"{name} reused the previous camera frame."
                 )
             last_camera_frames[name] = frame
+            if name == "head":
+                frame = cv2.resize(frame, HEAD_OUTPUT_SIZE, interpolation=cv2.INTER_AREA)
             camera_frames[name] = frame
 
         obs_values = {**camera_frames, **vr.pose_values}
@@ -241,9 +249,14 @@ def record_vr(cfg: RecordVRConfig) -> LeRobotDataset:
             include_vr_head_image=cfg.use_vr_head_image,
         )
         for name, camera in cameras.items():
+            height, width = (
+                (HEAD_OUTPUT_SIZE[1], HEAD_OUTPUT_SIZE[0])
+                if name == "head"
+                else (camera.height, camera.width)
+            )
             features[f"observation.images.{name}"] = {
                 "dtype": "video" if cfg.dataset.video else "image",
-                "shape": (camera.height, camera.width, 3),
+                "shape": (height, width, 3),
                 "names": ["height", "width", "channels"],
             }
 

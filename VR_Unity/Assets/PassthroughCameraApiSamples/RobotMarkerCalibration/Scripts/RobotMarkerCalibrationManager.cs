@@ -144,7 +144,9 @@ namespace PassthroughCameraSamples.RobotMarkerCalibration
             m_currentTableMarker = result.tableObservation;
             m_view.UpdateMarkerVisuals(m_currentRobotMarker, m_currentTableMarker);
             UpdateAxisDiagnostic(result.succeeded);
-            if (showDetectionStatus)
+            if (showDetectionStatus &&
+                !m_view.IsControlHoverActive &&
+                !m_view.IsSaving)
             {
                 ShowStatus(result.succeeded
                     ? BuildDetectionSuccessStatus()
@@ -226,7 +228,18 @@ namespace PassthroughCameraSamples.RobotMarkerCalibration
             var pair = result.saved
                 ? m_pairService.RefreshFromRobotMarkerSession(result.sessionDirectory)
                 : default;
-            ShowStatus(AppendPairStatus(result.status, pair));
+            if (result.saved)
+            {
+                ShowStatus($"Samples: {result.sampleCount}");
+                if (!string.IsNullOrEmpty(pair.status))
+                {
+                    Debug.Log($"RobotMarkerCalibration {AppendPairStatus(result.status, pair)}");
+                }
+            }
+            else
+            {
+                ShowStatus(AppendPairStatus(result.status, pair));
+            }
             return result.saved;
         }
 
@@ -394,7 +407,7 @@ namespace PassthroughCameraSamples.RobotMarkerCalibration
             var accepted = m_detectionWorker.TrySubmitSave(input);
             if (accepted)
             {
-                ShowStatus("Saving latest camera frame...");
+                ShowStatus($"Samples: {m_sessionService.SampleCount}");
             }
 
             return accepted;
