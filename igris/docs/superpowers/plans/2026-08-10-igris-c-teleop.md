@@ -2,9 +2,9 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Isaac Sim 안의 IGRIS-C 휴머노이드를 하체 고정 상태에서 Meta Quest 3 컨트롤러 + HMD로 상체(양팔 IK + 허리 HMD 매핑 + 목 잔여회전 + 핸드 open/close) teleoperation 하고, 에피소드를 HDF5로 녹화한 뒤 LeRobot v3 데이터셋으로 변환한다.
+**Goal:** Isaac Sim 안의 IGRIS-C 휴머노이드를 하체 고정 상태에서 Meta Quest 3 컨트롤러 + HMD로 상체(양팔 IK + 허리 HMD 매핑 + 핸드 open/close) teleoperation 하고, 에피소드를 HDF5로 녹화한 뒤 LeRobot v3 데이터셋으로 변환한다. (목은 소스 URDF가 fixed이므로 제어 제외 — 2026-08-10 사용자 결정)
 
-**Architecture:** Isaac Lab 3.0의 `fixed_base_upper_body_ik_g1_env_cfg.py` 패턴을 IGRIS-C용으로 복제한다. 신규 확장 `igris_c_teleop`이 teleop_full USD(목 revolute + 손목 + 핸드 22관절), PinkIK 액션(양팔 14관절), HMD→허리·목 매퍼, isaacteleop 리타게팅 파이프라인, teleop/녹화 스크립트를 제공한다. 로봇 몸통(`base_link`)이 URDF/articulation root이며, 골반(`Link_Waist_Pitch`)을 월드에 고정 조인트로 용접해 "하체 고정 + 허리로 상체 기울임"을 구현한다.
+**Architecture:** Isaac Lab 3.0의 `fixed_base_upper_body_ik_g1_env_cfg.py` 패턴을 IGRIS-C용으로 복제한다. 신규 확장 `igris_c_teleop`이 teleop_full USD(손목 + 핸드 22관절, 목 fixed 유지), PinkIK 액션(양팔 14관절), HMD→허리 매퍼, isaacteleop 리타게팅 파이프라인, teleop/녹화 스크립트를 제공한다. 로봇 몸통(`base_link`)이 URDF/articulation root이며, 골반(`Link_Waist_Pitch`)을 월드에 고정 조인트로 용접해 "하체 고정 + 허리로 상체 기울임"을 구현한다.
 
 **Tech Stack:** Isaac Sim 6.0.0-rc(내장 Python 3.12.13) + Isaac Lab 3.0(`isaaclab` 6.1.5) + `isaacteleop` 1.3.107rc1 + `isaaclab_teleop` 0.5.1 + pin-pink 3.1.0 + CloudXR(auto-webrtc) + lerobot 0.5.2(conda env `lerobot`).
 
@@ -13,11 +13,11 @@
 - **Python 실행**: 모든 sim 코드는 Isaac Sim 내장 Python으로 실행 — `cd /home/rcv/IsaacLab && ./isaaclab.sh -p <script.py> [args]`. pytest는 `./isaaclab.sh -p -m pytest <dir>` (pytest 9.0.3 설치됨). conda 환경 사용 금지 (예외: LeRobot 변환은 conda env `lerobot`, Python 3.12, lerobot 0.5.2 editable).
 - **수정 금지 경로**: `~/IsaacLab`, `~/isaacsim`, `Project_Humanoid/igris/igris_c_isaacsim_public` (읽기·복사만 허용). 신규 코드는 전부 `/home/rcv/workspace/Project_Humanoid/igris/igris_c_teleop/`에.
 - **git**: 리포 루트는 `/home/rcv/workspace/Project_Humanoid` (main 브랜치, 직접 커밋 관례). 커밋 메시지는 conventional commits(`feat:`, `test:`, `docs:`).
-- **원본 에셋 경로**(이하 `$SRC`로 표기): `/home/rcv/workspace/Project_Humanoid/igris/igris_c_isaacsim_public/source/robros_lab/robros_lab/assets/robots/robros/igris_c/from_urdf`. 소스 URDF는 `$SRC/urdf/igris_c_v2_wrist_hand_isaac.urdf`(56관절; 목 2관절이 `type="fixed"`이지만 axis/limit은 이미 저작됨 — yaw ±1.221730476 rad @z, pitch ±0.523598776 rad @y). 메시 참조는 상대경로(`../meshes/...`, `../meshes_v2/...`).
-- **관절 명명**: 허리 `Joint_Waist_{Yaw,Roll,Pitch}`, 팔 `Joint_{Shoulder_{Pitch,Roll,Yaw},Elbow_Pitch,Wrist_{Yaw,Roll,Pitch}}_{Left,Right}`, 목 `Joint_Neck_{Yaw,Pitch}`, 핸드 `[lr]_{0..10}_joint_*` 22개(active 12 = 인덱스 0,1,3,5,7,9; distal 10 = 2,4,6,8,10; URDF `<mimic>` 없음 — distal도 직접 구동). EE 링크 `Link_Wrist_Pitch_{Left,Right}`, base `base_link`(= 몸통; 허리 체인은 base_link→…→`Link_Waist_Pitch`(골반)→다리로 내려감).
+- **원본 에셋 경로**(이하 `$SRC`로 표기): `/home/rcv/workspace/Project_Humanoid/igris/igris_c_isaacsim_public/source/robros_lab/robros_lab/assets/robots/robros/igris_c/from_urdf`. 소스 URDF는 `$SRC/urdf/igris_c_v2_wrist_hand_isaac.urdf`(XML 파스 기준 전체 55관절 = revolute 51 + fixed 4(Left/Right_Hand, 목 2); 소스에 주석 처리된 joint 템플릿이 있어 grep 카운트는 과대집계됨). 목 2관절은 `type="fixed"` 그대로 유지하며 제어에서 제외한다(2026-08-10 사용자 결정). 메시 참조는 상대경로(`../meshes/...`, `../meshes_v2/...`).
+- **관절 명명**: 허리 `Joint_Waist_{Yaw,Roll,Pitch}`, 팔 `Joint_{Shoulder_{Pitch,Roll,Yaw},Elbow_Pitch,Wrist_{Yaw,Roll,Pitch}}_{Left,Right}`, 핸드 `[lr]_{0..10}_joint_*` 22개(active 12 = 인덱스 0,1,3,5,7,9; distal 10 = 2,4,6,8,10; URDF `<mimic>` 없음 — distal도 직접 구동). EE 링크 `Link_Wrist_Pitch_{Left,Right}`, base `base_link`(= 몸통; 허리 체인은 base_link→…→`Link_Waist_Pitch`(골반)→다리로 내려감).
 - **디바이스 규약**: `IsaacTeleopDevice.advance()`는 파이프라인 `TensorReorderer.output_order`가 정의한 **flat 텐서 하나**를 반환(세션 시작 전 `None`). `ValueInput`의 이름은 반드시 `"world_T_anchor"`. Quest 3 프로파일은 `CLOUDXR_JS_ENV`, 클라이언트는 헤드셋 브라우저에서 `https://nvidia.github.io/IsaacTeleop/client/release-1.3.x/`.
 - **XR 성능**: teleop 실행 시 `remove_camera_configs(env_cfg)` + `env_cfg.sim.render.antialiasing_mode = "DLSS"` (카메라 녹화 시에만 `--enable_cameras`로 유지).
-- **env 액션 레이아웃**(액션 매니저가 cfg 필드 순서로 연결): `upper_body_ik`(36 = 좌EE 7 + 우EE 7 + 핸드 22) ⊕ `waist_neck`(5 = Waist Yaw,Roll,Pitch, Neck Yaw,Pitch) = **41D**.
+- **env 액션 레이아웃**(액션 매니저가 cfg 필드 순서로 연결): `upper_body_ik`(36 = 좌EE 7 + 우EE 7 + 핸드 22) ⊕ `waist`(3 = Waist Yaw,Roll,Pitch) = **39D**.
 - **디바이스 텐서 레이아웃**(파이프라인 출력): `[left_ee(7), right_ee(7), grip_left(1), grip_right(1), head_pose(7)]` = **23D**. 7D 포즈는 `[x,y,z,qx,qy,qz,qw]`.
 
 ---
@@ -90,7 +90,7 @@ git commit -m "feat: igris_c_teleop 확장 스캐폴드"
 
 **Interfaces:**
 - Consumes: `$SRC/urdf/igris_c_v2_wrist_hand_isaac.urdf`
-- Produces: `make_teleop_full_urdf(src: Path, dst: Path) -> None` — 목 2관절을 revolute로 변경하고 mesh filename을 절대경로로 재작성한 URDF를 dst에 저장. 이 URDF는 Task 3(USD 변환)과 Task 5(pink IK)가 사용.
+- Produces: `make_teleop_full_urdf(src: Path, dst: Path) -> None` — mesh filename을 절대경로로 재작성한 이식용 URDF 사본을 dst에 저장 (kinematic 변경 없음 — 목은 fixed 유지). 이 URDF는 Task 3(USD 변환)과 Task 5(pink IK)가 사용.
 
 - [ ] **Step 1: 실패하는 테스트 작성**
 
@@ -114,19 +114,11 @@ def _generate(tmp_path):
     return ET.parse(dst).getroot()
 
 
-def test_neck_joints_are_revolute(tmp_path):
+def test_neck_joints_stay_fixed(tmp_path):
     root = _generate(tmp_path)
     types = {j.get("name"): j.get("type") for j in root.findall("joint")}
-    assert types["Joint_Neck_Yaw"] == "revolute"
-    assert types["Joint_Neck_Pitch"] == "revolute"
-
-
-def test_neck_limits_preserved(tmp_path):
-    root = _generate(tmp_path)
-    yaw = next(j for j in root.findall("joint") if j.get("name") == "Joint_Neck_Yaw")
-    limit = yaw.find("limit")
-    assert abs(float(limit.get("lower")) + 1.221730476) < 1e-9
-    assert abs(float(limit.get("upper")) - 1.221730476) < 1e-9
+    assert types["Joint_Neck_Yaw"] == "fixed"
+    assert types["Joint_Neck_Pitch"] == "fixed"
 
 
 def test_mesh_paths_absolute_and_exist(tmp_path):
@@ -138,13 +130,16 @@ def test_mesh_paths_absolute_and_exist(tmp_path):
         assert Path(f).is_file(), f
 
 
-def test_other_joints_untouched(tmp_path):
+def test_joint_census_unchanged(tmp_path):
     root = _generate(tmp_path)
     types = {j.get("name"): j.get("type") for j in root.findall("joint")}
     assert types["Left_Hand"] == "fixed"
+    assert types["Right_Hand"] == "fixed"
     assert types["Joint_Waist_Yaw"] == "revolute"
-    # 원본: 전체 56관절 중 revolute 52 (fixed 4 = Left/Right_Hand + 목 2) -> 목 2개 전환 후 54
-    assert sum(1 for t in types.values() if t == "revolute") == 54
+    # kinematic 변경 없음: XML 파스 기준 전체 55관절, revolute 51 (fixed 4 = Left/Right_Hand + 목 2)
+    # (grep 카운트 56/52는 소스의 주석 처리된 joint 템플릿을 과대집계한 값)
+    assert len(types) == 55
+    assert sum(1 for t in types.values() if t == "revolute") == 51
 ```
 
 - [ ] **Step 2: 테스트 실패 확인**
@@ -157,21 +152,16 @@ Expected: FAIL (`ModuleNotFoundError: scripts`)
 `igris_c_teleop/scripts/make_teleop_full_urdf.py` (스크립트 디렉토리에 빈 `__init__.py`도 추가):
 
 ```python
-"""igris_c_v2_wrist_hand_isaac.urdf -> teleop_full URDF (목 revolute + 절대 메시 경로)."""
+"""igris_c_v2_wrist_hand_isaac.urdf -> 이식용 teleop_full URDF (절대 메시 경로, kinematic 변경 없음)."""
 
 import argparse
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-NECK_JOINTS = ("Joint_Neck_Yaw", "Joint_Neck_Pitch")
-
 
 def make_teleop_full_urdf(src: Path, dst: Path) -> None:
     tree = ET.parse(src)
     root = tree.getroot()
-    for joint in root.findall("joint"):
-        if joint.get("name") in NECK_JOINTS:
-            joint.set("type", "revolute")
     urdf_dir = src.resolve().parent
     for mesh in root.iter("mesh"):
         f = mesh.get("filename")
@@ -192,7 +182,7 @@ if __name__ == "__main__":
 - [ ] **Step 4: 테스트 통과 확인**
 
 Run: `cd /home/rcv/workspace/Project_Humanoid/igris/igris_c_teleop && /home/rcv/IsaacLab/isaaclab.sh -p -m pytest tests/test_make_teleop_full_urdf.py -v`
-Expected: 4 passed
+Expected: 3 passed
 
 - [ ] **Step 5: 실제 URDF 생성**
 
@@ -210,7 +200,7 @@ Expected: 파일 생성됨
 ```bash
 cd /home/rcv/workspace/Project_Humanoid
 git add igris/igris_c_teleop
-git commit -m "feat: teleop_full URDF 생성기 (목 revolute + 절대 메시 경로)"
+git commit -m "feat: teleop_full URDF 생성기 (절대 메시 경로, 목은 fixed 유지)"
 ```
 
 ---
@@ -224,7 +214,7 @@ git commit -m "feat: teleop_full URDF 생성기 (목 revolute + 절대 메시 �
 
 **Interfaces:**
 - Consumes: Task 2의 `data/urdf/igris_c_teleop_full.urdf`
-- Produces: 58관절(기존 56 revolute + 목 2) articulated USD. **골반 앵커는 USD가 아니라 Task 5의 env cfg에서 spawn 후 처리** — 이 태스크는 순수 변환·검증만.
+- Produces: 51-DOF articulated USD (revolute 51; fixed 4는 DOF 아님). **골반 앵커는 USD가 아니라 Task 5의 env cfg에서 spawn 후 처리** — 이 태스크는 순수 변환·검증만.
 
 - [ ] **Step 1: 변환 스크립트 작성**
 
@@ -312,12 +302,13 @@ names = robot.joint_names
 print(f"num_joints={len(names)}")
 for n in names:
     print(" ", n)
-expected = {"Joint_Neck_Yaw", "Joint_Neck_Pitch", "Joint_Wrist_Pitch_Left", "Joint_Wrist_Pitch_Right",
+expected = {"Joint_Wrist_Pitch_Left", "Joint_Wrist_Pitch_Right",
             "l_0_joint_thumb_proximal", "r_10_joint_little_distal", "Joint_Waist_Pitch"}
 missing = expected - set(names)
 assert not missing, f"missing joints: {missing}"
-# 기대 DOF = revolute 54 (fixed joint는 articulation 관절로 안 잡힘)
-assert len(names) == 54, f"expected 54 joints, got {len(names)}"
+# 기대 DOF = revolute 51 (fixed joint는 articulation 관절로 안 잡힘; 목은 fixed 유지)
+assert "Joint_Neck_Yaw" not in names, "neck must stay fixed (excluded by user decision)"
+assert len(names) == 51, f"expected 51 joints, got {len(names)}"
 print("[OK] joint verification passed")
 simulation_app.close()
 ```
@@ -399,11 +390,6 @@ IGRIS_C_TELEOP_ACTUATORS = {
     "hands": ImplicitActuatorCfg(
         joint_names_expr=["[lr]_[0-9]+_joint_.*"], stiffness=None, damping=None,
     ),
-    "neck": ImplicitActuatorCfg(
-        joint_names_expr=[".*Neck.*"],
-        stiffness=30.0, damping=2.0, armature=0.01,
-        effort_limit_sim=20.0, velocity_limit_sim=10.0,
-    ),
 }
 
 IGRIS_C_TELEOP_FULL_CFG = ArticulationCfg(
@@ -432,7 +418,6 @@ IGRIS_C_TELEOP_FULL_CFG = ArticulationCfg(
             ".*_Wrist_Yaw_.*": 0.0, ".*_Wrist_Pitch_.*": 0.0,
             "Joint_Wrist_Roll_Left": 0.523598776, "Joint_Wrist_Roll_Right": -0.523598776,
             "[lr]_[0-9]+_joint_.*": 0.0,
-            ".*Neck.*": 0.0,
         },
         joint_vel={".*": 0.0},
     ),
@@ -562,14 +547,14 @@ git commit -m "feat: IGRIS-C teleop_full ArticulationCfg + 골반 앵커 + 스�
 
 **Interfaces:**
 - Consumes: Task 4의 `IGRIS_C_TELEOP_FULL_CFG`, `anchor_pelvis`, `TELEOP_FULL_URDF`
-- Produces: gym id `"Igris-Teleop-UpperBody-Abs-v0"`; `IGRIS_UPPER_BODY_IK_ACTION_CFG` (36D 액션: L-EE 7 + R-EE 7 + 핸드 22); `IgrisCTeleopEnvCfg` (액션 41D = 36 + waist_neck 5). `WAIST_NECK_JOINT_NAMES = ["Joint_Waist_Yaw", "Joint_Waist_Roll", "Joint_Waist_Pitch", "Joint_Neck_Yaw", "Joint_Neck_Pitch"]`, `HAND_JOINT_NAMES` (22개 순서 고정 리스트) — Task 6/9가 동일 순서 사용.
+- Produces: gym id `"Igris-Teleop-UpperBody-Abs-v0"`; `IGRIS_UPPER_BODY_IK_ACTION_CFG` (36D 액션: L-EE 7 + R-EE 7 + 핸드 22); `IgrisCTeleopEnvCfg` (액션 39D = 36 + waist 3). `WAIST_JOINT_NAMES = ["Joint_Waist_Yaw", "Joint_Waist_Roll", "Joint_Waist_Pitch"]`, `HAND_JOINT_NAMES` (22개 순서 고정 리스트) — Task 6/9가 동일 순서 사용.
 
 - [ ] **Step 1: pink IK cfg 작성**
 
 `igris_c_teleop/igris_c_teleop/ik/pink_cfg.py` (구조 원형: `~/IsaacLab/.../locomanipulation/pick_place/configs/pink_controller_cfg.py`):
 
 ```python
-"""IGRIS-C 상체 pink IK 설정. IK 체인 = 양팔 14관절 (허리·목·다리는 sim 상태로 잠금)."""
+"""IGRIS-C 상체 pink IK 설정. IK 체인 = 양팔 14관절 (허리·다리는 sim 상태로 잠금, 목은 fixed)."""
 
 from isaaclab.controllers.pink_ik import LocalFrameTaskCfg, NullSpacePostureTaskCfg, PinkIKControllerCfg
 from isaaclab.envs.mdp.actions.pink_actions_cfg import PinkInverseKinematicsActionCfg
@@ -586,9 +571,8 @@ HAND_JOINT_NAMES = [
     "r_8_joint_ring_distal", "r_10_joint_little_distal",
 ]
 
-WAIST_NECK_JOINT_NAMES = [
+WAIST_JOINT_NAMES = [
     "Joint_Waist_Yaw", "Joint_Waist_Roll", "Joint_Waist_Pitch",
-    "Joint_Neck_Yaw", "Joint_Neck_Pitch",
 ]
 
 IGRIS_UPPER_BODY_IK_CONTROLLER_CFG = PinkIKControllerCfg(
@@ -665,7 +649,7 @@ from isaaclab.utils.configclass import configclass
 from isaaclab.envs.mdp.actions.actions_cfg import JointPositionActionCfg
 
 from igris_c_teleop.assets.igris_c import IGRIS_C_TELEOP_FULL_CFG, TELEOP_FULL_URDF, anchor_pelvis
-from igris_c_teleop.ik.pink_cfg import IGRIS_UPPER_BODY_IK_ACTION_CFG, WAIST_NECK_JOINT_NAMES
+from igris_c_teleop.ik.pink_cfg import IGRIS_UPPER_BODY_IK_ACTION_CFG, WAIST_JOINT_NAMES
 
 
 def _anchor_pelvis_event(env, env_ids):
@@ -684,11 +668,11 @@ class IgrisCTeleopSceneCfg(InteractiveSceneCfg):
 
 @configclass
 class ActionsCfg:
-    # 필드 순서 = 액션 텐서 순서: [pink 36 | waist_neck 5] = 41D
+    # 필드 순서 = 액션 텐서 순서: [pink 36 | waist 3] = 39D
     upper_body_ik = IGRIS_UPPER_BODY_IK_ACTION_CFG
-    waist_neck = JointPositionActionCfg(
+    waist = JointPositionActionCfg(
         asset_name="robot",
-        joint_names=WAIST_NECK_JOINT_NAMES,
+        joint_names=WAIST_JOINT_NAMES,
         preserve_order=True,
         use_default_offset=False,
     )
@@ -801,8 +785,8 @@ def ee_pose_action():
 
 hold = ee_pose_action()
 hand = torch.zeros(22, device=env.device)
-waist_neck = torch.zeros(5, device=env.device)
-action = torch.cat([hold, hand, waist_neck]).unsqueeze(0)
+waist = torch.zeros(3, device=env.device)
+action = torch.cat([hold, hand, waist]).unsqueeze(0)
 assert action.shape[1] == env.action_manager.total_action_dim, (
     f"action dim mismatch: {action.shape[1]} vs {env.action_manager.total_action_dim}"
 )
@@ -815,8 +799,8 @@ print(f"hold EE drift: {hold_err:.4f} m")
 assert hold_err < 0.05, "EE drifted while holding"
 
 # 허리 pitch 0.25 rad 명령, EE 타겟은 동일(월드) — IK가 팔로 보상해야 함
-waist_neck2 = torch.tensor([0.0, 0.0, 0.25, 0.0, 0.0], device=env.device)
-action2 = torch.cat([hold, hand, waist_neck2]).unsqueeze(0)
+waist2 = torch.tensor([0.0, 0.0, 0.25], device=env.device)
+action2 = torch.cat([hold, hand, waist2]).unsqueeze(0)
 for _ in range(400):
     env.step(action2)
 comp_err = torch.norm(robot.data.body_pos_w[0, lidx] - l0).item()
@@ -852,7 +836,7 @@ git commit -m "feat: pink IK 설정 + teleop env + gym 등록 + M1 스모크"
 **Interfaces:**
 - Consumes: 없음 (numpy만)
 - Produces:
-  - `HeadWaistNeckMapper(waist_limits, neck_limits, waist_gains=(1.0, 0.4, 0.6), deadband_rad=0.035, rate_limit_rad_s=2.0, ema_alpha=0.3)` — `.calibrate(head_quat_xyzw)`, `.update(head_quat_xyzw, dt) -> np.ndarray shape (5,)` = `[waist_yaw, waist_roll, waist_pitch, neck_yaw, neck_pitch]`
+  - `HeadWaistMapper(waist_limits, waist_gains=(1.0, 0.4, 0.6), deadband_rad=0.035, rate_limit_rad_s=2.0, ema_alpha=0.3)` — `.calibrate(head_quat_xyzw)`, `.update(head_quat_xyzw, dt) -> np.ndarray shape (3,)` = `[waist_yaw, waist_roll, waist_pitch]`
   - `TriggerHandMapper(close_fractions, rate_limit=3.0)` — `.update(grip_left, grip_right, upper_limits_22, dt) -> np.ndarray shape (22,)` (HAND_JOINT_NAMES 순서; grip은 GripperRetargeter 출력 ±1)
 - Task 9의 teleop 루프가 사용.
 
@@ -864,10 +848,9 @@ git commit -m "feat: pink IK 설정 + teleop env + gym 등록 + M1 스모크"
 import numpy as np
 import pytest
 
-from igris_c_teleop.retargeting.mappers import HeadWaistNeckMapper, TriggerHandMapper
+from igris_c_teleop.retargeting.mappers import HeadWaistMapper, TriggerHandMapper
 
 WAIST_LIMITS = np.array([[-1.0, 1.0], [-0.3, 0.3], [-0.3, 0.6]])
-NECK_LIMITS = np.array([[-1.221730476, 1.221730476], [-0.523598776, 0.523598776]])
 IDENTITY = np.array([0.0, 0.0, 0.0, 1.0])
 
 
@@ -876,7 +859,7 @@ def quat_yaw(angle):
 
 
 def make_mapper(**kw):
-    m = HeadWaistNeckMapper(waist_limits=WAIST_LIMITS, neck_limits=NECK_LIMITS, **kw)
+    m = HeadWaistMapper(waist_limits=WAIST_LIMITS, **kw)
     m.calibrate(IDENTITY)
     return m
 
@@ -884,21 +867,20 @@ def make_mapper(**kw):
 def test_identity_gives_zeros():
     m = make_mapper()
     out = m.update(IDENTITY, dt=0.02)
-    assert out.shape == (5,)
-    np.testing.assert_allclose(out, np.zeros(5), atol=1e-9)
+    assert out.shape == (3,)
+    np.testing.assert_allclose(out, np.zeros(3), atol=1e-9)
 
 
 def test_deadband_suppresses_small_motion():
     m = make_mapper(deadband_rad=0.05)
     out = m.update(quat_yaw(0.03), dt=0.02)
-    np.testing.assert_allclose(out, np.zeros(5), atol=1e-9)
+    np.testing.assert_allclose(out, np.zeros(3), atol=1e-9)
 
 
-def test_yaw_splits_between_waist_and_neck():
+def test_yaw_gain_applied():
     m = make_mapper(deadband_rad=0.0, ema_alpha=1.0, rate_limit_rad_s=100.0)
     out = m.update(quat_yaw(0.5), dt=0.02)
-    assert out[0] == pytest.approx(0.5 * 1.0, abs=1e-6)      # waist_yaw = gain*rel_yaw
-    assert out[3] == pytest.approx(0.5 - out[0], abs=1e-6)   # neck_yaw = 잔여
+    assert out[0] == pytest.approx(0.5 * 1.0, abs=1e-6)  # waist_yaw = gain*rel_yaw
     assert abs(out[1]) < 1e-9 and abs(out[2]) < 1e-9
 
 
@@ -979,28 +961,27 @@ def _quat_conj(q):
     return np.array([-q[0], -q[1], -q[2], q[3]])
 
 
-class HeadWaistNeckMapper:
-    """HMD 상대 회전 -> [waist_yaw, waist_roll, waist_pitch, neck_yaw, neck_pitch].
+class HeadWaistMapper:
+    """HMD 상대 회전 -> [waist_yaw, waist_roll, waist_pitch]. (목은 fixed — 제어 제외)
 
-    waist = gain * deadband(상대회전), 목 = 잔여 회전(시선 유지). 전 채널 EMA + rate limit + 클램프.
+    waist = gain * deadband(상대회전). 전 채널 EMA + rate limit + 클램프.
     """
 
-    def __init__(self, waist_limits, neck_limits, waist_gains=(1.0, 0.4, 0.6),
+    def __init__(self, waist_limits, waist_gains=(1.0, 0.4, 0.6),
                  deadband_rad=0.035, rate_limit_rad_s=2.0, ema_alpha=0.3):
         self.waist_limits = np.asarray(waist_limits, dtype=np.float64)  # (3,2) yaw/roll/pitch
-        self.neck_limits = np.asarray(neck_limits, dtype=np.float64)    # (2,2) yaw/pitch
         self.waist_gains = np.asarray(waist_gains, dtype=np.float64)
         self.deadband = deadband_rad
         self.rate_limit = rate_limit_rad_s
         self.alpha = ema_alpha
         self._q0_inv = None
         self._filt = np.zeros(3)   # EMA 상태 (yaw, pitch, roll)
-        self._out = np.zeros(5)    # rate-limit 상태
+        self._out = np.zeros(3)    # rate-limit 상태
 
     def calibrate(self, head_quat_xyzw) -> None:
         self._q0_inv = _quat_conj(np.asarray(head_quat_xyzw, dtype=np.float64))
         self._filt = np.zeros(3)
-        self._out = np.zeros(5)
+        self._out = np.zeros(3)
 
     def _deadband(self, v):
         return 0.0 if abs(v) < self.deadband else v - np.sign(v) * self.deadband
@@ -1013,12 +994,9 @@ class HeadWaistNeckMapper:
         self._filt = self.alpha * raw + (1 - self.alpha) * self._filt
         f_yaw, f_pitch, f_roll = self._filt
 
-        waist = np.array([f_yaw, f_roll, f_pitch]) * self.waist_gains   # (yaw, roll, pitch) 순
-        waist = np.clip(waist, self.waist_limits[:, 0], self.waist_limits[:, 1])
-        neck = np.array([f_yaw - waist[0], f_pitch - waist[2]])
-        neck = np.clip(neck, self.neck_limits[:, 0], self.neck_limits[:, 1])
+        target = np.array([f_yaw, f_roll, f_pitch]) * self.waist_gains   # (yaw, roll, pitch) 순
+        target = np.clip(target, self.waist_limits[:, 0], self.waist_limits[:, 1])
 
-        target = np.concatenate([waist, neck])
         max_step = self.rate_limit * dt
         self._out = self._out + np.clip(target - self._out, -max_step, max_step)
         return self._out.copy()
@@ -1083,8 +1061,8 @@ git commit -m "feat: HMD 허리·목 매퍼 + 트리거 핸드 매퍼 (TDD)"
 import numpy as np
 import torch
 
-from igris_c_teleop.ik.pink_cfg import WAIST_NECK_JOINT_NAMES
-from igris_c_teleop.retargeting.mappers import HeadWaistNeckMapper
+from igris_c_teleop.ik.pink_cfg import WAIST_JOINT_NAMES
+from igris_c_teleop.retargeting.mappers import HeadWaistMapper
 
 # ... (env 생성, robot/lidx/ridx/ee_pose_action()은 smoke_env.py와 동일 코드 재사용) ...
 
@@ -1101,7 +1079,7 @@ for i in range(750):
     tgt = hold.clone()
     tgt[0:3] += offset
     tgt[7:10] += offset
-    action = torch.cat([tgt, hand, torch.zeros(5, device=env.device)]).unsqueeze(0)
+    action = torch.cat([tgt, hand, torch.zeros(3, device=env.device)]).unsqueeze(0)
     env.step(action)
     errs.append(torch.norm(robot.data.body_pos_w[0, lidx] - tgt[0:3]).item())
 tail_err = float(np.mean(errs[250:]))
@@ -1110,11 +1088,8 @@ assert tail_err < 0.05, "EE tracking too poor"
 
 # 2) 가상 HMD 요잉 스윕 -> 허리+목 추종
 limits = robot.data.joint_pos_limits[0]  # (num_joints, 2)
-widx = [robot.joint_names.index(n) for n in WAIST_NECK_JOINT_NAMES]
-mapper = HeadWaistNeckMapper(
-    waist_limits=limits[widx[:3]].cpu().numpy(),
-    neck_limits=limits[widx[3:]].cpu().numpy(),
-)
+widx = [robot.joint_names.index(n) for n in WAIST_JOINT_NAMES]
+mapper = HeadWaistMapper(waist_limits=limits[widx].cpu().numpy())
 mapper.calibrate(np.array([0.0, 0.0, 0.0, 1.0]))
 for i in range(500):
     t = i * dt
@@ -1329,8 +1304,8 @@ import numpy as np
 import torch
 
 import igris_c_teleop.envs  # noqa: F401
-from igris_c_teleop.ik.pink_cfg import WAIST_NECK_JOINT_NAMES
-from igris_c_teleop.retargeting.mappers import HeadWaistNeckMapper, TriggerHandMapper
+from igris_c_teleop.ik.pink_cfg import WAIST_JOINT_NAMES
+from igris_c_teleop.retargeting.mappers import HeadWaistMapper, TriggerHandMapper
 
 from isaaclab_teleop import CLOUDXR_JS_ENV, create_isaac_teleop_device, poll_control_events, remove_camera_configs
 
@@ -1343,12 +1318,9 @@ env = gym.make(args_cli.task, cfg=env_cfg).unwrapped
 env.reset()
 robot = env.scene["robot"]
 
-widx = [robot.joint_names.index(n) for n in WAIST_NECK_JOINT_NAMES]
+widx = [robot.joint_names.index(n) for n in WAIST_JOINT_NAMES]
 limits = robot.data.joint_pos_limits[0]
-head_mapper = HeadWaistNeckMapper(
-    waist_limits=limits[widx[:3]].cpu().numpy(),
-    neck_limits=limits[widx[3:]].cpu().numpy(),
-)
+head_mapper = HeadWaistMapper(waist_limits=limits[widx].cpu().numpy())
 hand_idx = env.action_manager.get_term("upper_body_ik")._hand_joint_ids  # 실제 속성명은 소스 확인
 hand_upper = limits[hand_idx, 1].cpu().numpy()
 hand_mapper = TriggerHandMapper(close_fractions=np.full(22, 0.8))
@@ -1509,7 +1481,7 @@ teleop 디바이스 없이 recorder 배선만 검증 — `record.py`에 `--synth
 if args_cli.synthetic:
     hold = ee_pose_action()
     hand = torch.zeros(22, device=env.device)
-    wn = torch.zeros(5, device=env.device)
+    wn = torch.zeros(3, device=env.device)
     for _ep in range(2):
         for i in range(400):
             t = i * env.step_dt
@@ -1620,4 +1592,5 @@ git commit -m "feat: 에피소드 녹화(EXPORT_ALL) + LeRobot v3 변환 파이�
 - **head 카메라 RGB 관측**(스펙 §4B): XR teleop 세션은 성능상 카메라를 제거하므로(`remove_camera_configs`) v1 데이터셋은 state/action만 포함한다. RGB가 필요해지면 후속 사이클에서 ①`--enable_cameras`로 카메라 유지(4090 성능 실측) 또는 ②기록된 액션 리플레이 + 오프라인 렌더 중 택일한다. 스펙의 "카메라 RGB(데이터셋용)" 항목은 이 계획에서 의도적으로 연기됨.
 - **CloudXR 끊김 처리**(스펙 §5): `advance() -> None`/`is_active` 전이 처리로 커버(teleop.py 메인루프). 별도 타임아웃 로직은 v1에서 추가하지 않는다.
 - **에피소드 성공/폐기 마킹**(스펙 §5): 자유 조작 단계라 성공 개념이 없어 v1은 RESET = 에피소드 경계 + 전량 export(`EXPORT_ALL`)만 구현한다. 성공/폐기 구분 버튼은 UMI 유사 태스크 도입 시(후속 사이클) `set_success_to_episodes`로 추가한다.
-- **EE 타겟 rate limit**(스펙 §5): v1 기본 구현은 허리·목·핸드 rate limit + pink `lm_damping`(급점프 감쇠)이다. EE 타겟 자체의 rate limit/low-pass는 M3 실사용 피드백에서 점프가 관찰되면 Task 9 주의사항대로 튜닝 커밋으로 추가한다.
+- **EE 타겟 rate limit**(스펙 §5): v1 기본 구현은 허리·핸드 rate limit + pink `lm_damping`(급점프 감쇠)이다. EE 타겟 자체의 rate limit/low-pass는 M3 실사용 피드백에서 점프가 관찰되면 Task 9 주의사항대로 튜닝 커밋으로 추가한다.
+- **목 제어 제외**(스펙 §2.3·§4C 수정): 소스 URDF의 목 2관절이 `fixed`이므로 2026-08-10 사용자 결정으로 목은 이번 구현에서 제외한다 — HMD는 허리 3DOF만 구동하고, 목 잔여회전 매핑은 없다. 같은 결정에서 핸드 close 자세 = 관절 상한의 80% 확정, CloudXR은 기존 팀 세팅과 무관하게 `~/.cloudxr` 신규 구성으로 확정.
