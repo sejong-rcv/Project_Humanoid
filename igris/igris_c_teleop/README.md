@@ -180,7 +180,87 @@ M3에서 관찰한 것(EE 회전 오프셋, 허리 게인, 앵커 위치, EE 점
 
 ---
 
-## 6. 트러블슈팅
+## 6. M4 게이트 — 에피소드 녹화 + LeRobot 변환
+
+`record.py`는 `teleop.py`와 같은 루프에 Isaac Lab recorder를 단 것이다.
+
+- **클라이언트 RESET = 에피소드 경계.** RESET을 누르면 그때까지 스텝한 프레임이 한 에피소드로
+  확정(export)되고 env가 리셋된다.
+- 자유 조작이라 성공/실패 개념이 없어 **모든 에피소드를 export**한다
+  (`DatasetExportMode.EXPORT_ALL`, 전부 한 HDF5 파일에).
+- ⚠ **마지막 에피소드도 RESET을 눌러야 파일에 들어간다.** RESET 없이 종료하면 진행 중이던
+  에피소드는 버려진다(이미 export된 에피소드는 매번 flush되므로 Ctrl+C에도 안전하다).
+- 기록되는 것: 액션 39D + 관측(관절 위치/속도 51D, 루트 포즈) + 씬 상태. **카메라 RGB는 없다** —
+  XR 세션이 성능상 카메라를 제거하기 때문이다.
+
+### 6.1 녹화 스모크 (헤드셋 불필요)
+
+recorder 배선만 검증한다. 디바이스 없이 스크립트 원궤적으로 2 에피소드 × 400 스텝을 녹화한다.
+
+```bash
+cd /home/rcv/IsaacLab
+./isaaclab.sh -p /home/rcv/workspace/Project_Humanoid/igris/igris_c_teleop/scripts/record.py \
+    --synthetic --headless --dataset_file /tmp/claude-test/igris_test.hdf5
+
+# 구조 확인: data/demo_0, data/demo_1 아래 obs/*, actions
+./isaaclab.sh -p -c "import h5py; f=h5py.File('/tmp/claude-test/igris_test.hdf5'); f.visit(print)"
+```
+
+기대: `[record] 에피소드 export (synthetic) — 누적 2개`, HDF5에
+`data/demo_N/{actions(400,39), obs/joint_pos(400,51), obs/joint_vel, obs/root_pos, obs/root_rot,
+states/..., initial_state/...}`.
+
+### 6.2 실기록 (Quest 3)
+
+연결 절차는 §3과 동일하고, `teleop.py` 대신 `record.py`를 띄운다.
+
+```bash
+cd /home/rcv/IsaacLab
+./isaaclab.sh -p /home/rcv/workspace/Project_Humanoid/igris/igris_c_teleop/scripts/record.py \
+    --visualizer kit --xr --dataset_file ~/data/igris_teleop/igris_teleop.hdf5
+```
+
+CONNECT → **START** → 자유 조작 → **RESET**(= 에피소드 1 확정) → 다시 조작 → RESET … 을
+**3회** 반복하면 M4 녹화분이 모인다. 콘솔의 `[record] 에피소드 export (RESET) — 누적 N개`로 센다.
+
+루프 상한은 `--step_hz`(기본 0 = `1/step_dt` = **50 Hz**)다. 스텝 1회가 sim 시간 0.02 s라
+이보다 빨리 돌리면 sim이 실시간보다 앞서가고(Quest 3의 XR 프레임은 72~90 Hz), 느리게 돌리면
+로봇이 슬로모션으로 움직인다. 특별한 이유가 없으면 기본값을 쓴다.
+
+### 6.3 변환 + 로드 검증
+
+변환기는 sim에 의존하지 않는다 — **conda env `lerobot`에서** 돈다 (최초 1회 `pip install h5py`).
+
+```bash
+source /home/rcv/miniconda3/etc/profile.d/conda.sh && conda activate lerobot
+python /home/rcv/workspace/Project_Humanoid/igris/igris_c_teleop/scripts/convert_to_lerobot.py \
+    --hdf5 ~/data/igris_teleop/igris_teleop.hdf5 --root ~/data/igris_teleop/lerobot_v0
+
+python - <<'EOF'
+from lerobot.datasets.lerobot_dataset import LeRobotDataset
+ds = LeRobotDataset("local/igris_c_teleop_v0", root="/home/rcv/data/igris_teleop/lerobot_v0")
+print("episodes:", ds.num_episodes, "frames:", ds.num_frames, "fps:", ds.fps)
+EOF
+```
+
+기대: `[OK] LeRobot 데이터셋: ... (3 에피소드)` → 로드 시 `episodes: 3 ... fps: 15`.
+
+데이터셋 = `observation.state`(관절 51D) + `action`(39D), 태스크 라벨
+`igris_free_manipulation`. 녹화 원본은 **50 Hz**(= `sim.dt 0.005 × decimation 4`)이고 15는
+50의 약수가 아니므로, 정수 subsample 대신 1/fps 시점마다 가장 가까운 원본 프레임을 고른다
+(타임스탬프 오차 ≤ 10 ms, 에피소드 실제 길이 보존). 다른 레이트가 필요하면 `--fps`로 바꾼다.
+
+### 6.4 판정 기준 — 3개 모두 만족하면 M4 통과
+
+| 항목 | 확인 방법 | 통과 조건 |
+|---|---|---|
+| 에피소드 분리 | RESET 3회로 3 에피소드 녹화 | HDF5에 `demo_0/1/2`, 각 `num_samples > 0` |
+| 변환 | `convert_to_lerobot.py` 실행 | `[OK] LeRobot 데이터셋 ... (3 에피소드)` |
+| 로드 | `LeRobotDataset(...)` | `num_episodes == 3`, `fps == 15`, 예외 없음 |
+
+---
+
+## 7. 트러블슈팅
 
 **헤드셋에서 클라이언트 페이지는 뜨는데 CONNECT가 안 된다**
 - 방화벽 3개 포트(49100/tcp, 47998/udp, 48322/tcp)를 열었는지 확인 (§1).
@@ -227,7 +307,7 @@ CloudXR 자동 기동 자체를 끄려면 `--cloudxr_env none`.
 
 ---
 
-## 7. 파일 지도
+## 8. 파일 지도
 
 ```
 igris_c_teleop/
@@ -240,6 +320,9 @@ igris_c_teleop/
 │   └── mappers.py             HMD→허리, 트리거→핸드 매퍼 (numpy 전용)
 scripts/
 ├── teleop.py                  ★ teleop 실행 (M2 --print_stream / M3 전체)
+├── record.py                  ★ 에피소드 녹화 → HDF5 (M4, --synthetic 스모크 포함)
+├── convert_to_lerobot.py      HDF5 → LeRobot v3 (conda env `lerobot`에서 실행)
+├── teleop_common.py           teleop/record 공용 (텐서 레이아웃, env cfg, 리타게터)
 ├── smoke_env.py               env 스모크 (M1)
 ├── scripted_targets_test.py   타겟 추종 게이트 (M1)
 ├── smoke_spawn.py             스폰 검증
