@@ -72,3 +72,29 @@ def test_hand_mapper_sides_independent():
     out = hm.update(-1.0, 1.0, upper, dt=1.0)   # 왼손만 close
     assert np.all(out[:6] > 0.7) and np.all(out[12:17] > 0.7)   # 왼손 active+distal
     assert np.all(out[6:12] < 1e-6) and np.all(out[17:22] < 1e-6)  # 오른손
+
+
+def test_hand_mapper_negative_closing_limit():
+    """축이 미러링된 관절(닫힘 방향이 음수)도 제대로 닫힌다.
+
+    회귀: 오른손 엄지 ``r_0_joint_thumb_proximal``의 범위는 (-1.7279, 0)이라 상한을 먹이면
+    close 타겟이 0.8*0 = 0(= 열린 자세)이 되어 영영 닫히지 않았다. 닫히는 방향 리밋을
+    부호 그대로 넘기면 음수 타겟이 rate limiter를 통과해 그대로 나와야 한다.
+    """
+    hm = TriggerHandMapper(close_fractions=np.full(22, 0.8), rate_limit=1000.0)
+    closing = np.full(22, 1.5)
+    closing[6] = -1.7279   # 오른손 엄지(active 슬라이스 6:12의 첫 칸)만 닫힘 방향이 음수
+
+    closed = hm.update(-1.0, -1.0, closing, dt=1.0)
+    assert closed[6] == pytest.approx(0.8 * -1.7279, abs=1e-6)
+    np.testing.assert_allclose(np.delete(closed, 6), 0.8 * 1.5, atol=1e-6)
+
+    opened = hm.update(1.0, 1.0, closing, dt=1.0)
+    np.testing.assert_allclose(opened, 0.0, atol=1e-6)   # 음수 타겟도 0으로 되돌아온다
+
+    # 좌우 독립성은 부호가 섞여도 유지된다 (오른손만 close)
+    hm2 = TriggerHandMapper(close_fractions=np.full(22, 0.8), rate_limit=1000.0)
+    out = hm2.update(1.0, -1.0, closing, dt=1.0)
+    assert out[6] == pytest.approx(0.8 * -1.7279, abs=1e-6)
+    assert np.all(out[7:12] > 0.7) and np.all(out[17:22] > 0.7)   # 오른손 나머지
+    assert np.all(np.abs(out[:6]) < 1e-6) and np.all(np.abs(out[12:17]) < 1e-6)  # 왼손

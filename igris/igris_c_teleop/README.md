@@ -48,7 +48,7 @@ sudo ufw allow 48322/tcp   # WSS 프록시 (HTTPS)
 헤드셋 없이 돌아가는 회귀 3종. teleop 전에 이게 다 통과해야 한다.
 
 ```bash
-# ① 유닛 테스트 15종 (URDF 생성기 3 / 매퍼 8 / 파이프라인 4)
+# ① 유닛 테스트 16종 (URDF 생성기 3 / 매퍼 9 / 파이프라인 4)
 cd /home/rcv/workspace/Project_Humanoid/igris/igris_c_teleop
 /home/rcv/IsaacLab/isaaclab.sh -p -m pytest tests/ -v
 
@@ -61,7 +61,7 @@ cd /home/rcv/IsaacLab
 ./isaaclab.sh -p /home/rcv/workspace/Project_Humanoid/igris/igris_c_teleop/scripts/scripted_targets_test.py
 ```
 
-기대: ①은 `15 passed`, ②는 `[OK] env smoke passed (M1)`, ③은
+기대: ①은 `16 passed`, ②는 `[OK] env smoke passed (M1)`, ③은
 `[OK] scripted targets test passed (M1 complete)` (양팔 평균 추종오차 < 0.05 m).
 
 teleop 스크립트 자체의 문법·초기화 검증(헤드셋 없이, 세션 미시작 루프만 확인):
@@ -89,6 +89,12 @@ cd /home/rcv/IsaacLab && timeout 120 ./isaaclab.sh -p \
    ```
    `--visualizer kit --xr`가 **필수**다 (Kit UI + XR 프로파일). CloudXR 런타임과 WSS 프록시는
    자동 기동한다 — 최초 실행은 `~/.cloudxr` 설치 때문에 몇 분 걸릴 수 있다.
+
+   > ⚠ **최초 1회: 터미널에 EULA 프롬프트가 뜬다.** `~/.cloudxr`가 없는 첫 자동 기동에서
+   > CloudXR 런타임이 `Accept NVIDIA CloudXR EULA? [y/N]`를 **stdin으로** 묻는다.
+   > Kit 로그 홍수에 묻혀 잘 안 보이는데, 답하기 전까지 설치가 멈춰 있어 **행(hang)한 것처럼
+   > 보인다**. 터미널에 `y` + Enter를 입력할 것 (`y` 이외는 설치가 중단된다).
+   > 한 번 수락하면 `~/.cloudxr`가 남아 다음 실행부터는 묻지 않는다.
 3. **Isaac Sim UI의 XR 패널**에서 Selected Output Plugin = `OpenXR`,
    OpenXR Runtime = `System OpenXR Runtime`으로 두고 **Start XR** 클릭.
    뷰포트 하단에 "Waiting for connection"이 뜨면 준비 완료.
@@ -163,7 +169,7 @@ cd /home/rcv/IsaacLab
 |---|---|---|
 | 팔 추종 | 양손을 천천히 움직인다 | 양팔이 컨트롤러를 따라온다. 좌우 반전·자세 이상 없음 |
 | 허리 HMD 추종 | 고개를 좌우로 돌리고 앞으로 숙인다 | 허리가 같은 방향으로 돈다/굽는다 |
-| 트리거 개폐 | 각 트리거를 당겼다 놓는다 | 해당 손 손가락 22관절이 닫혔다 열린다 (닫힘 = 상한의 80%) |
+| 트리거 개폐 | 각 트리거를 당겼다 놓는다 | 해당 손 손가락 22관절이 닫혔다 열린다 (닫힘 = 닫히는 방향 리밋의 80%) |
 | 안정성 | 10분 연속 조작 | 크래시·프리즈·발산 없음 |
 
 **예상되는(정상인) 체감** — 튜닝 대상이지 결함이 아니다:
@@ -217,8 +223,12 @@ states/..., initial_state/...}`.
 ```bash
 cd /home/rcv/IsaacLab
 ./isaaclab.sh -p /home/rcv/workspace/Project_Humanoid/igris/igris_c_teleop/scripts/record.py \
-    --visualizer kit --xr --dataset_file ~/data/igris_teleop/igris_teleop.hdf5
+    --visualizer kit --xr --dataset_file /home/rcv/data/igris_c_teleop/igris_teleop.hdf5
 ```
+
+`--dataset_file`의 기본값이 바로 이 경로(`/home/rcv/data/igris_c_teleop/igris_teleop.hdf5`)라
+생략해도 된다. 상위 디렉토리는 자동 생성된다. 기본값을 절대경로로 둔 이유는, 상대경로면
+실행 위치(보통 수정 금지 트리인 `~/IsaacLab`) 아래에 `datasets/`가 생기기 때문이다.
 
 CONNECT → **START** → 자유 조작 → **RESET**(= 에피소드 1 확정) → 다시 조작 → RESET … 을
 **3회** 반복하면 M4 녹화분이 모인다. 콘솔의 `[record] 에피소드 export (RESET) — 누적 N개`로 센다.
@@ -239,11 +249,12 @@ CONNECT → **START** → 자유 조작 → **RESET**(= 에피소드 1 확정) �
 ```bash
 source /home/rcv/miniconda3/etc/profile.d/conda.sh && conda activate lerobot
 python /home/rcv/workspace/Project_Humanoid/igris/igris_c_teleop/scripts/convert_to_lerobot.py \
-    --hdf5 ~/data/igris_teleop/igris_teleop.hdf5 --root ~/data/igris_teleop/lerobot_v0
+    --hdf5 /home/rcv/data/igris_c_teleop/igris_teleop.hdf5 \
+    --root /home/rcv/data/igris_c_teleop/lerobot_v0
 
 python - <<'EOF'
 from lerobot.datasets.lerobot_dataset import LeRobotDataset
-ds = LeRobotDataset("local/igris_c_teleop_v0", root="/home/rcv/data/igris_teleop/lerobot_v0")
+ds = LeRobotDataset("local/igris_c_teleop_v0", root="/home/rcv/data/igris_c_teleop/lerobot_v0")
 print("episodes:", ds.num_episodes, "frames:", ds.num_frames, "fps:", ds.fps)
 EOF
 ```

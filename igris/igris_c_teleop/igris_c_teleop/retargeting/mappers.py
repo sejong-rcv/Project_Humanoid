@@ -72,7 +72,9 @@ class HeadWaistMapper:
 class TriggerHandMapper:
     """그리퍼 커맨드(±1; -1=close) -> 핸드 22관절 타겟 (HAND_JOINT_NAMES 순서).
 
-    타겟 = close_fraction * 관절 상한 (close 시), 0 (open 시). rate limit 적용.
+    타겟 = close_fraction * 닫히는 방향 리밋 (close 시), 0 (open 시). rate limit 적용.
+    리밋은 부호를 그대로 받는다 — 축이 미러링된 관절(예: 오른손 엄지 (-1.73, 0))은 닫힘
+    방향이 음수라, 상한을 넘기면 타겟이 0이 되어 영영 닫히지 않는다.
     레이아웃: [왼손 active 6, 오른손 active 6, 왼손 distal 5, 오른손 distal 5].
     """
 
@@ -84,13 +86,13 @@ class TriggerHandMapper:
         self.rate_limit = rate_limit
         self._out = np.zeros(22)
 
-    def update(self, grip_left: float, grip_right: float, upper_limits_22, dt: float) -> np.ndarray:
-        upper = np.asarray(upper_limits_22, dtype=np.float64)
+    def update(self, grip_left: float, grip_right: float, closing_limits_22, dt: float) -> np.ndarray:
+        closing = np.asarray(closing_limits_22, dtype=np.float64)
         target = np.zeros(22)
         for grip, slices in ((grip_left, self.LEFT_SLICES), (grip_right, self.RIGHT_SLICES)):
             if grip < 0.0:  # close
                 for s in slices:
-                    target[s] = self.close_fractions[s] * upper[s]
+                    target[s] = self.close_fractions[s] * closing[s]
         max_step = self.rate_limit * dt
         self._out = self._out + np.clip(target - self._out, -max_step, max_step)
         return self._out.copy()

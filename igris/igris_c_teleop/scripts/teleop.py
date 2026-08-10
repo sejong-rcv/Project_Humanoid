@@ -33,6 +33,8 @@ parser.add_argument(
 parser.add_argument("--print_every", type=int, default=10, help="--print_stream 출력 간격(프레임)")
 AppLauncher.add_app_launcher_args(parser)
 args_cli = parser.parse_args()
+# 0·음수면 아래 출력 간격 모듈로에서 ZeroDivisionError가 난다 — 매 프레임 출력으로 clamp.
+args_cli.print_every = max(1, args_cli.print_every)
 
 app_launcher = AppLauncher(args_cli)
 simulation_app = app_launcher.app
@@ -162,4 +164,7 @@ with device:
                 print("[teleop] env 리셋 완료 — 다음 활성 프레임에서 재캘리브레이션")
 
 env.close()
+# env.close()가 sim.clear_instance()로 USD 스테이지를 닫는다. 뷰포트가 그 닫힘을 처리하도록
+# 이벤트 루프를 한 번 돌린 뒤 앱을 내린다 (teleop_se3_agent.py와 동일 — Kit UI/XR 모드에 필요).
+simulation_app.update()
 simulation_app.close()

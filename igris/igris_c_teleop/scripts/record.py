@@ -7,7 +7,7 @@
 실행 예:
   # 실기록 (Quest 3 연결 — §3 절차는 README 참조)
   cd /home/rcv/IsaacLab && ./isaaclab.sh -p .../scripts/record.py --visualizer kit --xr \\
-      --dataset_file /home/rcv/data/igris_teleop.hdf5
+      --dataset_file /home/rcv/data/igris_c_teleop/igris_teleop.hdf5
 
   # 헤드셋 없이 recorder 배선만 검증 (스크립트 원궤적 2 에피소드 × 400 스텝)
   ./isaaclab.sh -p .../scripts/record.py --synthetic --headless --dataset_file /tmp/x/test.hdf5
@@ -24,7 +24,12 @@ from isaaclab.app import AppLauncher
 parser = argparse.ArgumentParser(description="IGRIS-C 상체 teleop 에피소드 녹화 (EXPORT_ALL)")
 parser.add_argument("--task", type=str, default="Igris-Teleop-UpperBody-Abs-v0", help="gym 태스크 id")
 parser.add_argument(
-    "--dataset_file", type=str, default="./datasets/igris_teleop.hdf5", help="에피소드를 쓸 HDF5 경로"
+    # 기본값을 절대경로로 둔다 — 상대경로면 실행 위치(보통 ~/IsaacLab, 수정 금지 트리) 아래에
+    # datasets/가 생긴다.
+    "--dataset_file",
+    type=str,
+    default="/home/rcv/data/igris_c_teleop/igris_teleop.hdf5",
+    help="에피소드를 쓸 HDF5 경로",
 )
 parser.add_argument(
     "--step_hz",
@@ -182,6 +187,7 @@ if args_cli.synthetic:
         env.reset()
 
     env.close()
+    simulation_app.update()
     simulation_app.close()
     raise SystemExit(0)
 
@@ -275,4 +281,7 @@ with device:
             rate_limiter.sleep(env)
 
 env.close()
+# env.close()가 sim.clear_instance()로 USD 스테이지를 닫는다. 뷰포트가 그 닫힘을 처리하도록
+# 이벤트 루프를 한 번 돌린 뒤 앱을 내린다 (teleop_se3_agent.py와 동일 — Kit UI/XR 모드에 필요).
+simulation_app.update()
 simulation_app.close()

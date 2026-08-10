@@ -1,2 +1,5 @@
 __pycache__/
 *.egg-info/
+# 녹화물은 리포 밖(~/data/igris_c_teleop)에 쓴다 — 상대경로로 실행했을 때의 안전장치.
+datasets/
+*.hdf5
