@@ -4,7 +4,7 @@
 
 **Goal:** Isaac Sim 안의 IGRIS-C 휴머노이드를 하체 고정 상태에서 Meta Quest 3 컨트롤러 + HMD로 상체(양팔 IK + 허리 HMD 매핑 + 핸드 open/close) teleoperation 하고, 에피소드를 HDF5로 녹화한 뒤 LeRobot v3 데이터셋으로 변환한다. (목은 소스 URDF가 fixed이므로 제어 제외 — 2026-08-10 사용자 결정)
 
-**Architecture:** Isaac Lab 3.0의 `fixed_base_upper_body_ik_g1_env_cfg.py` 패턴을 IGRIS-C용으로 복제한다. 신규 확장 `igris_c_teleop`이 teleop_full USD(손목 + 핸드 22관절, 목 fixed 유지), PinkIK 액션(양팔 14관절), HMD→허리 매퍼, isaacteleop 리타게팅 파이프라인, teleop/녹화 스크립트를 제공한다. 로봇 몸통(`base_link`)이 URDF/articulation root이며, 골반(`Link_Waist_Pitch`)을 월드에 고정 조인트로 용접해 "하체 고정 + 허리로 상체 기울임"을 구현한다.
+**Architecture:** Isaac Lab 3.0의 `fixed_base_upper_body_ik_g1_env_cfg.py` 패턴을 IGRIS-C용으로 복제한다. 로봇 USD는 **기존 `extras/wrist_hand_independent/igris_c.usd`를 재사용**한다(같은 소스 URDF에서 변환된 검증본; 손목·핸드 드라이브 게인이 USD에 저작되어 있어 재변환 시 게인이 깨짐 — 2026-08-10 사용자 지적으로 재변환 태스크를 검증 태스크로 축소). 신규 확장 `igris_c_teleop`은 PinkIK 액션(양팔 14관절), HMD→허리 매퍼, isaacteleop 리타게팅 파이프라인, teleop/녹화 스크립트를 제공한다. 로봇 몸통(`base_link`)이 URDF/articulation root이며, 골반(`Link_Waist_Pitch`)을 월드에 고정 조인트로 용접해 "하체 고정 + 허리로 상체 기울임"을 구현한다.
 
 **Tech Stack:** Isaac Sim 6.0.0-rc(내장 Python 3.12.13) + Isaac Lab 3.0(`isaaclab` 6.1.5) + `isaacteleop` 1.3.107rc1 + `isaaclab_teleop` 0.5.1 + pin-pink 3.1.0 + CloudXR(auto-webrtc) + lerobot 0.5.2(conda env `lerobot`).
 
@@ -14,6 +14,7 @@
 - **수정 금지 경로**: `~/IsaacLab`, `~/isaacsim`, `Project_Humanoid/igris/igris_c_isaacsim_public` (읽기·복사만 허용). 신규 코드는 전부 `/home/rcv/workspace/Project_Humanoid/igris/igris_c_teleop/`에.
 - **git**: 리포 루트는 `/home/rcv/workspace/Project_Humanoid` (main 브랜치, 직접 커밋 관례). 커밋 메시지는 conventional commits(`feat:`, `test:`, `docs:`).
 - **원본 에셋 경로**(이하 `$SRC`로 표기): `/home/rcv/workspace/Project_Humanoid/igris/igris_c_isaacsim_public/source/robros_lab/robros_lab/assets/robots/robros/igris_c/from_urdf`. 소스 URDF는 `$SRC/urdf/igris_c_v2_wrist_hand_isaac.urdf`(XML 파스 기준 전체 55관절 = revolute 51 + fixed 4(Left/Right_Hand, 목 2); 소스에 주석 처리된 joint 템플릿이 있어 grep 카운트는 과대집계됨). 목 2관절은 `type="fixed"` 그대로 유지하며 제어에서 제외한다(2026-08-10 사용자 결정). 메시 참조는 상대경로(`../meshes/...`, `../meshes_v2/...`).
+- **로봇 USD**: 기존 `$SRC/usd/extras/wrist_hand_independent/igris_c.usd`를 읽기 전용으로 참조해 재사용한다(재변환 금지 — 손목·핸드 드라이브 게인이 이 USD에 저작되어 있고 robros_lab Student Policy 환경에서 검증됨). Task 2의 URDF 사본은 pink IK의 kinematic 모델 소스로만 쓰인다.
 - **관절 명명**: 허리 `Joint_Waist_{Yaw,Roll,Pitch}`, 팔 `Joint_{Shoulder_{Pitch,Roll,Yaw},Elbow_Pitch,Wrist_{Yaw,Roll,Pitch}}_{Left,Right}`, 핸드 `[lr]_{0..10}_joint_*` 22개(active 12 = 인덱스 0,1,3,5,7,9; distal 10 = 2,4,6,8,10; URDF `<mimic>` 없음 — distal도 직접 구동). EE 링크 `Link_Wrist_Pitch_{Left,Right}`, base `base_link`(= 몸통; 허리 체인은 base_link→…→`Link_Waist_Pitch`(골반)→다리로 내려감).
 - **디바이스 규약**: `IsaacTeleopDevice.advance()`는 파이프라인 `TensorReorderer.output_order`가 정의한 **flat 텐서 하나**를 반환(세션 시작 전 `None`). `ValueInput`의 이름은 반드시 `"world_T_anchor"`. Quest 3 프로파일은 `CLOUDXR_JS_ENV`, 클라이언트는 헤드셋 브라우저에서 `https://nvidia.github.io/IsaacTeleop/client/release-1.3.x/`.
 - **XR 성능**: teleop 실행 시 `remove_camera_configs(env_cfg)` + `env_cfg.sim.render.antialiasing_mode = "DLSS"` (카메라 녹화 시에만 `--enable_cameras`로 유지).
@@ -205,18 +206,19 @@ git commit -m "feat: teleop_full URDF 생성기 (절대 메시 경로, 목은 fi
 
 ---
 
-### Task 3: teleop_full USD 변환 + 골반 앵커
+### Task 3: 기존 wrist_hand_independent USD 검증 (재변환은 fallback)
 
 **Files:**
-- Create: `igris_c_teleop/scripts/convert_teleop_full_usd.py`
 - Create: `igris_c_teleop/scripts/verify_usd_joints.py`
-- Create (생성물): `igris_c_teleop/igris_c_teleop/data/usd/teleop_full/igris_c.usd` (+ configuration/ 레이어)
+- Create (fallback 전용, Step 3 검증 실패 시에만): `igris_c_teleop/scripts/convert_teleop_full_usd.py` + `data/usd/teleop_full/` 생성물
 
 **Interfaces:**
-- Consumes: Task 2의 `data/urdf/igris_c_teleop_full.urdf`
-- Produces: 51-DOF articulated USD (revolute 51; fixed 4는 DOF 아님). **골반 앵커는 USD가 아니라 Task 5의 env cfg에서 spawn 후 처리** — 이 태스크는 순수 변환·검증만.
+- Consumes: 기존 `$SRC/usd/extras/wrist_hand_independent/igris_c.usd` (읽기 전용; 재변환 금지 — Global Constraints의 "로봇 USD" 항목 참조)
+- Produces: Sim 6.0 로드 + 51-DOF 검증이 끝난 로봇 USD 경로 확정 — Task 4의 `TELEOP_FULL_USD`가 이 경로를 사용. **골반 앵커는 Task 5의 env cfg에서 spawn 후 처리.** fallback(검증 실패 시): Task 2의 URDF로 재변환하되, 이 경우 손목·핸드 게인이 generic(100/1)으로 바뀌므로 Task 4 액추에이터에서 명시적 게인 지정이 필요함을 리포트에 기록.
 
-- [ ] **Step 1: 변환 스크립트 작성**
+> **기본 경로**: 재변환 없이 기존 USD를 검증한다. Step 1-2(변환)는 **Step 3 검증이 실패할 때만** 수행하는 fallback이다 — 검증이 통과하면 Step 3, 4만 수행한다.
+
+- [ ] **(fallback) Step 1: 변환 스크립트 작성**
 
 `igris_c_teleop/scripts/convert_teleop_full_usd.py` (참고 원형: `igris_c_isaacsim_public/scripts/tools/convert_urdf.py` — 단 mimic 조인트가 없으므로 mimic fixup 불필요):
 
@@ -256,7 +258,7 @@ print(f"[OK] wrote {args_cli.usd}")
 simulation_app.close()
 ```
 
-- [ ] **Step 2: 변환 실행**
+- [ ] **(fallback) Step 2: 변환 실행**
 
 Run:
 ```bash
@@ -267,7 +269,7 @@ cd /home/rcv/IsaacLab && ./isaaclab.sh -p \
 ```
 Expected: `[OK] wrote ...igris_c.usd`, 크래시 없음. `UrdfConverterCfg` 필드 에러가 나면 `/home/rcv/IsaacLab/source/isaaclab/isaaclab/sim/converters/urdf_converter_cfg.py`를 열어 필드명을 맞춘다 (fix_base/merge_fixed_joints/joint_drive는 확인 완료된 필드).
 
-- [ ] **Step 3: 관절 검증 스크립트 작성 + 실행**
+- [ ] **Step 3: 관절 검증 스크립트 작성 + 기존 USD에 실행**
 
 `igris_c_teleop/scripts/verify_usd_joints.py`:
 
@@ -313,15 +315,15 @@ print("[OK] joint verification passed")
 simulation_app.close()
 ```
 
-Run: `cd /home/rcv/IsaacLab && ./isaaclab.sh -p /home/rcv/workspace/Project_Humanoid/igris/igris_c_teleop/scripts/verify_usd_joints.py --usd /home/rcv/workspace/Project_Humanoid/igris/igris_c_teleop/igris_c_teleop/data/usd/teleop_full/igris_c.usd`
-Expected: `[OK] joint verification passed`. 58이 아니면 실제 목록을 보고 원인(변환기가 fixed joint를 관절로 세었는지 등)을 파악해 expected 수를 근거와 함께 수정.
+Run: `cd /home/rcv/IsaacLab && ./isaaclab.sh -p /home/rcv/workspace/Project_Humanoid/igris/igris_c_teleop/scripts/verify_usd_joints.py --usd /home/rcv/workspace/Project_Humanoid/igris/igris_c_isaacsim_public/source/robros_lab/robros_lab/assets/robots/robros/igris_c/from_urdf/usd/extras/wrist_hand_independent/igris_c.usd`
+Expected: `[OK] joint verification passed`. 51이 아니거나 로드 실패면: 실제 관절 목록을 리포트에 기록하고, 원인이 USD 자체 결함일 때만 fallback Step 1-2(재변환)를 수행한 뒤 fallback USD로 재검증.
 
-- [ ] **Step 4: Commit** (USD 바이너리 포함)
+- [ ] **Step 4: Commit**
 
 ```bash
 cd /home/rcv/workspace/Project_Humanoid
 git add igris/igris_c_teleop
-git commit -m "feat: teleop_full USD 변환 스크립트 및 생성 에셋"
+git commit -m "test: 기존 wrist_hand_independent USD 검증 (51 DOF, Sim 6.0 로드)"
 ```
 
 ---
@@ -341,7 +343,9 @@ git commit -m "feat: teleop_full USD 변환 스크립트 및 생성 에셋"
 `igris_c_teleop/igris_c_teleop/assets/igris_c.py`. 게인은 robros_lab 검증값을 ImplicitActuatorCfg로 이식(delay/slack 모델은 sim teleop에 불필요하므로 제외 — robros 리포 자체의 `IGRIS_C_SIM_CFG`도 implicit 단순화를 쓰는 전례 있음):
 
 ```python
-"""IGRIS-C teleop_full 로봇 설정 (Isaac Lab 3.0)."""
+"""IGRIS-C teleop 로봇 설정 (Isaac Lab 3.0)."""
+
+from pathlib import Path
 
 from igris_c_teleop import ASSETS_DIR
 
@@ -349,7 +353,12 @@ import isaaclab.sim as sim_utils
 from isaaclab.actuators import ImplicitActuatorCfg
 from isaaclab.assets import ArticulationCfg
 
-TELEOP_FULL_USD = str(ASSETS_DIR / "usd" / "teleop_full" / "igris_c.usd")
+# 기존 검증된 변환본 재사용 (손목·핸드 드라이브 게인이 USD에 저작됨; igris_c_isaacsim_public은 읽기 전용 참조)
+IGRIS_C_SRC_ASSETS = Path(
+    "/home/rcv/workspace/Project_Humanoid/igris/igris_c_isaacsim_public/source/robros_lab"
+    "/robros_lab/assets/robots/robros/igris_c/from_urdf"
+)
+TELEOP_FULL_USD = str(IGRIS_C_SRC_ASSETS / "usd" / "extras" / "wrist_hand_independent" / "igris_c.usd")
 TELEOP_FULL_URDF = str(ASSETS_DIR / "urdf" / "igris_c_teleop_full.urdf")
 
 # 게인 출처: igris_c_isaacsim_public robros.py IGRISC_EXPLICIT_ACTUATOR (delay/slack 제외)
