@@ -1087,11 +1087,13 @@ hold = ee_pose_action()
 hand = torch.zeros(22, device=env.device)
 dt = env.step_dt   # = sim.dt * decimation = 0.02 s
 
-# 1) EE 원궤적: 반경 8cm, 15초, 좌우 동시
+# 1) EE 원궤적: 반경 6cm, ω=0.4 rad/s, 좌우 동시
+# (2026-08-10 사용자 결정: pink gain 0.075는 의도적 저대역 anti-jump 세팅이라 추종 지연이 크므로
+#  궤적을 완화해 무점프·안정성·오차 게이트를 검증하고, 실측 지연은 기록만 — 게인 튜닝은 M3 체감 후)
 errs = []
 for i in range(750):
     t = i * dt
-    offset = torch.tensor([0.08 * np.cos(0.8 * t) - 0.08, 0.0, 0.08 * np.sin(0.8 * t)],
+    offset = torch.tensor([0.06 * np.cos(0.4 * t) - 0.06, 0.0, 0.06 * np.sin(0.4 * t)],
                           device=env.device)
     tgt = hold.clone()
     tgt[0:3] += offset
