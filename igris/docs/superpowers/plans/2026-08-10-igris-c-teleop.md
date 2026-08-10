@@ -657,12 +657,20 @@ from isaaclab.utils.configclass import configclass
 
 from isaaclab.envs.mdp.actions.actions_cfg import JointPositionActionCfg
 
-from igris_c_teleop.assets.igris_c import IGRIS_C_TELEOP_FULL_CFG, TELEOP_FULL_URDF, anchor_pelvis
+from igris_c_teleop.assets.igris_c import (
+    IGRIS_C_TELEOP_FULL_CFG,
+    TELEOP_FULL_URDF,
+    anchor_pelvis,
+    filter_wrist_self_collisions,
+)
 from igris_c_teleop.ik.pink_cfg import IGRIS_UPPER_BODY_IK_ACTION_CFG, WAIST_JOINT_NAMES
 
 
 def _anchor_pelvis_event(env, env_ids):
-    anchor_pelvis(env.scene["robot"].cfg.prim_path.replace("{ENV_REGEX_NS}", "/World/envs/env_0"))
+    robot_prim = env.scene["robot"].cfg.prim_path.replace("{ENV_REGEX_NS}", "/World/envs/env_0")
+    anchor_pelvis(robot_prim)
+    # Task 4에서 확인: Link_Wrist_Yaw/Pitch 콜라이더 겹침(~15.6mm)이 Wrist_Roll을 0.39rad 재밍 — 필터 필수
+    filter_wrist_self_collisions(robot_prim)
 
 
 @configclass
