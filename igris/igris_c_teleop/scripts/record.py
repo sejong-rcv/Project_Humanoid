@@ -30,7 +30,7 @@ parser.add_argument(
     "--step_hz",
     type=int,
     default=0,
-    help="메인루프 상한(Hz). 0이면 1/step_dt(이 env는 50Hz = 실시간)로 자동 설정한다.",
+    help="메인루프 상한(Hz). 0(기본)이면 상한 없이 XR 프레임에 맞춰 돈다 — teleop.py와 같은 페이싱.",
 )
 parser.add_argument(
     "--synthetic",
@@ -219,12 +219,15 @@ print(device)
 
 retargeter = UpperBodyRetargeter(env)
 dt = env.step_dt
-# 스텝당 sim 시간이 step_dt라 루프를 1/step_dt보다 빠르게 돌리면 sim이 실시간보다 앞서간다
-# (Quest 3의 XR 프레임은 72~90Hz라 상한이 없으면 로봇이 조작자보다 빨리 움직인다).
-rate_limiter = RateLimiter(args_cli.step_hz if args_cli.step_hz > 0 else round(1.0 / dt))
+# 기본은 상한 없음 — XR 스트림이 루프를 페이싱한다. record_demos.py도 XR/IsaacTeleop 경로에서는
+# rate limiter를 끈다(record_demos.py:668-669). teleop.py(M3)에는 상한이 없으므로 여기에만
+# 상한을 걸면 같은 조작이 M3와 M4에서 다른 속도로 움직인다 — 매퍼의 rate limit이 sim 시간(dt)
+# 기준이라 허리·핸드 슬루가 루프 주기에 따라 달라지기 때문이다. --step_hz N을 명시할 때만 건다.
+rate_limiter = RateLimiter(args_cli.step_hz) if args_cli.step_hz > 0 else None
 waiting_frames = 0
 last_wait_log = 0.0
-print(f"[record] step_dt={dt:.4f}s, 루프 상한 {rate_limiter.hz}Hz, "
+print(f"[record] step_dt={dt:.4f}s, 루프 상한="
+      f"{f'{rate_limiter.hz}Hz' if rate_limiter else 'XR 페이싱(제한 없음, teleop.py와 동일)'}, "
       f"액션 {env.action_manager.total_action_dim}D, 데이터셋 {dataset_path}")
 
 with device:
@@ -268,7 +271,8 @@ with device:
                 should_reset = False
                 print("[record] env 리셋 완료 — 다음 활성 프레임에서 재캘리브레이션")
 
-        rate_limiter.sleep(env)
+        if rate_limiter is not None:
+            rate_limiter.sleep(env)
 
 env.close()
 simulation_app.close()
