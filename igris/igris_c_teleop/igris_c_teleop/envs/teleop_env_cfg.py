@@ -22,6 +22,7 @@ from igris_c_teleop.assets.igris_c import (
     filter_wrist_self_collisions,
 )
 from igris_c_teleop.ik.pink_cfg import IGRIS_UPPER_BODY_IK_ACTION_CFG, WAIST_JOINT_NAMES
+from igris_c_teleop.retargeting.pipeline import build_igris_pipeline
 
 
 def _anchor_pelvis_event(env, env_ids):
@@ -116,3 +117,15 @@ class IgrisCTeleopEnvCfg(ManagerBasedRLEnvCfg):
         self.sim.dt = 1 / 200
         self.sim.render_interval = 2
         self.actions.upper_body_ik.controller.urdf_path = TELEOP_FULL_URDF
+
+        # isaaclab_teleop은 isaacteleop을 eager import한다 — 모듈 상단에 두면 이 cfg의
+        # kit-비의존 import 경로가 isaacteleop에 묶이므로 여기서 지연 import한다.
+        from isaaclab_teleop import IsaacTeleopCfg, XrCfg
+
+        # 앵커를 골반 아래 0.30m로 내려 조작자 시선 원점을 로봇 기준에 맞춘다(G1과 동일).
+        self.xr = XrCfg(anchor_pos=(0.0, 0.0, -0.30), anchor_rot=(0.0, 0.0, 0.0, 1.0))
+        self.isaac_teleop = IsaacTeleopCfg(
+            pipeline_builder=build_igris_pipeline,
+            sim_device=self.sim.device,
+            xr_cfg=self.xr,
+        )
