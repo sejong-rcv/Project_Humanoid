@@ -48,7 +48,7 @@ sudo ufw allow 48322/tcp   # WSS 프록시 (HTTPS)
 헤드셋 없이 돌아가는 회귀 3종. teleop 전에 이게 다 통과해야 한다.
 
 ```bash
-# ① 유닛 테스트 16종 (URDF 생성기 3 / 매퍼 9 / 파이프라인 4)
+# ① 유닛 테스트 31종 (URDF 생성기 3 / 매퍼 18 / 파이프라인 4 / 캘리브레이션 게이트 6)
 cd /home/rcv/workspace/Project_Humanoid/igris/igris_c_teleop
 /home/rcv/IsaacLab/isaaclab.sh -p -m pytest tests/ -v
 
@@ -61,7 +61,7 @@ cd /home/rcv/IsaacLab
 ./isaaclab.sh -p /home/rcv/workspace/Project_Humanoid/igris/igris_c_teleop/scripts/scripted_targets_test.py
 ```
 
-기대: ①은 `16 passed`, ②는 `[OK] env smoke passed (M1)`, ③은
+기대: ①은 `31 passed`, ②는 `[OK] env smoke passed (M1)`, ③은
 `[OK] scripted targets test passed (M1 complete)` (양팔 평균 추종오차 < 0.05 m).
 
 teleop 스크립트 자체의 문법·초기화 검증(헤드셋 없이, 세션 미시작 루프만 확인):
@@ -129,9 +129,11 @@ cd /home/rcv/IsaacLab && timeout 120 ./isaaclab.sh -p \
 | 헤드 위치 | 고개를 앞뒤로 기울인다 | `head_pos`가 변한다 (초기 센티널 `[0 0 0]`에서 벗어나 있어야 함) |
 | **헤드 좌표 관례** | **고개를 좌우로(제자리에서 도리도리) 돌린다** | **`head_ypr`의 첫 값(yaw)이 주로 변한다** |
 
-마지막 항목이 이번 게이트의 핵심 검증이다. Task 6의 `HeadWaistMapper`는 sim world가
+마지막 항목이 이번 게이트의 핵심 검증이다. 허리 매퍼(`TorsoWaistMapper`)는 sim world가
 **Z-up이고 좌우 회전 = Z축 yaw**라고 가정하고 짜여 있다. HMD(OpenXR)는 Y-up 관례이므로,
 `world_T_anchor` 변환이 이를 Z-up으로 정규화해 준다는 전제가 맞아야 허리가 제대로 돈다.
+또한 허리 pitch/roll은 **HMD 위치**(피벗 중심 구면 기하)에서 계산하므로, 허리를 숙였을 때
+`head_pos`가 미터 스케일로 원호를 그리는지(±수십 cm 변위)도 이 게이트에서 함께 확인된다.
 
 - 고개를 좌우로 돌렸을 때 **yaw(첫 값)** 대신 pitch나 roll이 크게 변하면 → 관례 불일치.
   M3로 넘어가지 말고 보고할 것 (매퍼의 축 매핑을 고쳐야 한다).
@@ -154,21 +156,34 @@ cd /home/rcv/IsaacLab
     --visualizer kit --xr
 ```
 
-연결 절차는 §3과 동일. 연결 후 **클라이언트 UI에서 teleop START**를 누르면 로봇이 움직이기
-시작한다 (기본 상태는 비활성 — START 전에는 로봇이 반응하지 않는 게 정상이다).
+연결 절차는 §3과 동일. 연결 후 **클라이언트 UI에서 teleop START**를 누르면 캘리브레이션 대기가
+시작된다 (기본 상태는 비활성 — START 전에는 로봇이 반응하지 않는 게 정상이다).
+
+**조작 절차: 착용 → 정면 직립 정지 1.5초 → 캘리브레이션 → 조작 시작**
+
+1. 헤드셋을 쓰고 START를 누른다.
+2. **정면을 보고 직립한 채 1.5초 이상 가만히 있는다.** 허리 피벗을 "HMD 수직 아래 0.60 m"로
+   추정하므로 굽히거나 기운 채로 서 있으면 중립이 어긋난다.
+3. HMD가 1.5초 동안 위치 2 cm·자세 2° 안에 머물면 그 포즈가 허리 중립으로 잡히고 터미널에
+   `[teleop] 허리 캘리브레이션 완료 (정지 1.5s 감지)`가 뜬다.
+4. 이 로그가 뜬 뒤부터 로봇이 움직인다. 그 전까지 반응이 없는 것은 정상이며, 로그가 계속
+   안 뜨면 아직 움직이고 있는 것이다 — 손을 내리고 멈춰 선다.
+
+정지 판정 임계값은 `scripts/teleop_common.py`의 `CALIB_STILL_TIME_S`(1.5 s) /
+`CALIB_POS_TOL_M`(0.02 m) / `CALIB_ROT_TOL_RAD`(0.035 rad)이다.
 
 - **START / STOP**: 클러치. STOP 중에는 매퍼가 갱신되지 않아 재개 시 허리·핸드가 튀지 않는다.
   단 EE는 절대 위치 모드(Se3Abs)라 STOP 중 컨트롤러를 크게 옮기면 재개 순간 팔이 그쪽으로
   빠르게 이동한다 — 재개 전 컨트롤러를 원래 자리로 되돌리는 습관을 들일 것.
-- **RESET**: env 리셋 + 매퍼 재생성. 다음 활성 프레임에서 현재 HMD 자세를 중립으로 재캘리브레이션.
-- 허리 중립은 **START 후 첫 유효 헤드 프레임의 자세**로 잡힌다. 시작 시 정면을 보고 있을 것.
+- **RESET**: env 리셋 + 매퍼 재생성 + 정지 게이트 재무장. 위 2~4를 다시 거쳐 재캘리브레이션된다
+  (RESET 직후 로봇이 안 움직이는 것은 정지 구간을 기다리는 것이다).
 
 **판정 기준 — 4개 모두 만족하면 M3 통과:**
 
 | 항목 | 확인 방법 | 통과 조건 |
 |---|---|---|
 | 팔 추종 | 양손을 천천히 움직인다 | 양팔이 컨트롤러를 따라온다. 좌우 반전·자세 이상 없음 |
-| 허리 HMD 추종 | 고개를 좌우로 돌리고 앞으로 숙인다 | 허리가 같은 방향으로 돈다/굽는다 |
+| 허리 HMD 추종 | 허리를 좌우로 돌리고 앞으로 숙인다 (상체 통째로) | 허리가 같은 방향·비슷한 각도로 돈다/굽는다. **목만 끄덕일 때는 허리가 거의 안 굽어야 한다** (위치 기반 매핑) |
 | 트리거 개폐 | 각 트리거를 당겼다 놓는다 | 해당 손 손가락 22관절이 닫혔다 열린다 (닫힘 = 닫히는 방향 리밋의 80%) |
 | 안정성 | 10분 연속 조작 | 크래시·프리즈·발산 없음 |
 
@@ -261,8 +276,11 @@ EOF
 
 기대: `[OK] LeRobot 데이터셋: ... (3 에피소드)` → 로드 시 `episodes: 3 ... fps: 15`.
 
-데이터셋 = `observation.state`(관절 51D) + `action`(39D), 태스크 라벨
-`igris_free_manipulation`. 녹화 원본은 **50 Hz**(= `sim.dt 0.005 × decimation 4`)이고 15는
+데이터셋 = `observation.state`(관절 51D) + `action`(**19D** = 좌 EE 7 + 우 EE 7 + grip 2 + 허리 3),
+태스크 라벨 `igris_free_manipulation`. 핸드는 on/off 설계라 HDF5의 핸드 22칸을 변환 시 손당
+1칸 바이너리(1.0=닫힘 / 0.0=열림)로 접는다 — 판정은 관절별 데이터셋 최대 변위 대비 평균
+닫힘율 ≥ 0.5 (HDF5 원본은 39D 그대로라 언제든 다른 방식으로 재변환 가능).
+녹화 원본은 **50 Hz**(= `sim.dt 0.005 × decimation 4`)이고 15는
 50의 약수가 아니므로, 정수 subsample 대신 1/fps 시점마다 가장 가까운 원본 프레임을 고른다
 (타임스탬프 오차 ≤ 10 ms, 에피소드 실제 길이 보존). 다른 레이트가 필요하면 `--fps`로 바꾼다.
 
@@ -310,8 +328,14 @@ CloudXR 자동 기동 자체를 끄려면 `--cloudxr_env none`.
 
 **허리가 반대로 돌거나 엉뚱한 축으로 움직인다**
 - M2의 헤드 좌표 관례 확인(§4 마지막 항목)을 먼저 통과했는지 확인.
-- 게인·데드밴드는 `retargeting/mappers.py`의 `HeadWaistMapper(waist_gains=(1.0, 0.4, 0.6),
-  deadband_rad=0.035, rate_limit_rad_s=2.0)`에서 조정한다.
+- 데드밴드·rate limit은 `retargeting/mappers.py`의 `TorsoWaistMapper(deadband_rad=0.035,
+  rate_limit_rad_s=2.0)`에서 조정한다 (게인 없음 — 강체 상체 모델 1:1 매핑).
+
+**허리가 실제 굽힘보다 과하게/덜 굽는다**
+- `scripts/teleop_common.py`의 `HMD_LEVER_ARM_M`(기본 0.60 m)을 조작자의 허리 피벗~눈높이
+  거리에 맞춘다. 실제보다 짧게 잡으면 과하게, 길게 잡으면 덜 굽는다.
+- 조작자가 제자리를 벗어나면(발 이동·전신 스웨이) 위치 변위가 허리 굽힘으로 해석된다 —
+  조작 중에는 제자리를 유지할 것. 캘리브레이션(START/RESET)은 직립 정지 자세에서.
 
 **손가락이 뒤섞여 움직인다**
 - 핸드 22관절 순서 계약(`ik/pink_cfg.py`의 `HAND_JOINT_NAMES`)이 깨진 것이다.

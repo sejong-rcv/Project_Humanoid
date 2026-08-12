@@ -22,7 +22,7 @@ import torch
 
 import igris_c_teleop.envs  # noqa: F401  (gym 등록)
 from igris_c_teleop.ik.pink_cfg import ARM_JOINT_NAMES, HAND_JOINT_NAMES, WAIST_JOINT_NAMES
-from igris_c_teleop.retargeting.mappers import HeadWaistMapper
+from igris_c_teleop.retargeting.mappers import TorsoWaistMapper
 from isaaclab.envs import ManagerBasedRLEnv
 from isaaclab_tasks.utils import parse_env_cfg
 
@@ -123,23 +123,45 @@ if args_cli.legacy_traj:
     settle(150)
     run_circle(0.08, 0.8, 750, "legacy-info")
 
-# --- 2) 가상 HMD 요잉 스윕 -> 허리 추종 ------------------------------------------
+# --- 2) 가상 HMD 스윕 -> 허리 추종 (강체 상체 모델: yaw는 회전, pitch는 위치) --------
 settle(150)
 limits = robot.data.joint_pos_limits.torch[0]  # (num_joints, 2)
 print(f"waist limits {WAIST_JOINT_NAMES}: {limits[widx].cpu().numpy().tolist()}")
-mapper = HeadWaistMapper(waist_limits=limits[widx].cpu().numpy())
-mapper.calibrate(np.array([0.0, 0.0, 0.0, 1.0]))
+LEVER = 0.6
+p0 = np.array([0.0, 0.0, 1.6])          # 캘리브레이션 HMD 위치 (직립)
+pivot = p0 - np.array([0.0, 0.0, LEVER])
+mapper = TorsoWaistMapper(waist_limits=limits[widx].cpu().numpy(), lever_arm_m=LEVER)
+mapper.calibrate(np.concatenate([p0, [0.0, 0.0, 0.0, 1.0]]))
+
+# 2a) 요잉: 허리 yaw는 HMD 위치를 안 바꾼다 — 위치 고정 + 쿼터니언만 회전
 for i in range(500):
     t = i * dt
     yaw = 0.4 * np.sin(0.5 * t)
-    hmd = np.array([0.0, 0.0, np.sin(yaw / 2), np.cos(yaw / 2)])
+    hmd = np.concatenate([p0, [0.0, 0.0, np.sin(yaw / 2), np.cos(yaw / 2)]])
     wn = torch.tensor(mapper.update(hmd, dt), dtype=torch.float32, device=env.device)
     step_env(hold, wn)
 
 waist_yaw = robot.data.joint_pos.torch[0, widx[0]].item()
 print(f"final waist yaw: {waist_yaw:.3f} rad (cmd {wn[0].item():.3f})")
 assert not np.isnan(waist_yaw), "waist yaw is NaN"
-assert abs(waist_yaw) > 0.05, "waist did not follow simulated HMD"
+assert abs(waist_yaw) > 0.05, "waist did not follow simulated HMD yaw"
+
+# 2b) 숙임: 강체 모델에서 HMD가 피벗 중심 구면 위를 돈다 — 위치가 굽힘의 근거
+settle(150)
+mapper.calibrate(np.concatenate([p0, [0.0, 0.0, 0.0, 1.0]]))
+for i in range(500):
+    t = i * dt
+    th = 0.25 * np.sin(0.5 * t)
+    pos = pivot + LEVER * np.array([np.sin(th), 0.0, np.cos(th)])
+    hmd = np.concatenate([pos, [0.0, np.sin(th / 2), 0.0, np.cos(th / 2)]])
+    wn = torch.tensor(mapper.update(hmd, dt), dtype=torch.float32, device=env.device)
+    step_env(hold, wn)
+
+waist_pitch = robot.data.joint_pos.torch[0, widx[2]].item()
+print(f"final waist pitch: {waist_pitch:.3f} rad (cmd {wn[2].item():.3f})")
+assert not np.isnan(waist_pitch), "waist pitch is NaN"
+assert abs(wn[2].item()) > 0.05, "waist pitch cmd did not follow simulated HMD position"
+assert abs(waist_pitch - wn[2].item()) < 0.15, "waist pitch did not track command"
 
 assert not torch.isnan(robot.data.joint_pos.torch).any(), "NaN in joint positions"
 assert not torch.isnan(robot.data.body_pos_w.torch).any(), "NaN in body positions"
