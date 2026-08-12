@@ -33,9 +33,10 @@ parser.add_argument(
 parser.add_argument("--print_every", type=int, default=10, help="--print_stream 출력 간격(프레임)")
 parser.add_argument(
     "--start_active",
-    action="store_true",
-    help="시작부터 teleop 활성 (WebXR 클라이언트 패널에 Start 버튼이 없는 빌드용). "
-    "스트림이 유효해지는 즉시 로봇이 추종하므로 중립 자세로 착용 후 대기할 것.",
+    action=argparse.BooleanOptionalAction,
+    default=True,
+    help="시작부터 teleop 활성 (기본 True — 현재 WebXR 클라이언트 빌드에 Start 버튼이 없음). "
+    "정지 캘리브레이션 완료 후 로봇이 추종을 시작한다. --no-start_active로 비활성 시작.",
 )
 parser.add_argument(
     "--mcap_record", type=str, default=None,
