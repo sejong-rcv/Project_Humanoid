@@ -37,6 +37,14 @@ parser.add_argument(
     help="시작부터 teleop 활성 (WebXR 클라이언트 패널에 Start 버튼이 없는 빌드용). "
     "스트림이 유효해지는 즉시 로봇이 추종하므로 중립 자세로 착용 후 대기할 것.",
 )
+parser.add_argument(
+    "--mcap_record", type=str, default=None,
+    help="디바이스 원시 스트림을 mcap 파일로 녹화 (경로 지정). 이후 --mcap_replay로 헤드셋 없이 재생 디버깅.",
+)
+parser.add_argument(
+    "--mcap_replay", type=str, default=None,
+    help="녹화된 mcap 스트림을 재생 (헤드셋·CloudXR 불필요 — --no-auto_launch_cloudxr와 함께 사용 권장).",
+)
 AppLauncher.add_app_launcher_args(parser)
 args_cli = parser.parse_args()
 # 0·음수면 아래 출력 간격 모듈로에서 ZeroDivisionError가 난다 — 매 프레임 출력으로 clamp.
@@ -102,6 +110,8 @@ device = create_isaac_teleop_device(
     callbacks={"START": start_teleoperation, "STOP": stop_teleoperation, "RESET": request_reset, "R": request_reset},
     cloudxr_env_file=resolve_cloudxr_env(args_cli.cloudxr_env),
     auto_launch_cloudxr=args_cli.auto_launch_cloudxr,
+    mcap_record_path=args_cli.mcap_record,
+    mcap_replay_path=args_cli.mcap_replay,
 )
 print(device)
 
