@@ -306,6 +306,10 @@ EOF
 - `--visualizer kit --xr`를 빠뜨렸는지 확인. XR 패널이 없으면 Start XR을 누를 수 없다.
 - XR 패널의 OpenXR Runtime이 `System OpenXR Runtime`인지 확인.
 
+**`CloudXR runtime failed to start within 30s. Process exited with code 0` 에러**
+- teleop 비정상 종료(Ctrl+C/크래시) 후 고아 런타임이 살아남아 새 인스턴스가 양보하고 빠지는 재발 패턴이다.
+- 정리 스크립트 실행 후 재시작: `bash scripts/cleanup_cloudxr.sh`
+
 **CloudXR 런타임을 수동으로 기동하고 싶다 (자동 기동이 실패하거나 로그를 분리해서 보고 싶을 때)**
 ```bash
 # 터미널 1 — 런타임 수동 기동
