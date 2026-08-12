@@ -31,6 +31,12 @@ parser.add_argument(
     help="CloudXR 런타임 자동 기동. --no-auto_launch_cloudxr로 끈다(외부 수동 기동 시).",
 )
 parser.add_argument("--print_every", type=int, default=10, help="--print_stream 출력 간격(프레임)")
+parser.add_argument(
+    "--start_active",
+    action="store_true",
+    help="시작부터 teleop 활성 (WebXR 클라이언트 패널에 Start 버튼이 없는 빌드용). "
+    "스트림이 유효해지는 즉시 로봇이 추종하므로 중립 자세로 착용 후 대기할 것.",
+)
 AppLauncher.add_app_launcher_args(parser)
 args_cli = parser.parse_args()
 # 0·음수면 아래 출력 간격 모듈로에서 ZeroDivisionError가 난다 — 매 프레임 출력으로 clamp.
@@ -68,7 +74,7 @@ env.reset()
 
 retargeter = UpperBodyRetargeter(env)
 
-teleoperation_active = env_cfg.isaac_teleop.teleoperation_active_default
+teleoperation_active = args_cli.start_active or env_cfg.isaac_teleop.teleoperation_active_default
 should_reset = False
 
 
