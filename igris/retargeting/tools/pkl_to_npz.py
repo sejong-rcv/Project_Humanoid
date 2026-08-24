@@ -9,6 +9,8 @@ body_pos_b = R_baseᵀ(p − p_base), lin_vel_w ≈ 중앙차분, clip_weights =
 from __future__ import annotations
 
 import argparse
+import json
+import os
 import pickle
 from pathlib import Path
 
@@ -135,36 +137,110 @@ def check_npz(path):
     return errs
 
 
+def iter_inputs(pkls, segments_path=None, segments_root=None, weights=None):
+    """(name, path, start, end, weight_mult) 목록. segments 의 path 는 segments_root 기준 상대경로."""
+    weights = weights or {}
+    items = [(Path(p).stem, str(p), 0, None) for p in pkls]
+    if segments_path:
+        root = Path(segments_root) if segments_root else mc.ROOT / "retargeted"
+        for line in Path(segments_path).read_text().splitlines():
+            if not line.strip():
+                continue
+            rec = json.loads(line)
+            stem = Path(rec["path"]).stem
+            for i, (s, e) in enumerate(rec["segments"]):
+                items.append((f"{stem}_seg{i}", str(root / rec["path"]), int(s), int(e)))
+    return [(name, path, s, e, float(weights.get(name, weights.get(name.split("_seg")[0], 1.0))))
+            for name, path, s, e in items]
+
+
+def _scene_to_tmp(scene_xml):
+    """render_motion.build_scene_xml 은 원본 옆 임시 파일로 써야 상대 meshdir 이 산다."""
+    import tempfile
+    with tempfile.NamedTemporaryFile("w", suffix=".xml", dir=mc.MJCF_PATH.parent, delete=False) as fh:
+        fh.write(scene_xml)
+    return fh.name
+
+
+def render_npz(npz_path, out_mp4, width=960, height=640, max_seconds=0.0):
+    """NPZ 의 base_link 포즈 + joint_pos(23, 손목 0) 로 FK 렌더 → 관절 순서 매핑 육안 검증."""
+    os.environ.setdefault("MUJOCO_GL", "egl")
+    import imageio.v2 as imageio
+    import mujoco
+    import render_motion
+    d = np.load(npz_path, allow_pickle=False)
+    scene = render_motion.build_scene_xml(str(mc.MJCF_PATH), width, height)
+    tmp = _scene_to_tmp(scene)                          # 상대 meshdir 유지를 위해 원본 옆 임시 파일
+    try:
+        m = mujoco.MjModel.from_xml_path(tmp)
+    finally:
+        os.remove(tmp)
+    data = mujoco.MjData(m)
+    jmap = mc.index_map(mc.mjcf_joint_names(m), mc.POLICY_JOINT_NAMES)
+    b = [str(n) for n in d["body_names"]].index(mc.ANCHOR_BODY_NAME)
+    fps = float(d["fps"])
+    T = d["joint_pos"].shape[0]
+    if max_seconds:
+        T = min(T, int(max_seconds * fps))
+    opt = mujoco.MjvOption(); opt.geomgroup[:] = 0; opt.geomgroup[0] = 1; opt.geomgroup[1] = 1
+    cam = mujoco.MjvCamera(); cam.distance, cam.azimuth, cam.elevation = 2.5, 135.0, -12.0
+    renderer = mujoco.Renderer(m, height=height, width=width)
+    with imageio.get_writer(out_mp4, fps=fps, macro_block_size=1) as w:
+        for t in range(T):
+            dof = np.zeros(m.nq - 7); dof[jmap] = d["joint_pos"][t]
+            data.qpos[:3] = d["body_pos_w"][t, b]; data.qpos[3:7] = d["body_quat_w"][t, b]; data.qpos[7:] = dof
+            mujoco.mj_forward(m, data)
+            cam.lookat[:] = [data.qpos[0], data.qpos[1], 0.85]
+            renderer.update_scene(data, cam, opt)
+            w.append_data(renderer.render())
+    renderer.close()
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("pkls", nargs="*")
     ap.add_argument("--out")
     ap.add_argument("--fps", type=float, default=50.0)
+    ap.add_argument("--segments", help="qc/segments.jsonl — 경로별 [start,end) 구간")
+    ap.add_argument("--segments-root", help="segments 의 path 기준 디렉터리 (기본 retargeting/retargeted)")
+    ap.add_argument("--weight", action="append", default=[], help="name=mult (clip 이름 또는 원본 stem)")
+    ap.add_argument("--max-clips", type=int, default=0)
     ap.add_argument("--check", action="store_true", help="쓰고 나서 검증")
     ap.add_argument("--check-only", help="기존 NPZ 검증만")
+    ap.add_argument("--render", help="산출 NPZ 를 FK 렌더한 mp4 경로")
     ap.add_argument("--xml", default=str(mc.MJCF_PATH))
     args = ap.parse_args(argv)
     if args.check_only:
         errs = check_npz(args.check_only)
         print("OK" if not errs else "\n".join(errs))
         return 0 if not errs else 1
-    if not args.pkls or not args.out:
-        ap.error("pkl 경로와 --out 이 필요하다")
+    weights = {k: float(v) for k, v in (w.split("=") for w in args.weight)}
+    items = iter_inputs(args.pkls, args.segments, args.segments_root, weights)
+    if args.max_clips:
+        items = items[: args.max_clips]
+    if not items or not args.out:
+        ap.error("입력 pkl/segments 와 --out 이 필요하다")
     model, data = mc.load_model(args.xml)
-    clips = []
-    for p in args.pkls:
-        rp, rq, dof = resample_clip(load_amass_pkl(p), args.fps)
-        clips.append((Path(p).stem, build_arrays(model, data, rp, rq, dof, args.fps), 1.0))
-    packed = pack_clips(clips, [str(Path(p).resolve()) for p in args.pkls], args.fps)
+    clips, cache = [], {}
+    for name, path, s, e, mult in items:
+        if path not in cache:
+            cache[path] = load_amass_pkl(path)
+        rp, rq, dof = resample_clip(cache[path], args.fps, s, e)
+        clips.append((name, build_arrays(model, data, rp, rq, dof, args.fps), mult))
+    packed = pack_clips(clips, sorted({str(Path(p).resolve()) for _, p, _, _, _ in items}), args.fps)
     Path(args.out).parent.mkdir(parents=True, exist_ok=True)
     np.savez(args.out, **packed)
     T = int(packed["clip_offsets"][-1])
     print(f"{args.out}: {len(clips)} clip(s), {T} frames @ {args.fps:.0f} Hz ({T / args.fps:.1f}s)")
+    rc = 0
     if args.check:
         errs = check_npz(args.out)
         print("check: OK" if not errs else "check FAILED:\n" + "\n".join(errs))
-        return 0 if not errs else 1
-    return 0
+        rc = 0 if not errs else 1
+    if args.render:
+        render_npz(args.out, args.render)
+        print(f"render: {args.render}")
+    return rc
 
 
 if __name__ == "__main__":

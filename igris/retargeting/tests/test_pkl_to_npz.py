@@ -69,3 +69,28 @@ def test_check_reports_errors(tmp_path):
     np.savez(bad, fps=np.float32(50.0), joint_pos=np.zeros((5, 23), np.float32))
     errs = pn.check_npz(bad)
     assert errs and any("body_pos_w" in e for e in errs)
+
+
+def test_multi_clip_segments_and_weights(md, tmp_path):
+    model, data = md
+    a = synth_pkl(model, data, tmp_path / "a.pkl", n=61)
+    b = synth_pkl(model, data, tmp_path / "b.pkl", n=91)
+    seg = tmp_path / "segments.jsonl"
+    seg.write_text('{"path": "b.pkl", "fps": 30.0, "segments": [[0, 31], [30, 91]]}\n')
+    out = tmp_path / "m.npz"
+    pn.main([str(a), "--segments", str(seg), "--segments-root", str(tmp_path), "--weight", "a=5",
+             "--out", str(out), "--check"])
+    d = np.load(out, allow_pickle=False)
+    assert d["clip_names"].tolist() == ["a", "b_seg0", "b_seg1"]
+    n_a, n_b0, n_b1 = 101, 51, 101                            # 2.0 s, 1.0 s, 2.0 s @ 50 Hz
+    assert d["clip_offsets"].tolist() == [0, n_a, n_a + n_b0, n_a + n_b0 + n_b1]
+    assert np.allclose(d["clip_weights"], [5 * n_a, n_b0, n_b1])
+    assert ";" in str(d["source_motion_library"])
+
+
+def test_render_writes_video(md, tmp_path):
+    model, data = md
+    src = synth_pkl(model, data, tmp_path / "a.pkl", n=31)
+    out = tmp_path / "a.npz"
+    pn.main([str(src), "--out", str(out), "--render", str(tmp_path / "a.mp4")])
+    assert (tmp_path / "a.mp4").stat().st_size > 1000
