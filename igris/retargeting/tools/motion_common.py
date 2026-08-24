@@ -135,3 +135,78 @@ def slerp_resample(q, t_src, t_dst):
     t_dst = np.clip(t_dst, t_src[0], t_src[-1])
     out = Slerp(t_src, _to_scipy(q))(t_dst).as_quat()[:, [3, 0, 1, 2]]
     return quat_continuous(out)
+
+
+# ---------------------------------------------------------------- MJCF / FK
+from dataclasses import dataclass  # noqa: E402
+
+
+def load_model(xml=MJCF_PATH):
+    model = mujoco.MjModel.from_xml_path(str(xml))
+    return model, mujoco.MjData(model)
+
+
+def mjcf_joint_names(model):
+    return [model.joint(i).name for i in range(1, model.njnt)]      # 0 = floating_base
+
+
+def mjcf_body_names(model):
+    return [model.body(i).name for i in range(1, model.nbody)]      # 0 = world
+
+
+def index_map(src_names, dst_names):
+    src = list(src_names)
+    missing = [n for n in dst_names if n not in src]
+    if missing:
+        raise KeyError(f"이름 없음: {missing}")
+    return np.array([src.index(n) for n in dst_names], dtype=np.int64)
+
+
+def keyframe_pose(model):
+    q = model.key_qpos[0].copy()
+    return q[:3], q[3:7], q[7:]
+
+
+def _set_qpos(data, root_pos, root_quat, dof):
+    data.qpos[:3] = root_pos
+    data.qpos[3:7] = root_quat
+    data.qpos[7:] = dof
+
+
+def fk_traj(model, data, root_pos, root_quat, dof):
+    T = len(root_pos)
+    xpos = np.empty((T, model.nbody - 1, 3))
+    xquat = np.empty((T, model.nbody - 1, 4))
+    for t in range(T):
+        _set_qpos(data, root_pos[t], root_quat[t], dof[t])
+        mujoco.mj_forward(model, data)
+        xpos[t] = data.xpos[1:]
+        xquat[t] = data.xquat[1:]
+    return xpos, xquat
+
+
+@dataclass
+class FootSupport:
+    pts: np.ndarray       # (K,3) 바디 로컬
+    bodies: np.ndarray    # (K,) 바디 id
+    foot_ids: np.ndarray  # (2,) Link_Ankle_Roll_{Left,Right}
+
+
+def foot_support(model):
+    pts, bodies = ground_support_points(model)
+    foot_ids = np.array([mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, n) for n in FOOT_BODY_NAMES])
+    keep = np.isin(bodies, foot_ids)
+    return FootSupport(pts[keep], bodies[keep], foot_ids)
+
+
+def foot_heights(model, data, support, root_pos, root_quat, dof):
+    T = len(root_pos)
+    h = np.empty((T, 2))
+    for t in range(T):
+        _set_qpos(data, root_pos[t], root_quat[t], dof[t])
+        mujoco.mj_forward(model, data)
+        rows = data.xmat.reshape(-1, 3, 3)[support.bodies, 2, :]
+        z = data.xpos[support.bodies, 2] + np.einsum("kj,kj->k", rows, support.pts)
+        for k, fid in enumerate(support.foot_ids):
+            h[t, k] = z[support.bodies == fid].min()
+    return h
