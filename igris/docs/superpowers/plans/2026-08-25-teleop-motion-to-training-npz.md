@@ -50,7 +50,7 @@
   - `quat_angvel_world(q (T,4), dt) -> (T,3)` 중앙차분 world 각속도
   - `resample_times(n_src, fps_src, fps_dst) -> t_dst (N,)`, `linear_resample(x (T,...), t_src, t_dst)`, `slerp_resample(q (T,4), t_src, t_dst)`
 
-- [ ] **Step 1: gmr env 에 pytest 설치, conftest 작성**
+- [x] **Step 1: gmr env 에 pytest 설치, conftest 작성**
 
 ```bash
 ~/miniconda3/envs/gmr/bin/python -m pip install -q pytest
@@ -66,7 +66,7 @@ if str(TOOLS) not in sys.path:
 EOF
 ```
 
-- [ ] **Step 2: 실패하는 테스트 작성**
+- [x] **Step 2: 실패하는 테스트 작성**
 
 ```python
 # tests/test_quat_resample.py
@@ -138,12 +138,12 @@ def test_slerp_resample_constant_rate():
     assert np.all((out[1:] * out[:-1]).sum(1) > 0)
 ```
 
-- [ ] **Step 3: 실패 확인**
+- [x] **Step 3: 실패 확인**
 
 Run: `$PY -m pytest tests/test_quat_resample.py -q`
 Expected: FAIL — `ModuleNotFoundError: No module named 'motion_common'`
 
-- [ ] **Step 4: 구현**
+- [x] **Step 4: 구현**
 
 ```python
 # tools/motion_common.py
@@ -286,12 +286,12 @@ def slerp_resample(q, t_src, t_dst):
     return quat_continuous(out)
 ```
 
-- [ ] **Step 5: 통과 확인**
+- [x] **Step 5: 통과 확인**
 
 Run: `$PY -m pytest tests/test_quat_resample.py -q`
 Expected: 7 passed
 
-- [ ] **Step 6: 커밋**
+- [x] **Step 6: 커밋**
 
 ```bash
 git add tools/motion_common.py tests/conftest.py tests/test_quat_resample.py
@@ -318,7 +318,7 @@ Co-Authored-By: Claude Fable 5 <noreply@anthropic.com>"
   - `foot_heights(model, data, support, root_pos, root_quat, dof) -> (T,2)` 발별 지지점 최저 z
   - `keyframe_pose(model) -> (root_pos (3,), root_quat (4,), dof (29,))` 'initial' 키프레임
 
-- [ ] **Step 1: 실패하는 테스트**
+- [x] **Step 1: 실패하는 테스트**
 
 ```python
 # tests/test_fk.py
@@ -366,12 +366,12 @@ def test_foot_heights_follow_root_z(md):
     assert np.allclose(h1 - h0, 0.1)
 ```
 
-- [ ] **Step 2: 실패 확인**
+- [x] **Step 2: 실패 확인**
 
 Run: `$PY -m pytest tests/test_fk.py -q`
 Expected: FAIL — `AttributeError: module 'motion_common' has no attribute 'load_model'`
 
-- [ ] **Step 3: 구현 (motion_common.py 끝에 추가)**
+- [x] **Step 3: 구현 (motion_common.py 끝에 추가)**
 
 ```python
 # ---------------------------------------------------------------- MJCF / FK
@@ -449,12 +449,12 @@ def foot_heights(model, data, support, root_pos, root_quat, dof):
     return h
 ```
 
-- [ ] **Step 4: 통과 확인**
+- [x] **Step 4: 통과 확인**
 
 Run: `$PY -m pytest tests -q`
 Expected: 10 passed
 
-- [ ] **Step 5: 커밋**
+- [x] **Step 5: 커밋**
 
 ```bash
 git add tools/motion_common.py tests/test_fk.py
@@ -476,7 +476,7 @@ Co-Authored-By: Claude Fable 5 <noreply@anthropic.com>"
 - Produces: `normalize_teleop(d: dict, model, data, fps_dst=30.0) -> (out: dict, max_err_m: float)`; CLI `--pkl --out [--fps 30]`
   - `out` 키: `fps, root_pos (T,3), root_rot (T,4 xyzw), dof_pos (T,29), local_body_pos (T,34,3), link_body_list (34), record_meta`
 
-- [ ] **Step 1: 실패하는 테스트**
+- [x] **Step 1: 실패하는 테스트**
 
 ```python
 # tests/test_teleop_pkl_to_gmr.py
@@ -547,12 +547,12 @@ def test_cli_roundtrip(md, tmp_path):
     assert out["dof_pos"].shape == (61, 29) and out["record_meta"]["normalized_by"] == "teleop_pkl_to_gmr.py"
 ```
 
-- [ ] **Step 2: 실패 확인**
+- [x] **Step 2: 실패 확인**
 
 Run: `$PY -m pytest tests/test_teleop_pkl_to_gmr.py -q`
 Expected: FAIL — `ModuleNotFoundError: No module named 'teleop_pkl_to_gmr'`
 
-- [ ] **Step 3: 구현**
+- [x] **Step 3: 구현**
 
 ```python
 #!/usr/bin/env python3
@@ -642,12 +642,12 @@ if __name__ == "__main__":
     main()
 ```
 
-- [ ] **Step 4: 통과 확인**
+- [x] **Step 4: 통과 확인**
 
 Run: `$PY -m pytest tests -q`
 Expected: 13 passed
 
-- [ ] **Step 5: 실데이터 실행 + QC 스캔**
+- [x] **Step 5: 실데이터 실행 + QC 스캔**
 
 ```bash
 $PY tools/teleop_pkl_to_gmr.py --pkl ../sim_local/box_pickup.pkl --out teleop/box_pickup.pkl
@@ -657,7 +657,7 @@ cat teleop/qc_raw/clips.jsonl; cat teleop/qc_raw/segments.jsonl
 ```
 Expected: 리젝 없음. `float`(>5 cm) 위반 프레임 비율과 skate 지표를 기록해 둔다 (정제 전 기준선).
 
-- [ ] **Step 6: 커밋**
+- [x] **Step 6: 커밋**
 
 ```bash
 git add tools/teleop_pkl_to_gmr.py tests/test_teleop_pkl_to_gmr.py teleop/qc_raw/clips.jsonl teleop/qc_raw/segments.jsonl
@@ -685,7 +685,7 @@ Co-Authored-By: Claude Fable 5 <noreply@anthropic.com>"
   - `stance_speed_stats(v, stance) -> dict(median, p90, max)`
   - CLI `--pkl --out [--no-skate-fix] [--h_max] [--v_max]` → out pkl + `<out stem>.json`
 
-- [ ] **Step 1: 실패하는 테스트**
+- [x] **Step 1: 실패하는 테스트**
 
 ```python
 # tests/test_clean_motion.py
@@ -766,12 +766,12 @@ def test_cli_writes_report(md, tmp_path):
     assert "stance_speed" in rep and out.exists()
 ```
 
-- [ ] **Step 2: 실패 확인**
+- [x] **Step 2: 실패 확인**
 
 Run: `$PY -m pytest tests/test_clean_motion.py -q`
 Expected: FAIL — `ModuleNotFoundError: No module named 'clean_motion'`
 
-- [ ] **Step 3: 구현**
+- [x] **Step 3: 구현**
 
 ```python
 #!/usr/bin/env python3
@@ -951,12 +951,12 @@ if __name__ == "__main__":
     main()
 ```
 
-- [ ] **Step 4: 통과 확인**
+- [x] **Step 4: 통과 확인**
 
 Run: `$PY -m pytest tests -q`
 Expected: 18 passed
 
-- [ ] **Step 5: 커밋**
+- [x] **Step 5: 커밋**
 
 ```bash
 git add tools/clean_motion.py tests/test_clean_motion.py
@@ -972,7 +972,7 @@ Co-Authored-By: Claude Fable 5 <noreply@anthropic.com>"
 **Files:**
 - Create: `teleop/box_pickup.clean.json`, `teleop/box_pickup.base.json` (리포트, 커밋), pkl 2개(미커밋)
 
-- [ ] **Step 1: 정제본과 기준선 생성**
+- [x] **Step 1: 정제본과 기준선 생성**
 
 ```bash
 $PY tools/clean_motion.py --pkl teleop/box_pickup.pkl --out teleop/box_pickup.clean.pkl
@@ -984,7 +984,7 @@ print('foot h after', r['foot_height']['after']); print('stance L', r['stance_se
 ```
 Expected(스펙 §4): after median < 0.02 m/s, p90 < 0.15; foot_height.after.min > −0.02. 미달이면 `--h_max/--v_max` 를 조정하되(예: `--h_max 0.04`) 리포트에 값이 남으므로 최종 사용값을 아래 커밋 메시지에 적는다.
 
-- [ ] **Step 2: QC 스캔**
+- [x] **Step 2: QC 스캔**
 
 ```bash
 mkdir -p teleop/qc_clean && cp teleop/box_pickup.clean.pkl teleop/qc_clean/ && $PY tools/qc_scan.py --src teleop/qc_clean --out teleop/qc_clean_out
@@ -992,14 +992,14 @@ cat teleop/qc_clean_out/clips.jsonl; cat teleop/qc_clean_out/segments.jsonl
 ```
 Expected: 리젝 없음, float/pen 위반 0 또는 segment 가 전체 프레임의 ≥ 90 % 를 덮는다.
 
-- [ ] **Step 3: 육안 확인 영상**
+- [x] **Step 3: 육안 확인 영상**
 
 ```bash
 MUJOCO_GL=egl $PY tools/render_motion.py --robot_xml GMR/assets/robros_igris_c_v2/igris_c_v2.xml --motion teleop/box_pickup.clean.pkl --out videos/teleop/box_pickup_clean.mp4
 ```
 프레임 몇 장을 뽑아 발이 바닥에 붙고 회전 구간에서 골반이 지지발 주위를 도는지 본다.
 
-- [ ] **Step 4: 커밋**
+- [x] **Step 4: 커밋**
 
 ```bash
 git add teleop/box_pickup.clean.json teleop/box_pickup.base.json teleop/qc_clean_out/clips.jsonl teleop/qc_clean_out/segments.jsonl
@@ -1026,7 +1026,7 @@ Co-Authored-By: Claude Fable 5 <noreply@anthropic.com>"
   - `check_npz(path) -> list[str]` (빈 리스트 = 통과)
   - `main(argv)`; CLI: `pkls... --out X.npz [--fps 50] [--check] [--check-only X.npz]`
 
-- [ ] **Step 1: 실패하는 테스트**
+- [x] **Step 1: 실패하는 테스트**
 
 ```python
 # tests/test_pkl_to_npz.py
@@ -1103,12 +1103,12 @@ def test_check_reports_errors(tmp_path):
     assert errs and any("body_pos_w" in e for e in errs)
 ```
 
-- [ ] **Step 2: 실패 확인**
+- [x] **Step 2: 실패 확인**
 
 Run: `$PY -m pytest tests/test_pkl_to_npz.py -q`
 Expected: FAIL — `ModuleNotFoundError: No module named 'pkl_to_npz'`
 
-- [ ] **Step 3: 구현**
+- [x] **Step 3: 구현**
 
 ```python
 #!/usr/bin/env python3
@@ -1284,19 +1284,19 @@ if __name__ == "__main__":
     raise SystemExit(main())
 ```
 
-- [ ] **Step 4: 통과 확인**
+- [x] **Step 4: 통과 확인**
 
 Run: `$PY -m pytest tests -q`
 Expected: 23 passed
 
-- [ ] **Step 5: 실데이터 변환**
+- [x] **Step 5: 실데이터 변환**
 
 ```bash
 $PY tools/pkl_to_npz.py teleop/box_pickup.clean.pkl --out npz/box_pickup_clean.npz --check
 # 기대: 1 clip, 755 frames @ 50 Hz (15.1s), check: OK
 ```
 
-- [ ] **Step 6: 커밋**
+- [x] **Step 6: 커밋**
 
 ```bash
 git add tools/pkl_to_npz.py tests/test_pkl_to_npz.py
@@ -1319,7 +1319,7 @@ Co-Authored-By: Claude Fable 5 <noreply@anthropic.com>"
   - `render_npz(npz_path, out_mp4, model, width=960, height=640, max_seconds=0.0)`
   - CLI 추가: `--segments <jsonl> --segments-root <dir> --weight <name>=<mult> (반복) --max-clips N --render <mp4>`
 
-- [ ] **Step 1: 실패하는 테스트 (test_pkl_to_npz.py 에 추가)**
+- [x] **Step 1: 실패하는 테스트 (test_pkl_to_npz.py 에 추가)**
 
 ```python
 def test_multi_clip_segments_and_weights(md, tmp_path):
@@ -1347,12 +1347,12 @@ def test_render_writes_video(md, tmp_path):
     assert (tmp_path / "a.mp4").stat().st_size > 1000
 ```
 
-- [ ] **Step 2: 실패 확인**
+- [x] **Step 2: 실패 확인**
 
 Run: `$PY -m pytest tests/test_pkl_to_npz.py -q`
 Expected: 2 failed (`unrecognized arguments: --segments` / `--render`)
 
-- [ ] **Step 3: 구현 — `pkl_to_npz.py` 에 추가하고 `main` 교체**
+- [x] **Step 3: 구현 — `pkl_to_npz.py` 에 추가하고 `main` 교체**
 
 ```python
 import json  # 상단 import 에 추가
@@ -1465,12 +1465,12 @@ def main(argv=None):
     return rc
 ```
 
-- [ ] **Step 4: 통과 확인**
+- [x] **Step 4: 통과 확인**
 
 Run: `$PY -m pytest tests -q`
 Expected: 25 passed
 
-- [ ] **Step 5: 실데이터 — box_pickup 렌더 + AMASS 20 clip 다중 팩**
+- [x] **Step 5: 실데이터 — box_pickup 렌더 + AMASS 20 clip 다중 팩**
 
 ```bash
 $PY tools/pkl_to_npz.py teleop/box_pickup.clean.pkl --out npz/box_pickup_clean.npz --check --render npz/box_pickup_clean.mp4
@@ -1479,7 +1479,7 @@ ffmpeg -y -loglevel error -i npz/box_pickup_clean.mp4 -vf "select='eq(n,50)+eq(n
 ```
 Expected: 두 파일 모두 `check: OK`. 시트에서 팔·다리가 pkl 렌더(Task 5 Step 3)와 같은 자세면 관절 순서 매핑이 맞다(어긋나면 팔다리가 뒤틀려 보인다).
 
-- [ ] **Step 6: 커밋**
+- [x] **Step 6: 커밋**
 
 ```bash
 git add tools/pkl_to_npz.py tests/test_pkl_to_npz.py
@@ -1499,7 +1499,7 @@ Co-Authored-By: Claude Fable 5 <noreply@anthropic.com>"
 **Interfaces:**
 - `replay_metrics.py --npz <state_recorder npz> --ref_pkl <AMASS pkl> --t0 <s>` → yaw 변화(sim/ref), 발 들림 이벤트(2 cm 이상) 수·최대 높이(GMR MJCF FK, 정책 29관절 = 시스템 순서 앞 29)
 
-- [ ] **Step 1: 지표 스크립트 작성**
+- [x] **Step 1: 지표 스크립트 작성**
 
 ```python
 #!/usr/bin/env python3
@@ -1563,7 +1563,7 @@ if __name__ == "__main__":
     main()
 ```
 
-- [ ] **Step 2: 시뮬 스택 기동 (sim_local/README "텔레옵 녹화 pkl 재생" 절과 동일)**
+- [x] **Step 2: 시뮬 스택 기동 (sim_local/README "텔레옵 녹화 pkl 재생" 절과 동일)**
 
 ```bash
 cd /home/rcv/workspace/Project_Humanoid/igris/sim_local
@@ -1574,7 +1574,7 @@ sleep 6
 docker exec -d igris-sim bash -lc 'source /opt/ros/jazzy/setup.bash; source /igris/ws/install/setup.bash; source /igris/gmt_ws/install/setup.bash; export CYCLONEDDS_URI=file:///robros/configs/cyclonedds/cyclonedds_local.xml; N=$(nproc); exec taskset -c $((N-4))-$((N-1)) ros2 run igris_c_gmt_public igris_c_gmt_public_node --config /igris/sim_local/params_teleop_wristhold.yaml --namespace igris_c_001 > /tmp/policy.log 2>&1'
 ```
 
-- [ ] **Step 3: 정제본 재생·녹화 (AMASS 경로 퍼블리셔, 첫 프레임 홀드 → bringup → 녹화 → 트리거)**
+- [x] **Step 3: 정제본 재생·녹화 (AMASS 경로 퍼블리셔, 첫 프레임 홀드 → bringup → 녹화 → 트리거)**
 
 ```bash
 docker exec -d igris-sim bash -lc 'source /opt/ros/jazzy/setup.bash; export CYCLONEDDS_URI=file:///robros/configs/cyclonedds/cyclonedds_local.xml; exec python3 /igris/sim_local/tools/gmr_pkl_pub.py --pkl /igris/retargeting/teleop/box_pickup.clean.pkl --start_file /tmp/play.trigger --no-loop > /tmp/pub.log 2>&1'
@@ -1586,18 +1586,18 @@ docker exec igris-sim bash -c "grep -E '녹화 시작|트리거 감지|저장' /
 ~/miniconda3/envs/gmr/bin/python tools/replay_metrics.py --npz videos/box_pickup_clean.npz --ref_pkl ../retargeting/teleop/box_pickup.clean.pkl --t0 <계산값>
 ```
 
-- [ ] **Step 4: 기준선(지면 정렬만) 재생 — 퍼블리셔·녹화 파일만 바꿔 Step 3 반복**
+- [x] **Step 4: 기준선(지면 정렬만) 재생 — 퍼블리셔·녹화 파일만 바꿔 Step 3 반복**
 
 퍼블리셔를 `pkill -INT -f "[g]mr_pkl_pub"` 로 끝낸 뒤 `--pkl /igris/retargeting/teleop/box_pickup.base.pkl`, 녹화 `--out .../box_pickup_base.npz` 로 Step 3 을 다시 실행한다(`rm -f /tmp/play.trigger` 먼저). 로봇이 이미 LOW 모드면 `bringup.sh` 는 생략하고 `./ctl.sh mode low` 상태를 유지한다(넘어졌으면 `./bringup.sh` 재실행).
 
-- [ ] **Step 5: 정리 + 결과 기록**
+- [x] **Step 5: 정리 + 결과 기록**
 
 ```bash
 docker exec igris-sim bash -c 'for pat in "[g]mr_pkl_pub" "[g]mt_public_node" "[i]gris_c_mujoco" "[i]gris_c_controller" "[s]imulation.launch"; do pids=$(ps -eo pid,cmd | grep -E "$pat" | awk "{print \$1}"); [ -n "$pids" ] && kill -INT $pids; done; sleep 3; rm -f /tmp/play.trigger'
 ```
 `sim_local/README.md` 끝에 "정제 A/B (2026-08-25)" 절을 추가: 표(정제본/기준선 × yaw 추종률·발 들림 이벤트·최대 들림·base z 최소). 결론 한 줄(정제만으로 스텝 회전이 나오는지 여부 — ③의 데이터 가중치 근거).
 
-- [ ] **Step 6: 커밋**
+- [x] **Step 6: 커밋**
 
 ```bash
 cd /home/rcv/workspace/Project_Humanoid && git add igris/sim_local/tools/replay_metrics.py igris/sim_local/README.md
@@ -1614,12 +1614,12 @@ Co-Authored-By: Claude Fable 5 <noreply@anthropic.com>"
 - Modify: `igris/retargeting/README.md` (없으면 생성, 파이프라인 사용법 10줄)
 - Modify: 메모리 `retarget-qc-segments.md` 의 "남은 것: GMR pkl → robros_lab NPZ 변환기" 문구를 완료로 갱신
 
-- [ ] **Step 1: 전체 테스트**
+- [x] **Step 1: 전체 테스트**
 
 Run: `cd /home/rcv/workspace/Project_Humanoid/igris/retargeting && $PY -m pytest tests -q`
 Expected: 25 passed
 
-- [ ] **Step 2: README 작성**
+- [x] **Step 2: README 작성**
 
 ```markdown
 # retargeting — 모션 파이프라인
@@ -1635,11 +1635,11 @@ AMASS → GMR 리타게팅(`run_full_retarget.sh`, `retarget_shard.py`) · QC(`t
     python -m pytest tests -q
 ```
 
-- [ ] **Step 3: 메모리 갱신**
+- [x] **Step 3: 메모리 갱신**
 
 `~/.claude/projects/-home-rcv-workspace-Project-Humanoid/memory/retarget-qc-segments.md` 의 "남은 것: GMR pkl → robros_lab NPZ 변환기 …" 문단을 "완료(2026-08-25): `tools/pkl_to_npz.py` — 50 Hz 리샘플·slerp·중앙차분, `--segments`/`--weight`/`--check`/`--render`. 텔레옵 청크는 `teleop_pkl_to_gmr.py` → `clean_motion.py` 선행" 으로 바꾼다. `MEMORY.md` 의 해당 줄 요약도 맞춘다.
 
-- [ ] **Step 4: 커밋**
+- [x] **Step 4: 커밋**
 
 ```bash
 git add igris/retargeting/README.md
