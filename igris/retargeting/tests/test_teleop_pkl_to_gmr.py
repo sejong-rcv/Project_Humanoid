@@ -45,6 +45,8 @@ def test_normalize_schema_and_timing(md):
     q_wxyz = out["root_rot"][:, [3, 0, 1, 2]]
     assert np.isclose(mc.yaw_from_quat(q_wxyz)[-1], 1.0, atol=1e-3)
     assert np.isclose(out["record_meta"]["fps_real"], 92.5)
+    assert out["record_meta"]["source"] == "teleop_pkl_to_gmr"          # AMASS 경로로 인식돼야 한다
+    assert out["record_meta"]["source_original"] == tp.TELEOP_SOURCE
 
 
 def test_normalize_rejects_non_teleop(md):

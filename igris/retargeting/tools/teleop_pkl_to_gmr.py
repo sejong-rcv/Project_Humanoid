@@ -55,7 +55,9 @@ def normalize_teleop(d, model, data, fps_dst=30.0, src_path=""):
     xpos_r, _ = mc.fk_traj(model, data, rp, rq, dq)
     local = mc.quat_rotate_inverse(rq[:, None, :], xpos_r - rp[:, None, :])
 
-    meta.update({"source_chunk": str(src_path), "fps_real": float(fps_real),
+    # source 를 바꿔야 gmr_pkl_pub.py 등이 텔레옵(31 dof·keybody_pos_local) 스키마로 오판하지 않는다
+    meta.update({"source": "teleop_pkl_to_gmr", "source_original": TELEOP_SOURCE,
+                 "source_chunk": str(src_path), "fps_real": float(fps_real),
                  "normalized_by": "teleop_pkl_to_gmr.py", "roundtrip_max_err_m": max_err})
     out = {"fps": float(fps_dst), "root_pos": rp, "root_rot": rq[:, [1, 2, 3, 0]], "dof_pos": dq,
            "local_body_pos": local, "link_body_list": list(names), "record_meta": meta}
