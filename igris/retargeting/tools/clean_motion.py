@@ -48,7 +48,17 @@ def stance_mask(h, v, h_max=0.03, v_max=0.25, k=5):
 
 
 def ground_offset(h):
+    """전역: 낮은 발 높이의 10퍼센타일 (지면 정합이 좋은 AMASS 류)."""
     return float(np.percentile(h.min(axis=1), 10))
+
+
+def ground_offset_perframe(h, k=5):
+    """프레임별: 매 프레임 낮은 발을 바닥에. 텔레옵 리타게팅은 자세에 따라 발 높이가 ±4 cm 흔들리고
+    (기립 +5~7 cm, 웅크림 -2 cm) 비행 구간이 없으므로 '항상 한 발은 접지' 가정이 맞다.
+    중앙값(k) + 이동평균(k) 으로 루트 z 에 지터를 넣지 않는다."""
+    lo = h.min(axis=1)
+    lo = median_filter(lo, size=k, mode="nearest")
+    return np.convolve(np.pad(lo, (k // 2, k - 1 - k // 2), mode="edge"), np.ones(k) / k, mode="valid")
 
 
 def _rotz(a):
@@ -83,8 +93,8 @@ def skate_fix(root_pos, root_quat, foot_xy, foot_yaw, foot_h, stance):
             tr[:2] -= np.mean([cur_xy[i] - locks[f][0] for i, f in enumerate(locked)], axis=0)
         st = [f for f in range(2) if stance[t, f]]
         if st:
-            # 3) z: 지지발 바닥을 0 에
-            tr[2] -= float(np.mean([foot_h[t, f] + tr[2] for f in st]))
+            # 3) z: 가장 낮은 지지발 바닥을 0 에 (평균이면 한 발이 관통한다)
+            tr[2] -= float(min(foot_h[t, f] + tr[2] for f in st))
         for f in st:
             if locks[f] is None:
                 locks[f] = (_rotz(psi) @ foot_xy[t, f] + tr[:2], foot_yaw[t, f] + psi)
@@ -112,7 +122,7 @@ def _segments(mask):
     return out
 
 
-def clean(d, model, data, skate=True, h_max=0.03, v_max=0.25):
+def clean(d, model, data, skate=True, h_max=0.03, v_max=0.25, ground="perframe"):
     fps = float(d["fps"])
     rp = np.asarray(d["root_pos"], dtype=np.float64).copy()
     rq = mc.quat_continuous(np.asarray(d["root_rot"], dtype=np.float64)[:, [3, 0, 1, 2]])
@@ -120,9 +130,14 @@ def clean(d, model, data, skate=True, h_max=0.03, v_max=0.25):
     support = mc.foot_support(model)
 
     before = foot_state(model, data, support, rp, rq, dof, fps)
-    z_off = ground_offset(before["h"])
+    if ground == "perframe":
+        z_off = ground_offset_perframe(before["h"])
+    elif ground == "global":
+        z_off = np.full(len(rp), ground_offset(before["h"]))
+    else:
+        raise ValueError(f"ground={ground!r} (perframe|global)")
     rp[:, 2] -= z_off
-    h = before["h"] - z_off
+    h = before["h"] - z_off[:, None]
     stance = stance_mask(h, before["v"], h_max, v_max)
     if skate:
         rp, rq = skate_fix(rp, rq, before["xy"], before["yaw"], h, stance)
@@ -134,10 +149,11 @@ def clean(d, model, data, skate=True, h_max=0.03, v_max=0.25):
     out = dict(d)
     out.update({"root_pos": rp, "root_rot": rq[:, [1, 2, 3, 0]], "local_body_pos": local,
                 "record_meta": dict(d.get("record_meta") or {}, cleaned_by="clean_motion.py",
-                                    skate_fix=bool(skate), z_offset=z_off)})
+                                    skate_fix=bool(skate), ground=ground, z_offset=float(z_off.mean()))})
     path_len = lambda p: float(np.linalg.norm(np.diff(p[:, :2], axis=0), axis=1).sum())  # noqa: E731
     report = {
-        "z_offset": z_off, "skate_fix": bool(skate), "h_max": h_max, "v_max": v_max,
+        "z_offset": float(z_off.mean()), "z_offset_range": [float(z_off.min()), float(z_off.max())],
+        "ground": ground, "skate_fix": bool(skate), "h_max": h_max, "v_max": v_max,
         "stance_speed": {"before": stance_speed_stats(before["v"], stance),
                          "after": stance_speed_stats(after["v"], stance_after)},
         "foot_height": {"before": _height_stats(before["h"]), "after": _height_stats(after["h"])},
@@ -155,19 +171,22 @@ def main(argv=None):
     ap.add_argument("--no-skate-fix", dest="skate", action="store_false")
     ap.add_argument("--h_max", type=float, default=0.03)
     ap.add_argument("--v_max", type=float, default=0.25)
+    ap.add_argument("--ground", choices=("perframe", "global"), default="perframe",
+                    help="perframe: 매 프레임 낮은 발을 바닥에(텔레옵), global: 10퍼센타일 단일 오프셋(AMASS)")
     ap.add_argument("--xml", default=str(mc.MJCF_PATH))
     args = ap.parse_args(argv)
     model, data = mc.load_model(args.xml)
     with open(args.pkl, "rb") as f:
         d = pickle.load(f)
-    out, rep = clean(d, model, data, args.skate, args.h_max, args.v_max)
+    out, rep = clean(d, model, data, args.skate, args.h_max, args.v_max, args.ground)
     Path(args.out).parent.mkdir(parents=True, exist_ok=True)
     with open(args.out, "wb") as f:
         pickle.dump(out, f)
     rep_path = Path(args.out).with_suffix(".json")
     rep_path.write_text(json.dumps(rep, indent=2, ensure_ascii=False))
     ss = rep["stance_speed"]
-    print(f"{args.out}: z_off={rep['z_offset']:+.3f} m, 지지발 속도 중앙값 {ss['before']['median']:.3f} → "
+    print(f"{args.out}: ground={args.ground} z_off 평균 {rep['z_offset']:+.3f} m "
+          f"[{rep['z_offset_range'][0]:+.3f}, {rep['z_offset_range'][1]:+.3f}], 지지발 속도 중앙값 {ss['before']['median']:.3f} → "
           f"{ss['after']['median']:.3f} m/s (p90 {ss['before']['p90']:.3f} → {ss['after']['p90']:.3f}), 리포트 {rep_path}")
 
 

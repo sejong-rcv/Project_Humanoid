@@ -75,3 +75,19 @@ def test_cli_writes_report(md, tmp_path):
     cm.main(["--pkl", str(src), "--out", str(out)])
     rep = json.loads((tmp_path / "s.clean.json").read_text())
     assert "stance_speed" in rep and out.exists()
+
+
+def test_perframe_ground_alignment(md):
+    """루트 z 가 ±4 cm 로 출렁이는(발이 같이 뜨고 가라앉는) clip → 프레임별 정렬 후 낮은 발이 항상 바닥."""
+    model, data = md
+    d = synth(model, data, n=120, vx=0.0)
+    t = np.arange(120) / 30.0
+    d["root_pos"][:, 2] += 0.04 * np.sin(2 * np.pi * t / 2.0)
+    out, rep = cm.clean(d, model, data, ground="perframe")
+    assert rep["z_offset_range"][1] - rep["z_offset_range"][0] > 0.06
+    assert abs(rep["foot_height"]["after"]["min"]) < 0.006
+    sup = mc.foot_support(model)
+    h = mc.foot_heights(model, data, sup, out["root_pos"], mc.quat_continuous(out["root_rot"][:, [3, 0, 1, 2]]), out["dof_pos"])
+    assert np.abs(h.min(axis=1)).max() < 0.006
+    _, rep_g = cm.clean(d, model, data, ground="global")
+    assert rep_g["z_offset_range"][0] == rep_g["z_offset_range"][1]
