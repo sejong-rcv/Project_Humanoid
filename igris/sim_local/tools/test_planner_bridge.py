@@ -45,6 +45,47 @@ def test_audit_run(tmp_path):
     sink = pb.AuditSink()
     b = pb.Bridge(pb.StubPlanner(), phi, ic.PayloadBuilder(), sink, pb.ScriptInput(script))
     b.run(realtime=False, duration=3.0)
-    st = sink.stats()
+    st = sink.stats(b.serving.seam_steps)
     assert st["frames"] == 150 and st["limit_violations"] == 0 and st["seam_step_max_rad"] < 0.2
     assert st["foot_min_z_m"] > -0.02 and "realized_speed" in st
+
+
+def test_seam_metric_measures_the_blend_ramp():
+    q = np.zeros((80, 36)); q[:, 3] = 1.0
+    s = pb.Serving(q.copy())
+    for _ in range(10):
+        s.frame()
+    new = q.copy(); new[:, 7] = 0.3                                # 0.3 rad 점프하는 새 플랜
+    s.apply(new, gen_frame=12)                                     # offset = 12 - 10 = 2
+    assert abs(s.seam_steps[-1] - 0.3 / 8) < 1e-6                  # 8 프레임 램프 = 스텝당 0.3/8
+
+
+def test_default_speed_replans_but_zero_speed_does_not():
+    b = pb.Bridge(pb.StubPlanner(), None, None, None, None)
+    b.intent = pb.Intent(mode=2, speed=None, move=np.array([1.0, 0.0])); b.mark_replanned(now=0.0)
+    assert b.need_replan(now=0.5) is False and b.need_replan(now=1.05) is True    # None = 모드 기본 속도
+    b.intent = pb.Intent(mode=2, speed=0.0, move=np.array([1.0, 0.0])); b.mark_replanned(now=0.0)
+    assert b.need_replan(now=5.0) is False                                        # 0 = 명시적 정지
+
+
+def test_intent_g1_speed_and_height_mapping(tmp_path):
+    b = pb.Bridge(pb.StubPlanner(), ic.PhiDecoder(_phi(tmp_path)), None, None, None)
+    b.intent = pb.Intent(mode=2, speed=None)
+    assert b.intent_g1()["target_vel"] == -1.0 and b.intent_g1()["height"] == -1.0
+    b.intent = pb.Intent(mode=2, speed=0.0, height=0.9)
+    g = b.intent_g1()
+    assert g["target_vel"] == 0.0 and abs(g["height"] - (0.9 - b.phi.zb) / b.phi.za) < 1e-12
+    b.intent = pb.Intent(mode=2, speed=0.5)
+    assert abs(b.intent_g1()["target_vel"] - 0.5 / b.phi.s) < 1e-12
+
+
+def test_realized_speed_uses_last_contiguous_run(tmp_path):
+    script = tmp_path / "s.json"
+    script.write_text(json.dumps([{"t": 0, "mode": 0},
+                                  {"t": 1.0, "mode": 2, "speed": 0.5, "move": [1, 0]},
+                                  {"t": 3.0, "mode": 0, "speed": None, "move": [0, 0]}]))
+    sink = pb.AuditSink()
+    b = pb.Bridge(pb.StubPlanner(), ic.PhiDecoder(_phi(tmp_path)), ic.PayloadBuilder(), sink, pb.ScriptInput(script))
+    b.run(realtime=False, duration=5.0)
+    rs = sink.stats(b.serving.seam_steps)["realized_speed"]
+    assert rs["mode0_cmddefault"] < 1e-6 and rs["mode2_cmd0.5"] > 0.4    # idle 은 마지막 구간만 (걷기 제외)

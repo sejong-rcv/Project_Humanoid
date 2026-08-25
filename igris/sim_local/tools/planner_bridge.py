@@ -32,6 +32,7 @@ import motion_common as mc  # noqa: E402
 import igris_codec as ic  # noqa: E402
 
 FPS, PLANNER_HZ, LOOK_AHEAD, BLEND = 50.0, 10.0, 2, 8
+LIMIT_TOL = 0.01          # rad. 참조는 PD 목표일 뿐 — 배포 액션 빌더가 자체 소프트 한계로 클립한다 (감사 R9)
 MODE_SETS = [[0, 1, 2, 3], [4, 5, 6, 7, 8, 14], [9, 10, 11, 12, 13, 15, 16], list(range(17, 27))]
 STATIC_MODES = {0, 4, 5, 6, 7, 9}
 
@@ -90,7 +91,7 @@ class OnnxPlanner:
             "allowed_pred_num_tokens": np.ones((1, 11), np.int64),
         }
         q, n = self.s.run(None, feed)
-        return q[0, : int(n)].astype(np.float64)
+        return q[0, : int(n[0])].astype(np.float64)
 
 
 # ------------------------------------------------------------------ 시간축
@@ -147,10 +148,10 @@ class Serving:
     def apply(self, new50, gen_frame):
         with self.lock:
             offset = max(0, gen_frame - self.current)
-            before = self.buf[min(self.current, len(self.buf) - 1), 7:]
             self.buf = blend(self.buf, self.current, new50, offset)
             self.current = 0
-            self.seam_steps.append(float(np.abs(self.buf[0, 7:] - before).max()))
+            ramp = self.buf[max(0, offset - 1): offset + BLEND + 1, 7:]   # 옛 플랜 마지막 프레임 ~ 램프 끝
+            self.seam_steps.append(float(np.abs(np.diff(ramp, axis=0)).max()) if len(ramp) > 1 else 0.0)
 
 
 # ------------------------------------------------------------------ 입력
@@ -197,8 +198,8 @@ class KeyboardInput:
 
     def poll(self, intent, now):
         while select.select([sys.stdin], [], [], 0)[0]:
-            k = sys.stdin.read(1)
-            if k == "o":
+            k = sys.stdin.read(1).lower()
+            if k in ("", "o"):                     # "" = EOF
                 return True
             elif k in "12345678":
                 modes = MODE_SETS[self.set]
@@ -253,14 +254,15 @@ class AuditSink:
         self.qpos.append(igris_qpos)
 
     def note_intent(self, intent):
-        self.cmd.append((intent.mode, intent.speed if intent.speed else 0.0))
+        self.cmd.append((intent.mode, "default" if intent.speed is None else str(float(intent.speed))))
 
     def stats(self, seam_steps=()):
         q = np.asarray(self.qpos)
         model, data = mc.load_model()
         lo, hi = model.jnt_range[1:, 0], model.jnt_range[1:, 1]
         dof = q[:, 7:]
-        viol = int(((dof < lo - 1e-6) | (dof > hi + 1e-6)).sum())
+        exc = np.maximum(lo - dof, dof - hi)                 # 한계 초과량 (음수 = 여유)
+        viol = int((exc > LIMIT_TOL).sum())
         h = mc.foot_heights(model, data, mc.foot_support(model), q[:, :3], q[:, 3:7], dof)
         v = np.linalg.norm(np.diff(q[:, :2], axis=0), axis=1) * FPS
         jerk = np.abs(np.diff(dof, n=3, axis=0)) * FPS ** 3
@@ -268,10 +270,16 @@ class AuditSink:
               "foot_stance_float_m": float(np.percentile(h.min(1), 10)),
               "jerk_p95": float(np.percentile(jerk, 95)) if len(jerk) else 0.0,
               "seam_step_max_rad": float(max(seam_steps)) if len(seam_steps) else 0.0,
+              "limit_excursion_max_rad": float(exc.max().clip(0.0)),
               "realized_speed": {}}
-        for mode, spd in sorted(set(self.cmd)):
-            idx = [i for i, c in enumerate(self.cmd) if c == (mode, spd)]
-            seg = v[max(idx[0] + 50, 1): idx[-1]] if len(idx) > 100 else v[idx[0]: idx[-1]]
+        last, prev = {}, None                                # 의도별 마지막 연속 구간 [시작, 끝]
+        for i, c in enumerate(self.cmd):
+            if c != prev:
+                last[c] = [i, i]
+            last[c][1] = i
+            prev = c
+        for (mode, spd), (a, b) in sorted(last.items()):
+            seg = v[a + int(FPS) if b - a > int(FPS) else a: b]        # 1 s 정착 구간 제외
             st["realized_speed"][f"mode{mode}_cmd{spd}"] = float(seg.mean()) if len(seg) else 0.0
         if self.out:
             np.savez(self.out, qpos=q, **{k: v for k, v in st.items() if not isinstance(v, dict)})
@@ -290,7 +298,7 @@ class Bridge:
     def intent_g1(self):
         it = self.intent
         s, za, zb = (self.phi.s, self.phi.za, self.phi.zb) if self.phi else (1.0, 1.0, 0.0)
-        return {"mode": it.mode, "target_vel": (it.speed / s) if it.speed else -1.0,
+        return {"mode": it.mode, "target_vel": -1.0 if it.speed is None else it.speed / s,
                 "move": list(map(float, it.move)), "face": list(map(float, it.face)),
                 "height": ((it.height - zb) / za) if it.height is not None else -1.0}
 
@@ -298,7 +306,7 @@ class Bridge:
         key = self.intent.key()
         if key != self.last_key:
             return True
-        if self.intent.mode in STATIC_MODES or not self.intent.speed or not np.any(self.intent.move):
+        if self.intent.mode in STATIC_MODES or self.intent.speed == 0 or not np.any(self.intent.move):
             return False
         return now - self.last_replan_t >= replan_interval(self.intent.mode)
 
@@ -356,13 +364,15 @@ def main():
     ap.add_argument("--redis_host", default="127.0.0.1"); ap.add_argument("--redis_port", type=int, default=6379)
     a = ap.parse_args()
     planner = OnnxPlanner(a.model, a.provider) if a.model else StubPlanner()
-    inp = KeyboardInput() if a.keyboard else (ScriptInput(a.script) if a.script else None)
+    inp = None if a.keyboard else (ScriptInput(a.script) if a.script else None)
     sink = AuditSink(a.out) if a.audit else RedisSink(a.redis_host, a.redis_port)
     b = Bridge(planner, ic.PhiDecoder(a.phi), ic.PayloadBuilder(), sink, inp)
     try:
+        if a.keyboard:
+            b.inp = inp = KeyboardInput()          # 터미널 raw 모드는 finally 로만 복구된다
         b.run(realtime=not a.audit, duration=a.duration)
     finally:
-        if a.keyboard:
+        if inp is not None and a.keyboard:
             inp.close()
     if a.audit:
         print(json.dumps(sink.stats(b.serving.seam_steps), indent=1))
