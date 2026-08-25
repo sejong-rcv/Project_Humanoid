@@ -184,7 +184,7 @@ def _rot(v, ang):
 
 class KeyboardInput:
     """상류 keyboard.md 바인딩 부분집합. 모멘텀 없음(키 = 즉시 설정, R = 정지)."""
-    HELP = "(플래너는 idle 로 이미 가동) 1/2/3 slowWalk/walk/run | N/P 모션세트 | W/S 전후 | A/D 헤딩±15° | ,/. 스트레이프 | Q/E 제자리회전±30° | 9/0 속도 | -/= 높이 | R 정지 | O 종료"
+    HELP = "(플래너는 idle 로 이미 가동) 1/2/3/4 = 현재 세트의 1~4번 모드 (기본 세트: idle/slowWalk/walk/run) | N/P 모션세트 | W/S 전후 | A/D 헤딩±15° | ,/. 스트레이프 | Q/E 제자리회전±30° | 9/0 속도 | -/= 높이 | R 정지 | O 종료"
 
     def __init__(self):
         self.fd = sys.stdin.fileno()
@@ -243,6 +243,9 @@ class RedisSink:
 
     def push(self, payload, dof31, igris_qpos):
         qpos = np.concatenate([np.asarray(payload["root_pos"][0]), np.asarray(payload["root_rot"][0]), dof31])
+        # 발행 시각 도장. redis_to_ros2_bridge 는 |t_action - record_meta.unix_ms| > stale_warn_ms(150) 면
+        # 프레임을 버리고 keybody_pos_local 이 빈 기본 프레임으로 대체한다 → 정책 action_hz=0.
+        payload["record_meta"]["unix_ms"] = int(time.time() * 1000)
         self.pub.publish_action(self.empty, self.empty, self.empty, None, qpos=qpos, retarget_frame=payload)
 
 
