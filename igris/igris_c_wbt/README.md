@@ -60,3 +60,24 @@ NPZ=/home/rcv/workspace/Project_Humanoid/igris/retargeting/npz/box_pickup_clean.
 | 학생 증류 **배포 게인** (`box_student_deploy`, 52 min) | behavior loss 0.022. **평가(배포 게인 env): 생존 100 %, anchor 5.8 cm, body 4.1 cm.** 그러나 sim_local 에서는 여전히 인계 직후 붕괴 |
 | 원인 좁히기 (`play.py --start_default / --action_delay`) | HOME 자세에서 시작: 생존 **100 %**(초기 자세 아님). 액션 지연 2 스텝(40 ms): 95 %, **5 스텝(100 ms): 0 %** → **지연 취약**이 원인. sim 컨트롤러 중력보상 OFF 는 HOME 기립 자체가 안 돼 실험 불가 |
 | 대응 | `*-Delay-v0`: 배포 게인 explicit PD(`DelayedPDActuatorCfg`, τ=kp·e−kd·q̇, effort 클리핑) + env 별 지연 0~20 물리스텝(0~100 ms) 무작위화로 교사·학생 재학습 (로브로스도 DelayedDCMotor 0~10 스텝) |
+
+## ③1단계 종합 (2026-08-26 02:20) — 학습은 되나 배포 sim 갭이 남음
+
+| 구성 | Isaac 평가 (100 env, 생존율) | sim_local (C++ 노드 + MuJoCo) |
+|---|---|---|
+| 교사 PPO 학습게인 (암시 PD) | **100 %** (body 3.3 cm) | — |
+| 학생 증류 학습게인 | 100 % (body 3.5 cm) | 인계 직후 붕괴 z 0.16 |
+| 학생 증류 배포게인(action.yaml kp/kd) | 100 % (body 4.1 cm) | 붕괴 z 0.12 |
+| 학생 증류 배포게인+지연강건(explicit PD, 0~100 ms) | 96 % (body 6.2 cm) | 붕괴 z 0.13 |
+
+**진단(모두 실측):** ① 관측 규약은 C++ 추론 로그와 Isaac 관측이 기립 구간 12 항 전부 정합 → 관측 아님.
+② `--start_default`(HOME 자세 시작) Isaac 생존 100 % → 초기 자세 아님. ③ Isaac `--action_delay 5스텝(100 ms)`
+생존 0 % 였으나, 지연 0~100 ms 무작위화로 재학습한 학생도 sim_local 은 여전히 붕괴 → 지연 단독 아님.
+**남은 원인 = Isaac 의 (암시/explicit) PD 액추에이터가 배포 동역학과 다르다**: sim_local 은 C++ 300 Hz 컨트롤러
++ 중력보상 + MuJoCo `<position kp=2000>` 경로. 로브로스 배포 정책은 `DelayedDCMotorWithSlack`(지연 10 스텝
++ 슬랙 + 점성마찰 + 토크-속도 포락선)으로 학습됐다 — MVP 의 암시 PD 로는 이 sim-to-sim 갭을 못 메운다
+(설계 스펙 §11 리스크 "암시 PD ≠ 로브로스 DC모터, 실기 전 후속 스펙"의 실현).
+
+**결론:** 학습 env·교사 PPO·학생 증류·ONNX·C++ 로드까지 파이프라인 전부 검증. Isaac 안에서는 잘 추종(생존
+94~100 %). 남은 것은 배포 sim 과의 동역학 일치(액추에이터 모델) — 별도 후속 작업. box_pickup 클립엔 스텝 회전이
+없어 2단계(AMASS 혼합)로 스텝을 가르치는 건 이 갭 해결 후가 효율적.
