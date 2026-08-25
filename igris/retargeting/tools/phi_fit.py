@@ -27,7 +27,9 @@ def fit_affine(x, y):
     A = np.stack([x, np.ones_like(x)], 1)
     (a, b), *_ = np.linalg.lstsq(A, y, rcond=None)
     resid = y - (a * x + b)
-    r2 = 1.0 - resid.var() / max(y.var(), 1e-12)
+    if y.var() < 1e-12:      # 상수 열(죽은/얼어붙은 관절)은 설명할 분산이 없다 → 게이트가 잡도록 R²=0
+        return float(a), float(b), 0.0
+    r2 = 1.0 - resid.var() / y.var()
     return float(a), float(b), float(r2)
 
 
@@ -117,9 +119,14 @@ def main():
     out.with_suffix(".report.json").write_text(json.dumps(report, indent=1))
     low = {k: v for k, v in report["arm_r2"].items() if v < a.min_r2_arm}
     print(json.dumps({"root": report["root"], "waist": report["waist"], "excluded": len(report["excluded"]),
-                      "arm_r2_below_gate": low}, indent=1))
+                      "n_ratio_clips": report["n_ratio_clips"], "arm_r2_below_gate": low}, indent=1))
+    fails = []
     if low:
-        print("GATE FAIL: 팔 R² 미달", file=sys.stderr); sys.exit(1)
+        fails.append("GATE FAIL: 팔 R² 미달")
+    if report["n_ratio_clips"] == 0:      # s_xy 가 조용히 1.0 으로 떨어진 경우
+        fails.append("GATE FAIL: 루트 보폭비를 낼 보행 clip 없음(경로 ≥ 1 m)")
+    if fails:
+        print("\n".join(fails), file=sys.stderr); sys.exit(1)
 
 
 if __name__ == "__main__":

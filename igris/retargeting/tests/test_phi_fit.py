@@ -1,5 +1,9 @@
+import json
+import sys
+
 import numpy as np
 import pickle
+import pytest
 
 import motion_common as mc
 import igris_codec as ic
@@ -54,3 +58,27 @@ def test_branch_flip_clip_excluded(tmp_path):
     g1_names = mc.mjcf_joint_names(mc.load_model(pf.G1_XML)[0])
     phi, report = pf.fit_pairs(pairs, ig_names, g1_names)
     assert [e["name"] for e in report["excluded"]] == ["clip2"]
+
+
+def test_dead_column_r2_zero():
+    """상수 열은 resid.var()=0 이라 예전엔 R²=1 로 게이트를 통과했다."""
+    a, b, r2 = pf.fit_affine(np.linspace(0, 1, 50), np.full(50, 0.3))
+    assert r2 == 0.0 and abs(a) < 1e-9 and abs(b - 0.3) < 1e-9
+
+
+def test_no_ratio_clips_fails_gate(tmp_path, capsys, monkeypatch):
+    """보폭비 표본이 없으면 s_xy 가 조용히 1.0 이 되므로 CLI 가 실패해야 한다."""
+    pairs = [_synthetic_pair(tmp_path, k) for k in range(2)]
+    for pr in pairs:                                    # xy 경로를 1 m 아래(3.0 → 0.3)로 줄인다
+        for key in ("igris", "g1"):
+            d = pickle.load(open(pr[key], "rb"))
+            d["root_pos"][:, 0] *= 0.1
+            pickle.dump(d, open(pr[key], "wb"))
+    pj = tmp_path / "pairs.json"
+    pj.write_text(json.dumps({"pairs": pairs, "excluded": []}))
+    monkeypatch.setattr(sys, "argv", ["phi_fit.py", "--pairs", str(pj), "--out", str(tmp_path / "phi.json")])
+    with pytest.raises(SystemExit) as e:
+        pf.main()
+    assert e.value.code == 1
+    cap = capsys.readouterr()
+    assert '"n_ratio_clips": 0' in cap.out and "보행 clip 없음" in cap.err
