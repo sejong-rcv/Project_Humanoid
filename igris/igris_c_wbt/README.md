@@ -51,3 +51,4 @@ NPZ=/home/rcv/workspace/Project_Humanoid/igris/retargeting/npz/box_pickup_clean.
 | pytest | 16 passed |
 | env 스모크 (Eval / PPO env) | policy 130 / critic 256 / student 1601, 800 스텝 완주 |
 | 운동학 재생 (`replay_npz.py`, box_pickup_clean) | body_pos_b 오차 mean 0.15 cm / max 0.88 cm, joint 오차 mean 0.007 rad |
+| 교사 PPO 스모크 300 iter (4096 env, box_pickup_clean) | mean reward −1.1→17.4, 에피소드 길이 18→393 스텝, 10 s 완주율 2%→48%, 48k fps, 2.0–2.4 s/iter (3000 iter ≈ 1.75 h) |
