@@ -236,11 +236,11 @@
  "root": {
   "s_xy": 0.8709350101121469,
   "z_a": 0.8313369230358709,
-  "z_b": 0.24958945093714008
+  "z_b": 0.2629023131444977
  },
  "intent": {
   "v_scale": 1.148191298305064
  },
  "wrists": "keyframe_default",
- "sha256_of_tables": "cdfb2fd235013eae8a319e8845d8f642661f095581dee498a11be9cf0943e7ca"
+ "sha256_of_tables": "fd7f8239e6ebf1f5be70450a9302f78a877c7e1b21e5835d5274a14cae3ddfd6"
 }

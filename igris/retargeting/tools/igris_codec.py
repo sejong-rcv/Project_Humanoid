@@ -133,6 +133,17 @@ def closed_form_predict(q_g1):
 class PhiDecoder:
     def __init__(self, phi_path):
         self.d = json.loads(Path(phi_path).read_text())
+        self._init_from_dict()
+
+    @classmethod
+    def from_dict(cls, d):
+        """파일 없이 계수 dict 로 디코더를 만든다 (보정 루프용)."""
+        self = cls.__new__(cls)
+        self.d = d
+        self._init_from_dict()
+        return self
+
+    def _init_from_dict(self):
         self.a = {j["igris"]: float(j["a"]) for j in self.d["joints"]}
         self.b = {j["igris"]: float(j["b"]) for j in self.d["joints"]}
         self.waist_affine = self.d.get("waist", {}).get("mode") == "affine"

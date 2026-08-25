@@ -34,8 +34,9 @@ def _synthetic_pair(tmp_path, k, T=300, seed=0):
     root_g = np.stack([t * 0.5, np.zeros(T), 0.79 + 0.02 * np.sin(t)], 1)
     root_i = root_g.copy(); root_i[:, :2] *= 1.1; root_i[:, 2] = 1.127 * root_g[:, 2] + 0.0
     pi, pg = tmp_path / f"i{k}.pkl", tmp_path / f"g{k}.pkl"
-    pickle.dump({"fps": 50.0, "root_pos": root_i, "dof_pos": qi}, open(pi, "wb"))
-    pickle.dump({"fps": 50.0, "root_pos": root_g, "dof_pos": qg}, open(pg, "wb"))
+    quat = np.tile([0.0, 0.0, 0.0, 1.0], (T, 1))        # root_rot 은 AMASS 스키마와 같은 xyzw
+    pickle.dump({"fps": 50.0, "root_pos": root_i, "root_rot": quat, "dof_pos": qi}, open(pi, "wb"))
+    pickle.dump({"fps": 50.0, "root_pos": root_g, "root_rot": quat, "dof_pos": qg}, open(pg, "wb"))
     return {"name": f"clip{k}", "igris": str(pi), "g1": str(pg)}
 
 
@@ -90,3 +91,16 @@ def test_no_ratio_clips_fails_gate(tmp_path, capsys, monkeypatch):
     assert e.value.code == 1
     cap = capsys.readouterr()
     assert '"n_ratio_clips": 0' in cap.out and "보행 clip 없음" in cap.err
+
+
+def test_calibrate_root_z_puts_stance_feet_at_float(tmp_path):
+    pairs = [_synthetic_pair(tmp_path, k) for k in range(2)]
+    g1_names = mc.mjcf_joint_names(mc.load_model(pf.G1_XML)[0])
+    ig_names = mc.mjcf_joint_names(mc.load_model()[0])
+    phi, report = pf.fit_pairs(pairs, ig_names, g1_names)
+    # G1 기립 기본자세 프레임 50개를 디코드 → 발 높이 p10 이 정확히 float_target 에 오도록 z_b 이동
+    q = np.zeros((50, 36)); q[:, 2] = ic.G1_DEFAULT_HEIGHT; q[:, 3] = 1.0; q[:, 7:] = ic.G1_DEFAULT29
+    phi2, info = pf.calibrate_root_z(dict(phi, root=dict(phi["root"])), q, float_target=0.01)
+    assert abs(info["p10_after"] - 0.01) < 1e-6
+    assert abs(phi2["root"]["z_b"] - phi["root"]["z_b"] - info["z_b_shift"]) < 1e-9
+    assert abs(info["z_b_shift"] - (0.01 - info["p10_before"])) < 1e-9

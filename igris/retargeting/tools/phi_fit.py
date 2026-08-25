@@ -56,6 +56,10 @@ def _group_rms(names, pred, post, joints, QI, QG, jidx):
     }
 
 
+def sha256_of_tables(phi):
+    return hashlib.sha256(json.dumps({k: phi[k] for k in ("joints", "closed_form", "root")}, sort_keys=True).encode()).hexdigest()
+
+
 def fit_pairs(pairs, igris_names, g1_names, min_corr=0.9, min_path=1.0):
     ig_cols = mc.index_map(igris_names, mc.POLICY_JOINT_NAMES)
     g1_cols = mc.index_map(g1_names, [ic.G1_OF[n] for n in mc.POLICY_JOINT_NAMES])
@@ -108,7 +112,7 @@ def fit_pairs(pairs, igris_names, g1_names, min_corr=0.9, min_path=1.0):
         "intent": {"v_scale": 1.0 / s_xy},
         "wrists": "keyframe_default",
     }
-    phi["sha256_of_tables"] = hashlib.sha256(json.dumps({k: phi[k] for k in ("joints", "closed_form", "root")}, sort_keys=True).encode()).hexdigest()
+    phi["sha256_of_tables"] = sha256_of_tables(phi)
     shoulders = ic.GROUPS["shoulder_Left"] + ic.GROUPS["shoulder_Right"]
     report = {
         "kept": kept, "excluded": excluded, "frames": int(len(QI)), "n_ratio_clips": len(ratios),
@@ -121,6 +125,42 @@ def fit_pairs(pairs, igris_names, g1_names, min_corr=0.9, min_path=1.0):
     return phi, report
 
 
+def decoded_foot_min_z(phi, q_g1_36):
+    """phi 로 디코드한 프레임의 두 발 최저 z (T,) — pelvis MJCF FK."""
+    dec = ic.PhiDecoder.from_dict(phi)
+    model, data = mc.load_model()
+    names = mc.mjcf_joint_names(model)
+    root_pos, root_quat, joints = dec.decode(q_g1_36)
+    _, _, key = mc.keyframe_pose(model)
+    dof = np.tile(key, (len(root_pos), 1))
+    for n, v in joints.items():
+        dof[:, names.index(n)] = v
+    h = mc.foot_heights(model, data, mc.foot_support(model), root_pos, root_quat, dof)
+    return h.min(axis=1)
+
+
+def calibrate_root_z(phi, q_g1_36, float_target=0.01):
+    """디코드 FK 의 스탠스 발(프레임별 최저 z 의 10 백분위)이 float_target 에 오도록 z_b 만 옮긴다."""
+    p10 = float(np.percentile(decoded_foot_min_z(phi, q_g1_36), 10))
+    shift = float_target - p10
+    phi["root"]["z_b"] = float(phi["root"]["z_b"] + shift)
+    p10_after = float(np.percentile(decoded_foot_min_z(phi, q_g1_36), 10))
+    return phi, {"p10_before": p10, "p10_after": p10_after, "float_target": float_target, "z_b_shift": shift}
+
+
+def kept_g1_frames(pairs, kept, g1_names, stride=5):
+    """kept 클립의 G1 pkl → 플래너 규약 (T,36) qpos (root_rot 은 xyzw → wxyz)."""
+    cols = mc.index_map(g1_names, ic.G1_MJ29)
+    out = []
+    for pr in pairs:
+        if pr["name"] not in kept:
+            continue
+        d = pickle.load(open(pr["g1"], "rb"))
+        out.append(np.concatenate([np.asarray(d["root_pos"]), np.asarray(d["root_rot"])[:, [3, 0, 1, 2]],
+                                   np.asarray(d["dof_pos"])[:, cols]], 1)[::stride])
+    return np.concatenate(out)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--pairs", required=True)
@@ -128,11 +168,16 @@ def main():
     ap.add_argument("--min_corr", type=float, default=0.9)
     ap.add_argument("--min_r2_arm", type=float, default=0.95)
     ap.add_argument("--max_rms_shoulder", type=float, default=0.12)
+    ap.add_argument("--float", type=float, default=0.01, help="스탠스 발 부유 목표 (m)")
+    ap.add_argument("--no_foot_calib", action="store_true")
     a = ap.parse_args()
     pairs = json.loads(Path(a.pairs).read_text())["pairs"]
     ig_names = mc.mjcf_joint_names(mc.load_model()[0])
     g1_names = mc.mjcf_joint_names(mc.load_model(G1_XML)[0])
     phi, report = fit_pairs(pairs, ig_names, g1_names, a.min_corr)
+    if not a.no_foot_calib:      # 관절 아핀이 다리 길이를 바꾸므로 루트 z 는 디코드 FK 발 높이로 다시 맞춘다
+        phi, report["foot_calib"] = calibrate_root_z(phi, kept_g1_frames(pairs, set(report["kept"]), g1_names), a.float)
+        phi["sha256_of_tables"] = sha256_of_tables(phi)
     out = Path(a.out); out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(phi, indent=1))
     out.with_suffix(".report.json").write_text(json.dumps(report, indent=1))
@@ -146,7 +191,8 @@ def main():
         fails.append(f"GATE FAIL: 팔꿈치 R² < {a.min_r2_arm}")
     if report["n_ratio_clips"] == 0:      # s_xy 가 조용히 1.0 으로 떨어진 경우
         fails.append("GATE FAIL: 루트 보폭비를 낼 보행 clip 없음(경로 ≥ 1 m)")
-    print(json.dumps({"root": report["root"], "waist": report["waist"], "shoulder_rms": shoulder_rms,
+    print(json.dumps({"root": report["root"], "z_b_calibrated": phi["root"]["z_b"],
+                      "foot_calib": report.get("foot_calib"), "waist": report["waist"], "shoulder_rms": shoulder_rms,
                       "elbow_r2": elbow_r2, "shoulder_r2": {k: v for k, v in report["arm_r2"].items() if "Shoulder" in k},
                       "excluded": len(report["excluded"]), "n_ratio_clips": report["n_ratio_clips"],
                       "gate": "fail" if fails else "pass"}, indent=1))

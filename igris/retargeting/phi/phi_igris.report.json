@@ -296,5 +296,11 @@
   "Joint_Shoulder_Yaw_Right": 0.7873163272465898,
   "Joint_Elbow_Pitch_Left": 0.9962870392634429,
   "Joint_Elbow_Pitch_Right": 0.9926450033772299
+ },
+ "foot_calib": {
+  "p10_before": -0.003312862207357622,
+  "p10_after": 0.0100000000000001,
+  "float_target": 0.01,
+  "z_b_shift": 0.013312862207357622
  }
 }
