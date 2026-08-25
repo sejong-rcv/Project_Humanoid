@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from isaaclab.utils import configclass
 
-from igris_c_wbt.assets.igris_c import IGRIS_C_WBT_CFG
+from igris_c_wbt.assets.igris_c import IGRIS_C_WBT_CFG, IGRIS_C_WBT_DEPLOY_CFG
 from igris_c_wbt.tasks.tracking.tracking_env_cfg import TrackingEnvCfg
 
 
@@ -36,3 +36,25 @@ class IgrisTrackingFlatEvalEnvCfg(TrackingEnvCfg):
         self.scene.num_envs = 100
         self.commands.motion.eval_mode = True
         self.events.push_robot = None
+
+
+# ---- 배포 게인(action.yaml kp/kd) 변형
+@configclass
+class IgrisTrackingFlatDeployEnvCfg(IgrisTrackingFlatEnvCfg):
+    def __post_init__(self):
+        super().__post_init__()
+        self.scene.robot = IGRIS_C_WBT_DEPLOY_CFG
+
+
+@configclass
+class IgrisTrackingFlatDistillDeployEnvCfg(IgrisTrackingFlatDistillEnvCfg):
+    def __post_init__(self):
+        super().__post_init__()
+        self.scene.robot = IGRIS_C_WBT_DEPLOY_CFG
+
+
+@configclass
+class IgrisTrackingFlatEvalDeployEnvCfg(IgrisTrackingFlatEvalEnvCfg):
+    def __post_init__(self):
+        super().__post_init__()
+        self.scene.robot = IGRIS_C_WBT_DEPLOY_CFG

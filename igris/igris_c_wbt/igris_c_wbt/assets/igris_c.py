@@ -104,3 +104,42 @@ IGRIS_C_WBT_CFG = ArticulationCfg(
     actuators=IGRIS_C_WBT_ACTUATORS,
     soft_joint_pos_limit_factor=0.98,
 )
+
+
+# ---------------------------------------------------------------- 배포 게인 (sim_local/action_wrist_hold.yaml kp/kd 를 관절별로)
+# C++ 노드가 LowCmd 로 보내는 PD 게인. 학습 stiffness(explicit 값)와 허리·고관절 yaw·어깨·팔꿈치·발목에서 크게 다르다
+# (60.76 vs 121.5, 100 vs 660/231, 55 vs 93/78). 배포 sim(MuJoCo+컨트롤러)과 같은 PD 로 학습하기 위한 cfg.
+DEPLOY_KP = {".*Waist_Yaw.*": 60.757285, ".*Waist_Roll.*": 100.0, ".*Waist_Pitch.*": 100.0,
+             ".*Hip_Pitch.*": 118.435253, ".*Hip_Roll.*": 122.136354, ".*Hip_Yaw.*": 60.757285, ".*Knee.*": 118.435253,
+             ".*Ankle_Pitch.*": 55.0, ".*Ankle_Roll.*": 55.0,
+             ".*_Shoulder_.*": 60.757285, ".*_Elbow_.*": 60.757285, "Joint_Wrist_.*": 30.0}
+DEPLOY_KD = {".*Waist_Yaw.*": 4.297699, ".*Waist_Roll.*": 5.5, ".*Waist_Pitch.*": 5.5,
+             ".*Hip_Pitch.*": 15.079645, ".*Hip_Roll.*": 10.367256, ".*Hip_Yaw.*": 4.297699, ".*Knee.*": 15.079645,
+             ".*Ankle_Pitch.*": 9.0, ".*Ankle_Roll.*": 9.0,
+             ".*_Shoulder_.*": 4.297699, ".*_Elbow_.*": 4.297699, "Joint_Wrist_.*": 3.0}
+
+
+def _with_deploy_gains(actuators: dict) -> dict:
+    out = {}
+    for name, cfg in actuators.items():
+        if name == "hands":
+            out[name] = cfg
+            continue
+        kp = {k: v for k, v in DEPLOY_KP.items() if any(_re.fullmatch(k, j) or _re.match(k, j) for j in _expand(cfg.joint_names_expr))}
+        kd = {k: v for k, v in DEPLOY_KD.items() if k in kp}
+        out[name] = cfg.replace(stiffness=kp, damping=kd)
+    return out
+
+
+import re as _re  # noqa: E402
+
+_JOINT_UNIVERSE = STUDENT_JOINT_NAMES + ("Joint_Wrist_Yaw_Left", "Joint_Wrist_Roll_Left", "Joint_Wrist_Pitch_Left",
+                                         "Joint_Wrist_Yaw_Right", "Joint_Wrist_Roll_Right", "Joint_Wrist_Pitch_Right")
+
+
+def _expand(exprs):
+    return [j for j in _JOINT_UNIVERSE if any(_re.fullmatch(e, j) for e in exprs)]
+
+
+IGRIS_C_WBT_DEPLOY_ACTUATORS = _with_deploy_gains(IGRIS_C_WBT_ACTUATORS)
+IGRIS_C_WBT_DEPLOY_CFG = IGRIS_C_WBT_CFG.replace(actuators=IGRIS_C_WBT_DEPLOY_ACTUATORS)

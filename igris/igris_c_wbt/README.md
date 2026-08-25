@@ -53,3 +53,5 @@ NPZ=/home/rcv/workspace/Project_Humanoid/igris/retargeting/npz/box_pickup_clean.
 | 운동학 재생 (`replay_npz.py`, box_pickup_clean) | body_pos_b 오차 mean 0.15 cm / max 0.88 cm, joint 오차 mean 0.007 rad |
 | 교사 PPO 스모크 300 iter (4096 env, box_pickup_clean) | mean reward −1.1→17.4, 에피소드 길이 18→393 스텝, 10 s 완주율 2%→48%, 48k fps, 2.0–2.4 s/iter (3000 iter ≈ 1.75 h) |
 | 교사 PPO 3000 iter (`box_teacher`, 1h43m) | 학습 말 mean reward 33.7, 10 s 완주율 97.4 %, body_pos 오차 4.4 cm, anchor_pos 0.136 m. **평가(100 env, clip 처음부터): 생존 100 %, anchor_pos 5.9 cm, body_pos 3.3 cm, joint 오차 노름 0.74 rad** |
+| 학생 증류 1500 iter (`box_student`, 51 min) | behavior loss 2.5→0.018, 10 s 완주율 97.9 %. **평가: 생존 100 %, anchor_pos 7.3 cm, body_pos 3.5 cm.** ONNX `obs[1,1601]→actions[1,23]` opset 18, 메타 13 키 |
+| **sim_local 재생 (C++ 노드 + MuJoCo, 학습 게인 학생)** | C++ 로드 OK(`action_hz=51`)이나 **LOW 인계 직후 붕괴**(z 0.885→0.16). 원인: `action.yaml` 배포 kp/kd 가 학습 stiffness 의 절반(허리 yaw·고관절 yaw·팔 60.8 vs 121.5, 허리 roll/pitch 100 vs 660/231, 발목 55 vs 93/78). **같은 학생을 Isaac Lab 에서 배포 게인(`Igris-Tracking-Flat-Eval-Deploy-v0`)으로 평가하면 생존 100 % → 5 %** → 게인 불일치로 확정. 대응: 배포 게인 env(`*-Deploy-v0`)로 교사·학생 재학습 |

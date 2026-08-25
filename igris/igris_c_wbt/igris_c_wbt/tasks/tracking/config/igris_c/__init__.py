@@ -31,3 +31,15 @@ gym.register(
         "rsl_rl_distillation_cfg_entry_point": f"{__name__}.agents.rsl_rl_distillation_cfg:IgrisTrackingDistillationRunnerCfg",
     },
 )
+
+for _suffix, _cls in (("", "IgrisTrackingFlatDeployEnvCfg"), ("-Distill", "IgrisTrackingFlatDistillDeployEnvCfg"), ("-Eval", "IgrisTrackingFlatEvalDeployEnvCfg")):
+    gym.register(
+        id=f"Igris-Tracking-Flat{_suffix}-Deploy-v0",
+        entry_point="isaaclab.envs:ManagerBasedRLEnv",
+        disable_env_checker=True,
+        kwargs={
+            "env_cfg_entry_point": f"{__name__}.flat_env_cfg:{_cls}",
+            "rsl_rl_cfg_entry_point": f"{__name__}.agents.rsl_rl_ppo_cfg:IgrisTrackingPPORunnerCfg",
+            "rsl_rl_distillation_cfg_entry_point": f"{__name__}.agents.rsl_rl_distillation_cfg:IgrisTrackingDistillationRunnerCfg",
+        },
+    )
