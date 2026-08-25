@@ -52,3 +52,4 @@ NPZ=/home/rcv/workspace/Project_Humanoid/igris/retargeting/npz/box_pickup_clean.
 | env 스모크 (Eval / PPO env) | policy 130 / critic 256 / student 1601, 800 스텝 완주 |
 | 운동학 재생 (`replay_npz.py`, box_pickup_clean) | body_pos_b 오차 mean 0.15 cm / max 0.88 cm, joint 오차 mean 0.007 rad |
 | 교사 PPO 스모크 300 iter (4096 env, box_pickup_clean) | mean reward −1.1→17.4, 에피소드 길이 18→393 스텝, 10 s 완주율 2%→48%, 48k fps, 2.0–2.4 s/iter (3000 iter ≈ 1.75 h) |
+| 교사 PPO 3000 iter (`box_teacher`, 1h43m) | 학습 말 mean reward 33.7, 10 s 완주율 97.4 %, body_pos 오차 4.4 cm, anchor_pos 0.136 m. **평가(100 env, clip 처음부터): 생존 100 %, anchor_pos 5.9 cm, body_pos 3.3 cm, joint 오차 노름 0.74 rad** |
