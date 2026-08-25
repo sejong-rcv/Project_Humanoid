@@ -26,8 +26,9 @@ def test_initial_probabilities_follow_clip_weights():
 
 def test_failures_raise_bin_probability_but_keep_floor():
     s = make()
-    s.record_failures(torch.tensor([160, 170, 180] * 40))     # bin 3 에 실패 120건
-    s.update_ema()
+    for _ in range(50):                                       # bin 3 에 매 갱신 실패 120건 × 50회 (EMA α=0.001)
+        s.record_failures(torch.tensor([160, 170, 180] * 40))
+        s.update_ema()
     p = s.probabilities()
     assert p[3].item() > 0.9
     assert (p > 0).all()
