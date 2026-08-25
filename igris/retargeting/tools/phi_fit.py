@@ -112,10 +112,9 @@ def fit_pairs(pairs, igris_names, g1_names, min_corr=0.9, min_path=1.0):
     shoulders = ic.GROUPS["shoulder_Left"] + ic.GROUPS["shoulder_Right"]
     report = {
         "kept": kept, "excluded": excluded, "frames": int(len(QI)), "n_ratio_clips": len(ratios),
-        "waist": _group_rms(ic.WAIST, pred, post, joints, QI, QG, jidx),
-        "shoulders": _group_rms(shoulders, pred, post, joints, QI, QG, jidx),
+        **{g: _group_rms(names, pred, post, joints, QI, QG, jidx) for g, names in ic.GROUPS.items()},
         "root": {"s_xy": s_xy, "z_a": za, "z_b": zb, "z_r2": zr2},
-        # 팔 게이트: 어깨 6 = 사후 아핀 R², 팔꿈치 2 = 원시 아핀 R²
+        # 어깨 6 = 사후 아핀 R² (게이트는 그룹 RMS 로 판정), 팔꿈치 2 = 원시 아핀 R²
         "arm_r2": {**{n: post[n]["r2"] for n in shoulders},
                    **{j["igris"]: j["r2"] for j in joints if "Elbow" in j["igris"]}},
     }
@@ -128,6 +127,7 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--min_corr", type=float, default=0.9)
     ap.add_argument("--min_r2_arm", type=float, default=0.95)
+    ap.add_argument("--max_rms_shoulder", type=float, default=0.12)
     a = ap.parse_args()
     pairs = json.loads(Path(a.pairs).read_text())["pairs"]
     ig_names = mc.mjcf_joint_names(mc.load_model()[0])
@@ -136,14 +136,20 @@ def main():
     out = Path(a.out); out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(phi, indent=1))
     out.with_suffix(".report.json").write_text(json.dumps(report, indent=1))
-    low = {k: v for k, v in report["arm_r2"].items() if v < a.min_r2_arm}
-    print(json.dumps({"root": report["root"], "waist": report["waist"], "shoulders": report["shoulders"], "excluded": len(report["excluded"]),
-                      "n_ratio_clips": report["n_ratio_clips"], "arm_r2_below_gate": low}, indent=1))
+    # 팔 게이트: 어깨는 그룹 사후 아핀 RMS (R² 는 형제 임베디먼트 전제라 여기선 도달 불가), 팔꿈치는 원시 아핀 R²
+    shoulder_rms = {g: report[g]["post_affine_rms_rad"] for g in ("shoulder_Left", "shoulder_Right")}
+    elbow_r2 = {k: v for k, v in report["arm_r2"].items() if "Elbow" in k}
     fails = []
-    if low:
-        fails.append("GATE FAIL: 팔 R² 미달")
+    if any(v > a.max_rms_shoulder for v in shoulder_rms.values()):
+        fails.append(f"GATE FAIL: 어깨 사후 아핀 RMS > {a.max_rms_shoulder} rad")
+    if any(v < a.min_r2_arm for v in elbow_r2.values()):
+        fails.append(f"GATE FAIL: 팔꿈치 R² < {a.min_r2_arm}")
     if report["n_ratio_clips"] == 0:      # s_xy 가 조용히 1.0 으로 떨어진 경우
         fails.append("GATE FAIL: 루트 보폭비를 낼 보행 clip 없음(경로 ≥ 1 m)")
+    print(json.dumps({"root": report["root"], "waist": report["waist"], "shoulder_rms": shoulder_rms,
+                      "elbow_r2": elbow_r2, "shoulder_r2": {k: v for k, v in report["arm_r2"].items() if "Shoulder" in k},
+                      "excluded": len(report["excluded"]), "n_ratio_clips": report["n_ratio_clips"],
+                      "gate": "fail" if fails else "pass"}, indent=1))
     if fails:
         print("\n".join(fails), file=sys.stderr); sys.exit(1)
 

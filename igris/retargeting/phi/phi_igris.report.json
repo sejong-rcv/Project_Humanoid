@@ -36,8 +36,6 @@
   "ACCAD/Male2Running_c3d/C6_-_stand_to_run_backwards_stageii",
   "ACCAD/Male2Running_c3d/C8_-_run_backwards_to_stand_stageii",
   "ACCAD/Male2Walking_c3d/B10_-__Walk_turn_left_45_stageii",
-  "ACCAD/Male2Walking_c3d/B18_-__Walk_to_leap_to_walk_t2_stageii",
-  "ACCAD/Male2Walking_c3d/B18_-__Walk_to_leap_to_walk_t3_stageii",
   "ACCAD/Male2Walking_c3d/B19_-__Walk_to_pickup_box_stageii",
   "ACCAD/Male2Walking_c3d/B20_-__Walk_with_box_stageii",
   "ACCAD/Male2Walking_c3d/B21_-__put_down_box_to_walk_a_stageii",
@@ -61,7 +59,7 @@
   {
    "name": "ACCAD/Female1Running_c3d/C24_-__side_step_left_stageii",
    "low_corr": {
-    "Joint_Shoulder_Pitch_Left": 0.647
+    "Joint_Shoulder_Pitch_Left": 0.767
    }
   },
   {
@@ -92,8 +90,8 @@
   {
    "name": "ACCAD/Female1Walking_c3d/B18_-_walk_to_leap_to_walk_stageii",
    "low_corr": {
-    "Joint_Shoulder_Pitch_Left": 0.773,
-    "Joint_Shoulder_Pitch_Right": 0.64,
+    "Joint_Shoulder_Pitch_Left": 0.63,
+    "Joint_Shoulder_Pitch_Right": 0.593,
     "Joint_Elbow_Pitch_Right": 0.615
    }
   },
@@ -162,8 +160,8 @@
   {
    "name": "ACCAD/Male1Walking_c3d/Walk_B17_-_Walk_2_hop_2_walk_stageii",
    "low_corr": {
-    "Joint_Shoulder_Pitch_Left": 0.359,
-    "Joint_Shoulder_Pitch_Right": 0.102
+    "Joint_Shoulder_Pitch_Left": 0.134,
+    "Joint_Shoulder_Pitch_Right": 0.36
    }
   },
   {
@@ -176,7 +174,7 @@
    "name": "ACCAD/Male2Running_c3d/C18_-_run_to_hop_to_walk_stageii",
    "low_corr": {
     "Joint_Shoulder_Pitch_Left": 0.89,
-    "Joint_Shoulder_Pitch_Right": 0.652
+    "Joint_Shoulder_Pitch_Right": 0.355
    }
   },
   {
@@ -218,6 +216,18 @@
    }
   },
   {
+   "name": "ACCAD/Male2Walking_c3d/B18_-__Walk_to_leap_to_walk_t2_stageii",
+   "low_corr": {
+    "Joint_Shoulder_Pitch_Right": 0.37
+   }
+  },
+  {
+   "name": "ACCAD/Male2Walking_c3d/B18_-__Walk_to_leap_to_walk_t3_stageii",
+   "low_corr": {
+    "Joint_Shoulder_Pitch_Right": 0.538
+   }
+  },
+  {
    "name": "ACCAD/Male2Walking_c3d/B9_-__Walk_turn_left_90_stageii",
    "low_corr": {
     "Joint_Shoulder_Pitch_Right": 0.86
@@ -254,32 +264,37 @@
    }
   }
  ],
- "frames": 9323,
- "n_ratio_clips": 49,
+ "frames": 8999,
+ "n_ratio_clips": 47,
  "waist": {
-  "closed_form_rms_rad": 0.1392600964611029,
-  "post_affine_rms_rad": 0.09334092826634312,
-  "affine_rms_rad": 0.0983892625666034
+  "closed_form_rms_rad": 0.13851447478137657,
+  "post_affine_rms_rad": 0.09364600546442366,
+  "affine_rms_rad": 0.09860689997080685
  },
- "shoulders": {
-  "closed_form_rms_rad": 0.12072625899552887,
-  "post_affine_rms_rad": 0.10349811565062257,
-  "affine_rms_rad": 0.13031953846207822
+ "shoulder_Left": {
+  "closed_form_rms_rad": 0.10262432671385177,
+  "post_affine_rms_rad": 0.09341171405035516,
+  "affine_rms_rad": 0.10784522213845218
+ },
+ "shoulder_Right": {
+  "closed_form_rms_rad": 0.13408519302309274,
+  "post_affine_rms_rad": 0.11013579401626332,
+  "affine_rms_rad": 0.14616428882632831
  },
  "root": {
-  "s_xy": 0.8707211390240375,
-  "z_a": 0.8323715878435859,
-  "z_b": 0.24866970746092507,
-  "z_r2": 0.9683480839368636
+  "s_xy": 0.8709350101121469,
+  "z_a": 0.8313369230358709,
+  "z_b": 0.24958945093714008,
+  "z_r2": 0.9638752307652791
  },
  "arm_r2": {
-  "Joint_Shoulder_Pitch_Left": 0.9563358938836786,
-  "Joint_Shoulder_Roll_Left": 0.6898466060551226,
-  "Joint_Shoulder_Yaw_Left": 0.8823531203494788,
-  "Joint_Shoulder_Pitch_Right": 0.902808749793026,
-  "Joint_Shoulder_Roll_Right": 0.8461285302859802,
-  "Joint_Shoulder_Yaw_Right": 0.7824220289173223,
-  "Joint_Elbow_Pitch_Left": 0.9963021660070401,
-  "Joint_Elbow_Pitch_Right": 0.992782060376512
+  "Joint_Shoulder_Pitch_Left": 0.9555938382605176,
+  "Joint_Shoulder_Roll_Left": 0.6761439750803815,
+  "Joint_Shoulder_Yaw_Left": 0.8846771275819976,
+  "Joint_Shoulder_Pitch_Right": 0.9033538432212306,
+  "Joint_Shoulder_Roll_Right": 0.834613981125994,
+  "Joint_Shoulder_Yaw_Right": 0.7873163272465898,
+  "Joint_Elbow_Pitch_Left": 0.9962870392634429,
+  "Joint_Elbow_Pitch_Right": 0.9926450033772299
  }
 }

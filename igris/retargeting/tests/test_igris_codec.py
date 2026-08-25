@@ -83,8 +83,26 @@ def test_decoder_v2_post_affine(tmp_path):
            "root": {"s_xy": 1.0, "z_a": 1.0, "z_b": 0.0}, "intent": {"v_scale": 1.0}, "wrists": "keyframe_default"}
     pth = tmp_path / "phi2.json"; pth.write_text(json.dumps(phi))
     dec = ic.PhiDecoder(pth)
-    q = np.zeros((1, 29)); q[0, ic.G1_IDX["waist_pitch_joint"]] = 0.2; q[0, ic.G1_IDX["left_shoulder_roll_joint"]] = 0.5
+    q = np.zeros((1, 29)); q[0, ic.G1_IDX["waist_pitch_joint"]] = 0.2
+    q[0, ic.G1_IDX["left_shoulder_pitch_joint"]] = -0.3; q[0, ic.G1_IDX["left_shoulder_roll_joint"]] = 0.5
     out = dec.joints(q)
+    assert set(out) == set(mc.POLICY_JOINT_NAMES)
     assert abs(out["Joint_Waist_Pitch"][0] - (-0.2 + 0.163)) < 1e-9          # 닫힌형(−0.2) + 사후 오프셋
-    pp, rr, yy = ic.shoulder_g1_to_igris(np.zeros(1), np.array([0.5]), np.zeros(1), "Left")
+    pp, rr, yy = ic.shoulder_g1_to_igris(np.array([-0.3]), np.array([0.5]), np.zeros(1), "Left")
     assert abs(out["Joint_Shoulder_Roll_Left"][0] - rr[0]) < 1e-9 and abs(out["Joint_Shoulder_Pitch_Left"][0] - pp[0]) < 1e-9
+    assert abs(out["Joint_Shoulder_Yaw_Left"][0] - yy[0]) < 1e-9 and abs(yy[0]) > 1e-6   # 기울기 탓에 원시 아핀(=0)과 다르다
+
+
+def test_shoulder_unfold_keeps_branch():
+    """roll > 90° 에서 as_euler 가 pitch·yaw 를 ±π 로 접는다 → 등가 분기로 되편 값이 관절 범위 안에 남아야 한다."""
+    pp, rr, yy = ic.shoulder_g1_to_igris(0.0, 2.0, 0.0, "Left")
+    assert abs(pp[0]) < 1e-9 and abs(rr[0] - 2.0) < 1e-9 and abs(yy[0]) < 1e-9
+    rng = np.random.default_rng(3)
+    p, y = (rng.uniform(-0.8, 0.8, 60) for _ in range(2))
+    r = rng.uniform(1.0, 2.5, 60)
+    for side, s in (("Left", 1.0), ("Right", -1.0)):
+        a, b, c = ic.shoulder_g1_to_igris(p, r, y, side)
+        t = s * ic.G1_SHOULDER_TILT
+        Rg = (R.from_euler("x", np.full(60, t)) * R.from_euler("y", p) * R.from_euler("x", r - t) * R.from_euler("z", y)).as_matrix()
+        assert np.abs(Rg - R.from_euler("YXZ", np.stack([a, b, c], -1)).as_matrix()).max() < 1e-9
+        assert not ((np.abs(a) > np.pi / 2) & (np.abs(c) > np.pi / 2)).any()      # 접힌 프레임이 남지 않는다

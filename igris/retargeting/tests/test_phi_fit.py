@@ -47,7 +47,7 @@ def test_fit_recovers_known_phi(tmp_path):
     by = {j["igris"]: j for j in phi["joints"]}
     assert abs(by["Joint_Knee_Pitch_Left"]["a"] - 1.0) < 1e-6 and abs(by["Joint_Knee_Pitch_Left"]["b"] - 0.1) < 1e-6
     assert abs(by["Joint_Elbow_Pitch_Right"]["a"] + 1.0) < 1e-6 and by["Joint_Elbow_Pitch_Right"]["r2"] > 0.999
-    assert report["waist"]["post_affine_rms_rad"] < 1e-9 and report["shoulders"]["post_affine_rms_rad"] < 1e-9
+    assert max(report[g]["post_affine_rms_rad"] for g in ic.GROUPS) < 1e-9
     assert abs(phi["root"]["s_xy"] - 1.1) < 1e-6 and abs(phi["root"]["z_a"] - 1.127) < 1e-6
     assert abs(phi["intent"]["v_scale"] - 1 / 1.1) < 1e-6 and report["excluded"] == []
     cf = phi["closed_form"]

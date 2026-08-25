@@ -79,11 +79,21 @@ ANCHOR = "Link_Waist_Yaw"
 TORSO_OF = {"base_link": ANCHOR}
 
 
+def _unfold_yxz(ang):
+    """as_euler("YXZ") 는 roll(중간축) |b| > 90° 를 pitch·yaw ±π 로 접는다. 접힌 프레임만 등가 분기로 되편다.
+    항등식: Ry(a)Rx(b)Rz(c) = Ry(a−sgn(a)π)Rx(±π−b)Rz(c−sgn(c)π)."""
+    a, b, c = np.moveaxis(ang, -1, 0)
+    fold = (np.abs(a) > np.pi / 2) & (np.abs(c) > np.pi / 2)
+    a2, c2 = (np.mod(v - np.sign(v) * np.pi + np.pi, 2 * np.pi) - np.pi for v in (a, c))
+    b2 = np.where(b >= 0, np.pi - b, -np.pi - b)
+    return np.where(fold, a2, a), np.where(fold, b2, b), np.where(fold, c2, c)
+
+
 def waist_g1_to_igris(wy, wr, wp):
     """같은 골반→몸통 회전: G1 R = Rz(wy)Rx(wr)Ry(wp), IGRIS R = Ry(−p)Rx(−r)Rz(−y). (pitch, roll, yaw) 반환."""
     ang = np.stack([np.asarray(wy), np.asarray(wr), np.asarray(wp)], -1)
     Rm = R.from_euler("ZXY", ang)
-    a, b, c = np.moveaxis(Rm.as_euler("YXZ"), -1, 0)      # R = Ry(a)Rx(b)Rz(c)
+    a, b, c = _unfold_yxz(Rm.as_euler("YXZ"))             # R = Ry(a)Rx(b)Rz(c)
     return -a, -b, -c
 
 
@@ -102,8 +112,7 @@ def shoulder_g1_to_igris(p, r, y, side):
     p, r, y = (np.atleast_1d(np.asarray(v, dtype=np.float64)) for v in (p, r, y))
     t = s * G1_SHOULDER_TILT
     Rm = R.from_euler("x", np.full(len(p), t)) * R.from_euler("y", p) * R.from_euler("x", r - t) * R.from_euler("z", y)
-    a, b, c = np.moveaxis(Rm.as_euler("YXZ"), -1, 0)
-    return a, b, c
+    return _unfold_yxz(Rm.as_euler("YXZ"))
 
 
 def closed_form_predict(q_g1):
