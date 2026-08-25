@@ -124,16 +124,17 @@ class MotionCommand(CommandTerm):
         for k, v in m.items():
             self.metrics[f"sampling_{k}"][:] = v
 
-    def _resample_command(self, env_ids: Sequence[int]):
+    def _resample_command(self, env_ids: Sequence[int], record_failures: bool = True):
         env_ids = torch.as_tensor(env_ids, device=self.device, dtype=torch.long)
         if env_ids.numel() == 0:
             return
         n = env_ids.numel()
         tm = getattr(self._env, "termination_manager", None)
-        if tm is not None and not self.cfg.eval_mode:
+        if record_failures and tm is not None and not self.cfg.eval_mode:
             failed = tm.terminated[env_ids]
             if failed.any():
-                self.sampler.record_failures(self.time_steps[env_ids][failed])
+                frames_failed = self.time_steps[env_ids][failed].clamp_(0, self.motion.num_frames - 1)
+                self.sampler.record_failures(frames_failed)
         if self.cfg.eval_mode:
             k = self.motion.clip_offsets.numel() - 1
             frames = self.motion.clip_offsets[env_ids % k]
@@ -180,7 +181,7 @@ class MotionCommand(CommandTerm):
         else:
             ids = torch.nonzero(ended).flatten()
             if ids.numel() > 0:
-                self._resample_command(ids)
+                self._resample_command(ids, record_failures=False)     # clip 끝 = 실패 아님 (time_steps 는 이미 범위 밖)
         n_b = self.body_pos_relative_w.shape[1]
         rob_pos = self.robot_anchor_pos_w[:, None, :].expand(-1, n_b, -1)
         rob_quat = self.robot_anchor_quat_w[:, None, :].expand(-1, n_b, -1)
