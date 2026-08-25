@@ -1,0 +1,55 @@
+# Local agent/session state and credentials.
+/.claude/
+
+# Build, install, runtime logs, caches, and generated workspace metadata.
+**/build/
+**/install/
+**/log/
+**/logs/
+**/__pycache__/
+**/.pytest_cache/
+**/*.py[cod]
+**/*.egg-info/
+**/.DS_Store
+**/*.o
+**/*.d
+**/*.a
+**/*.so
+
+# Training/inference outputs and checkpoints.
+**/checkpoints/
+**/checkpoint/
+**/runs/
+**/outputs/
+**/exports/
+**/artifacts/
+**/tensorboard/
+**/wandb/
+**/*.ckpt
+**/*.pth
+**/*.pt
+**/*.safetensors
+
+# Generated ROS/colcon workspace files.
+/igris/ws/setup/
+/igris/ws/launch_params_*
+/igris/ws/igris_c_generated_mujoco/
+/igris/ws/manager
+/igris/ws/version.txt
+/igris/gmt_ws/build/
+/igris/gmt_ws/install/
+/igris/gmt_ws/log/
+
+# Local simulation outputs and visualizations.
+/igris/sim_local/tools_ws/build/
+/igris/sim_local/tools_ws/install/
+/igris/sim_local/tools_ws/log/
+/igris/sim_local/*.pkl
+/igris/sim_local/*.npz
+/igris/sim_local/*.png
+/igris/sim_local/videos/
+/igris/sim_local/*.metrics.txt
+/igris/sim_local/*_infer.csv
+
+# Backup copies of configuration files.
+/igris/configs/**/*.bak*
