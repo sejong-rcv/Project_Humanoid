@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import isaaclab.sim as sim_utils
 from isaaclab.actuators import DelayedPDActuatorCfg, ImplicitActuatorCfg
+
+from igris_c_wbt.actuators import DelayedDCMotorWithSlackCfg
 from isaaclab.assets import ArticulationCfg
 
 IGRIS_C_USD = (
@@ -169,3 +171,51 @@ IGRIS_C_WBT_DELAY_ACTUATORS = {
     for name, cfg in IGRIS_C_WBT_DEPLOY_ACTUATORS.items()
 }
 IGRIS_C_WBT_DELAY_CFG = IGRIS_C_WBT_CFG.replace(actuators=IGRIS_C_WBT_DELAY_ACTUATORS)
+
+
+# ---------------------------------------------------------------- 로브로스 배포 동역학 (DelayedDCMotorWithSlack)
+# igris_c_isaacsim_public/.../robros_lab/assets/robots/robros.py IGRISC_EXPLICIT_ACTUATOR 를 값 그대로 이식.
+# student_130 이 학습된 바로 그 액추에이터(지연 10 물리스텝 + 토크-속도 포락선 + 피드백 슬랙). 손목·손가락은
+# USD 저작 게인(암시). MAX_DELAY 10 스텝 @ sim 200 Hz = 50 ms.
+IGRIS_C_DC_ACTUATORS = {
+    "X12-150": DelayedDCMotorWithSlackCfg(
+        joint_names_expr=[".*Hip_Pitch.*", ".*Knee.*"],
+        velocity_limit=10.4720, velocity_rated=10.4720, torque_rated=50.0, torque_limit=150.0,
+        stiffness={".*.*": 118.435253}, damping={".*.*": 15.079645},
+        armature={".*Hip_Pitch.*": 0.3, ".*Knee.*": 0.18},
+        friction={".*Hip_Pitch.*": 0.5, ".*Knee.*": 0.5},
+        viscous_friction={".*Hip_Pitch.*": 2.4, ".*Knee.*": 2.2},
+        slack_range={".*Hip_Pitch.*": (0.02, 0.05), ".*Knee_Pitch.*": (0.02, 0.05)},
+        max_delay=10,
+    ),
+    "X8-120": DelayedDCMotorWithSlackCfg(
+        joint_names_expr=[".*Hip_Roll.*"],
+        velocity_limit=13.2994, velocity_rated=13.2994, torque_rated=43.0, torque_limit=120.0,
+        stiffness=122.136354, damping=10.367256, armature=0.06, friction=0.1, viscous_friction=3.0,
+        slack_range={".*Hip_Roll.*": (0.0, 0.02)}, max_delay=10,
+    ),
+    "X6-60": DelayedDCMotorWithSlackCfg(
+        joint_names_expr=[".*Hip_Yaw.*", ".*Waist_Yaw.*", ".*_Shoulder_.*", ".*_Elbow_.*"],
+        velocity_limit=16.0221, velocity_rated=16.0221, torque_rated=20.0, torque_limit=60.0,
+        stiffness={".*.*": 121.514570}, damping={".*.*": 6.077864}, armature={".*.*": 0.02},
+        friction={".*.*": 1.01}, viscous_friction={".*.*": 1.8}, slack_range={".*.*": (0.0, 0.02)}, max_delay=10,
+    ),
+    "PLA": DelayedDCMotorWithSlackCfg(
+        joint_names_expr=[".*Ankle.*", ".*Waist_Roll.*", ".*Waist_Pitch.*"],
+        velocity_limit={".*Waist_Roll.*": 8.6608, ".*Waist_Pitch.*": 15.6655, ".*Ankle_Pitch.*": 18.1383, ".*Ankle_Roll.*": 19.8934},
+        velocity_rated={".*Waist_Roll.*": 8.6608, ".*Waist_Pitch.*": 15.6655, ".*Ankle_Pitch.*": 18.1383, ".*Ankle_Roll.*": 19.8934},
+        torque_rated={".*Waist_Roll.*": 72.3418, ".*Waist_Pitch.*": 40.0, ".*Ankle_Pitch.*": 54.3721, ".*Ankle_Roll.*": 49.5750},
+        torque_limit={".*Waist_Roll.*": 217.0253, ".*Waist_Pitch.*": 120.0, ".*Ankle_Pitch.*": 163.1163, ".*Ankle_Roll.*": 148.7251},
+        stiffness={".*Waist_Roll.*": 660.634418, ".*Waist_Pitch.*": 230.579719, ".*Ankle_Pitch.*": 93.373568, ".*Ankle_Roll.*": 77.634366},
+        damping={".*Waist_Roll.*": 34.67, ".*Waist_Pitch.*": 12.10, ".*Ankle_Pitch.*": 14.863025, ".*Ankle_Roll.*": 12.355893},
+        armature={".*Waist_Roll.*": 0.114, ".*Waist_Pitch.*": 0.047, ".*Ankle_Pitch.*": 0.14, ".*Ankle_Roll.*": 0.12},
+        friction={".*Waist_Roll.*": 3.6, ".*Waist_Pitch.*": 1.2, ".*Ankle_Pitch.*": 0.5, ".*Ankle_Roll.*": 0.5},
+        viscous_friction={".*Waist_Roll.*": 7.5, ".*Waist_Pitch.*": 2.5, ".*Ankle_Pitch.*": 0.1, ".*Ankle_Roll.*": 0.1},
+        slack_range={".*Waist_Roll.*": (0.0, 0.02), ".*Waist_Pitch.*": (0.0, 0.02), ".*Ankle_Pitch.*": (0.02, 0.05), ".*Ankle_Roll.*": (0.02, 0.04)},
+        max_delay=10,
+    ),
+    # 손목·손가락: USD 저작 드라이브(암시)
+    "wrist": ImplicitActuatorCfg(joint_names_expr=["Joint_Wrist_.*"], stiffness=None, damping=None),
+    "hands": ImplicitActuatorCfg(joint_names_expr=["[lr]_[0-9]+_joint_.*"], stiffness=None, damping=None),
+}
+IGRIS_C_WBT_DC_CFG = IGRIS_C_WBT_CFG.replace(actuators=IGRIS_C_DC_ACTUATORS)

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from isaaclab.utils import configclass
 
-from igris_c_wbt.assets.igris_c import IGRIS_C_WBT_CFG, IGRIS_C_WBT_DELAY_CFG, IGRIS_C_WBT_DEPLOY_CFG
+from igris_c_wbt.assets.igris_c import IGRIS_C_WBT_CFG, IGRIS_C_WBT_DC_CFG, IGRIS_C_WBT_DELAY_CFG, IGRIS_C_WBT_DEPLOY_CFG
 from igris_c_wbt.tasks.tracking.tracking_env_cfg import TrackingEnvCfg
 
 
@@ -80,3 +80,25 @@ class IgrisTrackingFlatEvalDelayEnvCfg(IgrisTrackingFlatEvalEnvCfg):
     def __post_init__(self):
         super().__post_init__()
         self.scene.robot = IGRIS_C_WBT_DELAY_CFG
+
+
+# ---- 로브로스 배포 동역학(DelayedDCMotorWithSlack) 변형 — student_130 이 학습된 액추에이터
+@configclass
+class IgrisTrackingFlatDCEnvCfg(IgrisTrackingFlatEnvCfg):
+    def __post_init__(self):
+        super().__post_init__()
+        self.scene.robot = IGRIS_C_WBT_DC_CFG
+
+
+@configclass
+class IgrisTrackingFlatDistillDCEnvCfg(IgrisTrackingFlatDistillEnvCfg):
+    def __post_init__(self):
+        super().__post_init__()
+        self.scene.robot = IGRIS_C_WBT_DC_CFG
+
+
+@configclass
+class IgrisTrackingFlatEvalDCEnvCfg(IgrisTrackingFlatEvalEnvCfg):
+    def __post_init__(self):
+        super().__post_init__()
+        self.scene.robot = IGRIS_C_WBT_DC_CFG
