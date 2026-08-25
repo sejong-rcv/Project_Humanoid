@@ -60,3 +60,31 @@ def test_decoder_and_payload(tmp_path):
     # 두 번째 프레임에서 속도 유한차분
     payload2, _, _ = pb.frame(root_pos[1], root_quat[1], {k: v[1] for k, v in joints.items()})
     assert abs(payload2["root_vel"][0][0] - 0.55 * 50.0) < 1e-6
+
+
+def test_shoulder_closed_form_matches_g1_frames():
+    """G1: Rx(±θ)·Ry(p)·Rx(∓θ)·Rx(r)·Rz(y) == IGRIS: Ry(p')·Rx(r')·Rz(y')"""
+    rng = np.random.default_rng(1)
+    p, r, y = (rng.uniform(-0.8, 0.8, 40) for _ in range(3))
+    for side, s in (("Left", 1.0), ("Right", -1.0)):
+        pp, rr, yy = ic.shoulder_g1_to_igris(p, r, y, side)
+        t = s * ic.G1_SHOULDER_TILT
+        Rg = (R.from_euler("x", np.full(40, t)) * R.from_euler("y", p) * R.from_euler("x", r - t) * R.from_euler("z", y)).as_matrix()
+        Ri = R.from_euler("YXZ", np.stack([pp, rr, yy], -1)).as_matrix()
+        assert np.abs(Rg - Ri).max() < 1e-9
+
+
+def test_decoder_v2_post_affine(tmp_path):
+    joints = [{"igris": ig, "g1": g1, "a": 1.0, "b": 0.0, "r2": 1.0} for ig, g1 in ic.G1_OF.items()]
+    post_w = [{"igris": n, "a": 1.0, "b": 0.163 if n == "Joint_Waist_Pitch" else 0.0, "r2": 1.0} for n in ic.WAIST]
+    post_s = {side: [{"igris": n, "a": 1.0, "b": 0.0, "r2": 1.0} for n in ic.GROUPS[f"shoulder_{side}"]] for side in ("Left", "Right")}
+    phi = {"format": "igris-phi/2", "joints": joints,
+           "closed_form": {"waist": {"post": post_w}, "shoulder_Left": {"post": post_s["Left"]}, "shoulder_Right": {"post": post_s["Right"]}},
+           "root": {"s_xy": 1.0, "z_a": 1.0, "z_b": 0.0}, "intent": {"v_scale": 1.0}, "wrists": "keyframe_default"}
+    pth = tmp_path / "phi2.json"; pth.write_text(json.dumps(phi))
+    dec = ic.PhiDecoder(pth)
+    q = np.zeros((1, 29)); q[0, ic.G1_IDX["waist_pitch_joint"]] = 0.2; q[0, ic.G1_IDX["left_shoulder_roll_joint"]] = 0.5
+    out = dec.joints(q)
+    assert abs(out["Joint_Waist_Pitch"][0] - (-0.2 + 0.163)) < 1e-9          # 닫힌형(−0.2) + 사후 오프셋
+    pp, rr, yy = ic.shoulder_g1_to_igris(np.zeros(1), np.array([0.5]), np.zeros(1), "Left")
+    assert abs(out["Joint_Shoulder_Roll_Left"][0] - rr[0]) < 1e-9 and abs(out["Joint_Shoulder_Pitch_Left"][0] - pp[0]) < 1e-9

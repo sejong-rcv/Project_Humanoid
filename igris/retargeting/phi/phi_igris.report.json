@@ -22,12 +22,13 @@
   "ACCAD/Female1Walking_c3d/B2_-_walk_to_stand_stageii",
   "ACCAD/Female1Walking_c3d/B2_-_walk_to_stand_t2_stageii",
   "ACCAD/Female1Walking_c3d/B3_-_walk1_stageii",
+  "ACCAD/Female1Walking_c3d/B5_-_walk_backwards_stageii",
   "ACCAD/Female1Walking_c3d/B7_-_walk_backwards_turn_forwards_stageii",
   "ACCAD/Female1Walking_c3d/B9_-_walk_turn_left_(90)_stageii",
   "ACCAD/Male1Walking_c3d/Walk_B21_-_Put_Down_Box_to_walk_stageii",
+  "ACCAD/Male2MartialArtsStances_c3d/D2_-_walk_to_ready_stageii",
   "ACCAD/Male2MartialArtsStances_c3d/D5_-_ready_to_walk_away_stageii",
   "ACCAD/Male2MartialArtsStances_c3d/D7_-_walk_to_bow_stageii",
-  "ACCAD/Male2Running_c3d/C18_-_run_to_hop_to_walk_stageii",
   "ACCAD/Male2Running_c3d/C1_-_stand_to_run_stageii",
   "ACCAD/Male2Running_c3d/C4_-_run_to_walk_a_stageii",
   "ACCAD/Male2Running_c3d/C4_-_run_to_walk_stageii",
@@ -45,6 +46,7 @@
   "ACCAD/Male2Walking_c3d/B26_-__walk_to_skip_stageii",
   "ACCAD/Male2Walking_c3d/B27_-__skip_to_walk_a_stageii",
   "ACCAD/Male2Walking_c3d/B4_-_Stand_to_Walk_backwards_stageii",
+  "ACCAD/MartialArtsWalksTurns_c3d/E3_-_advance_stageii",
   "ACCAD/MartialArtsWalksTurns_c3d/E4_-_quick_advance_stageii",
   "ACCAD/MartialArtsWalksTurns_c3d/E6_-_quick_retreat_stageii"
  ],
@@ -59,27 +61,26 @@
   {
    "name": "ACCAD/Female1Running_c3d/C24_-__side_step_left_stageii",
    "low_corr": {
-    "Joint_Shoulder_Pitch_Left": 0.826
+    "Joint_Shoulder_Pitch_Left": 0.647
    }
   },
   {
    "name": "ACCAD/Female1Running_c3d/C25_-__side_step_right_stageii",
    "low_corr": {
-    "Joint_Shoulder_Pitch_Right": 0.871
+    "Joint_Shoulder_Pitch_Right": 0.883
    }
   },
   {
    "name": "ACCAD/Female1Running_c3d/C2_-_Run_to_stand_stageii",
    "low_corr": {
-    "Joint_Shoulder_Pitch_Left": 0.873,
-    "Joint_Shoulder_Pitch_Right": 0.868
+    "Joint_Shoulder_Pitch_Right": 0.88
    }
   },
   {
    "name": "ACCAD/Female1Running_c3d/C6_-_stand_to_run_backwards_stageii",
    "low_corr": {
-    "Joint_Shoulder_Pitch_Left": 0.816,
-    "Joint_Shoulder_Pitch_Right": 0.858
+    "Joint_Shoulder_Pitch_Left": 0.817,
+    "Joint_Shoulder_Pitch_Right": 0.861
    }
   },
   {
@@ -91,7 +92,8 @@
   {
    "name": "ACCAD/Female1Walking_c3d/B18_-_walk_to_leap_to_walk_stageii",
    "low_corr": {
-    "Joint_Shoulder_Pitch_Left": 0.767,
+    "Joint_Shoulder_Pitch_Left": 0.773,
+    "Joint_Shoulder_Pitch_Right": 0.64,
     "Joint_Elbow_Pitch_Right": 0.615
    }
   },
@@ -104,21 +106,21 @@
   {
    "name": "ACCAD/Female1Walking_c3d/B22_-_side_step_left_stageii",
    "low_corr": {
-    "Joint_Shoulder_Pitch_Left": 0.89,
-    "Joint_Shoulder_Pitch_Right": 0.872
+    "Joint_Shoulder_Pitch_Left": 0.886,
+    "Joint_Shoulder_Pitch_Right": 0.868
    }
   },
   {
    "name": "ACCAD/Female1Walking_c3d/B23_-_side_step_right_stageii",
    "low_corr": {
-    "Joint_Shoulder_Pitch_Left": 0.815,
-    "Joint_Shoulder_Pitch_Right": 0.844
+    "Joint_Shoulder_Pitch_Left": 0.816,
+    "Joint_Shoulder_Pitch_Right": 0.847
    }
   },
   {
    "name": "ACCAD/Female1Walking_c3d/B25_-_crouch_to_walk1_stageii",
    "low_corr": {
-    "Joint_Shoulder_Pitch_Right": 0.664,
+    "Joint_Shoulder_Pitch_Right": 0.7,
     "Joint_Elbow_Pitch_Left": 0.873,
     "Joint_Elbow_Pitch_Right": 0.285
    }
@@ -130,76 +132,71 @@
    }
   },
   {
-   "name": "ACCAD/Female1Walking_c3d/B5_-_walk_backwards_stageii",
-   "low_corr": {
-    "Joint_Shoulder_Pitch_Right": 0.9
-   }
-  },
-  {
    "name": "ACCAD/Female1Walking_c3d/B6_-_walk_backwards_to_stand_stageii",
    "low_corr": {
     "Joint_Shoulder_Pitch_Left": 0.839,
-    "Joint_Shoulder_Pitch_Right": 0.589
+    "Joint_Shoulder_Pitch_Right": 0.588
    }
   },
   {
    "name": "ACCAD/Male1Walking_c3d/Walk_B10_-_Walk_turn_left_45_stageii",
    "low_corr": {
-    "Joint_Shoulder_Pitch_Left": 0.804,
-    "Joint_Shoulder_Pitch_Right": 0.21
+    "Joint_Shoulder_Pitch_Left": 0.805,
+    "Joint_Shoulder_Pitch_Right": 0.212
    }
   },
   {
    "name": "ACCAD/Male1Walking_c3d/Walk_B15_-_Walk_turn_around_stageii",
    "low_corr": {
-    "Joint_Shoulder_Pitch_Left": 0.886,
-    "Joint_Shoulder_Pitch_Right": 0.657
+    "Joint_Shoulder_Pitch_Left": 0.89,
+    "Joint_Shoulder_Pitch_Right": 0.66
    }
   },
   {
    "name": "ACCAD/Male1Walking_c3d/Walk_B16_-_Walk_turn_change_stageii",
    "low_corr": {
-    "Joint_Shoulder_Pitch_Left": 0.81,
-    "Joint_Shoulder_Pitch_Right": 0.743
+    "Joint_Shoulder_Pitch_Left": 0.814,
+    "Joint_Shoulder_Pitch_Right": 0.748
    }
   },
   {
    "name": "ACCAD/Male1Walking_c3d/Walk_B17_-_Walk_2_hop_2_walk_stageii",
    "low_corr": {
-    "Joint_Shoulder_Pitch_Left": 0.216,
-    "Joint_Shoulder_Pitch_Right": 0.205
+    "Joint_Shoulder_Pitch_Left": 0.359,
+    "Joint_Shoulder_Pitch_Right": 0.102
    }
   },
   {
    "name": "ACCAD/Male1Walking_c3d/Walk_B4_-_Stand_to_Walk_Back_stageii",
    "low_corr": {
-    "Joint_Shoulder_Pitch_Right": 0.839
+    "Joint_Shoulder_Pitch_Right": 0.838
    }
   },
   {
-   "name": "ACCAD/Male2MartialArtsStances_c3d/D2_-_walk_to_ready_stageii",
+   "name": "ACCAD/Male2Running_c3d/C18_-_run_to_hop_to_walk_stageii",
    "low_corr": {
-    "Joint_Shoulder_Pitch_Right": 0.866
+    "Joint_Shoulder_Pitch_Left": 0.89,
+    "Joint_Shoulder_Pitch_Right": 0.652
    }
   },
   {
    "name": "ACCAD/Male2Walking_c3d/B11_-__Walk_turn_left_135_stageii",
    "low_corr": {
-    "Joint_Shoulder_Pitch_Left": 0.888,
-    "Joint_Shoulder_Pitch_Right": 0.658
+    "Joint_Shoulder_Pitch_Left": 0.893,
+    "Joint_Shoulder_Pitch_Right": 0.663
    }
   },
   {
    "name": "ACCAD/Male2Walking_c3d/B13_-__Walk_turn_right_90_stageii",
    "low_corr": {
-    "Joint_Shoulder_Pitch_Left": 0.89,
-    "Joint_Shoulder_Pitch_Right": 0.889
+    "Joint_Shoulder_Pitch_Left": 0.892,
+    "Joint_Shoulder_Pitch_Right": 0.892
    }
   },
   {
    "name": "ACCAD/Male2Walking_c3d/B14_-__Walk_turn_right_45_t2_stageii",
    "low_corr": {
-    "Joint_Shoulder_Pitch_Right": 0.859
+    "Joint_Shoulder_Pitch_Right": 0.861
    }
   },
   {
@@ -211,79 +208,78 @@
   {
    "name": "ACCAD/Male2Walking_c3d/B17_-__Walk_to_hop_to_walk_a_stageii",
    "low_corr": {
-    "Joint_Shoulder_Pitch_Left": 0.396
+    "Joint_Shoulder_Pitch_Left": 0.359
    }
   },
   {
    "name": "ACCAD/Male2Walking_c3d/B17_-__Walk_to_hop_to_walk_stageii",
    "low_corr": {
-    "Joint_Shoulder_Pitch_Left": 0.396
+    "Joint_Shoulder_Pitch_Left": 0.359
    }
   },
   {
    "name": "ACCAD/Male2Walking_c3d/B9_-__Walk_turn_left_90_stageii",
    "low_corr": {
-    "Joint_Shoulder_Pitch_Right": 0.859
+    "Joint_Shoulder_Pitch_Right": 0.86
    }
   },
   {
    "name": "ACCAD/MartialArtsWalksTurns_c3d/E2_-_Turn_around_left_stageii",
    "low_corr": {
-    "Joint_Shoulder_Pitch_Right": 0.837
-   }
-  },
-  {
-   "name": "ACCAD/MartialArtsWalksTurns_c3d/E3_-_advance_stageii",
-   "low_corr": {
-    "Joint_Shoulder_Pitch_Right": 0.872
+    "Joint_Shoulder_Pitch_Right": 0.885
    }
   },
   {
    "name": "ACCAD/MartialArtsWalksTurns_c3d/E5_-_retreat_stageii",
    "low_corr": {
-    "Joint_Shoulder_Pitch_Right": 0.878,
     "Joint_Knee_Pitch_Left": 0.892
    }
   },
   {
    "name": "ACCAD/MartialArtsWalksTurns_c3d/E7_-_super_fast_advance_stageii",
    "low_corr": {
-    "Joint_Shoulder_Pitch_Right": 0.79
+    "Joint_Shoulder_Pitch_Right": 0.798
    }
   },
   {
    "name": "ACCAD/MartialArtsWalksTurns_c3d/E8_-_bounce_stageii",
    "low_corr": {
-    "Joint_Shoulder_Pitch_Right": 0.784
+    "Joint_Shoulder_Pitch_Right": 0.822
    }
   },
   {
    "name": "ACCAD/s011/walkdog_stageii",
    "low_corr": {
-    "Joint_Shoulder_Pitch_Right": 0.777
+    "Joint_Shoulder_Pitch_Right": 0.79
    }
   }
  ],
- "frames": 8791,
- "n_ratio_clips": 47,
+ "frames": 9323,
+ "n_ratio_clips": 49,
  "waist": {
-  "closed_form_rms_rad": 0.13472951901446978,
-  "affine_rms_rad": 0.0954363268044044
+  "closed_form_rms_rad": 0.1392600964611029,
+  "post_affine_rms_rad": 0.09334092826634312,
+  "affine_rms_rad": 0.0983892625666034
+ },
+ "shoulders": {
+  "closed_form_rms_rad": 0.12072625899552887,
+  "post_affine_rms_rad": 0.10349811565062257,
+  "affine_rms_rad": 0.13031953846207822
  },
  "root": {
-  "s_xy": 0.8694247563368758,
-  "z_a": 0.8327472214586809,
-  "z_b": 0.24792042275693646,
-  "z_r2": 0.9699762053182893
+  "s_xy": 0.8707211390240375,
+  "z_a": 0.8323715878435859,
+  "z_b": 0.24866970746092507,
+  "z_r2": 0.9683480839368636
  },
  "arm_r2": {
-  "Joint_Shoulder_Pitch_Left": 0.9522768005237283,
-  "Joint_Shoulder_Pitch_Right": 0.8757799501591649,
-  "Joint_Shoulder_Roll_Left": 0.7816776317048403,
-  "Joint_Shoulder_Roll_Right": 0.766575226785061,
-  "Joint_Shoulder_Yaw_Left": 0.7549089438134559,
-  "Joint_Shoulder_Yaw_Right": 0.5609896201757364,
-  "Joint_Elbow_Pitch_Left": 0.9957685623124075,
-  "Joint_Elbow_Pitch_Right": 0.9926553583062903
+  "Joint_Shoulder_Pitch_Left": 0.9563358938836786,
+  "Joint_Shoulder_Roll_Left": 0.6898466060551226,
+  "Joint_Shoulder_Yaw_Left": 0.8823531203494788,
+  "Joint_Shoulder_Pitch_Right": 0.902808749793026,
+  "Joint_Shoulder_Roll_Right": 0.8461285302859802,
+  "Joint_Shoulder_Yaw_Right": 0.7824220289173223,
+  "Joint_Elbow_Pitch_Left": 0.9963021660070401,
+  "Joint_Elbow_Pitch_Right": 0.992782060376512
  }
 }

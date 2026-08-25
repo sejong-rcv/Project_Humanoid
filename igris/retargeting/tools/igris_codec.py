@@ -87,17 +87,58 @@ def waist_g1_to_igris(wy, wr, wp):
     return -a, -b, -c
 
 
+# G1 어깨 pitch 링크 quat="0.990264 0.139201 …" → x 축 기울기 θ (roll 링크가 −θ 로 되돌린다)
+G1_SHOULDER_TILT = 2.0 * float(np.arctan2(0.139201, 0.990264))
+GROUPS = {
+    "waist": WAIST,
+    "shoulder_Left": ("Joint_Shoulder_Pitch_Left", "Joint_Shoulder_Roll_Left", "Joint_Shoulder_Yaw_Left"),
+    "shoulder_Right": ("Joint_Shoulder_Pitch_Right", "Joint_Shoulder_Roll_Right", "Joint_Shoulder_Yaw_Right"),
+}
+
+
+def shoulder_g1_to_igris(p, r, y, side):
+    """G1 어깨: 몸통→상완 R = Rx(sθ)·Ry(p)·Rx(−sθ)·Rx(r)·Rz(y) (s=+1 Left, −1 Right). IGRIS: Ry(p')Rx(r')Rz(y')."""
+    s = 1.0 if side == "Left" else -1.0
+    p, r, y = (np.atleast_1d(np.asarray(v, dtype=np.float64)) for v in (p, r, y))
+    t = s * G1_SHOULDER_TILT
+    Rm = R.from_euler("x", np.full(len(p), t)) * R.from_euler("y", p) * R.from_euler("x", r - t) * R.from_euler("z", y)
+    a, b, c = np.moveaxis(Rm.as_euler("YXZ"), -1, 0)
+    return a, b, c
+
+
+def closed_form_predict(q_g1):
+    """허리 3 + 어깨 6 의 닫힌형 예측 ((T,29) G1 MuJoCo 순서 → {IGRIS 관절명: (T,)})."""
+    q_g1 = np.atleast_2d(q_g1)
+    out = {}
+    p, r, y = waist_g1_to_igris(q_g1[:, G1_IDX["waist_yaw_joint"]], q_g1[:, G1_IDX["waist_roll_joint"]],
+                                q_g1[:, G1_IDX["waist_pitch_joint"]])
+    out["Joint_Waist_Pitch"], out["Joint_Waist_Roll"], out["Joint_Waist_Yaw"] = p, r, y
+    for side, s in (("Left", "left"), ("Right", "right")):
+        pp, rr, yy = shoulder_g1_to_igris(q_g1[:, G1_IDX[f"{s}_shoulder_pitch_joint"]],
+                                          q_g1[:, G1_IDX[f"{s}_shoulder_roll_joint"]],
+                                          q_g1[:, G1_IDX[f"{s}_shoulder_yaw_joint"]], side)
+        out[f"Joint_Shoulder_Pitch_{side}"], out[f"Joint_Shoulder_Roll_{side}"], out[f"Joint_Shoulder_Yaw_{side}"] = pp, rr, yy
+    return out
+
+
 class PhiDecoder:
     def __init__(self, phi_path):
         self.d = json.loads(Path(phi_path).read_text())
         self.a = {j["igris"]: float(j["a"]) for j in self.d["joints"]}
         self.b = {j["igris"]: float(j["b"]) for j in self.d["joints"]}
         self.waist_affine = self.d.get("waist", {}).get("mode") == "affine"
+        self.v2 = self.d.get("format") == "igris-phi/2"
+        self.post = {e["igris"]: (float(e["a"]), float(e["b"]))
+                     for blk in self.d.get("closed_form", {}).values() for e in blk["post"]} if self.v2 else {}
         r = self.d["root"]
         self.s, self.za, self.zb = float(r["s_xy"]), float(r["z_a"]), float(r["z_b"])
 
     def joints(self, q_g1):
         q_g1 = np.atleast_2d(q_g1)
+        if self.v2:      # 허리·어깨는 닫힌형 예측 → 관절별 사후 아핀, 나머지는 v1 과 같은 스칼라 아핀
+            pred = closed_form_predict(q_g1)
+            return {ig: (self.post[ig][0] * pred[ig] + self.post[ig][1] if ig in self.post
+                         else self.a[ig] * q_g1[:, G1_IDX[g1]] + self.b[ig]) for ig, g1 in G1_OF.items()}
         out = {}
         for ig, g1 in G1_OF.items():
             if ig in WAIST and not self.waist_affine:
