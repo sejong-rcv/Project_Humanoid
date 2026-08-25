@@ -168,6 +168,9 @@ class MotionCommand(CommandTerm):
         self.robot.write_joint_velocity_to_sim_index(velocity=full_vel, env_ids=env_ids)
         self.robot.write_root_pose_to_sim_index(root_pose=torch.cat([root_pos, root_quat], dim=-1), env_ids=env_ids)
         self.robot.write_root_link_velocity_to_sim_index(root_velocity=torch.cat([root_lin, root_ang], dim=-1), env_ids=env_ids)
+        # 리셋 직후 첫 스텝의 종료/보상은 _update_command 전에 계산된다 → 재앵커 버퍼를 레퍼런스 자체로 초기화
+        self.body_pos_relative_w[env_ids] = self.motion.body_pos_w[frames] + origins[:, None, :]
+        self.body_quat_relative_w[env_ids] = self.motion.body_quat_w[frames]
 
     def _update_command(self):
         self.time_steps += 1
