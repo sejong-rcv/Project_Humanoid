@@ -7,7 +7,7 @@ stiffness/damping/armature/limit, 지연·슬랙·점성마찰 제외). 로브�
 from __future__ import annotations
 
 import isaaclab.sim as sim_utils
-from isaaclab.actuators import ImplicitActuatorCfg
+from isaaclab.actuators import DelayedPDActuatorCfg, ImplicitActuatorCfg
 from isaaclab.assets import ArticulationCfg
 
 IGRIS_C_USD = (
@@ -143,3 +143,29 @@ def _expand(exprs):
 
 IGRIS_C_WBT_DEPLOY_ACTUATORS = _with_deploy_gains(IGRIS_C_WBT_ACTUATORS)
 IGRIS_C_WBT_DEPLOY_CFG = IGRIS_C_WBT_CFG.replace(actuators=IGRIS_C_WBT_DEPLOY_ACTUATORS)
+
+
+# ---------------------------------------------------------------- 배포 게인 + 지연 무작위화 explicit PD
+# sim_local(C++ 컨트롤러)은 DDS→300 Hz 제어→MuJoCo 경로라 수십 ms 지연이 있고, 지연 0 으로 학습한 학생은 100 ms 지연에서
+# 생존 0 % 였다. 로브로스도 explicit DC모터 + 지연(0~10 물리스텝)으로 학습했다. 여기서는 Isaac Lab 3.0 내장
+# DelayedPDActuator(IdealPD: τ = kp·e − kd·q̇, effort 클리핑)에 0~MAX_DELAY_STEPS(물리 200 Hz) 지연을 env 별로 무작위화한다.
+MAX_DELAY_STEPS = 20   # = 100 ms
+DEPLOY_EFFORT = {".*Hip_Pitch.*": 150.0, ".*Knee.*": 150.0, ".*Hip_Roll.*": 120.0,
+                 ".*Hip_Yaw.*": 60.0, ".*Waist_Yaw.*": 60.0, ".*_Shoulder_.*": 60.0, ".*_Elbow_.*": 60.0,
+                 ".*Waist_Roll.*": 217.0253, ".*Waist_Pitch.*": 120.0, ".*Ankle_Pitch.*": 163.1163, ".*Ankle_Roll.*": 148.7251,
+                 "Joint_Wrist_.*": 30.0}
+
+
+def _delayed(cfg: ImplicitActuatorCfg, kp: dict, kd: dict) -> DelayedPDActuatorCfg:
+    joints = _expand(cfg.joint_names_expr)
+    eff = {k: v for k, v in DEPLOY_EFFORT.items() if any(_re.fullmatch(k, j) for j in joints)}
+    return DelayedPDActuatorCfg(joint_names_expr=cfg.joint_names_expr, stiffness=kp, damping=kd, armature=cfg.armature,
+                                effort_limit=eff, effort_limit_sim=eff, velocity_limit_sim=cfg.velocity_limit_sim,
+                                min_delay=0, max_delay=MAX_DELAY_STEPS)
+
+
+IGRIS_C_WBT_DELAY_ACTUATORS = {
+    name: (cfg if name == "hands" else _delayed(cfg, cfg.stiffness, cfg.damping))
+    for name, cfg in IGRIS_C_WBT_DEPLOY_ACTUATORS.items()
+}
+IGRIS_C_WBT_DELAY_CFG = IGRIS_C_WBT_CFG.replace(actuators=IGRIS_C_WBT_DELAY_ACTUATORS)

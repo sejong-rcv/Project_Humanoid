@@ -43,3 +43,15 @@ for _suffix, _cls in (("", "IgrisTrackingFlatDeployEnvCfg"), ("-Distill", "Igris
             "rsl_rl_distillation_cfg_entry_point": f"{__name__}.agents.rsl_rl_distillation_cfg:IgrisTrackingDistillationRunnerCfg",
         },
     )
+
+for _suffix, _cls in (("", "IgrisTrackingFlatDelayEnvCfg"), ("-Distill", "IgrisTrackingFlatDistillDelayEnvCfg"), ("-Eval", "IgrisTrackingFlatEvalDelayEnvCfg")):
+    gym.register(
+        id=f"Igris-Tracking-Flat{_suffix}-Delay-v0",
+        entry_point="isaaclab.envs:ManagerBasedRLEnv",
+        disable_env_checker=True,
+        kwargs={
+            "env_cfg_entry_point": f"{__name__}.flat_env_cfg:{_cls}",
+            "rsl_rl_cfg_entry_point": f"{__name__}.agents.rsl_rl_ppo_cfg:IgrisTrackingPPORunnerCfg",
+            "rsl_rl_distillation_cfg_entry_point": f"{__name__}.agents.rsl_rl_distillation_cfg:IgrisTrackingDistillationRunnerCfg",
+        },
+    )

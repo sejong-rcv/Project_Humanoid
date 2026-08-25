@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from isaaclab.utils import configclass
 
-from igris_c_wbt.assets.igris_c import IGRIS_C_WBT_CFG, IGRIS_C_WBT_DEPLOY_CFG
+from igris_c_wbt.assets.igris_c import IGRIS_C_WBT_CFG, IGRIS_C_WBT_DELAY_CFG, IGRIS_C_WBT_DEPLOY_CFG
 from igris_c_wbt.tasks.tracking.tracking_env_cfg import TrackingEnvCfg
 
 
@@ -58,3 +58,25 @@ class IgrisTrackingFlatEvalDeployEnvCfg(IgrisTrackingFlatEvalEnvCfg):
     def __post_init__(self):
         super().__post_init__()
         self.scene.robot = IGRIS_C_WBT_DEPLOY_CFG
+
+
+# ---- 배포 게인 + 지연 무작위화(explicit PD) 변형
+@configclass
+class IgrisTrackingFlatDelayEnvCfg(IgrisTrackingFlatEnvCfg):
+    def __post_init__(self):
+        super().__post_init__()
+        self.scene.robot = IGRIS_C_WBT_DELAY_CFG
+
+
+@configclass
+class IgrisTrackingFlatDistillDelayEnvCfg(IgrisTrackingFlatDistillEnvCfg):
+    def __post_init__(self):
+        super().__post_init__()
+        self.scene.robot = IGRIS_C_WBT_DELAY_CFG
+
+
+@configclass
+class IgrisTrackingFlatEvalDelayEnvCfg(IgrisTrackingFlatEvalEnvCfg):
+    def __post_init__(self):
+        super().__post_init__()
+        self.scene.robot = IGRIS_C_WBT_DELAY_CFG
