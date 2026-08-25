@@ -1,0 +1,174 @@
+"""G1 → IGRIS-C 출력 코덱 Φ_dec 와 torso 규약 페이로드 (S0 spec 2026-08-26 §4).
+
+플래너는 G1 공간(qpos 36, MuJoCo 트리 순서)에서 돌고, 서빙 프레임만 여기서 IGRIS-C 로 바뀐다.
+"""
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+import mujoco
+import numpy as np
+from scipy.spatial.transform import Rotation as R
+
+HERE = Path(__file__).resolve().parent
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+import motion_common as mc  # noqa: E402
+
+# G1 29 관절, MuJoCo 트리 순서 (g1_29dof_rev_1_0.xml) = 플래너 qpos[7:36]
+G1_MJ29 = (
+    "left_hip_pitch_joint", "left_hip_roll_joint", "left_hip_yaw_joint", "left_knee_joint",
+    "left_ankle_pitch_joint", "left_ankle_roll_joint",
+    "right_hip_pitch_joint", "right_hip_roll_joint", "right_hip_yaw_joint", "right_knee_joint",
+    "right_ankle_pitch_joint", "right_ankle_roll_joint",
+    "waist_yaw_joint", "waist_roll_joint", "waist_pitch_joint",
+    "left_shoulder_pitch_joint", "left_shoulder_roll_joint", "left_shoulder_yaw_joint", "left_elbow_joint",
+    "left_wrist_roll_joint", "left_wrist_pitch_joint", "left_wrist_yaw_joint",
+    "right_shoulder_pitch_joint", "right_shoulder_roll_joint", "right_shoulder_yaw_joint", "right_elbow_joint",
+    "right_wrist_roll_joint", "right_wrist_pitch_joint", "right_wrist_yaw_joint",
+)
+G1_IDX = {n: i for i, n in enumerate(G1_MJ29)}
+G1_DEFAULT_HEIGHT = 0.78874          # 상류 PlannerConfig.default_height
+G1_DEFAULT29 = np.zeros(29)
+for _n, _v in (("hip_pitch", -0.1), ("knee", 0.3), ("ankle_pitch", -0.2)):   # g1_29dof_sonic_model12.yaml
+    for _side in ("left", "right"):
+        G1_DEFAULT29[G1_IDX[f"{_side}_{_n}_joint"]] = _v
+
+
+# 정책 23 관절(IGRIS 이름) → G1 관절
+def _g1(side, part):
+    return f"{side}_{part}_joint"
+
+
+G1_OF = {}
+for _s, _S in (("left", "Left"), ("right", "Right")):
+    G1_OF.update({
+        f"Joint_Hip_Pitch_{_S}": _g1(_s, "hip_pitch"), f"Joint_Hip_Roll_{_S}": _g1(_s, "hip_roll"),
+        f"Joint_Hip_Yaw_{_S}": _g1(_s, "hip_yaw"), f"Joint_Knee_Pitch_{_S}": _g1(_s, "knee"),
+        f"Joint_Ankle_Pitch_{_S}": _g1(_s, "ankle_pitch"), f"Joint_Ankle_Roll_{_S}": _g1(_s, "ankle_roll"),
+        f"Joint_Shoulder_Pitch_{_S}": _g1(_s, "shoulder_pitch"), f"Joint_Shoulder_Roll_{_S}": _g1(_s, "shoulder_roll"),
+        f"Joint_Shoulder_Yaw_{_S}": _g1(_s, "shoulder_yaw"), f"Joint_Elbow_Pitch_{_S}": _g1(_s, "elbow"),
+    })
+G1_OF.update({"Joint_Waist_Yaw": "waist_yaw_joint", "Joint_Waist_Roll": "waist_roll_joint",
+              "Joint_Waist_Pitch": "waist_pitch_joint"})
+assert set(G1_OF) == set(mc.POLICY_JOINT_NAMES)
+WAIST = ("Joint_Waist_Pitch", "Joint_Waist_Roll", "Joint_Waist_Yaw")
+
+# SDK 31 모터 순서 (igris_c_gmt_public/include/core/types.hpp) — 페이로드 dof_pos
+SDK31 = (
+    "Joint_Waist_Yaw", "Joint_Waist_Roll", "Joint_Waist_Pitch",
+    "Joint_Hip_Pitch_Left", "Joint_Hip_Roll_Left", "Joint_Hip_Yaw_Left", "Joint_Knee_Pitch_Left",
+    "Joint_Ankle_Pitch_Left", "Joint_Ankle_Roll_Left",
+    "Joint_Hip_Pitch_Right", "Joint_Hip_Roll_Right", "Joint_Hip_Yaw_Right", "Joint_Knee_Pitch_Right",
+    "Joint_Ankle_Pitch_Right", "Joint_Ankle_Roll_Right",
+    "Joint_Shoulder_Pitch_Left", "Joint_Shoulder_Roll_Left", "Joint_Shoulder_Yaw_Left", "Joint_Elbow_Pitch_Left",
+    "Joint_Wrist_Yaw_Left", "Joint_Wrist_Roll_Left", "Joint_Wrist_Pitch_Left",
+    "Joint_Shoulder_Pitch_Right", "Joint_Shoulder_Roll_Right", "Joint_Shoulder_Yaw_Right", "Joint_Elbow_Pitch_Right",
+    "Joint_Wrist_Yaw_Right", "Joint_Wrist_Roll_Right", "Joint_Wrist_Pitch_Right",
+    "Joint_Neck_Yaw", "Joint_Neck_Pitch",
+)
+# 트래커(student_130, torso 모델)가 관측하는 14 바디 — 옛 이름. base_link(옛 몸통) ← 새 Link_Waist_Yaw
+KEYBODY14 = (
+    "base_link", "Left_Hand", "Right_Hand", "Link_Ankle_Roll_Left", "Link_Ankle_Roll_Right",
+    "Link_Elbow_Pitch_Left", "Link_Elbow_Pitch_Right", "Link_Shoulder_Pitch_Left", "Link_Shoulder_Pitch_Right",
+    "Link_Knee_Pitch_Left", "Link_Knee_Pitch_Right", "Link_Hip_Pitch_Left", "Link_Hip_Pitch_Right", "Link_Neck_Pitch",
+)
+ANCHOR = "Link_Waist_Yaw"
+TORSO_OF = {"base_link": ANCHOR}
+
+
+def waist_g1_to_igris(wy, wr, wp):
+    """같은 골반→몸통 회전: G1 R = Rz(wy)Rx(wr)Ry(wp), IGRIS R = Ry(−p)Rx(−r)Rz(−y). (pitch, roll, yaw) 반환."""
+    ang = np.stack([np.asarray(wy), np.asarray(wr), np.asarray(wp)], -1)
+    Rm = R.from_euler("ZXY", ang)
+    a, b, c = np.moveaxis(Rm.as_euler("YXZ"), -1, 0)      # R = Ry(a)Rx(b)Rz(c)
+    return -a, -b, -c
+
+
+class PhiDecoder:
+    def __init__(self, phi_path):
+        self.d = json.loads(Path(phi_path).read_text())
+        self.a = {j["igris"]: float(j["a"]) for j in self.d["joints"]}
+        self.b = {j["igris"]: float(j["b"]) for j in self.d["joints"]}
+        self.waist_affine = self.d.get("waist", {}).get("mode") == "affine"
+        r = self.d["root"]
+        self.s, self.za, self.zb = float(r["s_xy"]), float(r["z_a"]), float(r["z_b"])
+
+    def joints(self, q_g1):
+        q_g1 = np.atleast_2d(q_g1)
+        out = {}
+        for ig, g1 in G1_OF.items():
+            if ig in WAIST and not self.waist_affine:
+                continue
+            out[ig] = self.a[ig] * q_g1[:, G1_IDX[g1]] + self.b[ig]
+        if not self.waist_affine:
+            p, r, y = waist_g1_to_igris(q_g1[:, G1_IDX["waist_yaw_joint"]], q_g1[:, G1_IDX["waist_roll_joint"]],
+                                        q_g1[:, G1_IDX["waist_pitch_joint"]])
+            out["Joint_Waist_Pitch"], out["Joint_Waist_Roll"], out["Joint_Waist_Yaw"] = p, r, y
+        return out
+
+    def root(self, root_pos, root_quat):
+        p = np.array(root_pos, dtype=np.float64, copy=True)
+        p[..., :2] *= self.s
+        p[..., 2] = self.za * p[..., 2] + self.zb
+        return p, np.asarray(root_quat, dtype=np.float64)
+
+    def decode(self, qpos36):
+        q = np.atleast_2d(np.asarray(qpos36, dtype=np.float64))
+        pos, quat = self.root(q[:, :3], q[:, 3:7])
+        return pos, quat, self.joints(q[:, 7:])
+
+
+class PayloadBuilder:
+    """IGRIS-C 관절 dict + 골반 루트 → pelvis MJCF FK → torso 규약 GMR 페이로드."""
+
+    def __init__(self, xml=mc.MJCF_PATH, fps=50.0):
+        self.model, self.data = mc.load_model(xml)
+        self.joint_names = mc.mjcf_joint_names(self.model)
+        self.mj_idx = {n: i for i, n in enumerate(self.joint_names)}
+        _, _, self.key_dof = mc.keyframe_pose(self.model)
+        self.body_id = {n: self.model.body(TORSO_OF.get(n, n)).id for n in KEYBODY14}
+        self.anchor_id = self.model.body(ANCHOR).id
+        self.fps = float(fps)
+        self.reset()
+
+    def reset(self):
+        self.prev = None
+
+    def _dof29(self, joints):
+        dof = self.key_dof.copy()
+        for n, v in joints.items():
+            dof[self.mj_idx[n]] = float(v)
+        return dof
+
+    def frame(self, root_pos, root_quat, joints):
+        dof = self._dof29(joints)
+        qpos = np.concatenate([np.asarray(root_pos, float), np.asarray(root_quat, float), dof])
+        self.data.qpos[:] = qpos
+        mujoco.mj_kinematics(self.model, self.data)
+        pa = self.data.xpos[self.anchor_id].copy()
+        qa = self.data.xquat[self.anchor_id].copy()
+        Ra = self.data.xmat[self.anchor_id].reshape(3, 3)
+        kb = np.stack([Ra.T @ (self.data.xpos[self.body_id[n]] - pa) for n in KEYBODY14])
+        dof31 = np.array([joints[n] if n in joints else (dof[self.mj_idx[n]] if n in self.mj_idx else 0.0)
+                          for n in SDK31], dtype=np.float64)
+        dt = 1.0 / self.fps
+        if self.prev is None:
+            dof_vel, root_vel, root_angvel = np.zeros(31), np.zeros(3), np.zeros(3)
+        else:
+            p_dof, p_pa, p_qa = self.prev
+            dof_vel = (dof31 - p_dof) / dt
+            root_vel = (pa - p_pa) / dt
+            root_angvel = (R.from_quat(qa[[1, 2, 3, 0]]) * R.from_quat(p_qa[[1, 2, 3, 0]]).inv()).as_rotvec() / dt
+        self.prev = (dof31, pa, qa)
+        payload = {
+            "fps": self.fps,
+            "dof_pos": [dof31.tolist()], "dof_vel": [dof_vel.tolist()],
+            "link_body_list": list(KEYBODY14), "keybody_pos_local": [kb.reshape(-1).tolist()],
+            "root_pos": [pa.tolist()], "root_rot": [qa.tolist()], "root_height": float(pa[2]),
+            "root_vel": [root_vel.tolist()], "root_angvel": [root_angvel.tolist()],
+            "record_meta": {"source": "planner_bridge", "unix_ms": 0, "default": False},
+        }
+        return payload, dof31, qpos
