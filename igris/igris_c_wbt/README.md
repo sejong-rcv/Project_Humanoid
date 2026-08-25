@@ -1,0 +1,53 @@
+# igris_c_wbt — IGRIS-C 전신 모션 트래킹 학습 (교사 PPO → 학생 증류 → 배포 ONNX)
+
+BeyondMimic `whole_body_tracking` 의 Isaac Lab 3.0 / IGRIS-C 이식. 학생은 로브로스 배포 계약(관측 1601·액션 23·
+ONNX `obs`→`actions`)을 그대로 따르므로 `igris_c_gmt_public` C++ 노드에 바로 꽂힌다.
+설계: `../docs/superpowers/specs/2026-08-25-igris-c-wbt-training-design.md`, 계획: `../docs/superpowers/plans/2026-08-25-igris-c-wbt-training.md`.
+
+## 설치 / 실행 환경
+
+```bash
+cd ~/IsaacLab && ./isaaclab.sh -p -m pip install -e /home/rcv/workspace/Project_Humanoid/igris/igris_c_wbt   # 1회
+IL=~/IsaacLab/isaaclab.sh            # Isaac Lab 3.0 (isaaclab 6.1.5, rsl-rl-lib 5.0.1, Isaac Sim 6.0)
+NPZ=/home/rcv/workspace/Project_Humanoid/igris/retargeting/npz/box_pickup_clean.npz   # retargeting/tools/pkl_to_npz.py 산출
+```
+
+| 명령 | 역할 |
+|---|---|
+| `$IL -p -m pytest tests -q` | sim 비의존 테스트(쿼터니언·NPZ 로더·샘플러·ONNX 내보내기) |
+| `$IL -p scripts/smoke_env.py --headless --num_envs 16 --motion_file $NPZ [--task Igris-Tracking-Flat-v0]` | env 스모크: 관측 차원 policy 130 / critic 256 / student 1601 |
+| `$IL -p scripts/replay_npz.py --headless --motion_file $NPZ` | NPZ 운동학 재생 → sim FK 와 앵커 프레임 바디 위치 비교 |
+| `$IL -p scripts/train.py --headless --task Igris-Tracking-Flat-v0 --motion_file $NPZ --run_name <name>` | 교사 PPO (4096 env, 3000 iter 기본) |
+| `$IL -p scripts/train.py --headless --distill --task Igris-Tracking-Flat-Distill-v0 --motion_file $NPZ --load_run <교사 run> --load_checkpoint model_3000.pt --run_name <name>` | 학생 DAgger 증류 (교사 체크포인트 자동 로드) |
+| `$IL -p scripts/play.py --headless --motion_file $NPZ --checkpoint <pt> [--distill] [--export exports/<run>/student.onnx]` | 평가(clip 처음부터 결정적 재생, 생존율·오차) + 학생 ONNX 내보내기 |
+| `$IL -p scripts/tail_tb.py logs/rsl_rl/<experiment>/<run> [--every 250]` | tensorboard 스칼라 표 (백그라운드 학습 모니터) |
+
+백그라운드 학습: `nohup setsid $IL -p scripts/train.py ... > logs/<name>.out 2>&1 < /dev/null &`.
+배포 재생: `exports/<run>/student.onnx` → `sim_local/params_teleop_wbt.yaml`(`policy.onnx_path`) → `sim_local/README.md` 재생 절차.
+
+## 구조
+
+| 경로 | 내용 |
+|---|---|
+| `igris_c_wbt/assets/igris_c.py` | 배포 USD(56 바디/51 관절) + 암시 PD 액추에이터(teleop cfg 게인), `STUDENT_JOINT_NAMES`(23)·`TRACK_BODY_NAMES`(14) |
+| `igris_c_wbt/motion/{quat,npz_motion,sampler}.py` | xyzw 쿼터니언·6D 표현 / 다중 clip NPZ 로더(이름 매핑, wxyz→xyzw) / clip 가중 적응 샘플러 |
+| `igris_c_wbt/tasks/tracking/mdp/` | `MotionCommand`(재앵커·리셋·clip 끝 리샘플), 교사/학생 관측, C++ 필터 재현 LPF, 보상·종료·이벤트 |
+| `igris_c_wbt/tasks/tracking/tracking_env_cfg.py` | 관측 그룹 policy/critic/student, BeyondMimic 보상·DR 값 |
+| `igris_c_wbt/tasks/tracking/config/igris_c/` | `Igris-Tracking-Flat-v0`(PPO), `-Distill-v0`, `-Eval-v0` + rsl_rl cfg |
+| `igris_c_wbt/utils/exporter.py` | 학생 ONNX(정규화 포함, opset 18, 로브로스 메타데이터 13 키) |
+
+## 3.0 포팅에서 실제로 걸린 것
+
+- 관측 매니저는 클래스 항의 `__call__` 시그니처로 파라미터를 검증한다 → `**kwargs` 불가, 서브클래스마다 명시적 시그니처.
+- clip 끝 리샘플 시 `time_steps` 가 이미 범위 밖 → 실패 기록에 쓰면 CUDA device-side assert. clip 끝은 실패가 아니므로 기록 생략.
+- 리셋 직후 첫 스텝의 종료/보상은 `_update_command` 전에 계산된다 → 리셋 시 재앵커 버퍼를 레퍼런스로 초기화(안 하면 첫 스텝 전 env 종료).
+- 접촉 센서 `Robot/.*` 는 조인트 prim 도 잡아 경고를 낸다(무해). 센서 바디 56 = 로봇 바디 56 확인.
+- 정책 관절 23 의 로브로스 "교차" 순서는 곧 Isaac Lab 의 articulation 관절 순서(BFS)라 매핑이 항등이다.
+
+## 검증 결과
+
+| 항목 | 결과 |
+|---|---|
+| pytest | 16 passed |
+| env 스모크 (Eval / PPO env) | policy 130 / critic 256 / student 1601, 800 스텝 완주 |
+| 운동학 재생 (`replay_npz.py`, box_pickup_clean) | body_pos_b 오차 mean 0.15 cm / max 0.88 cm, joint 오차 mean 0.007 rad |
