@@ -1,0 +1,38 @@
+from __future__ import annotations
+
+from isaaclab.utils import configclass
+
+from igris_c_wbt.assets.igris_c import IGRIS_C_WBT_CFG
+from igris_c_wbt.tasks.tracking.tracking_env_cfg import TrackingEnvCfg
+
+
+@configclass
+class IgrisTrackingFlatEnvCfg(TrackingEnvCfg):
+    """교사 PPO: student 그룹은 계산하지 않는다."""
+
+    def __post_init__(self):
+        super().__post_init__()
+        self.scene.robot = IGRIS_C_WBT_CFG
+        self.observations.student = None
+
+
+@configclass
+class IgrisTrackingFlatDistillEnvCfg(TrackingEnvCfg):
+    """증류: policy(교사 입력) + student. critic 불필요."""
+
+    def __post_init__(self):
+        super().__post_init__()
+        self.scene.robot = IGRIS_C_WBT_CFG
+        self.observations.critic = None
+
+
+@configclass
+class IgrisTrackingFlatEvalEnvCfg(TrackingEnvCfg):
+    """평가: clip 처음부터 결정적으로 재생(끝에서 홀드), 푸시 없음, 세 그룹 유지. episode_length 는 스크립트가 clip 길이로 덮어쓴다."""
+
+    def __post_init__(self):
+        super().__post_init__()
+        self.scene.robot = IGRIS_C_WBT_CFG
+        self.scene.num_envs = 100
+        self.commands.motion.eval_mode = True
+        self.events.push_robot = None
