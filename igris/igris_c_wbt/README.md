@@ -104,3 +104,34 @@ NPZ=/home/rcv/workspace/Project_Humanoid/igris/retargeting/npz/box_pickup_clean.
 **결론 = sim-to-sim 갭의 원인은 액추에이터 모델.** 해결책은 로브로스 `DelayedDCMotorWithSlack`(igris_c_isaacsim_public
 /robros_lab/actuators/) 을 Isaac Lab 3.0 으로 재구현해 교사·학생을 그 동역학으로 재학습하는 것. 부차적으로 학생 폭을
 `(1024,512,512,256,128)` 로 키운다. (설계 스펙 §11 "암시 PD ≠ 로브로스 DC모터" 리스크의 구체적 해결 경로)
+
+## DC모터 동역학 재학습 + 교차검증 (2026-08-26 06:30)
+
+로브로스 `DelayedDCMotorWithSlack`(student_130 이 학습된 액추에이터, 게인 원본)으로 교사·학생 재학습.
+
+| 평가 | 생존 | body 오차 |
+|---|---|---|
+| DC 교사 3000 iter (DC env) | 100 % | 3.5 cm |
+| DC 학생 증류 1500 iter (DC env) | 100 % | 3.6 cm |
+| DC 학생 → **sim_local(C++ 노드+MuJoCo)** | **붕괴 z 0.18** | — |
+
+### 교차검증 (`scripts/play_onnx.py`) — 원인을 좁힘
+
+임의 ONNX 를 Isaac env 에서 정책으로 재생:
+
+| 정책 | Isaac DC env | Isaac 암시PD env | sim_local |
+|---|---|---|---|
+| **배포 student_130** | **생존 100 %** (body 5.4 cm) | 생존 100 % | **선다**(실측, z 0.88) |
+| 우리 DC 학생 | 생존 100 % | — | 붕괴 z 0.18 |
+
+**결론: 우리 Isaac env 는 정상이다.** 배포 정책 student_130 이 우리 env(DC·암시 게인 무관)에서 100 % 생존하므로
+관측 계약·바디 순서·env 구성은 배포와 정합한다. 그런데 **같은 두 정책이 sim_local(MuJoCo + C++ 컨트롤러)에서는
+student_130 만 서고 우리 학생은 무너진다.** → 남은 갭은 **우리 Isaac(PhysX) 학습 sim ↔ sim_local(MuJoCo+C++) 사이의
+sim-to-sim transfer 강건성**이며, 세부 후보:
+1. **C++ 중력보상**: sim_local 은 `GravityCompensationModule` 로 정책 토크 + 중력보상 토크를 더한다(robot.yaml). 우리
+   Isaac 학습엔 중력보상이 없어, 배포에서 예상 못한 토크가 더해진다(중력보상 OFF 시 HOME 기립 자체가 안 돼 대조 실험은 불가했음).
+2. **물리엔진 차이**: PhysX(학습) vs MuJoCo 3.2.7(배포) — 접촉·마찰·적분.
+3. **DR 강도**: student_130 은 이 transfer 에 강건(로브로스가 더 넓은 DR 또는 실기 튜닝), 우리 정책은 Isaac 동역학에 과적합.
+
+즉 **액추에이터 게인·지연·슬랙을 맞춰도(맞췄다) 부족**하며, 배포 sim 자체(중력보상 포함 제어 경로 + MuJoCo)를 학습에
+반영하거나 DR 을 대폭 강화해야 한다. 이건 로브로스가 실기 배포까지 튜닝한 부분의 재현 — 며칠 규모 연구 작업.
