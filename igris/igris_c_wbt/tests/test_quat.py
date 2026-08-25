@@ -56,7 +56,7 @@ def test_anchor_ori_yawfree_matches_vendor_formula():
 
     def no_yaw(q):                                   # yaw_quat(q)^-1 * q
         yaw = R.from_quat(q).as_euler("ZYX")[:, 0]
-        return R.from_euler("z", yaw).inv() * R.from_quat(q)
+        return R.from_euler("z", yaw[:, None]).inv() * R.from_quat(q)
     rel = no_yaw(q_rob.numpy()).inv() * no_yaw(q_ref.numpy())
     exp = rel.as_matrix()[:, :, :2].reshape(100, 6)
     got = Q.anchor_ori_yawfree_6d(q_ref, q_rob).numpy()
