@@ -135,3 +135,23 @@ sim-to-sim transfer 강건성**이며, 세부 후보:
 
 즉 **액추에이터 게인·지연·슬랙을 맞춰도(맞췄다) 부족**하며, 배포 sim 자체(중력보상 포함 제어 경로 + MuJoCo)를 학습에
 반영하거나 DR 을 대폭 강화해야 한다. 이건 로브로스가 실기 배포까지 튜닝한 부분의 재현 — 며칠 규모 연구 작업.
+
+## 다음 단계: 중력보상 반영 (설계 확정, 미구현 — 2026-08-26 06:45)
+
+sim_local C++ 컨트롤러 중력보상 = **RBDL 중력 토크 g(q) × 관절별 gain**(`configs/controller/params.yaml:335` gravity_comp_gain):
+허리3 + 양팔14 + 목2 = **19관절 1.0, 다리12 = 0.0**. 정책 23관절 기준 **팔·허리 11관절만** 중력보상(다리 없음).
+우리 정책은 이 관절들에서 PD 로 직접 중력을 이기도록 학습 → sim_local 에서 중력보상이 더해지면 과잉 토크로 튕김.
+
+**구현 방법(확정, Isaac Lab pink IK 액션 항 패턴 그대로):**
+- `articulation.data.gravity_compensation_forces.torch` → g(q) **양수**(= 중력을 상쇄하는 FF, 그대로 더함). shape
+  `(N, num_base_dofs + num_joints)`, floating base 는 `num_base_dofs=6` 이므로 `[:, num_base_dofs + joint_ids]` 로 슬라이스.
+- **ActionTerm 으로 구현**(권장): `apply_actions()` 가 decimation 서브스텝마다 호출됨(`manager_based_rl_env.py:217`).
+  매 서브스텝 g(q) 재계산 → `set_joint_effort_target_index(target=g[:, arm_waist_ids], joint_ids=arm_waist_ids)`
+  (effort_target 버퍼는 explicit 액추에이터의 PD 출력에 **더해지는** FF, 덮어쓰기 semantics지만 정책이 effort 를
+  안 쓰므로 무해). 템플릿: `isaaclab/envs/mdp/actions/pink_task_space_actions.py:304-343`(`_apply_gravity_compensation`).
+- gain 은 팔·허리 1.0, 다리 0.0 → `set_joint_effort_target_index` 를 팔·허리 관절 id 로만 호출. RBDL↔Isaac 관절 순서
+  매핑 주의(`find_joints`), 부호는 C++ 가 `+g` 를 더하는지 확인 필요.
+
+**검증 순서:** 중력보상 env(`*-GC-v0`) 만든 뒤 (1) 기존 학생/우리 학생을 그 env 에서 `play_onnx.py` 로 평가 —
+우리 학생(중력보상 없이 학습)이 무너지고 student_130 이 서면 가설 확정, (2) 교사·학생 재학습 → sim_local.
+Newton 백엔드는 `gravity_compensation_forces` 미구현이나 우리는 PhysX 라 무관.
