@@ -1,0 +1,42 @@
+{
+  "robot_id": "igris_c",
+  "display_name": "igris_c",
+  "qpos_streaming_relative_path": "RobotMarkerCalibrationInputs/igris_c/robot_qpos.json",
+  "urdf_streaming_relative_path": "Robots/igris_c/igris_c.urdf",
+  "robot_base_to_right_ee_relative_path": "RobotMarkerCalibrationInputs/igris_c/T_RobotBase_RightEE.json",
+  "robot_marker_capture_directory_name": "RobotMarkerCalibrationCaptures/igris_c",
+  "robot_placement_log_directory_name": "RobotPlacementLogs/igris_c",
+  "robot_placement_trajectory_directory_name": "RobotPlacementTrajectories/igris_c",
+  "robot_root_name": "igris_c",
+  "robot_base_transform_name": "base_link",
+  "left_robot_base_transform_name": "base_link",
+  "right_robot_base_transform_name": "base_link",
+  "visual_ground_offset_meters": 0.0,
+  "use_table_marker_only_placement": true,
+  "table_marker_frame_euler_degrees": {
+    "x": 90.0,
+    "y": 0.0,
+    "z": 0.0
+  },
+  "table_marker_to_robot_base_position_meters": {
+    "x": 0.0,
+    "y": 0.8878,
+    "z": -0.4409
+  },
+  "table_marker_to_robot_base_rotation_xyzw": {
+    "x": 0.005899897,
+    "y": 0.000199997,
+    "z": 0.0,
+    "w": 0.999982575
+  },
+  "right_tcp_to_detected_marker_position_meters": {
+    "x": 0.0,
+    "y": 0.0,
+    "z": 0.0
+  },
+  "right_tcp_to_detected_marker_euler_degrees": {
+    "x": 0.0,
+    "y": 0.0,
+    "z": 0.0
+  }
+}

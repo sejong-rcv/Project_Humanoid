@@ -239,6 +239,7 @@ namespace PassthroughCameraSamples.RealTrajectorySend
                 m_robotMarkerTransformName,
                 m_robotRootEulerCorrectionDegrees,
                 m_robotScale,
+                m_robotProfile.visual_ground_offset_meters,
                 m_useTeleportRoot,
                 m_freezeRobotPhysics,
                 m_disableArticulationSimulationAfterQpos);

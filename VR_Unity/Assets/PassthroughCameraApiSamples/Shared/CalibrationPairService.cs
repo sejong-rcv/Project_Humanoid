@@ -132,6 +132,30 @@ namespace PassthroughCameraSamples
                 robotMarkerSessionDirectory);
         }
 
+        public bool TryResolveLatestTableMarker(
+            out Pose vrTableMarker,
+            out string error)
+        {
+            vrTableMarker = default;
+            if (!TryFindLatestSession(
+                    TableCaptureRoot,
+                    m_tablePoseFileName,
+                    out var tableSessionDirectory,
+                    out error))
+            {
+                error = string.IsNullOrEmpty(error)
+                    ? "No usable TableCalibration session exists."
+                    : error;
+                return false;
+            }
+
+            return TryReadPose(
+                Path.Combine(tableSessionDirectory, m_tablePoseFileName),
+                "T_VR_TableMarker",
+                out vrTableMarker,
+                out error);
+        }
+
         public CalibrationPairUpdateResult RefreshFromRobotMarkerSession(
             string robotMarkerSessionDirectory)
         {

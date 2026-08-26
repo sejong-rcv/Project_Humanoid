@@ -1,0 +1,24 @@
+{
+  "schema": "robot_qpos_v1",
+  "robot": "igris_c",
+  "urdf": "Assets/Robots/igris_c/igris_c.urdf",
+  "runtime_robot_source": "Unity Robotics URDF Importer",
+  "unit": "revolute_radian_prismatic_meter",
+  "source": "IGRIS-C marker-frame pose capture joint states (2026-08-26), mapped to igris_c_v2 URDF",
+  "joint_order": [
+    "waist_pitch", "waist_roll", "waist_yaw",
+    "l_hip_pitch", "l_hip_roll", "l_hip_yaw", "l_knee_pitch", "l_ankle_pitch", "l_ankle_roll",
+    "r_hip_pitch", "r_hip_roll", "r_hip_yaw", "r_knee_pitch", "r_ankle_pitch", "r_ankle_roll",
+    "l_shoulder_pitch", "l_shoulder_roll", "l_shoulder_yaw", "l_elbow_pitch", "l_wrist_yaw", "l_wrist_roll", "l_wrist_pitch",
+    "r_shoulder_pitch", "r_shoulder_roll", "r_shoulder_yaw", "r_elbow_pitch", "r_wrist_yaw", "r_wrist_roll", "r_wrist_pitch",
+    "neck_yaw", "neck_pitch"
+  ],
+  "qpos": {
+    "waist_pitch": 0.0062, "waist_roll": 0.0, "waist_yaw": 0.0,
+    "l_hip_pitch": 0.0030, "l_hip_roll": 0.0, "l_hip_yaw": 0.0, "l_knee_pitch": -0.0008, "l_ankle_pitch": -0.0100, "l_ankle_roll": 0.0006,
+    "r_hip_pitch": 0.0029, "r_hip_roll": 0.0, "r_hip_yaw": 0.0, "r_knee_pitch": -0.0008, "r_ankle_pitch": -0.0100, "r_ankle_roll": -0.0006,
+    "l_shoulder_pitch": 0.0001, "l_shoulder_roll": 0.1989, "l_shoulder_yaw": 0.0, "l_elbow_pitch": 0.0, "l_wrist_yaw": 0.0, "l_wrist_roll": -0.0005, "l_wrist_pitch": -0.0001,
+    "r_shoulder_pitch": 0.0001, "r_shoulder_roll": -0.1989, "r_shoulder_yaw": 0.0, "r_elbow_pitch": 0.0, "r_wrist_yaw": 0.0, "r_wrist_roll": 0.0005, "r_wrist_pitch": -0.0001,
+    "neck_yaw": 0.0, "neck_pitch": 0.0002
+  }
+}

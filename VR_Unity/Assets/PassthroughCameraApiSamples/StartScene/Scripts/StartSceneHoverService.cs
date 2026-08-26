@@ -23,6 +23,7 @@ namespace PassthroughCameraSamples.StartScene
             {
                 m_sceneIndex = null;
                 m_hoverStartedAt = unscaledTime;
+                m_loadRequested = false;
                 return new StartSceneHoverUpdate(
                     null,
                     0f,
@@ -35,6 +36,7 @@ namespace PassthroughCameraSamples.StartScene
             {
                 m_sceneIndex = sceneIndex;
                 m_hoverStartedAt = unscaledTime;
+                m_loadRequested = false;
             }
 
             var elapsed = Mathf.Max(0f, unscaledTime - m_hoverStartedAt);

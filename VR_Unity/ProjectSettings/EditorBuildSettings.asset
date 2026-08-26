@@ -11,7 +11,7 @@ EditorBuildSettings:
   - enabled: 1
     path: Assets/PassthroughCameraApiSamples/UMICalibration/UMICalibration.unity
     guid: f0a1c4e6bb424cda81ea73c59fb8a6d2
-  - enabled: 1
+  - enabled: 0
     path: Assets/PassthroughCameraApiSamples/RobotMarkerCalibration/RobotMarkerCalibration.unity
     guid: 09c0605da14d4f668c5581c95968fd20
   - enabled: 1
@@ -25,6 +25,6 @@ EditorBuildSettings:
     guid: fc6a9ca3089d4fa6a47e85277982d15f
   m_configObjects:
     Unity.XR.Oculus.Settings: {fileID: 11400000, guid: f2bf97b3acdb64248a707c407c9fc54e, type: 2}
+    com.unity.dt.app-ui: {fileID: 11400000, guid: 1b1c20d82303e4b5781c3ef50ac1449f, type: 2}
     com.unity.xr.management.loader_settings: {fileID: 11400000, guid: a971eac5e950046e586c5e153e32d05c, type: 2}
     com.unity.xr.openxr.settings4: {fileID: 11400000, guid: 9165b3c3dec8d446f9b11d1a99b6e245, type: 2}
-  m_UseUCBPForAssetBundles: 0

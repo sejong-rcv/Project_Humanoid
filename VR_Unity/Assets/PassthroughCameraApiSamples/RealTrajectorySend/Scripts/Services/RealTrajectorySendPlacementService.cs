@@ -24,6 +24,7 @@ namespace PassthroughCameraSamples.RealTrajectorySend
         private readonly string m_robotMarkerTransformName;
         private readonly Vector3 m_robotRootEulerCorrectionDegrees;
         private readonly float m_robotScale;
+        private readonly float m_visualGroundOffsetMeters;
         private readonly bool m_useTeleportRoot;
         private readonly bool m_freezeRobotPhysics;
         private readonly bool m_disableArticulationSimulationAfterQpos;
@@ -50,6 +51,7 @@ namespace PassthroughCameraSamples.RealTrajectorySend
             string robotMarkerTransformName,
             Vector3 robotRootEulerCorrectionDegrees,
             float robotScale,
+            float visualGroundOffsetMeters,
             bool useTeleportRoot,
             bool freezeRobotPhysics,
             bool disableArticulationSimulationAfterQpos)
@@ -64,6 +66,7 @@ namespace PassthroughCameraSamples.RealTrajectorySend
             m_robotMarkerTransformName = robotMarkerTransformName;
             m_robotRootEulerCorrectionDegrees = robotRootEulerCorrectionDegrees;
             m_robotScale = robotScale;
+            m_visualGroundOffsetMeters = visualGroundOffsetMeters;
             m_useTeleportRoot = useTeleportRoot;
             m_freezeRobotPhysics = freezeRobotPhysics;
             m_disableArticulationSimulationAfterQpos = disableArticulationSimulationAfterQpos;
@@ -121,12 +124,16 @@ namespace PassthroughCameraSamples.RealTrajectorySend
 
         public bool TryLoadAndPlaceRobot()
         {
-            if (!IsPrepared ||
-                !TryLoadPlacementPose
-                (
-                    out var vrTableMarker,
-                    out var vrRobotBase))
+            if (!IsPrepared)
             {
+                return false;
+            }
+
+            if (!TryLoadPlacementPose(out var vrTableMarker, out var vrRobotBase))
+            {
+                // Keep a floating-base robot's feet above the local floor even before
+                // a RobotMarkerCalibration session has been captured.
+                PlaceRobotRoot(PoseValue.Identity);
                 return false;
             }
 
@@ -142,15 +149,22 @@ namespace PassthroughCameraSamples.RealTrajectorySend
             status = string.Empty;
             if (m_configuredRobotRoot != null)
             {
-                m_robotInstanceRoot = m_configuredRobotRoot;
-                return true;
+                return UseRobotRoot(m_configuredRobotRoot);
             }
 
             if (m_robotPrefab != null)
             {
-                m_robotInstanceRoot = UnityEngine.Object.Instantiate(m_robotPrefab).transform;
-                m_robotInstanceRoot.name = m_robotPrefab.name;
-                return true;
+                var robotRoot = UnityEngine.Object.Instantiate(m_robotPrefab).transform;
+                robotRoot.name = m_robotPrefab.name;
+                return UseRobotRoot(robotRoot);
+            }
+
+            var profilePrefab = Resources.Load<GameObject>($"Robots/{m_robotRootName}");
+            if (profilePrefab != null)
+            {
+                var robotRoot = UnityEngine.Object.Instantiate(profilePrefab).transform;
+                robotRoot.name = m_robotRootName;
+                return UseRobotRoot(robotRoot);
             }
 
             if (!string.IsNullOrWhiteSpace(m_robotRootName))
@@ -165,8 +179,7 @@ namespace PassthroughCameraSamples.RealTrajectorySend
                             candidate.CompareTag("robot"));
                 if (existing != null)
                 {
-                    m_robotInstanceRoot = existing;
-                    return true;
+                    return UseRobotRoot(existing);
                 }
             }
 
@@ -174,10 +187,34 @@ namespace PassthroughCameraSamples.RealTrajectorySend
             return false;
         }
 
+        private bool UseRobotRoot(Transform robotRoot)
+        {
+            m_robotInstanceRoot = robotRoot;
+            m_robotInstanceRoot.gameObject.SetActive(true);
+            foreach (var candidate in UnityEngine.Object.FindObjectsByType<Transform>(
+                         FindObjectsInactive.Include,
+                         FindObjectsSortMode.None))
+            {
+                if (candidate == m_robotInstanceRoot ||
+                    candidate.IsChildOf(m_robotInstanceRoot) ||
+                    m_robotInstanceRoot.IsChildOf(candidate) ||
+                    !candidate.CompareTag("robot"))
+                {
+                    continue;
+                }
+
+                candidate.gameObject.SetActive(false);
+            }
+
+            return true;
+        }
+
         private void PlaceRobotRoot(PoseValue vrRobotBase, bool logPlacement = true)
         {
             SetRobotVisible(true);
             var rotation = vrRobotBase.rotation * Quaternion.Euler(m_robotRootEulerCorrectionDegrees);
+            var visualRobotBasePosition =
+                vrRobotBase.position + Vector3.up * m_visualGroundOffsetMeters;
             m_robotInstanceRoot.localScale = Vector3.one * m_robotScale;
             var robotBase = ResolveRobotBaseTransform();
 
@@ -186,20 +223,21 @@ namespace PassthroughCameraSamples.RealTrajectorySend
                 robotBase.TryGetComponent<ArticulationBody>(out var robotBaseBody) &&
                 robotBaseBody.enabled)
             {
-                robotBaseBody.TeleportRoot(vrRobotBase.position, rotation);
+                robotBaseBody.TeleportRoot(visualRobotBasePosition, rotation);
             }
             else
             {
                 PlaceInstanceRootFromBasePose(
                     robotBase,
-                    new PoseValue(vrRobotBase.position, rotation));
+                    new PoseValue(visualRobotBasePosition, rotation));
             }
 
             if (logPlacement)
             {
                 Debug.Log(
                     $"RobotPlacement placed RobotBase '{robotBase?.name ?? "<missing>"}' at " +
-                    $"position={vrRobotBase.position}, rotation={rotation.eulerAngles}. " +
+                    $"position={visualRobotBasePosition}, rotation={rotation.eulerAngles}, " +
+                    $"visualGroundOffset={m_visualGroundOffsetMeters:F3}m. " +
                     $"instanceRoot={m_robotInstanceRoot.name}");
             }
         }

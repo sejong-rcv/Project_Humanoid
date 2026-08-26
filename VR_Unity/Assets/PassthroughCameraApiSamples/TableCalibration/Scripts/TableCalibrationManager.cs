@@ -286,11 +286,14 @@ namespace PassthroughCameraSamples.TableCalibration
             }
 
             var save = m_sessionService.SaveCurrentSample(result.observation);
-            var pair = save.saved
+            var pair = save.saved && !m_robotProfile.use_table_marker_only_placement
                 ? m_pairService.RefreshFromTableSession(save.sessionDirectory)
                 : default;
             if (save.saved)
             {
+                UpdateRobotBaseVisual(
+                    result.observation.vrTableMarker,
+                    save.sampleCount);
                 ShowStatus($"Samples: {save.sampleCount}");
                 if (!string.IsNullOrEmpty(pair.status))
                 {
@@ -307,13 +310,50 @@ namespace PassthroughCameraSamples.TableCalibration
         private bool RemoveRecentSample()
         {
             var remove = m_sessionService.RemoveRecentSample();
-            var pair = remove.removed
+            var pair = remove.removed && !m_robotProfile.use_table_marker_only_placement
                 ? remove.sampleCount > 0
                     ? m_pairService.RefreshFromTableSession(remove.sessionDirectory)
                     : m_pairService.InvalidateTableSession(remove.sessionDirectory)
                 : default;
+            if (remove.removed)
+            {
+                if (m_robotProfile.use_table_marker_only_placement)
+                {
+                    m_view.RemoveMostRecentRobotBaseVisual();
+                }
+            }
             ShowStatus(AppendPairStatus(remove.status, pair));
             return remove.removed;
+        }
+
+        private void UpdateRobotBaseVisual(
+            TableCalibrationPose vrTableMarker,
+            int sampleCount)
+        {
+            if (!m_robotProfile.use_table_marker_only_placement)
+            {
+                return;
+            }
+
+            var tableMarkerFrameCorrection = new TableCalibrationPose(
+                Vector3.zero,
+                m_robotProfile.TableMarkerFrameCorrection());
+            var correctedVrTableMarker = TableCalibrationPose.Compose(
+                vrTableMarker,
+                tableMarkerFrameCorrection);
+            var tableMarkerToRobotBase = new TableCalibrationPose(
+                m_robotProfile.table_marker_to_robot_base_position_meters,
+                m_robotProfile.TableMarkerToRobotBaseRotation());
+            var vrRobotBase = TableCalibrationPose.Compose(
+                correctedVrTableMarker,
+                tableMarkerToRobotBase);
+            m_view.AddRobotBaseVisual(vrRobotBase, sampleCount);
+            Debug.Log(
+                $"TableCalibration RobotBase preview: " +
+                $"T_VR_RobotBase=(T_VR_TableMarkerDetected*R_TableMarkerCorrection)" +
+                "*T_TableMarker_RobotBase, " +
+                $"sample={sampleCount:D3}, " +
+                $"position={vrRobotBase.position}, rotation={vrRobotBase.rotation}");
         }
 
         private static string AppendPairStatus(
