@@ -1,0 +1,20 @@
+{
+  "command_path_ok": true,
+  "hold_standing": false,
+  "publish_hz_effective": 57.9,
+  "publish_count": 717,
+  "joint_track_err_mean_rad": 0.0178,
+  "joint_track_err_max_rad": 0.0461,
+  "lowstate_samples": 129,
+  "stand_z": 0.8869,
+  "z_min": 0.0459,
+  "z_max": 0.7087,
+  "z_mean": 0.0932,
+  "n_z_samples": 14,
+  "hold_duration_s": 12.38,
+  "topic": "igris_c_001/rt/lowcmd",
+  "type": "igris_c::msg::dds::LowCmd",
+  "qos": "best_effort/volatile/keep_last5",
+  "cyclonedds": "0.10.5",
+  "note": "open-loop joint hold does not balance the humanoid; joints track the command (small err) but the robot tips \u2014 active balancing (HIGH mode / RL policy) is needed to hold standing."
+}
