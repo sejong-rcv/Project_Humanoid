@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import sys
+from functools import lru_cache
 from pathlib import Path
 
 import mujoco
@@ -115,6 +116,63 @@ def shoulder_g1_to_igris(p, r, y, side):
     return _unfold_yxz(Rm.as_euler("YXZ"))
 
 
+def waist_igris_to_g1(p, r, y):
+    """waist_g1_to_igris 의 정확한 역: IGRIS (pitch, roll, yaw) → G1 (wy, wr, wp).
+    IGRIS 규약 R = Ry(−p)Rx(−r)Rz(−y) 로 같은 물리 회전을 재구성해 G1 규약 ZXY 로 분해."""
+    ang = np.stack([-np.asarray(p, np.float64), -np.asarray(r, np.float64), -np.asarray(y, np.float64)], -1)
+    e = np.atleast_2d(R.from_euler("YXZ", ang).as_euler("ZXY"))       # [wy, wr, wp]
+    return e[..., 0], e[..., 1], e[..., 2]
+
+
+def shoulder_igris_to_g1(p, r, y, side):
+    """shoulder_g1_to_igris 의 정확한 역: IGRIS (p, r, y) → G1 (pitch, roll, yaw).
+    R = Ry(p)Rx(r)Rz(y) 재구성 후 M = Rx(−t)·R = Ry(pg)·Rx(rg−t)·Rz(yg) 를 YXZ 로 분해(±90° roll 접힘은
+    forward 와 동일한 _unfold_yxz 로 되편다). rg = 중간축 + t."""
+    s = 1.0 if side == "Left" else -1.0
+    p, r, y = (np.atleast_1d(np.asarray(v, dtype=np.float64)) for v in (p, r, y))
+    t = s * G1_SHOULDER_TILT
+    M = R.from_euler("x", np.full(len(p), -t)) * R.from_euler("YXZ", np.stack([p, r, y], -1))
+    pg, mid, yg = _unfold_yxz(M.as_euler("YXZ"))
+    return pg, mid + t, yg
+
+
+# 닫힌형 대상 IGRIS 관절 9 = 허리 3 + 어깨 6 (역변환·Φ_enc 마킹용)
+CF_JOINTS = WAIST + GROUPS["shoulder_Left"] + GROUPS["shoulder_Right"]
+
+
+@lru_cache(maxsize=4)
+def _forward_post(phi_dec_path=None):
+    """forward 코덱(phi_igris_29dof.json)의 closed_form.<group>.post 사후아핀 (a,b) per IGRIS 관절.
+    실시간 루프에서 매 틱 호출되므로 경로별 캐시 (파일은 배포 중 불변)."""
+    p = Path(phi_dec_path) if phi_dec_path else HERE.parent / "phi" / "phi_igris_29dof.json"
+    cf = json.loads(p.read_text())["closed_form"]
+    return {e["igris"]: (float(e["a"]), float(e["b"])) for blk in cf.values() for e in blk["post"]}
+
+
+def closed_form_invert(q_igris, post=None):
+    """IGRIS 허리3+어깨6 관절값 → G1 관절값 (Φ_dec 의 정확한 역). 먼저 forward 사후아핀을 역산
+    (g1_pred = (igris − b)/a) 한 뒤 기하 역변환을 적용한다. PhiDecoder.joints 의 (closed_form_predict→사후아핀)
+    을 거꾸로 밟는다.  q_igris: {IGRIS 관절명: scalar or (T,)}.  반환: {G1 관절명: (T,)}."""
+    if post is None:
+        post = _forward_post()
+
+    def strip(name):
+        a, b = post[name]
+        return (np.atleast_1d(np.asarray(q_igris[name], np.float64)) - b) / a
+
+    out = {}
+    wy, wr, wp = waist_igris_to_g1(strip("Joint_Waist_Pitch"), strip("Joint_Waist_Roll"), strip("Joint_Waist_Yaw"))
+    out["waist_yaw_joint"], out["waist_roll_joint"], out["waist_pitch_joint"] = wy, wr, wp
+    for side, s in (("Left", "left"), ("Right", "right")):
+        pg, rg, yg = shoulder_igris_to_g1(strip(f"Joint_Shoulder_Pitch_{side}"),
+                                          strip(f"Joint_Shoulder_Roll_{side}"),
+                                          strip(f"Joint_Shoulder_Yaw_{side}"), side)
+        out[f"{s}_shoulder_pitch_joint"] = pg
+        out[f"{s}_shoulder_roll_joint"] = rg
+        out[f"{s}_shoulder_yaw_joint"] = yg
+    return out
+
+
 def closed_form_predict(q_g1):
     """허리 3 + 어깨 6 의 닫힌형 예측 ((T,29) G1 MuJoCo 순서 → {IGRIS 관절명: (T,)})."""
     q_g1 = np.atleast_2d(q_g1)
@@ -150,6 +208,10 @@ class PhiDecoder:
         self.v2 = self.d.get("format") == "igris-phi/2"
         self.post = {e["igris"]: (float(e["a"]), float(e["b"]))
                      for blk in self.d.get("closed_form", {}).values() for e in blk["post"]} if self.v2 else {}
+        # 정책 23관절(G1_OF) 밖의 여분 관절 = 손목 등 (29-dof 배포 코덱). 각 항목이 자기 g1 소스를 담아
+        # G1_IDX 로 인덱싱한다. 23-dof json 은 여분이 없어 no-op.
+        self.extra = [(j["igris"], j["g1"], float(j["a"]), float(j["b"]))
+                      for j in self.d["joints"] if j["igris"] not in G1_OF and j["g1"] in G1_IDX]
         r = self.d["root"]
         self.s, self.za, self.zb = float(r["s_xy"]), float(r["z_a"]), float(r["z_b"])
 
@@ -157,8 +219,11 @@ class PhiDecoder:
         q_g1 = np.atleast_2d(q_g1)
         if self.v2:      # 허리·어깨는 닫힌형 예측 → 관절별 사후 아핀, 나머지는 v1 과 같은 스칼라 아핀
             pred = closed_form_predict(q_g1)
-            return {ig: (self.post[ig][0] * pred[ig] + self.post[ig][1] if ig in self.post
-                         else self.a[ig] * q_g1[:, G1_IDX[g1]] + self.b[ig]) for ig, g1 in G1_OF.items()}
+            out = {ig: (self.post[ig][0] * pred[ig] + self.post[ig][1] if ig in self.post
+                        else self.a[ig] * q_g1[:, G1_IDX[g1]] + self.b[ig]) for ig, g1 in G1_OF.items()}
+            for ig, g1, a, b in self.extra:      # 손목 등 여분 관절 (29-dof 배포 코덱)
+                out[ig] = a * q_g1[:, G1_IDX[g1]] + b
+            return out
         out = {}
         for ig, g1 in G1_OF.items():
             if ig in WAIST and not self.waist_affine:

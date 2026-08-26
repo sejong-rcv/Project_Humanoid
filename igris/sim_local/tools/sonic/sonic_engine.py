@@ -47,7 +47,7 @@ from sonic_obs import (  # noqa: E402
     action_to_qtarget_g1,
     _quat_mul,
 )
-from igris_codec import PhiDecoder  # noqa: E402,F401  (re-export for callers/tests)
+from igris_codec import PhiDecoder, closed_form_invert  # noqa: E402,F401  (re-export for callers/tests)
 
 # --- default artifact paths --------------------------------------------------
 _RELEASE = _REPO / "GR00T-WholeBodyControl" / "gear_sonic_deploy" / "policy" / "release"
@@ -129,28 +129,42 @@ class G1Proprio:
 
 
 class PhiEnc:
-    """Phi_enc: reverse per-joint affine  q_g1 = a*q_igris + b  (json 'igris-phi-enc/1').
+    """Phi_enc: IGRIS proprio -> G1 proprio (json 'igris-phi-enc/2').
 
-    Joints are mapped BY NAME into IsaacLab order. Velocities use the same slope
-    with no offset (v_g1 = a*v_igris; the constant b drops under d/dt).
+    Position: waist(3)+shoulder(6) joints marked mode=="closed_form" use the codec's
+    exact closed-form inverse (closed_form_invert -> the geometric inverse of Phi_dec),
+    so Phi_dec(Phi_enc(q)) is self-consistent on those balance-critical joints instead
+    of the low-R2 reverse affine. All other joints (legs/elbows/wrists/ankle-roll) use
+    the per-joint reverse affine  q_g1 = a*q_igris + b  (ankle-roll's low R2 is amplitude,
+    not axis convention -- closed-form cannot help, so it stays affine).
 
-    base_angvel / gravity are left-multiplied by `align_rot` (3x3, default identity)
-    -- the IGRIS-base -> G1-base sensor-frame alignment. It is identity until the two
-    base frames are measured to differ; leave it as the calibration knob, not code.
+    Velocity uses the reverse-affine slope for ALL joints (v_g1 = a*v_igris; the constant
+    b drops under d/dt). The closed-form map is nonlinear so this is a local linearization
+    of the velocity, kept simple because the decoder's velocity obs is not balance-critical.
+
+    Joints are mapped BY NAME into IsaacLab order. base_angvel / gravity are left-multiplied
+    by `align_rot` (3x3, default identity) -- the IGRIS-base -> G1-base sensor-frame alignment.
+    It is identity until the two base frames are measured to differ; leave it as the
+    calibration knob, not code.
     """
 
     def __init__(self, phi_enc_path=DEFAULT_PHI_ENC, align_rot=None):
         d = json.loads(Path(phi_enc_path).read_text())
         self.entries = [(j["g1"], j["igris"], float(j["a"]), float(j["b"])) for j in d["joints"]]
+        self.closed_form = {j["g1"] for j in d["joints"] if j.get("mode") == "closed_form"}
         self.align_rot = np.eye(3) if align_rot is None else np.asarray(align_rot, dtype=np.float64)
         self._il_index = {name: i for i, name in enumerate(C.G1_ISAACLAB_NAMES)}
 
     def __call__(self, proprio):
         jpos = np.zeros(NUM_JOINTS, dtype=np.float64)
         jvel = np.zeros(NUM_JOINTS, dtype=np.float64)
+        cf = closed_form_invert(proprio.joint_pos) if self.closed_form else {}
         for g1, ig, a, b in self.entries:
             i = self._il_index[g1]
-            jpos[i] = a * float(proprio.joint_pos[ig]) + b
+            if g1 in self.closed_form:
+                jpos[i] = float(np.asarray(cf[g1]).reshape(-1)[0])
+            else:
+                jpos[i] = a * float(proprio.joint_pos[ig]) + b
             jvel[i] = a * float(proprio.joint_vel[ig])
         return G1Proprio(
             jpos_isaaclab=jpos,

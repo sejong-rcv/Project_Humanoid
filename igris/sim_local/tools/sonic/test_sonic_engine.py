@@ -34,12 +34,18 @@ def _yaw_quat(a):
 
 
 def _static_proprio(base_quat=None):
-    # Robot standing AT the G1 default pose (jpos_rel ~= 0): invert Phi_enc per joint,
-    # q_igris = (g1_default - b) / a, so this is a faithful "static standing" proprio
-    # consistent with the DEFAULT_ANGLES reference (a mismatched pose would inject a
-    # large cold-start tracking transient that is not what test (c) is checking).
+    # Robot standing AT the G1 default pose (jpos_rel ~= 0): invert Phi_enc per joint so
+    # PhiEnc(proprio) == DEFAULT_ANGLES, a faithful "static standing" proprio consistent
+    # with the DEFAULT_ANGLES reference (a mismatched pose would inject a large cold-start
+    # tracking transient that is not what test (c) is checking). Affine joints invert
+    # q_igris = (g1_default - b)/a; the 9 closed-form (waist/shoulder) joints invert via the
+    # codec forward (Phi_dec of g1_default), the exact inverse of PhiEnc's closed_form_invert.
+    penc = PhiEnc()
     g1_default = {n: C.DEFAULT_ANGLES[i] for i, n in enumerate(C.G1_HW_NAMES)}
-    jp = {ig: (g1_default[g1] - b) / a for (g1, ig, a, b) in PhiEnc().entries}
+    ig_from_default = PhiDecoder(str(SE.DEFAULT_PHI_DEC)).joints(np.asarray(C.DEFAULT_ANGLES, dtype=np.float64))
+    jp = {ig: (float(np.asarray(ig_from_default[ig]).reshape(-1)[0]) if g1 in penc.closed_form
+              else (g1_default[g1] - b) / a)
+          for (g1, ig, a, b) in penc.entries}
     jv = {ig: 0.0 for ig in jp}
     return RobotProprio(
         joint_pos=jp,
