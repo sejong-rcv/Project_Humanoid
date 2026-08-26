@@ -289,6 +289,29 @@ class AuditSink:
         return st
 
 
+class ReferenceSink:
+    """S2 SONIC 트래커용: 코덱 디코드 이전의 **원본 G1 qpos**(36 = root7 + 29 MuJoCo/G1_MJ29 관절)를
+    redis 키 `sonic_g1_reference` 로 발행. Twist2 페이로드(action_retarget_frame_*) 와 별개 채널이며
+    하류(sonic_tracker)가 G1→IGRIS 매핑을 직접 한다. record_meta.unix_ms 로 신선도 스탬프(RedisSink 규약)."""
+
+    KEY = "sonic_g1_reference"
+
+    def __init__(self, host="127.0.0.1", port=6379, client=None):
+        if client is None:                                  # 테스트는 fake client 주입(라이브 redis 불필요)
+            from general_motion_retargeting.utils.twist2_redis import make_redis_client
+            client = make_redis_client(host, port)
+        self.client = client
+
+    def push_reference(self, qpos36):
+        frame = {
+            "qpos": np.asarray(qpos36, dtype=float).tolist(),   # [root_pos3, root_quat4(wxyz), q29(G1_MJ29)]
+            "fps": FPS,
+            "joint_order": "G1_MJ29",
+            "record_meta": {"source": "planner_bridge_reference", "unix_ms": int(time.time() * 1000)},
+        }
+        self.client.set(self.KEY, json.dumps(frame, separators=(",", ":")))
+
+
 # ------------------------------------------------------------------ 브릿지
 class Bridge:
     def __init__(self, planner, phi, pb, sink, inp, seed=1234):
@@ -333,6 +356,9 @@ class Bridge:
 
     def step_serve(self):
         f = self.serving.frame()
+        if hasattr(self.sink, "push_reference"):        # --reference: 코덱 디코드 없이 원본 G1 qpos 발행
+            self.sink.push_reference(f)
+            return
         root_pos, root_quat, joints = self.phi.decode(f)
         payload, dof31, qpos = self.pb.frame(root_pos[0], root_quat[0], {k: v[0] for k, v in joints.items()})
         self.sink.push(payload, dof31, qpos)
@@ -363,13 +389,16 @@ def main():
     ap.add_argument("--provider", default="cuda", choices=["cuda", "cpu"])
     ap.add_argument("--script"); ap.add_argument("--keyboard", action="store_true")
     ap.add_argument("--audit", action="store_true"); ap.add_argument("--out", default=None)
+    ap.add_argument("--reference", action="store_true", help="코덱 디코드 없이 원본 G1 qpos(50Hz)를 redis 키 sonic_g1_reference 로 발행 (S2 SONIC 트래커)")
     ap.add_argument("--duration", type=float, default=None)
     ap.add_argument("--redis_host", default="127.0.0.1"); ap.add_argument("--redis_port", type=int, default=6379)
     a = ap.parse_args()
     planner = OnnxPlanner(a.model, a.provider) if a.model else StubPlanner()
     inp = None if a.keyboard else (ScriptInput(a.script) if a.script else None)
-    sink = AuditSink(a.out) if a.audit else RedisSink(a.redis_host, a.redis_port)
-    b = Bridge(planner, ic.PhiDecoder(a.phi), ic.PayloadBuilder(), sink, inp)
+    sink = (ReferenceSink(a.redis_host, a.redis_port) if a.reference
+            else AuditSink(a.out) if a.audit else RedisSink(a.redis_host, a.redis_port))
+    pb = None if a.reference else ic.PayloadBuilder()          # 레퍼런스 모드는 코덱/FK 불필요
+    b = Bridge(planner, ic.PhiDecoder(a.phi), pb, sink, inp)
     try:
         if a.keyboard:
             b.inp = inp = KeyboardInput()          # 터미널 raw 모드는 finally 로만 복구된다
