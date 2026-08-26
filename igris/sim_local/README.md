@@ -134,7 +134,15 @@ body_ang_vel_b[base_link] -> root_angvel  (동일)
    스레드를 띄우고 스핀 대기한다. 32코어에서 **21코어**를 먹고 MuJoCo/컨트롤러를 굶겨
    제어 루프가 **300 Hz → 1.8 Hz**로 붕괴한다. `start_policy.sh`가 `taskset`으로 코어 4개에
    묶어 회피한다. 근본 해결은 `onnx_runner.cpp`에
-   `SetIntraOpNumThreads(1)` + `AddConfigEntry("session.intra_op.allow_spinning","0")`.
+   `SetIntraOpNumThreads(1)` + `AddConfigEntry("session.intra_op.allow_spinning","0")`. 정확한 기전(굶는 건 컨트롤러가 아니라
+   MuJoCo 물리 스레드, ORT 스레드는 코어 고정이라 taskset 으로 못 가둠)은 "300 Hz 가 떨어지는 진짜 이유" 절.
+4b. **컨테이너가 만든 파일에 자물쇠 아이콘(root 소유).** `docker exec igris-sim ...` 는 기본이 root(uid 0)라,
+   마운트된 `/igris`(=이 리포)에 파일을 만들면 호스트에서 root:root 가 되어 rcv(uid 1000)가 수정·삭제 못 한다(GNOME 자물쇠).
+   컨테이너의 `ubuntu` 유저가 uid 1000=rcv 이므로 **파일을 만드는 컨테이너 명령은 `-u 1000:1000` 로 실행**하면 rcv 소유로 떨어진다:
+   `docker exec -u 1000:1000 igris-sim bash -lc '... render_replay.py / state_recorder.py / colcon build ...'`
+   (RT 승격 `chrt -f`·`taskset` 등 파일 안 만드는 명령은 root 유지 무방.) 이미 잠긴 파일은
+   `docker exec igris-sim chown -R 1000:1000 <경로>` 로 되돌린다. redis 는 리포 최상위에 root 소유 `dump.rdb` 를 떨구므로
+   `start_stack.sh` 가 `--save '' --dir /tmp`(RDB 저장 비활성)로 시작한다.
 5. **NUC `cyclonedds.xml`이 NIC `eno1` 고정.** 이 PC엔 없다. `cyclonedds_local.xml`
    (autodetermine)과 `robot.yaml` 오버레이로 대체. NUC 원본 `configs/`는 건드리지 않는다.
 6. **`sim reset` 직후 MuJoCo가 명령을 거부할 때가 있다**:
@@ -188,7 +196,7 @@ git -C ../igris_c_gmt_public checkout 20ee814^ -- models/wbc_teleop/student_130.
    유지하고 **관성값만** 수정해야 한다. (TOCABI 계열 고정 링크 배열 추정, 바이너리라 미확인)
 2. **손 질량 임계.** wrist_connector 합성 질량에 따라 LOW 모드(LowCmd 수신 중)
    컨트롤러 스레드 성능이 갈린다:
-   - 손 0.15 kg / 0.3 kg: control 300 Hz 정상 (`test_hand015/030.urdf`)
+   - 손 0.15 kg / 0.3 kg: control 300 Hz 정상 (실험용 `test_hand015/030.urdf` 는 2026-08-26 삭제 — 옛 장착 기준이라 유지하지 않음)
    - 손 0.6 kg: control 5~7 Hz로 저하 (사이클당 ~200 ms). **로봇 기립·정책 50 Hz는
      정상 유지** — LowCmd 전달은 update 스레드가 담당. 원인은 바이너리 내부
      (중력보상 OFF 시 정상 → 중력보상 경로의 질량 의존 로직). 임계는 0.3~0.6 사이.
@@ -210,7 +218,7 @@ git -C ../igris_c_gmt_public checkout 20ee814^ -- models/wbc_teleop/student_130.
 |---|---|
 | `sim_local/igris_c_v2_rcv_hand.xml` | **현재 사용 MJCF.** xacro 산출물(base_type=pelvis, parallel=true, end_effector=none)에 후처리 |
 | `sim_local/mjcf_base_gen.xml` | 후처리 전 xacro 산출물 (참고용) |
-| `sim_local/rcv_hand_mjcf.png` / `_closeup.png` | 렌더 증빙 (EGL 오프스크린) |
+| `sim_local/videos/home_gripper_aligned_closeup.png` | 렌더 증빙 (EGL 오프스크린; 2026-08-26 그리퍼 각도 장착 기준, 옛 `rcv_hand_mjcf*.png` 는 삭제) |
 
 후처리 내용 (`sim_local/robot.yaml`의 `mujoco.robot_model_path`가 이 파일을 가리킴):
 
@@ -489,3 +497,127 @@ cd sim_local
   0.885~0.892 m. 기립만으로는 견디지만 `motion_root_state` 관측에 상시 바이어스로 들어간다 —
   침하·낙상의 보조 원인 후보. 계수표 재교정 시 확인할 것.
 - **키보드 실주행 미완.** 5 분 운전은 사용자 인계 (Ruling R11).
+
+### 2026-08-26 재검증 — 게이트 0/4 실패 원인은 트래커가 아니었다
+
+위 게이트 0/4 결과(S0 첫 폐루프)는 두 가지 환경 결함 아래서 측정된 것이라 **무효**다.
+
+1. **정책 노드 ONNX Runtime 스레드 폭주**(함정 4). `taskset` 만으로는 부족했고(4코어에서도 LowCmd 30~40 Hz), 학습·렌더가 같이 돌면
+   MuJoCo/컨트롤러가 굶어 `MotorStatus 10 Hz / Control 5~10 Hz` 로 물리가 5배 느려졌다(`ros_sync` "Command time delay is high" 경고 연발).
+   50 Hz 벽시계로 흘러가는 레퍼런스를 5배 느린 로봇이 쫓다 넘어진 것. **근본 수정**: `igris_c_gmt_public/src/modules/onnx_runner.cpp`
+   에 `SetIntraOpNumThreads(1)`, `SetInterOpNumThreads(1)`, `session.intra_op.allow_spinning=0` 추가 후 재빌드 → 정책 CPU 1300 % → 9 %,
+   `action_hz=50`, `onnx_inference_ms≈1`, 물리 300 Hz 유지. `start_stack.sh` 는 시뮬을 `SIM_CORES`(기본 16-27)에 고정한다.
+2. **손목 홀드 미적용**. 스택이 `params_teleop.yaml`(→ `action.yaml`, 손목 kp 0)을 써서 8/24 실험의 "0.6 kg 손 진자" 낙상이 재현됐다.
+   `start_stack.sh` 기본을 `params_teleop_wristhold.yaml`(`action_wrist_hold.yaml`, 손목 kp 30/kd 3)로 바꿈.
+
+재실행(`s0_walk.json`, 학습 프로세스 동시 가동 중, `logs/s0_walk_v3.npz`, `videos/s0_walk_v3.mp4`):
+LOW 인계 후 기립 → slowWalk/walk 구간에서 **20 s 에 7 m 전진(≈0.35 m/s)** → 회전 세그먼트에서 +y 로 5 m 이동 → idle 에서 70 s 이상 기립 유지.
+낙상 0, 물리 300 Hz·정책 50 Hz 유지. (`s0_metrics.py` 의 "t=6.7 s 생존 FAIL" 은 녹화를 bringup 전에 시작해 reset 낙하가 잡힌 것.)
+따라서 **S0 = 얼린 G1 플래너 + 계수표 + 기존 student_130 으로 IGRIS-C 가 걷는다.** 남은 관찰: 회전 세그먼트가 제자리 회전이 아니라 이동을 동반(플래너 `move=0`
++ `face` 변경 시 브릿지의 재계획 규칙 확인 필요), 실현 속도가 명령보다 낮음(0.35 vs 0.5).
+
+### 2026-08-26 14:30 재검증 — 우리 학생(igris_c_wbt) 붕괴도 스택 결함이었다
+
+위 두 수정(ORT 1스레드 + 물리 스레드 FIFO 50) 뒤 `run_replay.sh` 로 `igris_c_wbt` 학생들을 같은 ONNX·설정으로 재실행(06:08 런과의 차이는 그 둘뿐):
+**DC 학생(`params_teleop_wbt_dc.yaml`)이 클립 15 s 전 구간을 서서 추종**(2회, z 최소 0.67/0.78, yaw 추종 93 %, 실제 스텝 발생) — 06:08 엔 인계 즉시 z 0.10.
+학습게인/배포게인 학생은 여전히 붕괴, student_130 대조는 README 정제 A/B 표와 동일 재현. 06:08 런 로그도 Control 300 Hz 였으므로 평균 Hz 가 아니라
+ORT 스핀 스레드가 정책 노드 타이밍에 준 영향으로 추정(미확정). 남은 낙상은 클립 종료 후 퍼블리셔 홀드 구간(Isaac 에서도 재현) — `igris_c_wbt/README.md` 가 정본.
+주의: `replay_metrics.py` 의 "base z 최소" 는 2.8~17.8 s 창만 보므로 클립 종료 후 낙상은 `videos/<name>.npz` 의 `base[:,2]` 로 확인할 것.
+관찰(미해결): FIFO 승격 후에도 dc_v3 렌더 단계·delay_v2 인계 직후에 Control 2~6 Hz 구간이 각 1회 있었다(다른 4런은 없음). 녹화 창 안이면 결과 무효 처리.
+
+### 2026-08-26 300 Hz 가 떨어지는 진짜 이유 — 물리 스레드 락스텝 (실측)
+
+"Control: 300 Hz" 는 자유 타이머가 아니다. MuJoCo 가 2100 Hz 물리 스텝 7개마다(=300 Hz) SHM SPMC 링(futex)으로 모터 상태를
+발행하고, 컨트롤러 명령을 받아 10 스텝 지연 큐로 적용한다(`ws/install/igris_c_mujoco/include/igris_c_mujoco/ros_controller.h`:
+`MUJOCO_DATA_DECIMATION 7`, `MUJOCO_COMMAND_DELAY 10`). 제어 루프는 이 상태 스트림에 **락스텝**으로 종속되어
+`Control Hz = 물리 실시간 비율 × 300` 이다. 컨트롤러의 세 스레드(Update/Inference/Control)는 **SCHED_FIFO 68~70** 이라
+CPU 경쟁에 면역이고, 스택에서 굶을 수 있는 유일한 스레드는 **MuJoCo 물리 스레드(SCHED_OTHER, E-코어에서 듀티 ~50 %)** 다.
+
+실측(idle LOW, 정책 가동. 스핀 부하 = `taskset -c N yes`):
+
+| 조건 | 물리 스레드 CPU | Control / MotorStatus |
+|---|---|---|
+| 기준 | 50 % | 300 / 300 Hz |
+| 물리 스레드 코어에 스핀 4개 — 호스트(user.slice)에서 | 52 % | 300 Hz (cgroup 공정분배가 컨테이너 몫 50 % 보장 → 호스트 부하로는 재현 불가) |
+| 같은 스핀 4개를 컨테이너 안에서 | 21 % | 105 / 110 Hz (비례) |
+| 시뮬 코어 16-27 에 3개/코어 (컨테이너) | 25 % | 140~145 Hz |
+| 32코어 전부 1개/코어 (컨테이너) | 44~50 % | 205~265 Hz |
+| 패치 전 ORT 폭주(68 스레드, 2071 %) + idle | 54 % | 295 Hz |
+| 위 폭주 + 렌더 2개 + 보행 | 51 % | 210~305 Hz |
+| 정책 코어 28-31 만 3개/코어 | – | 300 Hz (LowCmd 40~50) |
+| **물리 스레드 SCHED_FIFO 50** + 시뮬 코어 3개/코어 | 55 % | **300 Hz** |
+| **물리 스레드 SCHED_FIFO 50** + 32코어 스핀 | 55 % | **300 Hz** |
+
+기각한 가설: (1) 한 번의 긴 지연이 락스텝 위상을 깨뜨린다 — 컨트롤러/MuJoCo `SIGSTOP` 50~300 ms 후 즉시 300 Hz 복귀;
+(2) 바닥 접촉으로 스텝 비용 폭증 — 넘어져 누운 상태(z 0.14)에서도 300 Hz, 스텝 0.12 ms(P-코어, ncon 8);
+(3) GPU 포화 — 40 s 100 % 동안 300 Hz; (4) 모드 고유 속도 — JOINT_HOLD 도 300 Hz.
+
+ORT 폭주의 정체(함정 4 보강): 패치 전 ORT 는 물리 코어 수(24)만큼 스레드를 만들고 **각 스레드를 코어에 명시적으로 고정**
+(`sched_setaffinity`: 2,3 / 4,5 / … / 16 / … / 31)한다 → `taskset -c 28-31` 로 가둘 수 없고, `allow_spinning=1` 이라 100 % 스핀.
+조용한 머신에선 물리 스레드가 공정분배 50 % 를 지켜 295 Hz 지만, 학습·렌더·(중복 기동된) 정책이 겹쳐 지분이 더 깎이면 위 표대로
+비례 감속한다. 패치 후에도 45 스레드 중 코어별 고정 idle 스레드 23개가 남는데 CPU 0 % (출처 미확인, 무해).
+
+**물리 갭 ≥ 0.5~1 s 는 별개 문제**: 컨트롤러 freshness 감시가 `Motor SHM stale → Runtime SHM degraded → forceStop(JOINT_HOLD)`
+로 안전정지시키고 정책 명령을 더 받지 않는다(`low_command_mode=false`, `robot_state=STOP`). MuJoCo 를 1 s 얼리면 재현(0.5 s 는 안 걸림).
+복구는 `./bringup.sh` 뿐(`mode low` 거부). 트립 직후 수 초간 `MotorStatus 0 Hz / Control 9.99 Hz`(100 ms 타임아웃 페이싱)가 보인다 —
+패치 전 "9 Hz" 관찰은 이 감시 트립·낙상 국면과 겹쳤을 가능성이 크다. bringup 의 TORQUE_OFF/HOME 단계에서 보이는
+`MotorStatus 10 Hz / Control 5 Hz / delay 0.0038` 도 명령이 없을 때 MuJoCo 가 100 ms 타임아웃으로 스텝하는 정상 동작(바이너리에
+100 ms·200 ms 상수)이며 런타임 문제가 아니다.
+
+처방(적용됨): `rt_physics.sh` — 1 s 동안 가장 바쁜 `igris_c_mujoco` 스레드(=물리)를 `chrt -f 50` 으로 승격. `bringup.sh` 가
+`sim resume` 직후 자동 호출한다. FIFO 50 < 컨트롤러 68~70 이라 우선순위 역전 없음, 듀티 50 % 라 코어 독점 없음(RT throttling
+95 % 가 안전망). ORT 패치·`SIM_CORES` 고정·손목 홀드는 그대로 유지. 참고: `SIM_CORES` 기본 16-27 은 E-코어(0-15 가 P-코어 HT 쌍)라
+물리 스텝이 0.24 ms(P-코어 0.12 ms)지만, FIFO 승격 후엔 코어 종류가 Hz 를 좌우하지 않는다.
+
+## S2 SONIC zero-shot 기립 게이트 (2026-08-27)
+
+얼린 SONIC 트래커(G1 학습)를 재학습 없이 코덱으로 감싸 IGRIS-C 기립을 버티는지 측정하는 S2 첫 게이트(G1).
+student_130 대신 `tools/sonic/sonic_tracker.py`(50 Hz, Φ_enc+SONIC enc/dec+코덱 Φ_dec → SDK lowcmd)를
+유일 lowcmd 소스로 세운다. 정지(idle) G1 레퍼런스를 redis `sonic_g1_reference` 로 흘려준다.
+
+### 실행 순서 (핸드오프)
+```
+# 컨테이너: sim + 브릿지 (student_130 은 곧 내려감)
+./start_stack.sh
+# 호스트: 정지 G1 레퍼런스를 redis sonic_g1_reference 로 발행
+./start_planner.sh --reference --duration 300 &      # (idle=mode0, --script 불필요)
+```
+그다음 **핸드오프는 sonic-먼저-then-mode-low** 로 한다(브릿지 런북의 bringup→start_sonic 순서와 다름, 이유 아래):
+```
+# 1) HIGH 스탠바이 기립까지만 (mode low 는 아직): torque on; mode home; sim reset 반복(z>0.7)
+# 2) ./start_sonic.sh          # student_130 내리고 sonic_tracker 1개 기동 (LowCmd 50 Hz 확인)
+# 3) igris_ctl mode low        # sonic 이 이미 50 Hz 로 흐르는 상태에서 LOW 인계 → stale 갭 0
+# 4) state_recorder.py --out logs/s2_standing.npz --duration 40 --rate 50
+# 5) python3 tools/sonic/s2_metrics.py --rec logs/s2_standing.npz --sim-log logs/sim.log \
+#        --sonic-log logs/sonic.log --out logs/g1_standing.json
+```
+왜 bringup(mode low) 을 그대로 못 쓰나: `--reference` 모드 플래너는 `sonic_g1_reference` 만 발행하고
+student_130 이 읽는 `action_retarget_frame` 은 안 낸다. 그래서 bringup 의 `mode low` 시점에 student_130 은
+모션 소스가 없어 즉시 붕괴(실측 z 0.88→0.05)한다. sonic 을 먼저 스트리밍시킨 뒤 mode low 하면 stale 갭 없이
+바로 sonic 에 인계된다. 함정: sonic_tracker 를 중복 기동하면 LowCmd 100 Hz(두 퍼블리셔 충돌) 로 즉붕 —
+`pkill -9 -f sonic_tracker.py` 로 1개만 유지. 실측 지표는 sim.log 의 `LowCmd: Hz`(권위값, sonic stdout 은 버퍼링됨).
+
+### 결과: **G1 FAIL** — 자세는 유지, 균형은 못 버팀 (`logs/g1_standing.json`)
+| 지표 | 값 | 게이트 |
+|---|---|---|
+| 생존시간 | **4.4 s** (30 s 필요) | ✗ |
+| base z | 0.884(시작) → 0.054(min) → 0.06(끝) | ✗ 밴드 0.88±0.03 최장 0.9 s |
+| action_hz | 50.0 (sim LowCmd) | ✓ |
+| physics_hz | 300.0 | ✓ |
+| tracking RMS(23관절) | 0.11 rad (기립 3.6 s 창) | — |
+
+**낙상 서명**: 0–2.5 s 정지 유지(관절 이동 <0.01 rad, z=0.884, lean 2.9° → sonic 이 정확한 정지 자세를 붙잡음)
+→ ~3 s 틸트 시작(IGRIS 동역학에서 기립 평형이 불안정) → 3–4.4 s 균형 캐치 실패(sonic 이 무릎 0→1.6 rad·발목
+배굴을 크게 명령하지만 IGRIS 1.6× 질량엔 약·늦음) → ~4.5 s 붕괴. tracking RMS 0.11 은 이 실패한 캐치 국면
+(무릎·발목·엉덩이)이 지배하며, 안정 구간(첫 2.5 s)의 자세오차는 <0.01 rad.
+
+**ALIGN_ROT 정렬(spec §6) 시도·결론**: 정직-상단 기립에서 트래커가 sonic 에 주는 중력이 `[+0.080,0,-0.997]`
+(4.6° 전방 피치 잔차, odom 은 base 거의 수직 2°) → 물리적으로 근거 있는 knob. 피치 스윕
+`{-0.0805,-0.04,0,+0.04,+0.0805} rad` 를 단일-퍼블리셔로 측정: **전부 2–4 s 붕괴**, 게다가 같은 ALIGN_ROT 에서도
+낙상 방향이 매번 다름(identity 가 한 번은 뒤로, 한 번은 앞으로) = **고정 프레임 편향이 아니라 한계 불안정**.
+정렬 상수로 기립을 못 살림 → 근거 없는 비항등값을 넣지 않고 identity(spec 기본) 유지.
+
+**진단**: obs 파이프라인은 G0 통과로 배제됨(정확). 자세 명령도 정확(안정 구간 관절 정지). 원인은 **raw 동역학/게인 갭**
+(spec §6 1순위 리스크: 질량 1.6×, PD·구동 상이) — G1 학습 균형 반사가 더 무거운 IGRIS 에서 같은 위치타깃으로는
+안정화 못 함. 즉 zero-shot SONIC 은 IGRIS 정지 자세는 붙잡지만 정지 균형은 못 버티며, 갭이 기립 허용오차를 초과한다.
+이는 S2 목적(갭 정량화+원인 진단)에 부합하는 **유효한 결과**다. 다음 후보: S3 트래커 LoRA(균형 반사만 IGRIS 동역학에 적응).
