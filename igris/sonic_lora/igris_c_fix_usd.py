@@ -70,6 +70,15 @@ for hand in ("Left_Hand", "Right_Hand"):
         mass_api.CreateDiagonalInertiaAttr(Gf.Vec3f(1e-3, 1e-3, 1e-3))
         print(f"set mass=0.3 on {p}")
 
+# --- 3) contact-report API on every rigid body, so SONIC's `Robot/.*` contact
+#        sensor finds bodies (the MJCF importer, unlike the URDF importer, did not
+#        add it despite activate_contact_sensors=True on the spawn cfg). ---
+for p in rigid_bodies:
+    prim = stage.GetPrimAtPath(p)
+    api = PhysxSchema.PhysxContactReportAPI.Apply(prim)
+    api.CreateThresholdAttr(0.0)
+print(f"applied PhysxContactReportAPI to {len(rigid_bodies)} bodies")
+
 stage.GetRootLayer().Save()
 print("SAVED", args.usd)
 simulation_app.close()
