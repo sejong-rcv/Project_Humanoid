@@ -116,6 +116,8 @@ class RobotControlConfig:
     smoothing_seconds: float = 0.0
     capture_position_tolerance_rad: float = 0.20
     capture_feedforward_tolerance: float = 1.0e-6
+    fixed_axis_tracking_error_limit_rad: float = 0.15
+    arm_tracking_error_limit_rad: float = 0.35
     max_deadline_miss_delta: int = 10
 
     def __post_init__(self) -> None:
@@ -126,6 +128,8 @@ class RobotControlConfig:
             "native_command_timeout_s",
             "arm_velocity_limit_rad_s",
             "capture_position_tolerance_rad",
+            "fixed_axis_tracking_error_limit_rad",
+            "arm_tracking_error_limit_rad",
         ):
             value = float(getattr(self, name))
             if not math.isfinite(value) or value <= 0.0:

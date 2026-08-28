@@ -85,6 +85,11 @@ class RealRobotViewer:
         self.session_state = self.server.gui.add_text(
             "Session", "MONITOR", disabled=True
         )
+        self.visuals = self.server.gui.add_text(
+            "Robots",
+            "Measured (LowState): solid | Commanded (LowCmd): blue ghost",
+            disabled=True,
+        )
         self.blockers = self.server.gui.add_text(
             "Activation blockers", "none", disabled=True
         )

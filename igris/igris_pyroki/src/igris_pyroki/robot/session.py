@@ -9,6 +9,7 @@ from typing import Protocol
 
 import numpy as np
 
+from igris_pyroki.constants import ARM_SDK_INDICES, FIXED_SDK_INDICES
 from igris_pyroki.result import IKResult
 from igris_pyroki.robot.command import CapturedCommandComposer
 from igris_pyroki.robot.types import (
@@ -204,7 +205,34 @@ class RealRobotSession:
                     elif self._composer is None:
                         self._enter_fault_locked("missing_command_composer")
                     else:
-                        heartbeat_frame = self._composer.heartbeat(now_s=now)
+                        current_frame = self._composer.freeze_arms()
+                        state = self._latest_lowstate
+                        assert state is not None
+                        fixed_error = float(
+                            np.max(
+                                np.abs(
+                                    state.q_joint[FIXED_SDK_INDICES]
+                                    - current_frame.q[FIXED_SDK_INDICES]
+                                )
+                            )
+                        )
+                        arm_error = float(
+                            np.max(
+                                np.abs(
+                                    state.q_joint[ARM_SDK_INDICES]
+                                    - current_frame.q[ARM_SDK_INDICES]
+                                )
+                            )
+                        )
+                        if (
+                            fixed_error
+                            > self.config.fixed_axis_tracking_error_limit_rad
+                        ):
+                            self._enter_fault_locked("fixed_axis_tracking_error")
+                        elif arm_error > self.config.arm_tracking_error_limit_rad:
+                            self._enter_fault_locked("arm_tracking_error")
+                        else:
+                            heartbeat_frame = self._composer.heartbeat(now_s=now)
 
             if heartbeat_frame is not None:
                 self._send_frame_locked(heartbeat_frame)

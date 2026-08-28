@@ -209,6 +209,7 @@ class SdkTransportTest(unittest.TestCase):
             clock=lambda: 12.5,
         )
         transport.start(commands.append, states.append)
+        self.assertEqual(sdk.streamers, [])
         sdk.lowcmd_subscribers[0].emit(FakeLowCmd(sequence=9))
         sdk.lowstate_subscribers[0].emit(FakeLowState())
 

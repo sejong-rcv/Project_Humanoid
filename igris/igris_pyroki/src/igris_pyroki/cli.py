@@ -3,7 +3,97 @@
 from __future__ import annotations
 
 import argparse
+import math
 import time
+
+
+def real_robot_preflight() -> None:
+    """Observe robot DDS inputs without constructing any LowCmd publisher."""
+
+    parser = argparse.ArgumentParser(
+        description=(
+            "Read-only IGRIS-C real-robot DDS preflight. Subscribes to LowCmd and "
+            "LowState; never creates or publishes LowCmd."
+        )
+    )
+    parser.add_argument("--domain-id", type=int, default=0)
+    parser.add_argument("--namespace", default="igris_c_IG17")
+    parser.add_argument("--lowcmd-topic", default="rt/lowcmd")
+    parser.add_argument("--lowstate-topic", default="rt/lowstate")
+    parser.add_argument("--duration-s", type=float, default=5.0)
+    parser.add_argument("--stream-timeout-s", type=float, default=0.10)
+    parser.add_argument("--capture-position-tolerance-rad", type=float, default=0.20)
+    args = parser.parse_args()
+    if not math.isfinite(args.duration_s) or args.duration_s <= 0.0:
+        parser.error("--duration-s must be finite and positive")
+
+    # Parse --help before importing the Python-3.12-only native SDK.
+    from igris_pyroki.robot import PreflightConfig, RealRobotPreflight
+    from igris_pyroki.robot.sdk_transport import IgrisSdkTransport
+
+    check = RealRobotPreflight(
+        PreflightConfig(
+            stream_timeout_s=args.stream_timeout_s,
+            capture_position_tolerance_rad=args.capture_position_tolerance_rad,
+            expected_observation_s=args.duration_s,
+            minimum_samples=max(2, math.ceil(args.duration_s * 16.0)),
+        )
+    )
+    transport = IgrisSdkTransport(
+        args.domain_id,
+        args.namespace,
+        lowcmd_topic=args.lowcmd_topic,
+        lowstate_topic=args.lowstate_topic,
+    )
+    interrupted = False
+    try:
+        transport.start(check.on_lowcmd, check.on_lowstate)
+        started = time.monotonic()
+        print(
+            "Read-only preflight: no LowCmd publisher is constructed. "
+            f"Observing domain={args.domain_id}, namespace={args.namespace!r} "
+            f"for {args.duration_s:g}s...",
+            flush=True,
+        )
+        while time.monotonic() - started < args.duration_s:
+            time.sleep(0.02)
+    except KeyboardInterrupt:
+        interrupted = True
+        print("Preflight observation interrupted.", flush=True)
+    finally:
+        report = check.finish(now_s=time.monotonic())
+        transport.close()
+
+    def metric(value: float | None, unit: str) -> str:
+        return "--" if value is None else f"{value:.6f} {unit}"
+
+    reasons = report.reasons + (("observation_interrupted",) if interrupted else ())
+    ready = report.ready and not interrupted
+    print("PREFLIGHT PASS" if ready else "PREFLIGHT NOT READY")
+    print(
+        f"samples: LowCmd={report.lowcmd_count}, LowState={report.lowstate_count}, "
+        f"sequence_span={report.sequence_span}"
+    )
+    print(
+        "ages: "
+        f"LowCmd={metric(report.lowcmd_age_s, 's')}, "
+        f"LowState={metric(report.lowstate_age_s, 's')}"
+    )
+    print(
+        "capture: "
+        f"q_error={metric(report.max_position_error_rad, 'rad')}, "
+        f"max|dq|={metric(report.max_abs_dq, 'rad/s')}, "
+        f"max|tau|={metric(report.max_abs_tau, 'Nm')}"
+    )
+    print(
+        "stream: "
+        f"LowCmd rate={metric(report.lowcmd_rate_hz, 'Hz')}, "
+        f"LowState rate={metric(report.lowstate_rate_hz, 'Hz')}, "
+        f"LowCmd max gap={metric(report.max_lowcmd_gap_s, 's')}, "
+        f"LowState max gap={metric(report.max_lowstate_gap_s, 's')}"
+    )
+    print("reasons=" + (",".join(reasons) if reasons else "none"))
+    raise SystemExit(0 if ready else 2)
 
 
 def real_robot_viser() -> None:
@@ -27,6 +117,8 @@ def real_robot_viser() -> None:
     parser.add_argument("--native-command-timeout-s", type=float, default=0.25)
     parser.add_argument("--arm-velocity-limit-rad-s", type=float, default=0.50)
     parser.add_argument("--capture-position-tolerance-rad", type=float, default=0.20)
+    parser.add_argument("--fixed-axis-error-limit-rad", type=float, default=0.15)
+    parser.add_argument("--arm-error-limit-rad", type=float, default=0.35)
     parser.add_argument("--max-deadline-miss-delta", type=int, default=10)
     parser.add_argument(
         "--enable-lowcmd",
@@ -55,6 +147,8 @@ def real_robot_viser() -> None:
         arm_velocity_limit_rad_s=args.arm_velocity_limit_rad_s,
         smoothing_seconds=0.0,
         capture_position_tolerance_rad=args.capture_position_tolerance_rad,
+        fixed_axis_tracking_error_limit_rad=args.fixed_axis_error_limit_rad,
+        arm_tracking_error_limit_rad=args.arm_error_limit_rad,
         max_deadline_miss_delta=args.max_deadline_miss_delta,
     )
     ik = BimanualIK()
@@ -91,6 +185,8 @@ def real_robot_viser() -> None:
             f"native timeout={config.native_command_timeout_s:g}s, "
             f"arm limit={config.arm_velocity_limit_rad_s:g}rad/s, "
             f"capture tolerance={config.capture_position_tolerance_rad:g}rad, "
+            f"fixed error limit={config.fixed_axis_tracking_error_limit_rad:g}rad, "
+            f"arm error limit={config.arm_tracking_error_limit_rad:g}rad, "
             f"deadline miss delta={config.max_deadline_miss_delta}, "
             "native smoothing=off",
             flush=True,

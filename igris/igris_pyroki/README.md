@@ -255,6 +255,21 @@ pixi run igris-real-viser \
 
 명령 모드를 의도적으로 허용할 때만 `--enable-lowcmd`를 추가한다.
 
+실기 테스트 전에는 먼저 publisher를 만들지 않는 read-only preflight를 통과시킨다.
+
+```bash
+pixi run igris-real-preflight \
+  --domain-id 0 \
+  --namespace igris_c_IG17 \
+  --duration-s 5
+```
+
+`PREFLIGHT PASS`는 LowCmd·LowState가 충분히 수신되고 최근 sample이 fresh하며,
+LowCmd sequence가 진행되고, 전 축 PJS, command/state position 오차 0.2 rad 이하,
+캡처 LowCmd의 `dq/tau≈0` 조건이 확인됐다는 뜻이다. 이 명령은 LowCmd publisher나
+streamer를 생성하지 않는다. 실패 시 `reasons=`를 해결하기 전에는 command mode로
+넘어가지 않는다.
+
 ```bash
 pixi run igris-real-viser \
   --domain-id 0 \
@@ -274,6 +289,39 @@ pixi run igris-real-viser \
 5. 이후 waist·하지·neck의 `q/dq/tau/kp/kd`는 캡처 값으로 유지하고, 양팔 14축의
    position target만 fixed-waist IK 결과로 갱신한다.
 
+### 첫 실기 테스트 순서
+
+1. 로봇 주변을 비우고, 전도·낙하·자세 붕괴가 실제로 일어나지 않도록 승인된
+   기계적 지지/구속 장치에 로봇을 고정한다. 물리 E-stop 담당자를 별도로 둔다.
+   본 프로그램은 torque나 mode를 설정하지 않으므로 로봇 상태는 승인된 기존
+   도구로 확인한다.
+2. `igris-real-preflight`를 5초 이상 실행해 `PREFLIGHT PASS`와 수치를 기록한다.
+3. `--enable-lowcmd` 없이 Viser를 열어 solid measured robot이 실제 관절 움직임을
+   따라가고 command ghost와 축 방향이 일치하는지 확인한 뒤 종료한다.
+4. 첫 command test는 낮은 팔 속도 제한으로 시작한다.
+
+```bash
+pixi run igris-real-viser \
+  --domain-id 0 \
+  --namespace igris_c_IG17 \
+  --enable-lowcmd \
+  --arm-velocity-limit-rad-s 0.10 \
+  --capture-position-tolerance-rad 0.10 \
+  --fixed-axis-error-limit-rad 0.10 \
+  --arm-error-limit-rad 0.20
+```
+
+5. `Capture` 후 기존 writer를 중지하고 `READY`를 확인한다. `Activate` 직후 target을
+   움직이지 않은 채 10초간 measured/commanded 오차와 fault가 없는지 본다.
+6. 한쪽 wrist의 한 방향을 5 mm만 이동하고 복귀한다. 양쪽 팔과 회전 target은 이
+   단계가 안정적으로 끝난 뒤 순차적으로 확장한다.
+7. `unexpected_lowcmd_source`, `stream_echo_timeout`, `fixed_axis_tracking_error`,
+   `arm_tracking_error`, LowState timeout 또는 예상 밖 실제 움직임이 보이면 즉시 물리
+   E-stop을 사용하고 프로세스를 종료한다. ownership·tracking fault는 UI Reset으로
+   재개하지 말고 원인을 제거한 새 세션에서 preflight부터 다시 시작한다.
+8. 기계적 지지/구속은 무부하 Activate 10초, 좌·우 각각 5 mm 왕복, command/measured
+   tracking과 모든 fault 확인이 반복해서 정상인 경우에만 별도 안전 검토 후 완화한다.
+
 UI의 `Close`와 `Freeze arms`는 물리 E-stop이 아니다. 이 프로그램은 torque enable,
 운용 mode 변경, BMS 또는 hand/gripper 명령을 호출하지 않는다. LowState timeout,
 stream deadline miss, 외부 LowCmd 재등장, native update 오류가 발생하면 UI 상태를
@@ -281,6 +329,12 @@ stream deadline miss, 외부 LowCmd 재등장, native update 오류가 발생하
 중에도 유지되며 최근 보낸 complete frame과 다른 command를 외부 writer로 판단한다.
 동일 command를 보내는 writer 자체를 식별하는 DDS ownership 기능은 없으므로 단일
 writer 보장은 여전히 운용 조건이다. 자신이 보낸 LowCmd echo가 끊겨도 fault-lock한다.
+
+Viser의 solid robot은 최신 `LowState.joint_state[31].q`를 30 Hz로 반영하는
+`Measured (LowState)`이고, 파란 반투명 robot은 현재 합성된
+`Commanded (LowCmd)`이다. 현재 adapter가 world pelvis pose를 구독하지 않으므로
+두 visual의 root pose는 고정이며 31개 관절 자세가 비교 대상이다. UI에는 fixed-axis와
+arm의 최대 position tracking error도 표시한다.
 
 C++ streamer는 300 Hz로 발행한다. 고정축 `dq`를 보간 속도로 덮어쓰는 native
 smoothing은 강제로 끄고, 팔 위치는 Python command composer의 거리/시간 기반

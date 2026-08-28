@@ -88,6 +88,24 @@ class GuiContractTest(unittest.TestCase):
             self.assertIn(option, completed.stdout)
         self.assertIn("monitor-only", completed.stdout)
 
+    def test_real_robot_preflight_help_is_explicitly_read_only(self) -> None:
+        environment = os.environ.copy()
+        environment["PYTHONPATH"] = "src"
+        code = "from igris_pyroki.cli import real_robot_preflight; real_robot_preflight()"
+        completed = subprocess.run(
+            [sys.executable, "-c", code, "--help"],
+            check=False,
+            capture_output=True,
+            text=True,
+            env=environment,
+        )
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertIn("read-only", completed.stdout.lower())
+        self.assertIn("--duration-s", completed.stdout)
+        self.assertIn("--domain-id", completed.stdout)
+        self.assertIn("--namespace", completed.stdout)
+        self.assertNotIn("--enable-lowcmd", completed.stdout)
+
     def test_core_import_does_not_import_gui_module(self) -> None:
         environment = os.environ.copy()
         environment["PYTHONPATH"] = "src"

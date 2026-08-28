@@ -82,6 +82,8 @@ class RobotTypesTest(unittest.TestCase):
         self.assertEqual(config.lowstate_timeout_s, 0.10)
         self.assertEqual(config.arm_velocity_limit_rad_s, 0.50)
         self.assertEqual(config.smoothing_seconds, 0.0)
+        self.assertEqual(config.fixed_axis_tracking_error_limit_rad, 0.15)
+        self.assertEqual(config.arm_tracking_error_limit_rad, 0.35)
 
         names = (
             "source_quiet_period_s",
@@ -90,6 +92,8 @@ class RobotTypesTest(unittest.TestCase):
             "native_command_timeout_s",
             "arm_velocity_limit_rad_s",
             "capture_position_tolerance_rad",
+            "fixed_axis_tracking_error_limit_rad",
+            "arm_tracking_error_limit_rad",
         )
         for name in names:
             with self.subTest(name=name), self.assertRaises(ValueError):

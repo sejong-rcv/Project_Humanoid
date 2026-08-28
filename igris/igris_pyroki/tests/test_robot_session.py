@@ -418,6 +418,21 @@ class RobotSessionTest(unittest.TestCase):
         session.poll()
         self.assertEqual(session.status().fault_reason, "stream_deadline_misses")
 
+    def test_active_tracking_error_faults_fixed_axes_and_arms_separately(self) -> None:
+        session, _, clock = active_session()
+        fixed_error = np.zeros(31)
+        fixed_error[FIXED_SDK_INDICES[0]] = 0.16
+        session.on_lowstate(valid_state(clock(), q=fixed_error))
+        session.poll()
+        self.assertEqual(session.status().fault_reason, "fixed_axis_tracking_error")
+
+        session, _, clock = active_session()
+        arm_error = np.zeros(31)
+        arm_error[ARM_SDK_INDICES[0]] = 0.36
+        session.on_lowstate(valid_state(clock(), q=arm_error))
+        session.poll()
+        self.assertEqual(session.status().fault_reason, "arm_tracking_error")
+
     def test_close_is_idempotent_and_exposes_latest_snapshots(self) -> None:
         session, transport, clock = active_session()
         latest = valid_state(clock(), q=np.arange(31))

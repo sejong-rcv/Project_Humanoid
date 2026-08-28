@@ -5,6 +5,7 @@ import unittest
 import numpy as np
 
 from igris_pyroki import BimanualIK
+from igris_pyroki.configuration import RobotConfiguration
 from igris_pyroki.robot import (
     CommandFrame,
     ControlState,
@@ -115,6 +116,25 @@ class RealRobotGuiTest(unittest.TestCase):
             viewer.tick()
             self.assertTrue(viewer.activate.disabled)
             self.assertIn("lowcmd_disabled", viewer.blockers.value)
+        finally:
+            viewer.close()
+
+    def test_measured_robot_tracks_latest_lowstate_joint_positions(self) -> None:
+        from igris_pyroki.gui import RealRobotViewer
+
+        session = FakeSession(self.q0)
+        viewer = RealRobotViewer(self.ik, session, port=0)
+        updates: list[np.ndarray] = []
+        viewer.actual.update_cfg = lambda values: updates.append(np.asarray(values).copy())
+        measured = self.q0.copy()
+        measured[15] += 0.03
+        session.lowstate = LowStateSnapshot(measured, 2.0)
+        try:
+            viewer.tick()
+            expected = self.ik.to_pyroki(RobotConfiguration.from_sdk(measured))
+            np.testing.assert_allclose(updates[-1], expected)
+            self.assertIn("Measured (LowState)", viewer.visuals.value)
+            self.assertIn("Commanded (LowCmd)", viewer.visuals.value)
         finally:
             viewer.close()
 
