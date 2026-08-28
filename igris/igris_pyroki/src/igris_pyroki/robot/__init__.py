@@ -1,5 +1,6 @@
 """Optional, SDK-neutral real-robot control contracts."""
 
+from igris_pyroki.robot.command import CapturedCommandComposer
 from igris_pyroki.robot.types import (
     CommandFrame,
     ControlState,
@@ -10,6 +11,7 @@ from igris_pyroki.robot.types import (
 )
 
 __all__ = [
+    "CapturedCommandComposer",
     "CommandFrame",
     "ControlState",
     "LowCmdSnapshot",
