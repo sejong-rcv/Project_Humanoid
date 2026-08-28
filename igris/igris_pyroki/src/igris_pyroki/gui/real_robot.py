@@ -4,7 +4,10 @@ from __future__ import annotations
 
 from typing import Any
 
+import numpy as np
+
 from igris_pyroki.configuration import RobotConfiguration
+from igris_pyroki.constants import ARM_SDK_INDICES, FIXED_SDK_INDICES
 from igris_pyroki.geometry import Pose
 from igris_pyroki.gui._viser_compat import viser_urdf_with_rgba
 from igris_pyroki.gui.gmr_replay import _port
@@ -228,9 +231,22 @@ class RealRobotViewer:
         self.blockers.value = ",".join(status.blockers) if status.blockers else "none"
         lowcmd_age = "--" if status.lowcmd_age_s is None else f"{status.lowcmd_age_s * 1000.0:.1f}"
         lowstate_age = "--" if status.lowstate_age_s is None else f"{status.lowstate_age_s * 1000.0:.1f}"
+        tracking = ""
+        if state is not None and frame is not None:
+            fixed_error = float(
+                np.max(np.abs(state.q_joint[FIXED_SDK_INDICES] - frame.q[FIXED_SDK_INDICES]))
+            )
+            arm_error = float(
+                np.max(np.abs(state.q_joint[ARM_SDK_INDICES] - frame.q[ARM_SDK_INDICES]))
+            )
+            tracking = (
+                f" | fixed q error={fixed_error:.4f} rad"
+                f" | arm q error={arm_error:.4f} rad"
+            )
         self.stream.value = (
             f"publish={status.publish_count} | misses={status.deadline_miss_count}"
             f" | LowCmd age={lowcmd_age} ms | LowState age={lowstate_age} ms"
+            f"{tracking}"
         )
         self.capture.disabled = not (
             status.state is ControlState.MONITOR

@@ -81,19 +81,25 @@ class RobotTypesTest(unittest.TestCase):
         self.assertEqual(config.source_quiet_period_s, 0.25)
         self.assertEqual(config.lowstate_timeout_s, 0.10)
         self.assertEqual(config.arm_velocity_limit_rad_s, 0.50)
-        self.assertEqual(config.smoothing_seconds, 0.12)
+        self.assertEqual(config.smoothing_seconds, 0.0)
 
         names = (
             "source_quiet_period_s",
             "lowstate_timeout_s",
+            "stream_echo_timeout_s",
             "native_command_timeout_s",
             "arm_velocity_limit_rad_s",
-            "smoothing_seconds",
             "capture_position_tolerance_rad",
         )
         for name in names:
             with self.subTest(name=name), self.assertRaises(ValueError):
                 RobotControlConfig(**{name: 0.0})
+        with self.assertRaises(ValueError):
+            RobotControlConfig(smoothing_seconds=-0.01)
+        with self.assertRaises(ValueError):
+            RobotControlConfig(smoothing_seconds=0.01)
+        with self.assertRaises(ValueError):
+            RobotControlConfig(capture_feedforward_tolerance=-0.01)
         with self.assertRaises(ValueError):
             RobotControlConfig(max_deadline_miss_delta=-1)
 

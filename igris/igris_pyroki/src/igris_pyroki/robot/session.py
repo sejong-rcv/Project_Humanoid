@@ -28,8 +28,6 @@ class RobotTransport(Protocol):
         on_lowstate: Callable[[LowStateSnapshot], None],
     ) -> None: ...
 
-    def stop_command_capture(self) -> None: ...
-
     def start_stream(
         self, frame: CommandFrame, command_timeout_s: float
     ) -> None: ...
@@ -65,6 +63,7 @@ class RealRobotSession:
         self.enable_lowcmd = enable_lowcmd
         self._clock = clock
         self._lock = threading.RLock()
+        self._outbound_lock = threading.RLock()
         self._state = ControlState.MONITOR
         self._started = False
         self._activating = False
@@ -75,6 +74,9 @@ class RealRobotSession:
         self._last_source_command_s: float | None = None
         self._fault_reason: str | None = None
         self._deadline_miss_baseline = 0
+        self._stream_started_s: float | None = None
+        self._last_stream_echo_s: float | None = None
+        self._echo_frames: list[CommandFrame] = []
 
     def start(self) -> None:
         with self._lock:
@@ -97,11 +99,20 @@ class RealRobotSession:
             if self._state is ControlState.CLOSED:
                 return
             self._latest_lowcmd = snapshot
+            if self._state in (ControlState.ACTIVE, ControlState.FAULT_LOCKED) or self._activating:
+                if self._matches_stream_echo_locked(snapshot):
+                    self._last_stream_echo_s = snapshot.received_at_s
+                else:
+                    self._last_source_command_s = snapshot.received_at_s
+                    if self._state in (
+                        ControlState.ACTIVE,
+                        ControlState.FAULT_LOCKED,
+                    ):
+                        self._enter_fault_locked("unexpected_lowcmd_source")
+                return
             self._last_source_command_s = snapshot.received_at_s
             if self._state is ControlState.READY:
                 self._state = ControlState.CAPTURED
-            elif self._state is ControlState.ACTIVE and not self._activating:
-                self._enter_fault_locked("unexpected_lowcmd_source")
 
     def on_lowstate(self, snapshot: LowStateSnapshot) -> None:
         if not isinstance(snapshot, LowStateSnapshot):
@@ -134,6 +145,16 @@ class RealRobotSession:
                 raise RuntimeError(
                     "captured command/state position error exceeds tolerance"
                 )
+            maximum_feedforward = float(
+                max(
+                    np.max(np.abs(self._latest_lowcmd.dq)),
+                    np.max(np.abs(self._latest_lowcmd.tau)),
+                )
+            )
+            if maximum_feedforward > self.config.capture_feedforward_tolerance:
+                raise RuntimeError(
+                    "captured dq/tau must be zero for the current native streamer"
+                )
             self._captured = self._latest_lowcmd
             self._composer = CapturedCommandComposer(
                 self._captured,
@@ -145,117 +166,141 @@ class RealRobotSession:
             self._state = ControlState.CAPTURED
 
     def poll(self) -> None:
-        now = float(self._clock())
-        publish_count, deadline_misses = self.transport.stream_counts()
-        del publish_count
-        heartbeat_frame: CommandFrame | None = None
-        with self._lock:
-            if self._state in (ControlState.CLOSED, ControlState.MONITOR):
-                return
-            lowstate_is_fresh = self._lowstate_is_fresh_locked(now)
-            if self._state in (ControlState.CAPTURED, ControlState.READY):
-                source_is_quiet = (
-                    self._last_source_command_s is not None
-                    and now - self._last_source_command_s
-                    >= self.config.source_quiet_period_s
-                )
-                self._state = (
-                    ControlState.READY
-                    if source_is_quiet and lowstate_is_fresh
-                    else ControlState.CAPTURED
-                )
-                return
-            if self._state is ControlState.ACTIVE:
-                if not lowstate_is_fresh:
-                    self._enter_fault_locked("lowstate_timeout")
-                elif (
-                    deadline_misses - self._deadline_miss_baseline
-                    > self.config.max_deadline_miss_delta
-                ):
-                    self._enter_fault_locked("stream_deadline_misses")
-                elif self._composer is None:
-                    self._enter_fault_locked("missing_command_composer")
-                else:
-                    heartbeat_frame = self._composer.freeze_arms()
+        with self._outbound_lock:
+            now = float(self._clock())
+            publish_count, deadline_misses = self.transport.stream_counts()
+            del publish_count
+            heartbeat_frame: CommandFrame | None = None
+            with self._lock:
+                if self._state in (ControlState.CLOSED, ControlState.MONITOR):
+                    return
+                lowstate_is_fresh = self._lowstate_is_fresh_locked(now)
+                if self._state in (ControlState.CAPTURED, ControlState.READY):
+                    source_is_quiet = (
+                        self._last_source_command_s is not None
+                        and now - self._last_source_command_s
+                        >= self.config.source_quiet_period_s
+                    )
+                    self._state = (
+                        ControlState.READY
+                        if source_is_quiet and lowstate_is_fresh
+                        else ControlState.CAPTURED
+                    )
+                    return
+                if self._state is ControlState.ACTIVE:
+                    echo_stamp = self._last_stream_echo_s or self._stream_started_s
+                    if not lowstate_is_fresh:
+                        self._enter_fault_locked("lowstate_timeout")
+                    elif (
+                        deadline_misses - self._deadline_miss_baseline
+                        > self.config.max_deadline_miss_delta
+                    ):
+                        self._enter_fault_locked("stream_deadline_misses")
+                    elif (
+                        echo_stamp is None
+                        or now - echo_stamp > self.config.stream_echo_timeout_s
+                    ):
+                        self._enter_fault_locked("stream_echo_timeout")
+                    elif self._composer is None:
+                        self._enter_fault_locked("missing_command_composer")
+                    else:
+                        heartbeat_frame = self._composer.heartbeat(now_s=now)
 
-        if heartbeat_frame is not None:
-            self._update_stream_or_fault(heartbeat_frame)
+            if heartbeat_frame is not None:
+                self._send_frame_locked(heartbeat_frame)
 
     def activate(self) -> None:
-        now = float(self._clock())
-        with self._lock:
-            if self._state is not ControlState.READY:
-                raise RuntimeError("session is not READY")
-            if not self.enable_lowcmd:
-                raise RuntimeError("LowCmd publication is disabled")
-            if not self._lowstate_is_fresh_locked(now):
-                self._state = ControlState.CAPTURED
-                raise RuntimeError("fresh LowState is required")
-            if self._composer is None:
-                raise RuntimeError("no captured command is available")
-            source_stamp = self._last_source_command_s
-            frame = self._composer.initial_frame(now_s=now)
-            self._activating = True
-
-        try:
-            self.transport.stop_command_capture()
+        with self._outbound_lock:
+            now = float(self._clock())
             with self._lock:
-                if self._last_source_command_s != source_stamp:
+                if self._state is not ControlState.READY:
+                    raise RuntimeError("session is not READY")
+                if not self.enable_lowcmd:
+                    raise RuntimeError("LowCmd publication is disabled")
+                if not self._lowstate_is_fresh_locked(now):
                     self._state = ControlState.CAPTURED
-                    raise RuntimeError("a source LowCmd arrived during handover")
-            self.transport.start_stream(
-                frame, self.config.native_command_timeout_s
-            )
-            _, deadline_misses = self.transport.stream_counts()
-            with self._lock:
-                self._deadline_miss_baseline = deadline_misses
-                self._state = ControlState.ACTIVE
-        except Exception:
-            with self._lock:
-                if self._state is not ControlState.CAPTURED:
-                    self._enter_fault_locked("activation_failed")
-            raise
-        finally:
-            with self._lock:
-                self._activating = False
+                    raise RuntimeError("fresh LowState is required")
+                if self._composer is None:
+                    raise RuntimeError("no captured command is available")
+                source_stamp = self._last_source_command_s
+                frame = self._composer.initial_frame(now_s=now)
+                self._remember_echo_frame_locked(frame)
+                self._stream_started_s = now
+                self._last_stream_echo_s = None
+                self._activating = True
+
+            try:
+                self.transport.start_stream(
+                    frame, self.config.native_command_timeout_s
+                )
+                _, deadline_misses = self.transport.stream_counts()
+                with self._lock:
+                    if self._last_source_command_s != source_stamp:
+                        self._enter_fault_locked("handover_source_detected")
+                        raise RuntimeError("a source LowCmd arrived during handover")
+                    self._deadline_miss_baseline = deadline_misses
+                    self._state = ControlState.ACTIVE
+            except Exception:
+                with self._lock:
+                    if self._state is not ControlState.FAULT_LOCKED:
+                        self._enter_fault_locked("activation_failed")
+                raise
+            finally:
+                with self._lock:
+                    self._activating = False
 
     def submit_ik(self, result: IKResult) -> bool:
         if not isinstance(result, IKResult):
             raise ValueError("result must be an IKResult")
-        with self._lock:
-            if self._state is not ControlState.ACTIVE or not result.success:
-                return False
-            if self._composer is None:
-                self._enter_fault_locked("missing_command_composer")
-                return False
-            try:
-                frame = self._composer.condition_arm_target(
-                    result.configuration, now_s=float(self._clock())
-                )
-            except Exception:
-                self._enter_fault_locked("command_conditioning_error")
-                return False
-        self._update_stream_or_fault(frame)
-        return True
+        with self._outbound_lock:
+            with self._lock:
+                if self._state is not ControlState.ACTIVE or not result.success:
+                    return False
+                if self._composer is None:
+                    self._enter_fault_locked("missing_command_composer")
+                    return False
+                try:
+                    frame = self._composer.condition_arm_target(
+                        result.configuration, now_s=float(self._clock())
+                    )
+                except Exception:
+                    self._enter_fault_locked("command_conditioning_error")
+                    return False
+            return self._send_frame_locked(frame)
 
     def freeze_arms(self) -> None:
-        with self._lock:
-            if self._state is not ControlState.ACTIVE or self._composer is None:
-                raise RuntimeError("arms can only be frozen while ACTIVE")
-            frame = self._composer.freeze_arms()
-        self._update_stream_or_fault(frame)
+        with self._outbound_lock:
+            with self._lock:
+                if self._state is not ControlState.ACTIVE or self._composer is None:
+                    raise RuntimeError("arms can only be frozen while ACTIVE")
+                frame = self._composer.freeze_arms()
+            self._send_frame_locked(frame)
 
     def reset_fault(self) -> None:
-        now = float(self._clock())
-        _, deadline_misses = self.transport.stream_counts()
-        with self._lock:
-            if self._state is not ControlState.FAULT_LOCKED:
-                raise RuntimeError("session is not FAULT_LOCKED")
-            if not self._lowstate_is_fresh_locked(now):
-                raise RuntimeError("fresh LowState is required to reset fault")
-            self._fault_reason = None
-            self._deadline_miss_baseline = deadline_misses
-            self._state = ControlState.ACTIVE
+        with self._outbound_lock:
+            now = float(self._clock())
+            _, deadline_misses = self.transport.stream_counts()
+            with self._lock:
+                if self._state is not ControlState.FAULT_LOCKED:
+                    raise RuntimeError("session is not FAULT_LOCKED")
+                if self._fault_reason not in (
+                    "lowstate_timeout",
+                    "stream_deadline_misses",
+                ):
+                    raise RuntimeError("this fault requires a new session")
+                if not self._lowstate_is_fresh_locked(now):
+                    raise RuntimeError("fresh LowState is required to reset fault")
+                if (
+                    self._last_stream_echo_s is None
+                    or now - self._last_stream_echo_s
+                    > self.config.stream_echo_timeout_s
+                ):
+                    raise RuntimeError(
+                        "fresh LowCmd stream echo is required to reset fault"
+                    )
+                self._fault_reason = None
+                self._deadline_miss_baseline = deadline_misses
+                self._state = ControlState.ACTIVE
 
     def status(self) -> SessionStatus:
         now = float(self._clock())
@@ -283,11 +328,12 @@ class RealRobotSession:
             return None if self._composer is None else self._composer.freeze_arms()
 
     def close(self) -> None:
-        with self._lock:
-            if self._state is ControlState.CLOSED:
-                return
-            self._state = ControlState.CLOSED
-        self.transport.close()
+        with self._outbound_lock:
+            with self._lock:
+                if self._state is ControlState.CLOSED:
+                    return
+                self._state = ControlState.CLOSED
+            self.transport.close()
 
     @staticmethod
     def _age(
@@ -329,10 +375,34 @@ class RealRobotSession:
         self._fault_reason = reason
         self._state = ControlState.FAULT_LOCKED
 
-    def _update_stream_or_fault(self, frame: CommandFrame) -> None:
-        try:
-            self.transport.update_stream(frame, self.config.smoothing_seconds)
-        except Exception:
-            with self._lock:
+    def _send_frame_locked(self, frame: CommandFrame) -> bool:
+        with self._lock:
+            if self._state is not ControlState.ACTIVE:
+                return False
+            self._remember_echo_frame_locked(frame)
+            try:
+                self.transport.update_stream(frame, self.config.smoothing_seconds)
+            except Exception:
                 self._enter_fault_locked("stream_update_failed")
-            raise
+                raise
+            return True
+
+    def _remember_echo_frame_locked(self, frame: CommandFrame) -> None:
+        self._echo_frames.append(frame)
+        del self._echo_frames[:-4]
+
+    def _matches_stream_echo_locked(self, snapshot: LowCmdSnapshot) -> bool:
+        if not np.all(snapshot.kinematic_modes == 1):
+            return False
+        for frame in self._echo_frames:
+            if all(
+                np.allclose(
+                    getattr(snapshot, name),
+                    getattr(frame, name),
+                    rtol=0.0,
+                    atol=2.0e-6,
+                )
+                for name in ("q", "dq", "tau", "kp", "kd")
+            ):
+                return True
+        return False

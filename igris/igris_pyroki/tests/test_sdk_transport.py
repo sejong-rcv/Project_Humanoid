@@ -220,14 +220,27 @@ class SdkTransportTest(unittest.TestCase):
         np.testing.assert_allclose(states[0].q_joint, np.arange(31) / 10.0)
 
         transport.start_stream(frame(), command_timeout_s=0.25)
-        transport.update_stream(frame(1.0), smoothing_seconds=0.12)
+        transport.update_stream(frame(1.0), smoothing_seconds=0.0)
         streamer = sdk.streamers[0]
         self.assertEqual((streamer.topic, streamer.rate_hz), ("rt/custom_cmd", 250.0))
         self.assertEqual(streamer.init_calls[0][0], tuple(np.arange(31)))
         self.assertEqual(streamer.timeout, 0.25)
         self.assertEqual(streamer.targets[0][-1], 0.0)
-        self.assertEqual(streamer.targets[-1][-1], 0.12)
+        self.assertEqual(streamer.targets[-1][-1], 0.0)
         self.assertEqual(transport.stream_counts(), (17, 2))
+
+    def test_native_smoothing_is_rejected_to_preserve_frozen_axis_dq(self) -> None:
+        from igris_pyroki.robot.sdk_transport import IgrisSdkTransport
+
+        sdk = FakeSdkModule()
+        transport = IgrisSdkTransport(0, "igris_c_IG17", sdk_module=sdk)
+        transport.start(lambda value: None, lambda value: None)
+        transport.start_stream(frame(), command_timeout_s=0.25)
+
+        with self.assertRaisesRegex(ValueError, "overwrites frozen-axis dq"):
+            transport.update_stream(frame(2.0), smoothing_seconds=0.12)
+
+        self.assertEqual(sdk.streamers[0].targets[-1][-1], 0.0)
 
     def test_import_is_lazy_and_error_names_python312_sdk_runtime(self) -> None:
         module = importlib.import_module("igris_pyroki.robot.sdk_transport")

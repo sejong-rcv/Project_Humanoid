@@ -22,10 +22,12 @@ def real_robot_viser() -> None:
     parser.add_argument("--port", type=int, default=8080)
     parser.add_argument("--rate-hz", type=float, default=300.0)
     parser.add_argument("--lowstate-timeout-s", type=float, default=0.10)
+    parser.add_argument("--stream-echo-timeout-s", type=float, default=0.10)
     parser.add_argument("--source-quiet-period-s", type=float, default=0.25)
     parser.add_argument("--native-command-timeout-s", type=float, default=0.25)
     parser.add_argument("--arm-velocity-limit-rad-s", type=float, default=0.50)
-    parser.add_argument("--smoothing-seconds", type=float, default=0.12)
+    parser.add_argument("--capture-position-tolerance-rad", type=float, default=0.20)
+    parser.add_argument("--max-deadline-miss-delta", type=int, default=10)
     parser.add_argument(
         "--enable-lowcmd",
         action="store_true",
@@ -48,9 +50,12 @@ def real_robot_viser() -> None:
     config = RobotControlConfig(
         source_quiet_period_s=args.source_quiet_period_s,
         lowstate_timeout_s=args.lowstate_timeout_s,
+        stream_echo_timeout_s=args.stream_echo_timeout_s,
         native_command_timeout_s=args.native_command_timeout_s,
         arm_velocity_limit_rad_s=args.arm_velocity_limit_rad_s,
-        smoothing_seconds=args.smoothing_seconds,
+        smoothing_seconds=0.0,
+        capture_position_tolerance_rad=args.capture_position_tolerance_rad,
+        max_deadline_miss_delta=args.max_deadline_miss_delta,
     )
     ik = BimanualIK()
     print("Warming up fixed-waist IK...", flush=True)
@@ -76,6 +81,18 @@ def real_robot_viser() -> None:
             "Capture/Activate. Physical emergency stop remains required."
             if args.enable_lowcmd
             else "Mode: monitor-only — this process cannot publish LowCmd.",
+            flush=True,
+        )
+        print(
+            "Safety config: "
+            f"quiet={config.source_quiet_period_s:g}s, "
+            f"LowState timeout={config.lowstate_timeout_s:g}s, "
+            f"stream echo timeout={config.stream_echo_timeout_s:g}s, "
+            f"native timeout={config.native_command_timeout_s:g}s, "
+            f"arm limit={config.arm_velocity_limit_rad_s:g}rad/s, "
+            f"capture tolerance={config.capture_position_tolerance_rad:g}rad, "
+            f"deadline miss delta={config.max_deadline_miss_delta}, "
+            "native smoothing=off",
             flush=True,
         )
         if not args.no_browser:

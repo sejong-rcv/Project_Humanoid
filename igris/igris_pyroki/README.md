@@ -267,6 +267,8 @@ pixi run igris-real-viser \
 1. 로봇의 물리 E-stop을 즉시 사용할 수 있는 상태로 두고, namespace/domain과
    LowState를 확인한다.
 2. Viser에서 현재 full LowCmd와 LowState가 가까울 때 `Capture`한다.
+   현재 native streamer의 atomic 초기화 제약 때문에 캡처된 모든 축의 `dq/tau`가
+   0에 가까운 PJS command만 허용한다. 조건을 만족하지 않으면 Capture가 거부된다.
 3. 기존 LowCmd writer를 완전히 중지한다. 동시에 두 writer를 실행하지 않는다.
 4. quiet period 후 `READY`가 표시되면 `Activate`한다.
 5. 이후 waist·하지·neck의 `q/dq/tau/kp/kd`는 캡처 값으로 유지하고, 양팔 14축의
@@ -275,9 +277,15 @@ pixi run igris-real-viser \
 UI의 `Close`와 `Freeze arms`는 물리 E-stop이 아니다. 이 프로그램은 torque enable,
 운용 mode 변경, BMS 또는 hand/gripper 명령을 호출하지 않는다. LowState timeout,
 stream deadline miss, 외부 LowCmd 재등장, native update 오류가 발생하면 UI 상태를
-`FAULT_LOCKED`로 바꾸고 새로운 IK target을 차단한다. C++ streamer는 300 Hz로
-발행하며 GUI heartbeat가 끊기면 command timeout에서 마지막 position을 유지하고
-`dq/tau`를 0으로 만든다.
+`FAULT_LOCKED`로 바꾸고 새로운 IK target을 차단한다. LowCmd subscriber는 ACTIVE
+중에도 유지되며 최근 보낸 complete frame과 다른 command를 외부 writer로 판단한다.
+동일 command를 보내는 writer 자체를 식별하는 DDS ownership 기능은 없으므로 단일
+writer 보장은 여전히 운용 조건이다. 자신이 보낸 LowCmd echo가 끊겨도 fault-lock한다.
+
+C++ streamer는 300 Hz로 발행한다. 고정축 `dq`를 보간 속도로 덮어쓰는 native
+smoothing은 강제로 끄고, 팔 위치는 Python command composer의 거리/시간 기반
+velocity limit으로 제한한다. GUI heartbeat가 끊기면 native command timeout에서
+마지막 position을 유지하고 `dq/tau`를 0으로 만든다.
 
 ## Optional MuJoCo model
 

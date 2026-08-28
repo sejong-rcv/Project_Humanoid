@@ -175,6 +175,10 @@ class IgrisSdkTransport:
         smoothing = float(smoothing_seconds)
         if not math.isfinite(smoothing) or smoothing < 0.0:
             raise ValueError("smoothing_seconds must be finite and non-negative")
+        if smoothing != 0.0:
+            raise ValueError(
+                "native smoothing is disabled because it overwrites frozen-axis dq"
+            )
         with self._lock:
             streamer = self._streamer
         if streamer is None:

@@ -79,8 +79,11 @@ class GuiContractTest(unittest.TestCase):
             "--namespace",
             "--enable-lowcmd",
             "--lowstate-timeout-s",
+            "--stream-echo-timeout-s",
             "--source-quiet-period-s",
             "--arm-velocity-limit-rad-s",
+            "--capture-position-tolerance-rad",
+            "--max-deadline-miss-delta",
         ):
             self.assertIn(option, completed.stdout)
         self.assertIn("monitor-only", completed.stdout)

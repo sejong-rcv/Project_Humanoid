@@ -87,6 +87,22 @@ class RobotCommandTest(unittest.TestCase):
         np.testing.assert_array_equal(frozen.q, conditioned.q)
         self.assertIsNot(frozen.q, conditioned.q)
 
+    def test_heartbeat_advances_velocity_limit_clock_without_moving(self) -> None:
+        from igris_pyroki.robot import CapturedCommandComposer
+
+        composer = CapturedCommandComposer(make_capture(), velocity_limit_rad_s=0.5)
+        initial = composer.initial_frame(now_s=1.0)
+        held = composer.heartbeat(now_s=10.0)
+        target = np.zeros(31)
+        target[ARM_SDK_INDICES] = 1.0
+
+        moved = composer.condition_arm_target(
+            RobotConfiguration.from_sdk(target), now_s=10.1
+        )
+
+        np.testing.assert_array_equal(held.q, initial.q)
+        np.testing.assert_allclose(moved.q[ARM_SDK_INDICES], 0.05)
+
     def test_rejects_invalid_limit_and_nonmonotonic_time(self) -> None:
         from igris_pyroki.robot import CapturedCommandComposer
 

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+import threading
 import unittest
 
 import numpy as np
@@ -40,6 +41,10 @@ class FakeTransport:
         self.deadline_misses = 0
         self.close_count = 0
         self.update_error: Exception | None = None
+        self.during_start: Callable[[], None] | None = None
+        self.block_next_update = False
+        self.update_entered = threading.Event()
+        self.release_update = threading.Event()
 
     def start(self, on_lowcmd, on_lowstate) -> None:
         self.events.append("start")
@@ -53,10 +58,17 @@ class FakeTransport:
         self.events.append("start_stream")
         self.frames.append(frame)
         self.command_timeout_s = command_timeout_s
+        if self.during_start is not None:
+            self.during_start()
 
     def update_stream(self, frame: CommandFrame, smoothing_seconds: float) -> None:
         if self.update_error is not None:
             raise self.update_error
+        if self.block_next_update:
+            self.block_next_update = False
+            self.update_entered.set()
+            if not self.release_update.wait(timeout=2.0):
+                raise RuntimeError("test update release timed out")
         self.events.append("update_stream")
         self.frames.append(frame)
         self.smoothing_values.append(smoothing_seconds)
@@ -69,12 +81,12 @@ class FakeTransport:
         self.events.append("close")
 
 
-def valid_command(now: float, *, modes=None, q=None) -> LowCmdSnapshot:
+def valid_command(now: float, *, modes=None, q=None, dq=None, tau=None) -> LowCmdSnapshot:
     zeros = np.zeros(31)
     return LowCmdSnapshot(
         zeros if q is None else q,
-        np.arange(31, dtype=np.float64) + 10.0,
-        np.arange(31, dtype=np.float64) + 20.0,
+        zeros if dq is None else dq,
+        zeros if tau is None else tau,
         np.arange(31, dtype=np.float64) + 30.0,
         np.arange(31, dtype=np.float64) + 40.0,
         np.ones(5) if modes is None else modes,
@@ -181,23 +193,47 @@ class RobotSessionTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "position"):
             session.capture()
 
+        session, _, clock = make_session()
+        session.on_lowcmd(valid_command(clock(), dq=np.ones(31)))
+        session.on_lowstate(valid_state(clock()))
+        with self.assertRaisesRegex(RuntimeError, "dq/tau"):
+            session.capture()
+
     def test_monitor_only_never_activates(self) -> None:
         session, _, _ = ready_session(enable_lowcmd=False)
         self.assertIn("lowcmd_disabled", session.status().blockers)
         with self.assertRaisesRegex(RuntimeError, "disabled"):
             session.activate()
 
-    def test_activation_stops_capture_before_native_stream(self) -> None:
+    def test_activation_keeps_capture_for_stream_echo_and_external_writer_guard(self) -> None:
         session, transport, _ = ready_session()
 
         session.activate()
 
         self.assertEqual(
-            transport.events[-2:], ["stop_capture", "start_stream"]
+            transport.events[-1:], ["start_stream"]
         )
+        self.assertNotIn("stop_capture", transport.events)
         self.assertEqual(session.status().state, ControlState.ACTIVE)
         self.assertEqual(transport.command_timeout_s, 0.25)
         np.testing.assert_array_equal(transport.frames[0].q, np.zeros(31))
+
+    def test_source_command_during_handover_faults_and_requires_new_session(self) -> None:
+        session, transport, clock = ready_session()
+        transport.during_start = lambda: session.on_lowcmd(
+            valid_command(clock(), q=np.full(31, 0.01))
+        )
+
+        with self.assertRaisesRegex(RuntimeError, "during handover"):
+            session.activate()
+
+        self.assertEqual(session.status().state, ControlState.FAULT_LOCKED)
+        self.assertIn(
+            session.status().fault_reason,
+            ("handover_source_detected", "activation_failed"),
+        )
+        with self.assertRaisesRegex(RuntimeError, "new session"):
+            session.reset_fault()
 
     def test_successful_ik_changes_only_arms_and_failed_ik_is_ignored(self) -> None:
         session, transport, clock = active_session()
@@ -216,7 +252,71 @@ class RobotSessionTest(unittest.TestCase):
         np.testing.assert_array_equal(
             frame.kp, np.arange(31, dtype=np.float64) + 30.0
         )
-        self.assertEqual(transport.smoothing_values[-1], 0.12)
+        self.assertEqual(transport.smoothing_values[-1], 0.0)
+
+    def test_active_accepts_own_echo_and_faults_on_different_lowcmd(self) -> None:
+        session, transport, clock = active_session()
+        own = transport.frames[-1]
+        session.on_lowcmd(
+            LowCmdSnapshot(
+                own.q,
+                own.dq,
+                own.tau,
+                own.kp,
+                own.kd,
+                np.ones(5),
+                clock(),
+                100,
+            )
+        )
+        self.assertEqual(session.status().state, ControlState.ACTIVE)
+
+        different = own.q.copy()
+        different[0] += 0.01
+        session.on_lowcmd(valid_command(clock(), q=different))
+        self.assertEqual(session.status().state, ControlState.FAULT_LOCKED)
+        self.assertEqual(session.status().fault_reason, "unexpected_lowcmd_source")
+        command_count = len(transport.frames)
+        self.assertFalse(session.submit_ik(ik_result(np.ones(31))))
+        self.assertEqual(len(transport.frames), command_count)
+
+    def test_external_lowcmd_replaces_resettable_fault_with_ownership_fault(self) -> None:
+        session, transport, clock = active_session()
+        own = transport.frames[-1]
+        session.on_lowcmd(
+            LowCmdSnapshot(
+                own.q,
+                own.dq,
+                own.tau,
+                own.kp,
+                own.kd,
+                np.ones(5),
+                clock(),
+                102,
+            )
+        )
+        clock.advance(0.11)
+        session.poll()
+        self.assertEqual(session.status().fault_reason, "lowstate_timeout")
+
+        different = own.q.copy()
+        different[0] += 0.01
+        session.on_lowcmd(valid_command(clock(), q=different))
+
+        self.assertEqual(session.status().fault_reason, "unexpected_lowcmd_source")
+        with self.assertRaisesRegex(RuntimeError, "new session"):
+            session.reset_fault()
+
+    def test_missing_stream_echo_fault_locks_and_is_not_resettable(self) -> None:
+        session, _, clock = active_session()
+        clock.advance(0.11)
+        session.on_lowstate(valid_state(clock()))
+
+        session.poll()
+
+        self.assertEqual(session.status().fault_reason, "stream_echo_timeout")
+        with self.assertRaisesRegex(RuntimeError, "new session"):
+            session.reset_fault()
 
     def test_freeze_arms_republishes_last_conditioned_frame(self) -> None:
         session, transport, clock = active_session()
@@ -247,6 +347,30 @@ class RobotSessionTest(unittest.TestCase):
             session.config.smoothing_seconds,
         )
 
+    def test_heartbeat_cannot_overwrite_a_newer_concurrent_ik_target(self) -> None:
+        session, transport, clock = active_session()
+        clock.advance(0.05)
+        session.on_lowstate(valid_state(clock()))
+        transport.block_next_update = True
+        heartbeat = threading.Thread(target=session.poll)
+        heartbeat.start()
+        self.assertTrue(transport.update_entered.wait(timeout=1.0))
+
+        clock.advance(0.05)
+        submitted: list[bool] = []
+        ik_thread = threading.Thread(
+            target=lambda: submitted.append(session.submit_ik(ik_result(np.ones(31))))
+        )
+        ik_thread.start()
+        transport.release_update.set()
+        heartbeat.join(timeout=1.0)
+        ik_thread.join(timeout=1.0)
+
+        self.assertFalse(heartbeat.is_alive())
+        self.assertFalse(ik_thread.is_alive())
+        self.assertEqual(submitted, [True])
+        np.testing.assert_allclose(transport.frames[-1].q[ARM_SDK_INDICES], 0.025)
+
     def test_native_update_exception_fault_locks_session(self) -> None:
         session, transport, clock = active_session()
         clock.advance(0.05)
@@ -260,7 +384,7 @@ class RobotSessionTest(unittest.TestCase):
         self.assertEqual(session.status().fault_reason, "stream_update_failed")
 
     def test_lowstate_timeout_fault_locks_and_requires_fresh_state_to_reset(self) -> None:
-        session, _, clock = active_session()
+        session, transport, clock = active_session()
         clock.advance(0.11)
         session.poll()
         self.assertEqual(session.status().state, ControlState.FAULT_LOCKED)
@@ -269,6 +393,19 @@ class RobotSessionTest(unittest.TestCase):
             session.reset_fault()
 
         session.on_lowstate(valid_state(clock()))
+        own = transport.frames[-1]
+        session.on_lowcmd(
+            LowCmdSnapshot(
+                own.q,
+                own.dq,
+                own.tau,
+                own.kp,
+                own.kd,
+                np.ones(5),
+                clock(),
+                101,
+            )
+        )
         session.reset_fault()
         self.assertEqual(session.status().state, ControlState.ACTIVE)
 

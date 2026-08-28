@@ -110,25 +110,36 @@ class CommandFrame:
 class RobotControlConfig:
     source_quiet_period_s: float = 0.25
     lowstate_timeout_s: float = 0.10
+    stream_echo_timeout_s: float = 0.10
     native_command_timeout_s: float = 0.25
     arm_velocity_limit_rad_s: float = 0.50
-    smoothing_seconds: float = 0.12
+    smoothing_seconds: float = 0.0
     capture_position_tolerance_rad: float = 0.20
+    capture_feedforward_tolerance: float = 1.0e-6
     max_deadline_miss_delta: int = 10
 
     def __post_init__(self) -> None:
         for name in (
             "source_quiet_period_s",
             "lowstate_timeout_s",
+            "stream_echo_timeout_s",
             "native_command_timeout_s",
             "arm_velocity_limit_rad_s",
-            "smoothing_seconds",
             "capture_position_tolerance_rad",
         ):
             value = float(getattr(self, name))
             if not math.isfinite(value) or value <= 0.0:
                 raise ValueError(f"{name} must be finite and positive")
             object.__setattr__(self, name, value)
+        for name in ("smoothing_seconds", "capture_feedforward_tolerance"):
+            value = float(getattr(self, name))
+            if not math.isfinite(value) or value < 0.0:
+                raise ValueError(f"{name} must be finite and non-negative")
+            object.__setattr__(self, name, value)
+        if self.smoothing_seconds != 0.0:
+            raise ValueError(
+                "smoothing_seconds must be zero to preserve frozen-axis dq"
+            )
         object.__setattr__(
             self,
             "max_deadline_miss_delta",

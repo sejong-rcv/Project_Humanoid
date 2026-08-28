@@ -89,6 +89,7 @@ class RealRobotGuiTest(unittest.TestCase):
             self.assertFalse(viewer.capture.disabled)
             self.assertTrue(viewer.activate.disabled)
             self.assertTrue(viewer.freeze.disabled)
+            self.assertIn("fixed q error=", viewer.stream.value)
 
             session.state = ControlState.READY
             viewer.tick()

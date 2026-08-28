@@ -90,3 +90,13 @@ class CapturedCommandComposer:
             self._last.kp,
             self._last.kd,
         )
+
+    def heartbeat(self, *, now_s: float) -> CommandFrame:
+        """Advance the velocity-limit clock without changing the command."""
+        current_time = _monotonic_value(now_s)
+        if self._last_update_s is None:
+            raise RuntimeError("initial_frame() must be called before heartbeat")
+        if current_time < self._last_update_s:
+            raise ValueError("now_s must not move backwards")
+        self._last_update_s = current_time
+        return self.freeze_arms()
