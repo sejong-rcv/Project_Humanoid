@@ -6,6 +6,95 @@ import argparse
 import time
 
 
+def real_robot_viser() -> None:
+    """Run the guarded fixed-waist Viser UI on the existing native SDK."""
+
+    parser = argparse.ArgumentParser(
+        description=(
+            "Viser fixed-waist arm IK for IGRIS-C. Starts monitor-only; "
+            "LowCmd publication requires --enable-lowcmd and explicit GUI activation."
+        )
+    )
+    parser.add_argument("--domain-id", type=int, default=0)
+    parser.add_argument("--namespace", default="igris_c_IG17")
+    parser.add_argument("--lowcmd-topic", default="rt/lowcmd")
+    parser.add_argument("--lowstate-topic", default="rt/lowstate")
+    parser.add_argument("--port", type=int, default=8080)
+    parser.add_argument("--rate-hz", type=float, default=300.0)
+    parser.add_argument("--lowstate-timeout-s", type=float, default=0.10)
+    parser.add_argument("--source-quiet-period-s", type=float, default=0.25)
+    parser.add_argument("--native-command-timeout-s", type=float, default=0.25)
+    parser.add_argument("--arm-velocity-limit-rad-s", type=float, default=0.50)
+    parser.add_argument("--smoothing-seconds", type=float, default=0.12)
+    parser.add_argument(
+        "--enable-lowcmd",
+        action="store_true",
+        help=(
+            "permit explicit Activate in the GUI; without this flag the process "
+            "is monitor-only and never publishes LowCmd"
+        ),
+    )
+    parser.add_argument(
+        "--no-browser", action="store_true", help="do not open the Viser URL"
+    )
+    args = parser.parse_args()
+
+    # Parse --help before importing the Python-3.12-only native SDK.
+    from igris_pyroki import BimanualIK
+    from igris_pyroki.gui import RealRobotViewer
+    from igris_pyroki.robot import RealRobotSession, RobotControlConfig
+    from igris_pyroki.robot.sdk_transport import IgrisSdkTransport
+
+    config = RobotControlConfig(
+        source_quiet_period_s=args.source_quiet_period_s,
+        lowstate_timeout_s=args.lowstate_timeout_s,
+        native_command_timeout_s=args.native_command_timeout_s,
+        arm_velocity_limit_rad_s=args.arm_velocity_limit_rad_s,
+        smoothing_seconds=args.smoothing_seconds,
+    )
+    ik = BimanualIK()
+    print("Warming up fixed-waist IK...", flush=True)
+    ik.warmup(ik.default_configuration())
+
+    transport = IgrisSdkTransport(
+        args.domain_id,
+        args.namespace,
+        lowcmd_topic=args.lowcmd_topic,
+        lowstate_topic=args.lowstate_topic,
+        rate_hz=args.rate_hz,
+    )
+    session = RealRobotSession(
+        transport, config=config, enable_lowcmd=args.enable_lowcmd
+    )
+    viewer = None
+    try:
+        session.start()
+        viewer = RealRobotViewer(ik, session, port=args.port)
+        print(f"Viser: {viewer.url}", flush=True)
+        print(
+            "Mode: LOWCMD ENABLED — stop the original LowCmd writer before "
+            "Capture/Activate. Physical emergency stop remains required."
+            if args.enable_lowcmd
+            else "Mode: monitor-only — this process cannot publish LowCmd.",
+            flush=True,
+        )
+        if not args.no_browser:
+            import webbrowser
+
+            webbrowser.open(viewer.url)
+        while not viewer.close_requested:
+            started = time.monotonic()
+            viewer.tick()
+            time.sleep(max(0.0, 1.0 / 30.0 - (time.monotonic() - started)))
+    except KeyboardInterrupt:
+        pass
+    finally:
+        if viewer is not None:
+            viewer.close()
+        else:
+            session.close()
+
+
 def vr_realtime_benchmark() -> None:
     from dataclasses import asdict
     import json

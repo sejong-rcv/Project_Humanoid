@@ -62,6 +62,29 @@ class GuiContractTest(unittest.TestCase):
         self.assertIn("--viser", completed.stdout)
         self.assertIn("--port", completed.stdout)
 
+    def test_real_robot_cli_help_is_sdk_independent_and_safety_explicit(self) -> None:
+        environment = os.environ.copy()
+        environment["PYTHONPATH"] = "src"
+        code = "from igris_pyroki.cli import real_robot_viser; real_robot_viser()"
+        completed = subprocess.run(
+            [sys.executable, "-c", code, "--help"],
+            check=False,
+            capture_output=True,
+            text=True,
+            env=environment,
+        )
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        for option in (
+            "--domain-id",
+            "--namespace",
+            "--enable-lowcmd",
+            "--lowstate-timeout-s",
+            "--source-quiet-period-s",
+            "--arm-velocity-limit-rad-s",
+        ):
+            self.assertIn(option, completed.stdout)
+        self.assertIn("monitor-only", completed.stdout)
+
     def test_core_import_does_not_import_gui_module(self) -> None:
         environment = os.environ.copy()
         environment["PYTHONPATH"] = "src"
