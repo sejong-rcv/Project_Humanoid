@@ -148,6 +148,7 @@ class RealRobotSession:
         now = float(self._clock())
         publish_count, deadline_misses = self.transport.stream_counts()
         del publish_count
+        heartbeat_frame: CommandFrame | None = None
         with self._lock:
             if self._state in (ControlState.CLOSED, ControlState.MONITOR):
                 return
@@ -172,6 +173,13 @@ class RealRobotSession:
                     > self.config.max_deadline_miss_delta
                 ):
                     self._enter_fault_locked("stream_deadline_misses")
+                elif self._composer is None:
+                    self._enter_fault_locked("missing_command_composer")
+                else:
+                    heartbeat_frame = self._composer.freeze_arms()
+
+        if heartbeat_frame is not None:
+            self._update_stream_or_fault(heartbeat_frame)
 
     def activate(self) -> None:
         now = float(self._clock())

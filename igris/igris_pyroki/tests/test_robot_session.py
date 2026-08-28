@@ -229,6 +229,24 @@ class RobotSessionTest(unittest.TestCase):
 
         np.testing.assert_array_equal(transport.frames[-1].q, previous.q)
 
+    def test_active_poll_refreshes_native_command_timeout_heartbeat(self) -> None:
+        session, transport, clock = active_session()
+        initial = transport.frames[-1]
+        update_count = transport.events.count("update_stream")
+        clock.advance(0.03)
+        session.on_lowstate(valid_state(clock()))
+
+        session.poll()
+
+        self.assertEqual(
+            transport.events.count("update_stream"), update_count + 1
+        )
+        np.testing.assert_array_equal(transport.frames[-1].q, initial.q)
+        self.assertEqual(
+            transport.smoothing_values[-1],
+            session.config.smoothing_seconds,
+        )
+
     def test_native_update_exception_fault_locks_session(self) -> None:
         session, transport, clock = active_session()
         clock.advance(0.05)
