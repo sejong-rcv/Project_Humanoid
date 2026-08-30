@@ -71,6 +71,22 @@ class RobotCommandTest(unittest.TestCase):
         np.testing.assert_allclose(first.q[ARM_SDK_INDICES], 0.05)
         np.testing.assert_allclose(second.q[ARM_SDK_INDICES], 0.15)
 
+    def test_condition_arm_configuration_is_the_public_direct_submission_path(self) -> None:
+        from igris_pyroki.robot import CapturedCommandComposer
+
+        capture = make_capture(np.arange(31, dtype=np.float64) / 100.0)
+        composer = CapturedCommandComposer(capture, velocity_limit_rad_s=1.0)
+        composer.initial_frame(now_s=1.0)
+        target = capture.q.copy()
+        target[ARM_SDK_INDICES] += 0.02
+
+        frame = composer.condition_arm_configuration(
+            RobotConfiguration.from_sdk(target), now_s=1.1
+        )
+
+        np.testing.assert_allclose(frame.q[ARM_SDK_INDICES], target[ARM_SDK_INDICES])
+        np.testing.assert_array_equal(frame.q[FIXED_SDK_INDICES], capture.q[FIXED_SDK_INDICES])
+
     def test_freeze_returns_last_conditioned_arm_command(self) -> None:
         from igris_pyroki.robot import CapturedCommandComposer
 

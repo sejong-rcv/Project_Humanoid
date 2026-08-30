@@ -283,6 +283,22 @@ class SdkTransportTest(unittest.TestCase):
         self.assertEqual(sdk.streamers[0].stop_count, 1)
         self.assertEqual(sdk.channel.release_count, 1)
 
+    def test_stop_stream_releases_only_writer_and_keeps_subscribers(self) -> None:
+        from igris_pyroki.robot.sdk_transport import IgrisSdkTransport
+
+        sdk = FakeSdkModule()
+        transport = IgrisSdkTransport(0, "igris_c_IG17", sdk_module=sdk)
+        transport.start(lambda value: None, lambda value: None)
+        transport.start_stream(frame(), command_timeout_s=0.25)
+
+        transport.stop_stream()
+        transport.stop_stream()
+
+        self.assertEqual(sdk.streamers[0].stop_count, 1)
+        self.assertEqual(sdk.lowcmd_subscribers[0].stop_count, 0)
+        self.assertEqual(sdk.lowstate_subscribers[0].stop_count, 0)
+        self.assertEqual(transport.stream_counts(), (0, 0))
+
     def test_rejects_invalid_configuration_and_failed_native_init(self) -> None:
         from igris_pyroki.robot.sdk_transport import IgrisSdkTransport
 

@@ -10,6 +10,7 @@ from typing import Protocol
 
 import numpy as np
 
+from igris_pyroki.configuration import RobotConfiguration
 from igris_pyroki.constants import ARM_SDK_INDICES, FIXED_SDK_INDICES
 from igris_pyroki.result import IKResult
 from igris_pyroki.robot.command import CapturedCommandComposer
@@ -43,6 +44,8 @@ class RobotTransport(Protocol):
     ) -> None: ...
 
     def stream_counts(self) -> tuple[int, int]: ...
+
+    def stop_stream(self) -> None: ...
 
     def close(self) -> None: ...
 
@@ -86,6 +89,8 @@ class RealRobotSession:
         self._stream_prepared_s: float | None = None
         self._last_stream_echo_s: float | None = None
         self._echo_frames: list[CommandFrame] = []
+        self._publish_samples: deque[tuple[float, int]] = deque()
+        self._publish_rate_hz: float | None = None
 
     def start(self) -> None:
         with self._lock:
@@ -190,10 +195,13 @@ class RealRobotSession:
         with self._outbound_lock:
             now = float(self._clock())
             publish_count, deadline_misses = self.transport.stream_counts()
-            del publish_count
             heartbeat_frame: CommandFrame | None = None
             with self._lock:
-                if self._state in (ControlState.CLOSED, ControlState.MONITOR):
+                if self._state in (
+                    ControlState.CLOSED,
+                    ControlState.MONITOR,
+                    ControlState.RELEASED,
+                ):
                     return
                 lowstate_is_fresh = self._lowstate_is_fresh_locked(now)
                 if self._state in (ControlState.CAPTURED, ControlState.READY):
@@ -217,6 +225,7 @@ class RealRobotSession:
                     )
                     return
                 if self._state is ControlState.ACTIVE:
+                    self._update_publish_rate_locked(now, publish_count)
                     recent_deadline_misses = self._update_deadline_window_locked(
                         now, deadline_misses
                     )
@@ -292,7 +301,7 @@ class RealRobotSession:
                 self.transport.start_stream(
                     frame, self.config.native_command_timeout_s
                 )
-                _, deadline_misses = self.transport.stream_counts()
+                publish_count, deadline_misses = self.transport.stream_counts()
                 with self._lock:
                     if self._last_source_command_s != source_stamp:
                         self._enter_fault_locked("handover_source_detected")
@@ -300,6 +309,9 @@ class RealRobotSession:
                     self._last_deadline_miss_count = deadline_misses
                     self._deadline_miss_events.clear()
                     self._recent_deadline_miss_count = 0
+                    self._publish_samples.clear()
+                    self._publish_samples.append((now, publish_count))
+                    self._publish_rate_hz = None
                     self._state = ControlState.ACTIVE
             except Exception:
                 with self._lock:
@@ -313,21 +325,98 @@ class RealRobotSession:
     def submit_ik(self, result: IKResult) -> bool:
         if not isinstance(result, IKResult):
             raise ValueError("result must be an IKResult")
+        if not result.success:
+            return False
+        return self.submit_arm_configuration(result.configuration)
+
+    def submit_arm_configuration(
+        self, configuration: RobotConfiguration
+    ) -> bool:
+        if not isinstance(configuration, RobotConfiguration):
+            raise ValueError("configuration must be a RobotConfiguration")
         with self._outbound_lock:
             with self._lock:
-                if self._state is not ControlState.ACTIVE or not result.success:
+                if self._state is not ControlState.ACTIVE:
                     return False
                 if self._composer is None:
                     self._enter_fault_locked("missing_command_composer")
                     return False
                 try:
-                    frame = self._composer.condition_arm_target(
-                        result.configuration, now_s=float(self._clock())
+                    frame = self._composer.condition_arm_configuration(
+                        configuration, now_s=float(self._clock())
                     )
                 except Exception:
                     self._enter_fault_locked("command_conditioning_error")
                     return False
             return self._send_frame_locked(frame)
+
+    def captured_configuration(self) -> RobotConfiguration | None:
+        with self._lock:
+            if self._captured is None:
+                return None
+            return RobotConfiguration.from_sdk(self._captured.q)
+
+    def capture_arm_error_rad(self) -> float | None:
+        with self._lock:
+            if self._captured is None or self._composer is None:
+                return None
+            current = self._composer.freeze_arms()
+            return float(
+                np.max(
+                    np.abs(
+                        current.q[ARM_SDK_INDICES]
+                        - self._captured.q[ARM_SDK_INDICES]
+                    )
+                )
+            )
+
+    def release_control(self) -> None:
+        """Release writer ownership only after returning safely to capture."""
+        with self._outbound_lock:
+            now = float(self._clock())
+            with self._lock:
+                if self._state is not ControlState.ACTIVE:
+                    raise RuntimeError("control can only be released while ACTIVE")
+                if not self._lowstate_is_fresh_locked(now):
+                    raise RuntimeError("fresh LowState is required for release")
+                if self._composer is None or self._captured is None:
+                    raise RuntimeError("captured command is unavailable")
+                state = self._latest_lowstate
+                assert state is not None
+                current = self._composer.freeze_arms()
+                tracking_error = float(
+                    np.max(
+                        np.abs(
+                            state.q_joint[ARM_SDK_INDICES]
+                            - current.q[ARM_SDK_INDICES]
+                        )
+                    )
+                )
+                if tracking_error > 0.05:
+                    raise RuntimeError("arm tracking error is unsafe for release")
+                capture_error = float(
+                    np.max(
+                        np.abs(
+                            current.q[ARM_SDK_INDICES]
+                            - self._captured.q[ARM_SDK_INDICES]
+                        )
+                    )
+                )
+                if capture_error > 0.01:
+                    raise RuntimeError("arms must return to the capture pose before release")
+            try:
+                self.transport.stop_stream()
+            except Exception:
+                with self._lock:
+                    self._enter_fault_locked("stream_release_failed")
+                raise
+            with self._lock:
+                self._state = ControlState.RELEASED
+                self._stream_started_s = None
+                self._last_stream_echo_s = None
+                self._echo_frames.clear()
+                self._publish_samples.clear()
+                self._publish_rate_hz = None
 
     def freeze_arms(self) -> None:
         with self._outbound_lock:
@@ -381,6 +470,7 @@ class RealRobotSession:
                 publish_count,
                 deadline_misses,
                 self._recent_deadline_miss_count,
+                self._publish_rate_hz,
             )
 
     def latest_lowstate(self) -> LowStateSnapshot | None:
@@ -466,6 +556,19 @@ class RealRobotSession:
             count for _, count in self._deadline_miss_events
         )
         return self._recent_deadline_miss_count
+
+    def _update_publish_rate_locked(self, now: float, publish_count: int) -> None:
+        if self._publish_samples and now <= self._publish_samples[-1][0]:
+            self._publish_samples[-1] = (now, publish_count)
+        else:
+            self._publish_samples.append((now, publish_count))
+        cutoff = now - 1.0
+        while len(self._publish_samples) > 1 and self._publish_samples[0][0] < cutoff:
+            self._publish_samples.popleft()
+        oldest_time, oldest_count = self._publish_samples[0]
+        elapsed = now - oldest_time
+        if elapsed > 0.0 and publish_count >= oldest_count:
+            self._publish_rate_hz = (publish_count - oldest_count) / elapsed
 
     def _send_frame_locked(self, frame: CommandFrame) -> bool:
         with self._lock:

@@ -6,6 +6,18 @@ import numpy as np
 
 
 class RobotTypesTest(unittest.TestCase):
+    def test_released_state_and_publish_rate_are_validated(self) -> None:
+        from igris_pyroki.robot import ControlState, SessionStatus
+
+        status = SessionStatus(
+            ControlState.RELEASED, (), None, None, None, 100, 0, 0, 99.5
+        )
+        self.assertEqual(status.publish_rate_hz, 99.5)
+        with self.assertRaisesRegex(ValueError, "publish_rate"):
+            SessionStatus(
+                ControlState.RELEASED, (), None, None, None, 100, 0, 0, -1.0
+            )
+
     def test_command_snapshot_owns_read_only_finite_arrays(self) -> None:
         from igris_pyroki.robot import LowCmdSnapshot
 

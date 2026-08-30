@@ -50,7 +50,7 @@ class CapturedCommandComposer:
         )
         return self.freeze_arms()
 
-    def condition_arm_target(
+    def condition_arm_configuration(
         self,
         configuration: RobotConfiguration,
         *,
@@ -81,6 +81,15 @@ class CapturedCommandComposer:
         self._last = CommandFrame(q, dq, tau, self._capture.kp, self._capture.kd)
         self._last_update_s = current_time
         return self.freeze_arms()
+
+    def condition_arm_target(
+        self,
+        configuration: RobotConfiguration,
+        *,
+        now_s: float,
+    ) -> CommandFrame:
+        """Backward-compatible alias for direct configuration conditioning."""
+        return self.condition_arm_configuration(configuration, now_s=now_s)
 
     def freeze_arms(self) -> CommandFrame:
         return CommandFrame(

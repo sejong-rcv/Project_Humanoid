@@ -45,6 +45,8 @@ class FakeTransport:
         self.block_next_update = False
         self.update_entered = threading.Event()
         self.release_update = threading.Event()
+        self.stop_error: Exception | None = None
+        self.subscribers_running = True
 
     def start(self, on_lowcmd, on_lowstate) -> None:
         self.events.append("start")
@@ -80,6 +82,11 @@ class FakeTransport:
 
     def stream_counts(self) -> tuple[int, int]:
         return self.publish_count, self.deadline_misses
+
+    def stop_stream(self) -> None:
+        if self.stop_error is not None:
+            raise self.stop_error
+        self.events.append("stop_stream")
 
     def close(self) -> None:
         self.close_count += 1
@@ -151,6 +158,86 @@ def active_session():
 
 
 class RobotSessionTest(unittest.TestCase):
+    def test_submit_arm_configuration_preserves_every_frozen_field(self) -> None:
+        session, transport, clock = active_session()
+        captured = session.latest_command_frame()
+        assert captured is not None
+        target = captured.q.copy()
+        target[ARM_SDK_INDICES] += 0.01
+        clock.advance(0.10)
+
+        self.assertTrue(
+            session.submit_arm_configuration(RobotConfiguration.from_sdk(target))
+        )
+
+        frame = transport.frames[-1]
+        np.testing.assert_array_equal(
+            frame.q[FIXED_SDK_INDICES], captured.q[FIXED_SDK_INDICES]
+        )
+        np.testing.assert_array_equal(frame.kp, captured.kp)
+        np.testing.assert_array_equal(frame.kd, captured.kd)
+        np.testing.assert_array_equal(frame.dq[FIXED_SDK_INDICES], captured.dq[FIXED_SDK_INDICES])
+
+    def test_release_requires_capture_return_and_stops_only_stream(self) -> None:
+        session, transport, clock = active_session()
+        target = np.zeros(31)
+        target[ARM_SDK_INDICES] = 0.02
+        clock.advance(0.10)
+        self.assertTrue(
+            session.submit_arm_configuration(RobotConfiguration.from_sdk(target))
+        )
+        session.on_lowstate(valid_state(clock(), q=target))
+
+        with self.assertRaisesRegex(RuntimeError, "capture"):
+            session.release_control()
+
+        clock.advance(0.10)
+        self.assertTrue(
+            session.submit_arm_configuration(
+                RobotConfiguration.from_sdk(np.zeros(31))
+            )
+        )
+        session.on_lowstate(valid_state(clock()))
+        session.release_control()
+
+        self.assertEqual(session.status().state, ControlState.RELEASED)
+        self.assertEqual(transport.events[-1], "stop_stream")
+        self.assertTrue(transport.subscribers_running)
+        self.assertFalse(
+            session.submit_arm_configuration(RobotConfiguration.from_sdk(target))
+        )
+        session.on_lowstate(valid_state(clock(), q=np.full(31, 0.001)))
+        np.testing.assert_allclose(session.latest_lowstate().q_joint, 0.001)  # type: ignore[union-attr]
+
+    def test_release_failure_fault_locks_and_tracking_must_be_safe(self) -> None:
+        session, transport, clock = active_session()
+        session.on_lowstate(valid_state(clock(), q=np.full(31, 0.06)))
+        with self.assertRaisesRegex(RuntimeError, "tracking"):
+            session.release_control()
+
+        session.on_lowstate(valid_state(clock()))
+        transport.stop_error = RuntimeError("native stop failed")
+        with self.assertRaisesRegex(RuntimeError, "native stop"):
+            session.release_control()
+        self.assertEqual(session.status().state, ControlState.FAULT_LOCKED)
+        self.assertEqual(session.status().fault_reason, "stream_release_failed")
+
+    def test_status_reports_one_second_native_publish_rate(self) -> None:
+        session, transport, clock = active_session()
+        session.poll()
+        transport.publish_count += 100
+        clock.advance(1.0)
+        session.on_lowstate(valid_state(clock()))
+        session.poll()
+
+        self.assertAlmostEqual(session.status().publish_rate_hz or 0.0, 100.0)
+
+    def test_capture_accessors_report_owned_snapshot_and_arm_error(self) -> None:
+        session, _, _ = active_session()
+        captured = session.captured_configuration()
+        self.assertIsInstance(captured, RobotConfiguration)
+        np.testing.assert_array_equal(captured.q_sdk, np.zeros(31))  # type: ignore[union-attr]
+        self.assertEqual(session.capture_arm_error_rad(), 0.0)
     def test_capture_prepares_without_publishing_and_warmup_blocks_ready(self) -> None:
         from igris_pyroki.robot import RealRobotSession
 

@@ -228,6 +228,14 @@ class IgrisSdkTransport:
             return 0, 0
         return int(streamer.publish_count), int(streamer.deadline_miss_count)
 
+    def stop_stream(self) -> None:
+        """Stop and release only the LowCmd writer; keep subscribers alive."""
+        with self._lock:
+            streamer = self._streamer
+            self._streamer = None
+        if streamer is not None:
+            streamer.stop()
+
     def close(self) -> None:
         with self._lock:
             if self._closed:

@@ -60,6 +60,7 @@ class ControlState(str, Enum):
     CAPTURED = "CAPTURED"
     READY = "READY"
     ACTIVE = "ACTIVE"
+    RELEASED = "RELEASED"
     FAULT_LOCKED = "FAULT_LOCKED"
     CLOSED = "CLOSED"
 
@@ -168,6 +169,7 @@ class SessionStatus:
     publish_count: int
     deadline_miss_count: int
     recent_deadline_miss_count: int = 0
+    publish_rate_hz: float | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.state, ControlState):
@@ -196,3 +198,8 @@ class SessionStatus:
                 "recent_deadline_miss_count",
             ),
         )
+        if self.publish_rate_hz is not None:
+            rate = float(self.publish_rate_hz)
+            if not math.isfinite(rate) or rate < 0.0:
+                raise ValueError("publish_rate_hz must be finite and non-negative")
+            object.__setattr__(self, "publish_rate_hz", rate)
