@@ -151,6 +151,7 @@ class ReadOnlyVRTeleopSession:
         self._last_tracker_sequence: int | None = None
         self._last_tracker_session: str | None = None
         self._tracker_summary = "no tracker packets"
+        self._latest_tracker_receive: TrackerReceive | None = None
         self._pending_timing: dict[int, tuple[int, int]] = {}
         self._rejections: dict[str, int] = {}
         self._target_epoch_ns: int | None = None
@@ -238,6 +239,7 @@ class ReadOnlyVRTeleopSession:
             self._last_tracker_session = packet.session_id
             self._last_tracker_sequence = packet.sequence
             self._last_tracker_ns = receive.received_at_ns
+            self._latest_tracker_receive = receive
             valid_count = sum(value.valid for value in packet.trackers)
             self._tracker_summary = (
                 f"session={packet.session_id} sequence={packet.sequence} "
@@ -291,6 +293,32 @@ class ReadOnlyVRTeleopSession:
             assert self.ik_session is not None
             self.ik_session.publish(sample)
 
+    def begin_vr_neutral_capture(self) -> None:
+        with self._lock:
+            if self._state not in (
+                VRTeleopState.WAITING_FOR_TRACKERS,
+                VRTeleopState.VR_NEUTRAL_CAPTURING,
+            ):
+                raise RuntimeError("robot neutral must be captured first")
+            self._neutral_packets.clear()
+            self._state = VRTeleopState.VR_NEUTRAL_CAPTURING
+            self._vr_capture_complete = False
+
+    def vr_capture_progress(self) -> float:
+        with self._lock:
+            if len(self._neutral_packets) < 2:
+                return 0.0
+            duration_ns = (
+                self._neutral_packets[-1].source_timestamp_ns
+                - self._neutral_packets[0].source_timestamp_ns
+            )
+            required_ns = self.mapper_config.capture_duration_s * 1.0e9
+            return float(min(1.0, max(0.0, duration_ns / required_ns)))
+
+    def latest_tracker_receive(self) -> TrackerReceive | None:
+        with self._lock:
+            return self._latest_tracker_receive
+
     def capture_vr_neutral(self) -> None:
         with self._lock:
             if self._state is not VRTeleopState.VR_NEUTRAL_CAPTURING:
@@ -314,6 +342,44 @@ class ReadOnlyVRTeleopSession:
         with self._lock:
             self._ik_started = True
             self._state = VRTeleopState.PREVIEW_RUNNING
+
+    def reset_calibration(self) -> None:
+        with self._lock:
+            self._require_started()
+            if self._closed:
+                raise RuntimeError("VR teleop session is closed")
+            self._target_stop.set()
+            target_thread = self._target_thread
+            worker = self.ik_session if self._ik_started else None
+        if target_thread is not None and target_thread.is_alive():
+            target_thread.join(timeout=2.0)
+            if target_thread.is_alive():
+                raise RuntimeError("target generator thread did not stop")
+        if worker is not None:
+            worker.close()
+            worker.join(timeout=2.0)
+        with self._lock:
+            self.home_detector = RobotHomeDetector(self.home_detector.config)
+            self._target_stop = Event()
+            self._target_thread = None
+            self._target_epoch_ns = None
+            self._robot_neutral = None
+            self.mapper = None
+            self.ik_session = None
+            self._ik_started = False
+            self._neutral_packets.clear()
+            self._vr_capture_complete = False
+            self._last_tracker_ns = None
+            self._last_tracker_sequence = None
+            self._last_tracker_session = None
+            self._latest_tracker_receive = None
+            self._latest_ik = None
+            self._latest_generated = None
+            self._pending_timing.clear()
+            self._fault_reason = None
+            self._diagnostic_text = "robot and VR neutral required"
+            self._tracker_summary = "no tracker packets"
+            self._state = VRTeleopState.WAITING_FOR_ROBOT_HOME
 
     def _on_ik_processed(
         self,
