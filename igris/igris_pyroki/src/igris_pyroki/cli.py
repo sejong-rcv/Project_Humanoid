@@ -7,6 +7,232 @@ import math
 import time
 
 
+def vr_virtual_bridge() -> None:
+    """Publish a trusted GMR trajectory as versioned virtual tracker packets."""
+
+    parser = argparse.ArgumentParser(
+        description=(
+            "Publish a trusted GMR pickle as read-only virtual VIVE tracker "
+            "packets over a latest-only ZMQ boundary."
+        ),
+        formatter_class=argparse.ArgumentDefaultsHelpFormatter,
+    )
+    parser.add_argument("trajectory", help="trusted GMR .pkl trajectory")
+    parser.add_argument("--endpoint", default="tcp://127.0.0.1:5555")
+    parser.add_argument(
+        "--tracker-hz", type=float, default=90.0, help="virtual tracker rate in Hz"
+    )
+    parser.add_argument("--playback-speed", type=float, default=1.0)
+    parser.add_argument("--session-id")
+    args = parser.parse_args()
+    if not math.isfinite(args.tracker_hz) or args.tracker_hz <= 0.0:
+        parser.error("--tracker-hz must be finite and positive")
+    if not math.isfinite(args.playback_speed) or args.playback_speed <= 0.0:
+        parser.error("--playback-speed must be finite and positive")
+
+    # Keep trusted pickle, PyRoki/JAX, and pyzmq imports after --help parsing.
+    from uuid import uuid4
+
+    from igris_pyroki import (
+        GmrTrajectory,
+        RealtimeBimanualIK,
+        RealtimeBimanualSolverConfig,
+    )
+    from igris_pyroki.realtime.fixed_waist import FixedWaistUpperBodyAdapter
+    from igris_pyroki.realtime.virtual_bridge import (
+        GmrVirtualTrackerSource,
+        run_virtual_tracker_bridge,
+    )
+    from igris_pyroki.realtime.zmq_transport import ZmqTrackerPublisher
+
+    trajectory = GmrTrajectory.load_pickle(args.trajectory)
+    solver = RealtimeBimanualIK(RealtimeBimanualSolverConfig(max_iterations=3))
+    adapter = FixedWaistUpperBodyAdapter(solver)
+    source = GmrVirtualTrackerSource(
+        adapter,
+        trajectory,
+        tracker_hz=args.tracker_hz,
+        session_id=args.session_id or f"gmr-{uuid4()}",
+    )
+    publisher = ZmqTrackerPublisher(args.endpoint)
+    print(
+        f"Virtual tracker bridge: {source.sample_count} samples at "
+        f"{source.tracker_hz:g} Hz -> {args.endpoint}",
+        flush=True,
+    )
+    try:
+        status = run_virtual_tracker_bridge(
+            source,
+            publisher,
+            playback_speed=args.playback_speed,
+        )
+    except KeyboardInterrupt:
+        print("Virtual tracker bridge interrupted.", flush=True)
+        return
+    finally:
+        publisher.close()
+    print(
+        f"sent={status.sent_samples} scheduled={status.scheduled_samples} "
+        f"skipped={status.skipped_samples}",
+        flush=True,
+    )
+
+
+def vr_neutral_viser() -> None:
+    """Run the read-only robot/VIVE neutral calibration preview."""
+
+    parser = argparse.ArgumentParser(
+        description=(
+            "Read-only IGRIS-C VIVE neutral calibration and fixed-waist arm "
+            "preview. This process never constructs or publishes LowCmd."
+        ),
+        formatter_class=argparse.ArgumentDefaultsHelpFormatter,
+    )
+    parser.add_argument("--endpoint", default="tcp://127.0.0.1:5555")
+    parser.add_argument(
+        "--mount-config",
+        default="identity",
+        help="strict mount JSON path or identity for the GMR virtual bridge",
+    )
+    parser.add_argument(
+        "--robot-source", choices=("nominal", "sdk"), default="nominal"
+    )
+    parser.add_argument(
+        "--domain-id", type=int, default=0, help="CycloneDDS domain for SDK monitoring"
+    )
+    parser.add_argument(
+        "--namespace", default="igris_c_IG17", help="IGRIS-C SDK namespace"
+    )
+    parser.add_argument(
+        "--lowcmd-topic", default="rt/lowcmd", help="monitor-only LowCmd topic"
+    )
+    parser.add_argument(
+        "--lowstate-topic", default="rt/lowstate", help="measured LowState topic"
+    )
+    parser.add_argument("--tracking-universe", default="standing")
+    parser.add_argument("--target-rate-hz", type=float, default=100.0)
+    parser.add_argument("--source-stale-ms", type=float, default=50.0)
+    parser.add_argument("--source-timeout-ms", type=float, default=150.0)
+    parser.add_argument("--port", type=int, default=8080)
+    parser.add_argument("--log-dir", default="./igris_vr_experiments")
+    parser.add_argument(
+        "--no-browser", action="store_true", help="do not open the Viser URL"
+    )
+    args = parser.parse_args()
+    if args.target_rate_hz != 100.0:
+        parser.error("--target-rate-hz must be 100 for the initial read-only workflow")
+    if args.tracking_universe != "standing":
+        parser.error("--tracking-universe must be standing")
+    if not math.isfinite(args.source_stale_ms) or args.source_stale_ms <= 0.0:
+        parser.error("--source-stale-ms must be finite and positive")
+    if not math.isfinite(args.source_timeout_ms) or args.source_timeout_ms <= 0.0:
+        parser.error("--source-timeout-ms must be finite and positive")
+    if args.source_stale_ms >= args.source_timeout_ms:
+        parser.error("--source-stale-ms must be below --source-timeout-ms")
+    if args.domain_id < 0:
+        parser.error("--domain-id must be non-negative")
+
+    # Keep Viser, pyzmq, PyRoki/JAX, and the Python-3.12 SDK after validation.
+    from pathlib import Path
+    from uuid import uuid4
+
+    from igris_pyroki import RealtimeBimanualIK, RealtimeBimanualSolverConfig
+    from igris_pyroki.gui import VRNeutralViewer
+    from igris_pyroki.realtime.fixed_waist import FixedWaistUpperBodyAdapter
+    from igris_pyroki.realtime.home import SDK_GUI_HOME_Q
+    from igris_pyroki.realtime.neutral import MountConfiguration
+    from igris_pyroki.realtime.teleop import (
+        ReadOnlyVRTeleopSession,
+        VRTeleopConfig,
+    )
+    from igris_pyroki.realtime.teleop_log import VRTeleopRecorder
+    from igris_pyroki.realtime.zmq_transport import ZmqTrackerReceiver
+    from igris_pyroki.robot.types import LowStateSnapshot
+
+    mounts = (
+        MountConfiguration.identity(
+            chest_serial="virtual-chest",
+            left_serial="virtual-left",
+            right_serial="virtual-right",
+        )
+        if args.mount_config == "identity"
+        else MountConfiguration.load_json(args.mount_config)
+    )
+    solver = RealtimeBimanualIK(RealtimeBimanualSolverConfig(max_iterations=3))
+    adapter = FixedWaistUpperBodyAdapter(solver)
+    run_id = f"vr-{uuid4()}"
+    recorder = VRTeleopRecorder(
+        Path(args.log_dir).expanduser().resolve(),
+        session_id=run_id,
+    )
+    session = ReadOnlyVRTeleopSession(
+        adapter,
+        mounts,
+        config=VRTeleopConfig(
+            source_stale_ns=int(args.source_stale_ms * 1.0e6),
+            source_timeout_ns=int(args.source_timeout_ms * 1.0e6),
+            target_rate_hz=args.target_rate_hz,
+        ),
+        recorder=recorder,
+    )
+    receiver = ZmqTrackerReceiver(args.endpoint)
+    transport = None
+    viewer = None
+    try:
+        session.start()
+        if args.robot_source == "nominal":
+            for index in range(11):
+                session.on_lowstate(
+                    LowStateSnapshot(SDK_GUI_HOME_Q, index * 0.1)
+                )
+            print(
+                "Robot source: SIMULATED_HOME — visualization only; this is not "
+                "measured robot validation.",
+                flush=True,
+            )
+        else:
+            from igris_pyroki.robot.sdk_transport import IgrisSdkTransport
+
+            transport = IgrisSdkTransport(
+                args.domain_id,
+                args.namespace,
+                lowcmd_topic=args.lowcmd_topic,
+                lowstate_topic=args.lowstate_topic,
+            )
+            transport.start(lambda _lowcmd: None, session.on_lowstate)
+            print(
+                "Robot source: SDK LowState monitor only; LowCmd is subscribed "
+                "with a no-op callback and is never published.",
+                flush=True,
+            )
+        receiver.start(session.on_tracker_receive)
+        viewer = VRNeutralViewer(solver, session, port=args.port)
+        print(f"Viser: {viewer.url}", flush=True)
+        print(
+            f"Mode: read-only | trackers={args.endpoint} | universe=standing | "
+            "waist/legs/neck fixed",
+            flush=True,
+        )
+        if not args.no_browser:
+            import webbrowser
+
+            webbrowser.open(viewer.url)
+        while not viewer.close_requested:
+            started = time.monotonic()
+            viewer.tick()
+            time.sleep(max(0.0, 1.0 / 30.0 - (time.monotonic() - started)))
+    except KeyboardInterrupt:
+        pass
+    finally:
+        receiver.close()
+        if transport is not None:
+            transport.close()
+        if viewer is not None:
+            viewer.close()
+        else:
+            session.close()
+
+
 def real_robot_preflight() -> None:
     """Observe robot DDS inputs without constructing any LowCmd publisher."""
 

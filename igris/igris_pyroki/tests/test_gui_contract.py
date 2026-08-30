@@ -10,10 +10,15 @@ import numpy as np
 
 class GuiContractTest(unittest.TestCase):
     def test_gui_module_exposes_standalone_viewer(self) -> None:
-        from igris_pyroki.gui import BimanualIKViewer, RealtimeBenchmarkViewer
+        from igris_pyroki.gui import (
+            BimanualIKViewer,
+            RealtimeBenchmarkViewer,
+            VRNeutralViewer,
+        )
 
         self.assertTrue(callable(BimanualIKViewer))
         self.assertTrue(callable(RealtimeBenchmarkViewer))
+        self.assertTrue(callable(VRNeutralViewer))
 
     def test_realtime_viewer_updates_reference_ghost_targets_and_diagnostics(self) -> None:
         from igris_pyroki import GmrTrajectory, RealtimeUpperBodyIK

@@ -23,6 +23,8 @@ igris-gmr-reference-video = "igris_pyroki.cli:gmr_reference_video"
 igris-vr-realtime-benchmark = "igris_pyroki.cli:vr_realtime_benchmark"
 igris-real-viser = "igris_pyroki.cli:real_robot_viser"
 igris-real-preflight = "igris_pyroki.cli:real_robot_preflight"
+igris-vr-virtual-bridge = "igris_pyroki.cli:vr_virtual_bridge"
+igris-vr-neutral-viser = "igris_pyroki.cli:vr_neutral_viser"
 
 [project.optional-dependencies]
 sim = ["mujoco>=3,<4"]
