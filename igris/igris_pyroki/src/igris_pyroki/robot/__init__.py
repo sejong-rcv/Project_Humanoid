@@ -1,6 +1,11 @@
 """Optional, SDK-neutral real-robot control contracts."""
 
 from igris_pyroki.robot.command import CapturedCommandComposer
+from igris_pyroki.robot.experiment_log import (
+    ExperimentPaths,
+    ExperimentRecorder,
+    ResultKind,
+)
 from igris_pyroki.robot.preflight import (
     PreflightConfig,
     PreflightReport,
@@ -45,6 +50,8 @@ __all__ = [
     "CommandFrame",
     "ControlState",
     "ExecutorStatus",
+    "ExperimentPaths",
+    "ExperimentRecorder",
     "LowCmdSnapshot",
     "LowStateSnapshot",
     "PreflightConfig",
@@ -58,6 +65,7 @@ __all__ = [
     "RobotControlConfig",
     "RealRobotSession",
     "RobotTransport",
+    "ResultKind",
     "SessionStatus",
     "SubmitFrame",
     "TrajectoryLimits",
