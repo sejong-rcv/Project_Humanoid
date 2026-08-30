@@ -296,6 +296,67 @@ trajectory 실기 gate를 통과하고 별도의 command activation 설계를 �
 고정된 PyRoki commit은 `viser==0.2.23`을 요구하지 않는다. `igris_c_sdk` native
 extension은 현재 Python 3.12 ABI이므로 일반 Python 3.13 환경과 혼용하지 않는다.
 
+### TODO / 다음 검증 단계
+
+아래 항목은 위에서 아래 순서로 진행한다. 앞 단계의 완료 조건을 만족하기 전에는
+다음 단계, 특히 VR target의 LowCmd 발행으로 넘어가지 않는다.
+
+- [x] **가상 tracker read-only 검증**
+  - GMR pickle을 90 Hz tracker packet으로 재생하고 fixed-waist IK와 100 Hz target
+    generator를 Viser ghost로 확인했다.
+  - jitter, dropout, 150 ms timeout, latest-only queue, 속도·가속도 제한과 fault-lock을
+    자동화된 replay campaign으로 검증했다.
+  - 이 결과는 물리 VIVE 또는 현실 로봇 검증을 의미하지 않는다.
+- [ ] **물리 VIVE/OpenVR tracker bridge 구현 및 식별 검증**
+  - standing tracking universe에서 chest·왼손목·오른손목 Tracker 3.0 pose를 읽어
+    현재 schema-version-1 ZMQ packet으로 전달한다.
+  - tracker serial과 semantic role의 대응이 재연결·프로세스 재시작 후에도 유지되는지
+    확인한다.
+  - packet sequence, source timestamp, validity와 90 Hz 수신율을 기록한다.
+- [ ] **tracker mount 및 neutral calibration 검증**
+  - 실제 serial, tracker-to-body/wrist transform과 VR-to-robot 축 회전을
+    `vive_mounts.json`으로 확정한다.
+  - SDK GUI `Home`에서 robot neutral을 캡처하고, 2초간 정지한 VIVE 자세로 VR
+    neutral을 캡처한다.
+  - 공통 chest 이동이 wrist target에서 상쇄되고 좌·우 translation/rotation 방향과
+    크기가 의도와 일치하는지 확인한다.
+- [ ] **LowState 기반 read-only 현실 로봇 preview**
+  - Python 3.12 SDK 환경에서 `--robot-source sdk`로 실행하고 solid measured robot이
+    실제 LowState를 반영하는지 확인한다.
+  - amber IK와 blue generated ghost만 움직이며 LowCmd publisher·streamer가 생성되지
+    않음을 로그와 DDS 관찰로 확인한다.
+  - neutral 이탈, tracker timeout, serial/session 변경과 IK 실패가 자동 복귀 없이
+    fault-lock되는지 시험한다.
+- [ ] **기존 양팔 trajectory의 현실 로봇 안전 gate 완료**
+  - 아래 `첫 실기 테스트 순서`에 따라 preflight, 무부하 Activate, 작은 단일 팔 이동,
+    양팔 translation, rotation 및 결합 profile 순으로 수행한다.
+  - command/measured 오차, fault, deadline miss와 실험 trace를 검토하고 현실 검증
+    결과를 README에 기록한다.
+  - 이 단계가 끝나기 전에는 현재 feature branch를 병합하거나 VR command 경로를
+    구현하지 않는다.
+- [ ] **센서 통합 후 통신·주기 한계 재측정**
+  - VIVE tracker와 향후 센서 데이터를 함께 수신하는 조건에서 end-to-end sample age,
+    IK solve time, target generator lag, LowState/LowCmd rate와 recent misses를 측정한다.
+  - 현재 검증한 100 Hz command rate를 기준으로 시작하고, 측정 전에는 더 높은 주기를
+    운용 요구사항으로 두지 않는다.
+- [ ] **하지 controller와 상지 controller의 command ownership 설계**
+  - 하지 controller가 동작하는 동안 상지 controller가 오래된 full LowCmd를 다시
+    보내지 않도록 단일 writer 또는 명시적인 arbiter 구조를 결정한다.
+  - 축별 소유권, timestamp/freshness, stale 상지 target 처리, fault 시 hold/release와
+    controller handover 규칙을 먼저 문서화한다.
+  - 현재의 “캡처 시점 하지 LowCmd 고정” 방식은 독립 하지 controller와 동시에
+    사용하지 않는다.
+- [ ] **VR target → LowCmd command 경로 설계 및 별도 승인**
+  - 앞의 물리 tracker, read-only preview, 양팔 실기 gate와 ownership 설계가 모두
+    완료된 뒤에만 진행한다.
+  - read-only session과 command session의 경계를 유지하고, Preview와 Execute 사이에
+    별도의 activation, workspace, dynamics, timeout 및 E-stop 운용 gate를 둔다.
+  - 구현 후에도 가장 작은 단일 팔 변위부터 단계적으로 현실 검증한다.
+- [ ] **후순위 기능**
+  - gripper 조작과 hand command를 별도 subsystem으로 추가한다.
+  - 하지 RL controller, balance, 자유 pelvis 상태와 전신 arbiter를 통합한다.
+  - 이 항목들은 fixed-waist 상지 VR command 검증 범위에 포함하지 않는다.
+
 ## Real robot Viser + CycloneDDS
 
 > **현실 로봇 검증 상태 (2026-08-30)**
