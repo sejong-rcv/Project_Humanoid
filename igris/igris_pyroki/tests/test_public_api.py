@@ -48,6 +48,19 @@ class PublicApiTest(unittest.TestCase):
         )
         subprocess.run([sys.executable, "-c", code], check=True, env=environment)
 
+    def test_robot_trajectory_api_is_sdk_and_viser_independent(self) -> None:
+        environment = os.environ.copy()
+        environment["PYTHONPATH"] = "src"
+        code = (
+            "import sys; "
+            "from igris_pyroki.robot import ("
+            "ProfileSpec, TrajectoryLimits, BimanualTrajectoryPlanner, "
+            "TrajectoryExecutor, BimanualMotionController, ExperimentRecorder); "
+            "assert 'igris_c_sdk' not in sys.modules; "
+            "assert 'viser' not in sys.modules"
+        )
+        subprocess.run([sys.executable, "-c", code], check=True, env=environment)
+
 
 if __name__ == "__main__":
     unittest.main()

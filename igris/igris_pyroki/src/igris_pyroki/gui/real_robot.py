@@ -48,6 +48,9 @@ class RealRobotViewer:
         *,
         motion: BimanualMotionController | Any | None = None,
         port: int = 8080,
+        arm_acceleration_limit_rad_s2: float = 0.50,
+        plan_position_residual_m: float = 0.005,
+        plan_orientation_residual_rad: float = 0.05,
     ) -> None:
         import viser
         from viser.extras import ViserUrdf
@@ -57,6 +60,9 @@ class RealRobotViewer:
         self.ik = ik
         self.session = session
         self.motion = motion
+        self.arm_acceleration_limit_rad_s2 = float(arm_acceleration_limit_rad_s2)
+        self.plan_position_residual_m = float(plan_position_residual_m)
+        self.plan_orientation_residual_rad = float(plan_orientation_residual_rad)
         self.workspace = FixedWaistWorkspace.igris_default()
         self.port = _port(port)
         self.url = f"http://localhost:{self.port}"
@@ -369,7 +375,10 @@ class RealRobotViewer:
                 **common,
             )
         return spec, TrajectoryLimits(
-            max_joint_velocity_rad_s=float(self.velocity_stage.value)
+            max_joint_velocity_rad_s=float(self.velocity_stage.value),
+            max_joint_acceleration_rad_s2=self.arm_acceleration_limit_rad_s2,
+            max_position_residual_m=self.plan_position_residual_m,
+            max_orientation_residual_rad=self.plan_orientation_residual_rad,
         )
 
     def _invalidate_motion_settings(self, _event=None) -> None:

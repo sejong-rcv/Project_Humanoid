@@ -14,7 +14,8 @@ def real_robot_preflight() -> None:
         description=(
             "Read-only IGRIS-C real-robot DDS preflight. Subscribes to LowCmd and "
             "LowState; never creates or publishes LowCmd."
-        )
+        ),
+        formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
     parser.add_argument("--domain-id", type=int, default=0)
     parser.add_argument("--namespace", default="igris_c_IG17")
@@ -112,14 +113,34 @@ def real_robot_viser() -> None:
         description=(
             "Viser fixed-waist arm IK for IGRIS-C. Starts monitor-only; "
             "LowCmd publication requires --enable-lowcmd and explicit GUI activation."
-        )
+        ),
+        formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
     parser.add_argument("--domain-id", type=int, default=0)
     parser.add_argument("--namespace", default="igris_c_IG17")
     parser.add_argument("--lowcmd-topic", default="rt/lowcmd")
     parser.add_argument("--lowstate-topic", default="rt/lowstate")
     parser.add_argument("--port", type=int, default=8080)
-    parser.add_argument("--rate-hz", type=float, default=300.0)
+    parser.add_argument(
+        "--rate-hz", type=float, default=100.0,
+        help="native LowCmd publish rate; command-enabled mode is validated only at 100 Hz",
+    )
+    parser.add_argument(
+        "--trajectory-rate-hz", type=float, default=100.0,
+        help="offline plan and executor sample rate",
+    )
+    parser.add_argument(
+        "--arm-acceleration-limit-rad-s2", type=float, default=0.50
+    )
+    parser.add_argument("--plan-position-residual-m", type=float, default=0.005)
+    parser.add_argument(
+        "--plan-orientation-residual-rad", type=float, default=0.05
+    )
+    parser.add_argument("--return-tolerance-rad", type=float, default=0.01)
+    parser.add_argument(
+        "--experiment-log-dir", default="./igris_experiments",
+        help="directory for atomic JSON/NPZ experiment records",
+    )
     parser.add_argument("--lowstate-timeout-s", type=float, default=0.10)
     parser.add_argument("--stream-echo-timeout-s", type=float, default=0.10)
     parser.add_argument("--source-quiet-period-s", type=float, default=0.25)
@@ -143,13 +164,37 @@ def real_robot_viser() -> None:
         "--no-browser", action="store_true", help="do not open the Viser URL"
     )
     args = parser.parse_args()
+    if args.enable_lowcmd and args.rate_hz != 100.0:
+        parser.error(
+            "--rate-hz must be 100 in command-enabled trajectory mode; "
+            "frequency characterization is deferred until sensor integration"
+        )
+    if args.trajectory_rate_hz != 100.0:
+        parser.error("--trajectory-rate-hz must be 100 for the validated campaign")
+    if not 0.0 < args.arm_acceleration_limit_rad_s2 <= 0.50:
+        parser.error("--arm-acceleration-limit-rad-s2 must be in (0, 0.50]")
+    if not 0.0 < args.plan_position_residual_m <= 0.005:
+        parser.error("--plan-position-residual-m must be in (0, 0.005]")
+    if not 0.0 < args.plan_orientation_residual_rad <= 0.05:
+        parser.error("--plan-orientation-residual-rad must be in (0, 0.05]")
+    if not 0.0 < args.return_tolerance_rad <= 0.01:
+        parser.error("--return-tolerance-rad must be in (0, 0.01]")
 
     # Parse --help before importing the Python-3.12-only native SDK.
     from igris_pyroki import BimanualIK
     from igris_pyroki.gui import RealRobotViewer
-    from igris_pyroki.robot import RealRobotSession, RobotControlConfig
+    from pathlib import Path
+
+    from igris_pyroki.robot import (
+        BimanualMotionController,
+        BimanualTrajectoryPlanner,
+        ExperimentRecorder,
+        RealRobotSession,
+        RobotControlConfig,
+    )
     from igris_pyroki.robot.sdk_transport import IgrisSdkTransport
     from igris_pyroki.robot.telemetry import FaultTelemetry
+    from igris_pyroki.workspace import FixedWaistWorkspace
 
     config = RobotControlConfig(
         source_quiet_period_s=args.source_quiet_period_s,
@@ -179,11 +224,29 @@ def real_robot_viser() -> None:
     session = RealRobotSession(
         transport, config=config, enable_lowcmd=args.enable_lowcmd
     )
+    planner = BimanualTrajectoryPlanner(ik, FixedWaistWorkspace.igris_default())
+    log_directory = Path(args.experiment_log_dir).expanduser().resolve()
+    motion = BimanualMotionController(
+        session,
+        ik,
+        planner,
+        recorder_factory=lambda: ExperimentRecorder(log_directory),
+        trajectory_rate_hz=args.trajectory_rate_hz,
+        return_tolerance_rad=args.return_tolerance_rad,
+    )
     viewer = None
     telemetry = FaultTelemetry(sample_period_s=0.1, window_s=5.0)
     try:
         session.start()
-        viewer = RealRobotViewer(ik, session, port=args.port)
+        viewer = RealRobotViewer(
+            ik,
+            session,
+            motion=motion,
+            port=args.port,
+            arm_acceleration_limit_rad_s2=args.arm_acceleration_limit_rad_s2,
+            plan_position_residual_m=args.plan_position_residual_m,
+            plan_orientation_residual_rad=args.plan_orientation_residual_rad,
+        )
         print(f"Viser: {viewer.url}", flush=True)
         print(
             "Mode: LOWCMD ENABLED — Capture while the original writer is active, "

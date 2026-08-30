@@ -86,9 +86,16 @@ class GuiContractTest(unittest.TestCase):
             "--capture-position-tolerance-rad",
             "--max-deadline-miss-delta",
             "--deadline-miss-window-s",
+            "--trajectory-rate-hz",
+            "--arm-acceleration-limit-rad-s2",
+            "--plan-position-residual-m",
+            "--plan-orientation-residual-rad",
+            "--return-tolerance-rad",
+            "--experiment-log-dir",
         ):
             self.assertIn(option, completed.stdout)
         self.assertIn("monitor-only", completed.stdout)
+        self.assertIn("default: 100", completed.stdout)
 
     def test_real_robot_preflight_help_is_explicitly_read_only(self) -> None:
         environment = os.environ.copy()
@@ -108,6 +115,20 @@ class GuiContractTest(unittest.TestCase):
         self.assertIn("--namespace", completed.stdout)
         self.assertIn("--allow-static-sequence", completed.stdout)
         self.assertNotIn("--enable-lowcmd", completed.stdout)
+
+    def test_command_enabled_cli_rejects_unvalidated_publish_rate_before_sdk_import(self) -> None:
+        environment = os.environ.copy()
+        environment["PYTHONPATH"] = "src"
+        code = "from igris_pyroki.cli import real_robot_viser; real_robot_viser()"
+        completed = subprocess.run(
+            [sys.executable, "-c", code, "--enable-lowcmd", "--rate-hz", "250"],
+            check=False,
+            capture_output=True,
+            text=True,
+            env=environment,
+        )
+        self.assertEqual(completed.returncode, 2)
+        self.assertIn("deferred until sensor integration", completed.stderr)
 
     def test_core_import_does_not_import_gui_module(self) -> None:
         environment = os.environ.copy()

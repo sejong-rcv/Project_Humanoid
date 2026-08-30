@@ -68,6 +68,8 @@ class BimanualMotionController:
         recorder_factory: Callable[[], ExperimentRecorder],
         executor_factory: Callable[[], TrajectoryExecutor] = TrajectoryExecutor,
         clock: Callable[[], float] = time.monotonic,
+        trajectory_rate_hz: float = 100.0,
+        return_tolerance_rad: float = 0.01,
     ) -> None:
         if not callable(getattr(ik, "forward", None)):
             raise ValueError("ik must provide forward(configuration)")
@@ -77,12 +79,20 @@ class BimanualMotionController:
             raise ValueError("recorder_factory and executor_factory must be callable")
         if not callable(clock):
             raise ValueError("clock must be callable")
+        rate = float(trajectory_rate_hz)
+        if not math.isfinite(rate) or rate != 100.0:
+            raise ValueError("trajectory_rate_hz must be 100 for the validated campaign")
+        return_tolerance = float(return_tolerance_rad)
+        if not math.isfinite(return_tolerance) or not 0.0 < return_tolerance <= 0.01:
+            raise ValueError("return_tolerance_rad must be in (0, 0.01]")
         self.session = session
         self.ik = ik
         self.planner = planner
         self._recorder_factory = recorder_factory
         self._executor_factory = executor_factory
         self._clock = clock
+        self._trajectory_rate_hz = rate
+        self._return_tolerance_rad = return_tolerance
         self._lock = threading.RLock()
         self._state = MotionState.HOLD
         self._progress = 0.0
@@ -260,7 +270,7 @@ class BimanualMotionController:
             if status.recent_deadline_miss_count:
                 raise RuntimeError("recent DDS deadline misses block Release")
             capture_error = self.session.capture_arm_error_rad()
-            if capture_error is None or capture_error > 0.01:
+            if capture_error is None or capture_error > self._return_tolerance_rad:
                 raise RuntimeError("capture arm error blocks Release")
             command = self.session.latest_command_frame()
             lowstate = self.session.latest_lowstate()
@@ -389,7 +399,7 @@ class BimanualMotionController:
                 hands,
                 spec,
                 limits,
-                rate_hz=100.0,
+                rate_hz=self._trajectory_rate_hz,
                 progress=progress,
             )
         except PlanFailure as exc:
