@@ -239,9 +239,15 @@ latency는 성능 자격 수치로 사용하지 않는다. 성능 측정은 반�
 수 없다. Python 3.13에서 사용하려면 SDK native extension을 해당 ABI로 다시
 빌드해야 한다. 현재 검증된 실행 방법은 다음과 같다.
 
+실기 Viser UI는 `viser>=1.1.0,<2` API를 사용한다. PyRoki 고정 commit 자체는
+`viser==0.2.23`을 요구하지 않으므로 예전 0.2.23 환경을 그대로 사용하면 mesh
+opacity/wireframe API에서 실패한다. `pip install -e '.[robot]'`로 이 프로젝트의
+호환 범위를 설치한다. native `igris_c_sdk`는 계속 Python 3.12 환경에서 실행해야
+하며, 일반 개발/IK 테스트용 Python 3.13 환경의 native extension과 혼용하지 않는다.
+
 실기 handover에는 `MitCommandStreamer.prepare()`/`start()` lifecycle이 추가된
 `igris_c_sdk` compatibility wheel이 필요하다. 이전 wheel은 `Activate` 순간 DDS
-publisher discovery와 300 Hz 발행을 동시에 시작해 discovery 지연을
+publisher discovery와 발행을 동시에 시작해 discovery 지연을
 `stream_deadline_misses`로 잘못 포함한다. `prepare`가 없다는 runtime error가 나면
 `igris_c_sdk_public/python_compat` wheel을 Python 3.12로 다시 빌드·설치해야 한다.
 
@@ -320,7 +326,11 @@ pixi run igris-real-viser \
 4. 기존 LowCmd writer를 완전히 중지한다. 동시에 두 active writer를 실행하지 않는다.
 5. quiet period 후 `READY`가 표시되면 `Activate`한다.
 6. 이후 waist·하지·neck의 `q/dq/tau/kp/kd`는 캡처 값으로 유지하고, 양팔 14축의
-   position target만 fixed-waist IK 결과로 갱신한다.
+   position target만 사전 검증된 fixed-waist IK trajectory로 갱신한다. 자유 transform
+   control과 amber robot은 preview 전용이며 LowCmd를 발행하지 않는다.
+7. 정량 profile을 고른 뒤 `Plan`으로 전체 100 Hz IK와 residual/dynamics 검사를
+   완료하고 amber `Preview play`를 확인한 다음에만 `Execute`한다. 종료 후
+   `Return to capture`가 완료돼야 `Release control`로 writer만 정지할 수 있다.
 
 ### 첫 실기 테스트 순서
 
@@ -347,8 +357,8 @@ pixi run igris-real-viser \
 5. `Capture` 후 `stream_not_warmed_up`가 사라진 것을 확인하고 기존 writer를
    중지한 뒤 `READY`를 확인한다. `Activate` 직후 target을
    움직이지 않은 채 10초간 measured/commanded 오차와 fault가 없는지 본다.
-6. 한쪽 wrist의 한 방향을 5 mm만 이동하고 복귀한다. 양쪽 팔과 회전 target은 이
-   단계가 안정적으로 끝난 뒤 순차적으로 확장한다.
+6. 첫 trajectory는 0.10 rad/s 단계의 2 mm 왕복을 `Plan → Preview play → Execute`
+   순서로 수행한다. 양팔·회전·결합 profile은 앞 단계가 통과한 뒤 확장한다.
 7. `unexpected_lowcmd_source`, `stream_echo_timeout`, `fixed_axis_tracking_error`,
    `arm_tracking_error`, LowState timeout 또는 예상 밖 실제 움직임이 보이면 즉시 물리
    E-stop을 사용하고 프로세스를 종료한다. ownership·tracking fault는 UI Reset으로
@@ -356,7 +366,7 @@ pixi run igris-real-viser \
 8. 기계적 지지/구속은 무부하 Activate 10초, 좌·우 각각 5 mm 왕복, command/measured
    tracking과 모든 fault 확인이 반복해서 정상인 경우에만 별도 안전 검토 후 완화한다.
 
-UI의 `Close`와 `Freeze arms`는 물리 E-stop이 아니다. 이 프로그램은 torque enable,
+UI의 `Close`와 `Freeze`는 물리 E-stop이 아니다. 이 프로그램은 torque enable,
 운용 mode 변경, BMS 또는 hand/gripper 명령을 호출하지 않는다. LowState timeout,
 stream deadline miss, 외부 LowCmd 재등장, native update 오류가 발생하면 UI 상태를
 `FAULT_LOCKED`로 바꾸고 새로운 IK target을 차단한다. LowCmd subscriber는 ACTIVE
@@ -366,14 +376,19 @@ writer 보장은 여전히 운용 조건이다. 자신이 보낸 LowCmd echo가 
 
 Viser의 solid robot은 최신 `LowState.joint_state[31].q`를 30 Hz로 반영하는
 `Measured (LowState)`이고, 파란 반투명 robot은 현재 합성된
-`Commanded (LowCmd)`이다. 현재 adapter가 world pelvis pose를 구독하지 않으므로
+`Commanded (LowCmd)`이며 amber robot은 발행되지 않는 `Preview`다. 현재 adapter가 world pelvis pose를 구독하지 않으므로
 두 visual의 root pose는 고정이며 31개 관절 자세가 비교 대상이다. UI에는 fixed-axis와
 arm의 최대 position tracking error도 표시한다.
 
-C++ streamer는 300 Hz로 발행한다. 고정축 `dq`를 보간 속도로 덮어쓰는 native
+C++ streamer는 이번 검증 범위에서 100 Hz로 발행한다. command-enabled 모드에서
+다른 `--rate-hz`는 거부하며, 센서 통신 통합 뒤에 주기 한계를 다시 측정한다. 고정축
+`dq`를 보간 속도로 덮어쓰는 native
 smoothing은 강제로 끄고, 팔 위치는 Python command composer의 거리/시간 기반
 velocity limit으로 제한한다. GUI heartbeat가 끊기면 native command timeout에서
 마지막 position을 유지하고 `dq/tau`를 0으로 만든다.
+
+각 Execute는 기본 `./igris_experiments` 아래에 JSON metadata와 31축 command/measured
+NPZ trace를 원자적으로 기록한다. 경로는 `--experiment-log-dir`로 바꿀 수 있다.
 
 ## Optional MuJoCo model
 
