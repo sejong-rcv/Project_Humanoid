@@ -23,6 +23,14 @@ def real_robot_preflight() -> None:
     parser.add_argument("--duration-s", type=float, default=5.0)
     parser.add_argument("--stream-timeout-s", type=float, default=0.10)
     parser.add_argument("--capture-position-tolerance-rad", type=float, default=0.20)
+    parser.add_argument(
+        "--allow-static-sequence",
+        action="store_true",
+        help=(
+            "accept a writer whose DDS header.seq stays constant; stream "
+            "freshness, rate, gap, PJS, and capture-safety checks still apply"
+        ),
+    )
     args = parser.parse_args()
     if not math.isfinite(args.duration_s) or args.duration_s <= 0.0:
         parser.error("--duration-s must be finite and positive")
@@ -37,6 +45,7 @@ def real_robot_preflight() -> None:
             capture_position_tolerance_rad=args.capture_position_tolerance_rad,
             expected_observation_s=args.duration_s,
             minimum_samples=max(2, math.ceil(args.duration_s * 16.0)),
+            require_progressing_sequence=not args.allow_static_sequence,
         )
     )
     transport = IgrisSdkTransport(
@@ -114,12 +123,14 @@ def real_robot_viser() -> None:
     parser.add_argument("--lowstate-timeout-s", type=float, default=0.10)
     parser.add_argument("--stream-echo-timeout-s", type=float, default=0.10)
     parser.add_argument("--source-quiet-period-s", type=float, default=0.25)
+    parser.add_argument("--publisher-warmup-s", type=float, default=5.0)
     parser.add_argument("--native-command-timeout-s", type=float, default=0.25)
     parser.add_argument("--arm-velocity-limit-rad-s", type=float, default=0.50)
     parser.add_argument("--capture-position-tolerance-rad", type=float, default=0.20)
     parser.add_argument("--fixed-axis-error-limit-rad", type=float, default=0.15)
     parser.add_argument("--arm-error-limit-rad", type=float, default=0.35)
     parser.add_argument("--max-deadline-miss-delta", type=int, default=10)
+    parser.add_argument("--deadline-miss-window-s", type=float, default=1.0)
     parser.add_argument(
         "--enable-lowcmd",
         action="store_true",
@@ -138,9 +149,11 @@ def real_robot_viser() -> None:
     from igris_pyroki.gui import RealRobotViewer
     from igris_pyroki.robot import RealRobotSession, RobotControlConfig
     from igris_pyroki.robot.sdk_transport import IgrisSdkTransport
+    from igris_pyroki.robot.telemetry import FaultTelemetry
 
     config = RobotControlConfig(
         source_quiet_period_s=args.source_quiet_period_s,
+        publisher_warmup_s=args.publisher_warmup_s,
         lowstate_timeout_s=args.lowstate_timeout_s,
         stream_echo_timeout_s=args.stream_echo_timeout_s,
         native_command_timeout_s=args.native_command_timeout_s,
@@ -150,6 +163,7 @@ def real_robot_viser() -> None:
         fixed_axis_tracking_error_limit_rad=args.fixed_axis_error_limit_rad,
         arm_tracking_error_limit_rad=args.arm_error_limit_rad,
         max_deadline_miss_delta=args.max_deadline_miss_delta,
+        deadline_miss_window_s=args.deadline_miss_window_s,
     )
     ik = BimanualIK()
     print("Warming up fixed-waist IK...", flush=True)
@@ -166,13 +180,14 @@ def real_robot_viser() -> None:
         transport, config=config, enable_lowcmd=args.enable_lowcmd
     )
     viewer = None
+    telemetry = FaultTelemetry(sample_period_s=0.1, window_s=5.0)
     try:
         session.start()
         viewer = RealRobotViewer(ik, session, port=args.port)
         print(f"Viser: {viewer.url}", flush=True)
         print(
-            "Mode: LOWCMD ENABLED — stop the original LowCmd writer before "
-            "Capture/Activate. Physical emergency stop remains required."
+            "Mode: LOWCMD ENABLED — Capture while the original writer is active, "
+            "then stop it before Activate. Physical emergency stop remains required."
             if args.enable_lowcmd
             else "Mode: monitor-only — this process cannot publish LowCmd.",
             flush=True,
@@ -180,6 +195,7 @@ def real_robot_viser() -> None:
         print(
             "Safety config: "
             f"quiet={config.source_quiet_period_s:g}s, "
+            f"publisher warmup={config.publisher_warmup_s:g}s, "
             f"LowState timeout={config.lowstate_timeout_s:g}s, "
             f"stream echo timeout={config.stream_echo_timeout_s:g}s, "
             f"native timeout={config.native_command_timeout_s:g}s, "
@@ -188,6 +204,7 @@ def real_robot_viser() -> None:
             f"fixed error limit={config.fixed_axis_tracking_error_limit_rad:g}rad, "
             f"arm error limit={config.arm_tracking_error_limit_rad:g}rad, "
             f"deadline miss delta={config.max_deadline_miss_delta}, "
+            f"deadline miss window={config.deadline_miss_window_s:g}s, "
             "native smoothing=off",
             flush=True,
         )
@@ -198,6 +215,8 @@ def real_robot_viser() -> None:
         while not viewer.close_requested:
             started = time.monotonic()
             viewer.tick()
+            for line in telemetry.observe(time.monotonic(), session.status()):
+                print(line, flush=True)
             time.sleep(max(0.0, 1.0 / 30.0 - (time.monotonic() - started)))
     except KeyboardInterrupt:
         pass

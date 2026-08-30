@@ -49,6 +49,23 @@ class RobotPreflightTest(unittest.TestCase):
         self.assertEqual(report.max_abs_dq, 0.0)
         self.assertEqual(report.max_abs_tau, 0.0)
 
+    def test_explicit_static_sequence_compatibility_uses_stream_health_instead(self) -> None:
+        from igris_pyroki.robot import PreflightConfig, RealRobotPreflight
+
+        check = RealRobotPreflight(
+            PreflightConfig(require_progressing_sequence=False)
+        )
+        check.on_lowcmd(command(1.00, 0))
+        check.on_lowstate(LowStateSnapshot(np.zeros(31), 1.00))
+        check.on_lowcmd(command(1.02, 0))
+        check.on_lowstate(LowStateSnapshot(np.zeros(31), 1.02))
+
+        report = check.finish(now_s=1.05)
+
+        self.assertTrue(report.ready, report.reasons)
+        self.assertEqual(report.sequence_span, 0)
+        self.assertNotIn("lowcmd_sequence_not_progressing", report.reasons)
+
     def test_report_lists_actionable_capture_blockers(self) -> None:
         from igris_pyroki.robot import PreflightConfig, RealRobotPreflight
 

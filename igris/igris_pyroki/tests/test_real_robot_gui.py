@@ -36,7 +36,7 @@ class FakeSession:
             ControlState.READY,
         ):
             blockers = ("lowcmd_disabled",)
-        return SessionStatus(self.state, blockers, None, 0.01, 0.01, 12, 1)
+        return SessionStatus(self.state, blockers, None, 0.01, 0.01, 12, 7, 3)
 
     def poll(self) -> None:
         self.poll_count += 1
@@ -103,6 +103,8 @@ class RealRobotGuiTest(unittest.TestCase):
             self.assertNotIn("E-stop", viewer.control_labels)
             self.assertNotIn("Emergency stop", viewer.control_labels)
             self.assertIn("publish=12", viewer.stream.value)
+            self.assertIn("misses=7", viewer.stream.value)
+            self.assertIn("recent misses=3", viewer.stream.value)
         finally:
             viewer.close()
 

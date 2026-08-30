@@ -81,9 +81,11 @@ class GuiContractTest(unittest.TestCase):
             "--lowstate-timeout-s",
             "--stream-echo-timeout-s",
             "--source-quiet-period-s",
+            "--publisher-warmup-s",
             "--arm-velocity-limit-rad-s",
             "--capture-position-tolerance-rad",
             "--max-deadline-miss-delta",
+            "--deadline-miss-window-s",
         ):
             self.assertIn(option, completed.stdout)
         self.assertIn("monitor-only", completed.stdout)
@@ -104,6 +106,7 @@ class GuiContractTest(unittest.TestCase):
         self.assertIn("--duration-s", completed.stdout)
         self.assertIn("--domain-id", completed.stdout)
         self.assertIn("--namespace", completed.stdout)
+        self.assertIn("--allow-static-sequence", completed.stdout)
         self.assertNotIn("--enable-lowcmd", completed.stdout)
 
     def test_core_import_does_not_import_gui_module(self) -> None:

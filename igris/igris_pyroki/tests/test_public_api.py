@@ -1,12 +1,21 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 import subprocess
 import sys
+import tomllib
 import unittest
 
 
 class PublicApiTest(unittest.TestCase):
+    def test_robot_extra_requires_viser_api_used_by_workspace_visuals(self) -> None:
+        project = tomllib.loads(
+            (Path(__file__).parents[1] / "pyproject.toml").read_text()
+        )["project"]
+
+        self.assertIn("viser>=1.1.0,<2", project["optional-dependencies"]["robot"])
+
     def test_root_exports_contract_without_optional_runtime_imports(self) -> None:
         import igris_pyroki
 

@@ -109,6 +109,7 @@ class CommandFrame:
 @dataclass(frozen=True)
 class RobotControlConfig:
     source_quiet_period_s: float = 0.25
+    publisher_warmup_s: float = 5.0
     lowstate_timeout_s: float = 0.10
     stream_echo_timeout_s: float = 0.10
     native_command_timeout_s: float = 0.25
@@ -119,6 +120,7 @@ class RobotControlConfig:
     fixed_axis_tracking_error_limit_rad: float = 0.15
     arm_tracking_error_limit_rad: float = 0.35
     max_deadline_miss_delta: int = 10
+    deadline_miss_window_s: float = 1.0
 
     def __post_init__(self) -> None:
         for name in (
@@ -130,12 +132,17 @@ class RobotControlConfig:
             "capture_position_tolerance_rad",
             "fixed_axis_tracking_error_limit_rad",
             "arm_tracking_error_limit_rad",
+            "deadline_miss_window_s",
         ):
             value = float(getattr(self, name))
             if not math.isfinite(value) or value <= 0.0:
                 raise ValueError(f"{name} must be finite and positive")
             object.__setattr__(self, name, value)
-        for name in ("smoothing_seconds", "capture_feedforward_tolerance"):
+        for name in (
+            "publisher_warmup_s",
+            "smoothing_seconds",
+            "capture_feedforward_tolerance",
+        ):
             value = float(getattr(self, name))
             if not math.isfinite(value) or value < 0.0:
                 raise ValueError(f"{name} must be finite and non-negative")
@@ -160,6 +167,7 @@ class SessionStatus:
     lowstate_age_s: float | None
     publish_count: int
     deadline_miss_count: int
+    recent_deadline_miss_count: int = 0
 
     def __post_init__(self) -> None:
         if not isinstance(self.state, ControlState):
@@ -179,4 +187,12 @@ class SessionStatus:
             self,
             "deadline_miss_count",
             _count(self.deadline_miss_count, "deadline_miss_count"),
+        )
+        object.__setattr__(
+            self,
+            "recent_deadline_miss_count",
+            _count(
+                self.recent_deadline_miss_count,
+                "recent_deadline_miss_count",
+            ),
         )

@@ -239,6 +239,12 @@ latency는 성능 자격 수치로 사용하지 않는다. 성능 측정은 반�
 수 없다. Python 3.13에서 사용하려면 SDK native extension을 해당 ABI로 다시
 빌드해야 한다. 현재 검증된 실행 방법은 다음과 같다.
 
+실기 handover에는 `MitCommandStreamer.prepare()`/`start()` lifecycle이 추가된
+`igris_c_sdk` compatibility wheel이 필요하다. 이전 wheel은 `Activate` 순간 DDS
+publisher discovery와 300 Hz 발행을 동시에 시작해 discovery 지연을
+`stream_deadline_misses`로 잘못 포함한다. `prepare`가 없다는 runtime error가 나면
+`igris_c_sdk_public/python_compat` wheel을 Python 3.12로 다시 빌드·설치해야 한다.
+
 ```bash
 cd /home/tjkim/workspaces/Project2026.Humanoid/igris/igris_c_sdk_public/python
 pixi run python -m pip install -e \
@@ -270,6 +276,31 @@ LowCmd sequence가 진행되고, 전 축 PJS, command/state position 오차 0.2 
 streamer를 생성하지 않는다. 실패 시 `reasons=`를 해결하기 전에는 command mode로
 넘어가지 않는다.
 
+일부 기존 SDK GUI는 화면의 `Published` 카운터만 증가시키고 DDS
+`LowCmd.header.seq`는 0으로 유지한다. 이 호환성이 확인된 writer에 한해서만
+`--allow-static-sequence`를 명시할 수 있다. 이 옵션은 sequence 검사만 생략하며
+sample freshness/rate/gap, PJS, position 오차, `dq/tau` 검사는 그대로 유지한다.
+기본 동작은 계속 static sequence를 거부한다.
+
+```bash
+pixi run igris-real-preflight \
+  --domain-id 0 \
+  --namespace igris_c_IG17 \
+  --duration-s 5 \
+  --allow-static-sequence
+```
+
+실기 streamer의 `deadline_miss_count`는 프로세스 lifetime 동안 누적되므로 누적값
+자체로 fault를 판단하지 않는다. `--deadline-miss-window-s`(기본 1초) 구간 안의
+증가량이 `--max-deadline-miss-delta`(기본 10)를 초과할 때만
+`stream_deadline_misses`로 잠근다. GUI의 `misses`는 누적값이고
+`recent misses`는 현재 window 값이다. LowCmd echo timeout과 LowState timeout은
+이 설정과 독립적으로 계속 적용된다.
+
+`Capture`는 `--enable-lowcmd` 모드에서 native publisher만 미리 초기화하며 LowCmd를
+발행하지 않는다. 기본 `--publisher-warmup-s 5` 동안 원격 DDS reader discovery를
+끝낸다. 이 구간에는 `stream_not_warmed_up` blocker가 표시된다.
+
 ```bash
 pixi run igris-real-viser \
   --domain-id 0 \
@@ -284,9 +315,11 @@ pixi run igris-real-viser \
 2. Viser에서 현재 full LowCmd와 LowState가 가까울 때 `Capture`한다.
    현재 native streamer의 atomic 초기화 제약 때문에 캡처된 모든 축의 `dq/tau`가
    0에 가까운 PJS command만 허용한다. 조건을 만족하지 않으면 Capture가 거부된다.
-3. 기존 LowCmd writer를 완전히 중지한다. 동시에 두 writer를 실행하지 않는다.
-4. quiet period 후 `READY`가 표시되면 `Activate`한다.
-5. 이후 waist·하지·neck의 `q/dq/tau/kp/kd`는 캡처 값으로 유지하고, 양팔 14축의
+3. 기존 writer를 계속 유지한 채 `stream_not_warmed_up` blocker가 사라질 때까지
+   기다린다. 준비된 native publisher는 이 동안 sample을 전혀 발행하지 않는다.
+4. 기존 LowCmd writer를 완전히 중지한다. 동시에 두 active writer를 실행하지 않는다.
+5. quiet period 후 `READY`가 표시되면 `Activate`한다.
+6. 이후 waist·하지·neck의 `q/dq/tau/kp/kd`는 캡처 값으로 유지하고, 양팔 14축의
    position target만 fixed-waist IK 결과로 갱신한다.
 
 ### 첫 실기 테스트 순서
@@ -311,7 +344,8 @@ pixi run igris-real-viser \
   --arm-error-limit-rad 0.20
 ```
 
-5. `Capture` 후 기존 writer를 중지하고 `READY`를 확인한다. `Activate` 직후 target을
+5. `Capture` 후 `stream_not_warmed_up`가 사라진 것을 확인하고 기존 writer를
+   중지한 뒤 `READY`를 확인한다. `Activate` 직후 target을
    움직이지 않은 채 10초간 measured/commanded 오차와 fault가 없는지 본다.
 6. 한쪽 wrist의 한 방향을 5 mm만 이동하고 복귀한다. 양쪽 팔과 회전 target은 이
    단계가 안정적으로 끝난 뒤 순차적으로 확장한다.

@@ -103,6 +103,8 @@ class FakeStreamer:
         self.qos = qos
         self.rate_hz = rate_hz
         self.init_calls: list[tuple] = []
+        self.prepare_calls: list[tuple] = []
+        self.start_count = 0
         self.targets: list[tuple] = []
         self.timeout: float | None = None
         self.stop_count = 0
@@ -111,6 +113,14 @@ class FakeStreamer:
 
     def init(self, q, kp, kd) -> bool:
         self.init_calls.append((tuple(q), tuple(kp), tuple(kd)))
+        return True
+
+    def prepare(self, q, kp, kd) -> bool:
+        self.prepare_calls.append((tuple(q), tuple(kp), tuple(kd)))
+        return True
+
+    def start(self) -> bool:
+        self.start_count += 1
         return True
 
     def set_command_timeout(self, seconds: float) -> None:
@@ -220,11 +230,14 @@ class SdkTransportTest(unittest.TestCase):
         np.testing.assert_array_equal(commands[0].kd, np.arange(31) + 400.0)
         np.testing.assert_allclose(states[0].q_joint, np.arange(31) / 10.0)
 
+        transport.prepare_stream(frame(), command_timeout_s=0.25)
+        streamer = sdk.streamers[0]
+        self.assertEqual(streamer.start_count, 0)
         transport.start_stream(frame(), command_timeout_s=0.25)
         transport.update_stream(frame(1.0), smoothing_seconds=0.0)
-        streamer = sdk.streamers[0]
         self.assertEqual((streamer.topic, streamer.rate_hz), ("rt/custom_cmd", 250.0))
-        self.assertEqual(streamer.init_calls[0][0], tuple(np.arange(31)))
+        self.assertEqual(streamer.prepare_calls[0][0], tuple(np.arange(31)))
+        self.assertEqual(streamer.start_count, 1)
         self.assertEqual(streamer.timeout, 0.25)
         self.assertEqual(streamer.targets[0][-1], 0.0)
         self.assertEqual(streamer.targets[-1][-1], 0.0)
@@ -289,8 +302,8 @@ class SdkTransportTest(unittest.TestCase):
         original = sdk.MitCommandStreamer
 
         class FailedStreamer(original):
-            def init(self, q, kp, kd) -> bool:
-                super().init(q, kp, kd)
+            def prepare(self, q, kp, kd) -> bool:
+                super().prepare(q, kp, kd)
                 return False
 
         sdk.MitCommandStreamer = FailedStreamer

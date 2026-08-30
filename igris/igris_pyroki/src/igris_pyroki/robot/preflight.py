@@ -20,6 +20,7 @@ class PreflightConfig:
     minimum_rate_hz: float = 20.0
     maximum_interarrival_gap_s: float = 0.10
     minimum_samples: int = 2
+    require_progressing_sequence: bool = True
 
     def __post_init__(self) -> None:
         for name in (
@@ -45,6 +46,8 @@ class PreflightConfig:
             or self.minimum_samples < 2
         ):
             raise ValueError("minimum_samples must be an integer of at least two")
+        if not isinstance(self.require_progressing_sequence, bool):
+            raise ValueError("require_progressing_sequence must be a bool")
 
 
 @dataclass(frozen=True)
@@ -178,10 +181,13 @@ class RealRobotPreflight:
                 reasons.append("lowstate_stale")
 
             sequence_span = self._sequence_span_locked()
-            if command is not None and (sequence_span is None or sequence_span == 0):
-                reasons.append("lowcmd_sequence_not_progressing")
-            elif command is not None and self._sequence_anomaly:
-                reasons.append("lowcmd_sequence_anomaly")
+            if self.config.require_progressing_sequence:
+                if command is not None and (
+                    sequence_span is None or sequence_span == 0
+                ):
+                    reasons.append("lowcmd_sequence_not_progressing")
+                elif command is not None and self._sequence_anomaly:
+                    reasons.append("lowcmd_sequence_anomaly")
             if command is not None and self._non_pjs_seen:
                 reasons.append("kinematic_mode_not_pjs")
 

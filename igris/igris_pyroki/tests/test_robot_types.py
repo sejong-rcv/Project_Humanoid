@@ -79,6 +79,7 @@ class RobotTypesTest(unittest.TestCase):
 
         config = RobotControlConfig()
         self.assertEqual(config.source_quiet_period_s, 0.25)
+        self.assertEqual(config.publisher_warmup_s, 5.0)
         self.assertEqual(config.lowstate_timeout_s, 0.10)
         self.assertEqual(config.arm_velocity_limit_rad_s, 0.50)
         self.assertEqual(config.smoothing_seconds, 0.0)
@@ -94,6 +95,7 @@ class RobotTypesTest(unittest.TestCase):
             "capture_position_tolerance_rad",
             "fixed_axis_tracking_error_limit_rad",
             "arm_tracking_error_limit_rad",
+            "deadline_miss_window_s",
         )
         for name in names:
             with self.subTest(name=name), self.assertRaises(ValueError):
@@ -104,6 +106,8 @@ class RobotTypesTest(unittest.TestCase):
             RobotControlConfig(smoothing_seconds=0.01)
         with self.assertRaises(ValueError):
             RobotControlConfig(capture_feedforward_tolerance=-0.01)
+        with self.assertRaises(ValueError):
+            RobotControlConfig(publisher_warmup_s=-0.01)
         with self.assertRaises(ValueError):
             RobotControlConfig(max_deadline_miss_delta=-1)
 
@@ -122,6 +126,8 @@ class RobotTypesTest(unittest.TestCase):
         self.assertEqual(status.blockers, ("lowcmd_missing", "lowstate_missing"))
         with self.assertRaises(ValueError):
             SessionStatus(ControlState.MONITOR, (), None, None, None, -1, 0)
+        with self.assertRaises(ValueError):
+            SessionStatus(ControlState.MONITOR, (), None, None, None, 0, 0, -1)
 
 
 if __name__ == "__main__":

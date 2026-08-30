@@ -250,6 +250,7 @@ class RealRobotViewer:
             )
         self.stream.value = (
             f"publish={status.publish_count} | misses={status.deadline_miss_count}"
+            f" | recent misses={status.recent_deadline_miss_count}"
             f" | LowCmd age={lowcmd_age} ms | LowState age={lowstate_age} ms"
             f"{tracking}"
         )

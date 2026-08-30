@@ -26,7 +26,7 @@ igris-real-preflight = "igris_pyroki.cli:real_robot_preflight"
 
 [project.optional-dependencies]
 sim = ["mujoco>=3,<4"]
-robot = ["viser>=0.2.23"]
+robot = ["viser>=1.1.0,<2"]
 dev = ["build>=1.2", "pytest>=8"]
 
 [tool.setuptools]

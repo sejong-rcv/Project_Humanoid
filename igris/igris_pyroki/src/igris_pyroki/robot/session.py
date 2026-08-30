@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import deque
 from collections.abc import Callable
 import threading
 import time
@@ -30,6 +31,10 @@ class RobotTransport(Protocol):
     ) -> None: ...
 
     def start_stream(
+        self, frame: CommandFrame, command_timeout_s: float
+    ) -> None: ...
+
+    def prepare_stream(
         self, frame: CommandFrame, command_timeout_s: float
     ) -> None: ...
 
@@ -74,8 +79,11 @@ class RealRobotSession:
         self._composer: CapturedCommandComposer | None = None
         self._last_source_command_s: float | None = None
         self._fault_reason: str | None = None
-        self._deadline_miss_baseline = 0
+        self._last_deadline_miss_count = 0
+        self._deadline_miss_events: deque[tuple[float, int]] = deque()
+        self._recent_deadline_miss_count = 0
         self._stream_started_s: float | None = None
+        self._stream_prepared_s: float | None = None
         self._last_stream_echo_s: float | None = None
         self._echo_frames: list[CommandFrame] = []
 
@@ -123,48 +131,60 @@ class RealRobotSession:
                 self._latest_lowstate = snapshot
 
     def capture(self) -> None:
-        now = float(self._clock())
-        with self._lock:
-            if self._state is not ControlState.MONITOR:
-                raise RuntimeError("capture is only allowed from MONITOR")
-            if self._latest_lowcmd is None:
-                raise RuntimeError("LowCmd has not been received")
-            if self._latest_lowstate is None:
-                raise RuntimeError("LowState has not been received")
-            if now - self._latest_lowstate.received_at_s > self.config.lowstate_timeout_s:
-                raise RuntimeError("LowState is stale")
-            if not np.all(self._latest_lowcmd.kinematic_modes == 1):
-                raise RuntimeError("captured LowCmd must use PJS for all groups")
-            maximum_error = float(
-                np.max(
-                    np.abs(
-                        self._latest_lowcmd.q - self._latest_lowstate.q_joint
+        with self._outbound_lock:
+            now = float(self._clock())
+            with self._lock:
+                if self._state is not ControlState.MONITOR:
+                    raise RuntimeError("capture is only allowed from MONITOR")
+                if self._latest_lowcmd is None:
+                    raise RuntimeError("LowCmd has not been received")
+                if self._latest_lowstate is None:
+                    raise RuntimeError("LowState has not been received")
+                if (
+                    now - self._latest_lowstate.received_at_s
+                    > self.config.lowstate_timeout_s
+                ):
+                    raise RuntimeError("LowState is stale")
+                if not np.all(self._latest_lowcmd.kinematic_modes == 1):
+                    raise RuntimeError("captured LowCmd must use PJS for all groups")
+                maximum_error = float(
+                    np.max(
+                        np.abs(
+                            self._latest_lowcmd.q - self._latest_lowstate.q_joint
+                        )
                     )
                 )
-            )
-            if maximum_error > self.config.capture_position_tolerance_rad:
-                raise RuntimeError(
-                    "captured command/state position error exceeds tolerance"
+                if maximum_error > self.config.capture_position_tolerance_rad:
+                    raise RuntimeError(
+                        "captured command/state position error exceeds tolerance"
+                    )
+                maximum_feedforward = float(
+                    max(
+                        np.max(np.abs(self._latest_lowcmd.dq)),
+                        np.max(np.abs(self._latest_lowcmd.tau)),
+                    )
                 )
-            maximum_feedforward = float(
-                max(
-                    np.max(np.abs(self._latest_lowcmd.dq)),
-                    np.max(np.abs(self._latest_lowcmd.tau)),
+                if maximum_feedforward > self.config.capture_feedforward_tolerance:
+                    raise RuntimeError(
+                        "captured dq/tau must be zero for the current native streamer"
+                    )
+                captured = self._latest_lowcmd
+                composer = CapturedCommandComposer(
+                    captured,
+                    velocity_limit_rad_s=self.config.arm_velocity_limit_rad_s,
                 )
-            )
-            if maximum_feedforward > self.config.capture_feedforward_tolerance:
-                raise RuntimeError(
-                    "captured dq/tau must be zero for the current native streamer"
+                frame = composer.initial_frame(now_s=now)
+            if self.enable_lowcmd:
+                self.transport.prepare_stream(
+                    frame, self.config.native_command_timeout_s
                 )
-            self._captured = self._latest_lowcmd
-            self._composer = CapturedCommandComposer(
-                self._captured,
-                velocity_limit_rad_s=self.config.arm_velocity_limit_rad_s,
-            )
-            self._composer.initial_frame(now_s=now)
-            self._last_source_command_s = self._latest_lowcmd.received_at_s
-            self._fault_reason = None
-            self._state = ControlState.CAPTURED
+            with self._lock:
+                self._captured = captured
+                self._composer = composer
+                self._last_source_command_s = captured.received_at_s
+                self._stream_prepared_s = now if self.enable_lowcmd else None
+                self._fault_reason = None
+                self._state = ControlState.CAPTURED
 
     def poll(self) -> None:
         with self._outbound_lock:
@@ -182,18 +202,29 @@ class RealRobotSession:
                         and now - self._last_source_command_s
                         >= self.config.source_quiet_period_s
                     )
+                    stream_is_warm = (
+                        not self.enable_lowcmd
+                        or (
+                            self._stream_prepared_s is not None
+                            and now - self._stream_prepared_s
+                            >= self.config.publisher_warmup_s
+                        )
+                    )
                     self._state = (
                         ControlState.READY
-                        if source_is_quiet and lowstate_is_fresh
+                        if source_is_quiet and lowstate_is_fresh and stream_is_warm
                         else ControlState.CAPTURED
                     )
                     return
                 if self._state is ControlState.ACTIVE:
+                    recent_deadline_misses = self._update_deadline_window_locked(
+                        now, deadline_misses
+                    )
                     echo_stamp = self._last_stream_echo_s or self._stream_started_s
                     if not lowstate_is_fresh:
                         self._enter_fault_locked("lowstate_timeout")
                     elif (
-                        deadline_misses - self._deadline_miss_baseline
+                        recent_deadline_misses
                         > self.config.max_deadline_miss_delta
                     ):
                         self._enter_fault_locked("stream_deadline_misses")
@@ -266,7 +297,9 @@ class RealRobotSession:
                     if self._last_source_command_s != source_stamp:
                         self._enter_fault_locked("handover_source_detected")
                         raise RuntimeError("a source LowCmd arrived during handover")
-                    self._deadline_miss_baseline = deadline_misses
+                    self._last_deadline_miss_count = deadline_misses
+                    self._deadline_miss_events.clear()
+                    self._recent_deadline_miss_count = 0
                     self._state = ControlState.ACTIVE
             except Exception:
                 with self._lock:
@@ -327,7 +360,9 @@ class RealRobotSession:
                         "fresh LowCmd stream echo is required to reset fault"
                     )
                 self._fault_reason = None
-                self._deadline_miss_baseline = deadline_misses
+                self._last_deadline_miss_count = deadline_misses
+                self._deadline_miss_events.clear()
+                self._recent_deadline_miss_count = 0
                 self._state = ControlState.ACTIVE
 
     def status(self) -> SessionStatus:
@@ -345,6 +380,7 @@ class RealRobotSession:
                 lowstate_age,
                 publish_count,
                 deadline_misses,
+                self._recent_deadline_miss_count,
             )
 
     def latest_lowstate(self) -> LowStateSnapshot | None:
@@ -389,6 +425,15 @@ class RealRobotSession:
                 < self.config.source_quiet_period_s
             ):
                 blockers.append("source_not_quiet")
+            if (
+                self.enable_lowcmd
+                and (
+                    self._stream_prepared_s is None
+                    or now - self._stream_prepared_s
+                    < self.config.publisher_warmup_s
+                )
+            ):
+                blockers.append("stream_not_warmed_up")
         if not self.enable_lowcmd and self._state in (
             ControlState.MONITOR,
             ControlState.CAPTURED,
@@ -402,6 +447,25 @@ class RealRobotSession:
     def _enter_fault_locked(self, reason: str) -> None:
         self._fault_reason = reason
         self._state = ControlState.FAULT_LOCKED
+
+    def _update_deadline_window_locked(
+        self, now: float, deadline_miss_count: int
+    ) -> int:
+        if deadline_miss_count < self._last_deadline_miss_count:
+            self._deadline_miss_events.clear()
+            delta = deadline_miss_count
+        else:
+            delta = deadline_miss_count - self._last_deadline_miss_count
+        self._last_deadline_miss_count = deadline_miss_count
+        if delta:
+            self._deadline_miss_events.append((now, delta))
+        cutoff = now - self.config.deadline_miss_window_s
+        while self._deadline_miss_events and self._deadline_miss_events[0][0] <= cutoff:
+            self._deadline_miss_events.popleft()
+        self._recent_deadline_miss_count = sum(
+            count for _, count in self._deadline_miss_events
+        )
+        return self._recent_deadline_miss_count
 
     def _send_frame_locked(self, frame: CommandFrame) -> bool:
         with self._lock:

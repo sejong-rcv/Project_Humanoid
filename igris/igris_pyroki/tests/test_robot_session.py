@@ -54,6 +54,11 @@ class FakeTransport:
     def stop_command_capture(self) -> None:
         self.events.append("stop_capture")
 
+    def prepare_stream(self, frame: CommandFrame, command_timeout_s: float) -> None:
+        self.events.append("prepare_stream")
+        self.frames.append(frame)
+        self.command_timeout_s = command_timeout_s
+
     def start_stream(self, frame: CommandFrame, command_timeout_s: float) -> None:
         self.events.append("start_stream")
         self.frames.append(frame)
@@ -115,7 +120,7 @@ def make_session(*, enable_lowcmd: bool = True):
     transport = FakeTransport()
     session = RealRobotSession(
         transport,
-        config=RobotControlConfig(),
+        config=RobotControlConfig(publisher_warmup_s=0.0),
         enable_lowcmd=enable_lowcmd,
         clock=clock,
     )
@@ -146,6 +151,46 @@ def active_session():
 
 
 class RobotSessionTest(unittest.TestCase):
+    def test_capture_prepares_without_publishing_and_warmup_blocks_ready(self) -> None:
+        from igris_pyroki.robot import RealRobotSession
+
+        clock = FakeClock()
+        transport = FakeTransport()
+        session = RealRobotSession(
+            transport,
+            config=RobotControlConfig(publisher_warmup_s=5.0),
+            enable_lowcmd=True,
+            clock=clock,
+        )
+        session.start()
+        session.on_lowcmd(valid_command(clock()))
+        session.on_lowstate(valid_state(clock()))
+
+        session.capture()
+
+        self.assertEqual(transport.events[-1], "prepare_stream")
+        self.assertNotIn("start_stream", transport.events)
+        self.assertEqual(transport.publish_count, 0)
+        clock.advance(0.26)
+        session.on_lowstate(valid_state(clock()))
+        session.poll()
+        self.assertEqual(session.status().state, ControlState.CAPTURED)
+        self.assertIn("stream_not_warmed_up", session.status().blockers)
+
+        clock.advance(4.75)
+        session.on_lowstate(valid_state(clock()))
+        session.poll()
+        self.assertEqual(session.status().state, ControlState.READY)
+
+    def test_monitor_only_capture_never_prepares_a_publisher(self) -> None:
+        session, transport, clock = make_session(enable_lowcmd=False)
+        session.on_lowcmd(valid_command(clock()))
+        session.on_lowstate(valid_state(clock()))
+
+        session.capture()
+
+        self.assertNotIn("prepare_stream", transport.events)
+
     def test_capture_requires_command_and_recent_state_then_waits_for_quiet(self) -> None:
         session, _, clock = make_session()
         with self.assertRaisesRegex(RuntimeError, "LowCmd"):
@@ -417,6 +462,41 @@ class RobotSessionTest(unittest.TestCase):
         transport.deadline_misses = 11
         session.poll()
         self.assertEqual(session.status().fault_reason, "stream_deadline_misses")
+
+    def test_deadline_misses_expire_from_recent_window_before_faulting(self) -> None:
+        session, transport, clock = active_session()
+        own = transport.frames[-1]
+
+        transport.deadline_misses = 6
+        session.on_lowcmd(
+            LowCmdSnapshot(
+                own.q, own.dq, own.tau, own.kp, own.kd, np.ones(5), clock(), 100
+            )
+        )
+        session.poll()
+        self.assertEqual(session.status().recent_deadline_miss_count, 6)
+
+        clock.advance(1.01)
+        session.on_lowstate(valid_state(clock()))
+        session.on_lowcmd(
+            LowCmdSnapshot(
+                own.q, own.dq, own.tau, own.kp, own.kd, np.ones(5), clock(), 101
+            )
+        )
+        transport.deadline_misses = 12
+        session.poll()
+
+        self.assertEqual(session.status().state, ControlState.ACTIVE)
+        self.assertEqual(session.status().recent_deadline_miss_count, 6)
+
+        transport.deadline_misses = 17
+        session.poll()
+        self.assertEqual(session.status().recent_deadline_miss_count, 11)
+        self.assertEqual(session.status().fault_reason, "stream_deadline_misses")
+
+        session.reset_fault()
+        self.assertEqual(session.status().state, ControlState.ACTIVE)
+        self.assertEqual(session.status().recent_deadline_miss_count, 0)
 
     def test_active_tracking_error_faults_fixed_axes_and_arms_separately(self) -> None:
         session, _, clock = active_session()

@@ -140,22 +140,51 @@ class IgrisSdkTransport:
         self, frame: CommandFrame, command_timeout_s: float
     ) -> None:
         self._require_frame(frame)
-        timeout = float(command_timeout_s)
-        if not math.isfinite(timeout) or timeout <= 0.0:
-            raise ValueError("command_timeout_s must be finite and positive")
+        timeout = self._require_timeout(command_timeout_s)
+        with self._lock:
+            streamer = self._streamer
+        if streamer is None:
+            self.prepare_stream(frame, timeout)
+            with self._lock:
+                streamer = self._streamer
+        assert streamer is not None
+        streamer.set_command_timeout(timeout)
+        streamer.set_target(
+            frame.q.tolist(),
+            frame.dq.tolist(),
+            frame.tau.tolist(),
+            frame.kp.tolist(),
+            frame.kd.tolist(),
+            0.0,
+        )
+        if not streamer.start():
+            raise RuntimeError("native MIT command streamer start failed")
+
+    def prepare_stream(
+        self, frame: CommandFrame, command_timeout_s: float
+    ) -> None:
+        self._require_frame(frame)
+        timeout = self._require_timeout(command_timeout_s)
         with self._lock:
             if not self._started or self._closed:
                 raise RuntimeError("transport must be started before streaming")
             if self._streamer is not None:
-                raise RuntimeError("native streamer is already active")
+                raise RuntimeError("native streamer is already prepared")
         streamer = self._sdk.MitCommandStreamer(
             self.lowcmd_topic,
             self._sdk.QosProfile.SensorData(),
             self.rate_hz,
         )
-        if not streamer.init(frame.q.tolist(), frame.kp.tolist(), frame.kd.tolist()):
+        prepare = getattr(streamer, "prepare", None)
+        if prepare is None:
             streamer.stop()
-            raise RuntimeError("native MIT command streamer initialization failed")
+            raise RuntimeError(
+                "igris_c_sdk MitCommandStreamer lacks prepare/start lifecycle; "
+                "rebuild and reinstall the shipped Python 3.12 compatibility wheel"
+            )
+        if not prepare(frame.q.tolist(), frame.kp.tolist(), frame.kd.tolist()):
+            streamer.stop()
+            raise RuntimeError("native MIT command streamer preparation failed")
         streamer.set_command_timeout(timeout)
         streamer.set_target(
             frame.q.tolist(),
@@ -222,3 +251,10 @@ class IgrisSdkTransport:
     def _require_frame(frame: CommandFrame) -> None:
         if not isinstance(frame, CommandFrame):
             raise ValueError("frame must be a CommandFrame")
+
+    @staticmethod
+    def _require_timeout(command_timeout_s: float) -> float:
+        timeout = float(command_timeout_s)
+        if not math.isfinite(timeout) or timeout <= 0.0:
+            raise ValueError("command_timeout_s must be finite and positive")
+        return timeout
