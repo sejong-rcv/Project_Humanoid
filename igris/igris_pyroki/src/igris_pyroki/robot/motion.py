@@ -53,6 +53,7 @@ class MotionStatus:
     max_joint_velocity_rad_s: float | None
     max_joint_acceleration_rad_s2: float | None
     executor: ExecutorStatus | None
+    return_completed: bool = False
 
 
 class BimanualMotionController:
@@ -349,6 +350,7 @@ class BimanualMotionController:
                 max_joint_velocity_rad_s=None if plan is None else plan.command.max_joint_velocity_rad_s,
                 max_joint_acceleration_rad_s2=None if plan is None else plan.command.max_joint_acceleration_rad_s2,
                 executor=executor_status,
+                return_completed=self._return_completed,
             )
 
     def close(self) -> None:

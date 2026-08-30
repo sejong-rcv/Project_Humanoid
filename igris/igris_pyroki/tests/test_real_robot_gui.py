@@ -10,8 +10,53 @@ from igris_pyroki.robot import (
     CommandFrame,
     ControlState,
     LowStateSnapshot,
+    MotionState,
+    MotionStatus,
     SessionStatus,
 )
+
+
+class FakeMotion:
+    def __init__(self) -> None:
+        self.state = MotionState.HOLD
+        self.plan_count = 0
+        self.execute_count = 0
+        self.close_count = 0
+
+    def status(self) -> MotionStatus:
+        return MotionStatus(
+            self.state, 1.0 if self.state is MotionState.PREVIEW_READY else 0.0,
+            1, (), None, None, None, None, None, None
+        )
+
+    def set_spec(self, spec, limits) -> None:
+        self.state = MotionState.HOLD
+
+    def start_plan(self) -> None:
+        self.plan_count += 1
+        self.state = MotionState.PREVIEW_READY
+
+    def planned_trajectory(self):
+        return None
+
+    def execute(self) -> None:
+        self.execute_count += 1
+        self.state = MotionState.EXECUTING
+
+    def freeze(self) -> None:
+        self.state = MotionState.ABORTED
+
+    def return_to_capture(self) -> None:
+        self.state = MotionState.RETURNING
+
+    def release_control(self) -> None:
+        return None
+
+    def poll(self) -> None:
+        return None
+
+    def close(self) -> None:
+        self.close_count += 1
 
 
 class FakeSession:
@@ -99,7 +144,7 @@ class RealRobotGuiTest(unittest.TestCase):
             viewer.tick()
             self.assertFalse(viewer.freeze.disabled)
 
-            self.assertIn("Freeze arms", viewer.control_labels)
+            self.assertIn("Freeze", viewer.control_labels)
             self.assertNotIn("E-stop", viewer.control_labels)
             self.assertNotIn("Emergency stop", viewer.control_labels)
             self.assertIn("publish=12", viewer.stream.value)
@@ -140,7 +185,7 @@ class RealRobotGuiTest(unittest.TestCase):
         finally:
             viewer.close()
 
-    def test_successful_target_submits_ik_and_workspace_rejection_does_not(self) -> None:
+    def test_successful_target_is_preview_only_and_workspace_rejection_stays_passive(self) -> None:
         from igris_pyroki.gui import RealRobotViewer
 
         session = FakeSession(self.q0)
@@ -150,15 +195,37 @@ class RealRobotGuiTest(unittest.TestCase):
             result = viewer.solve_once()
             self.assertIsNotNone(result)
             self.assertTrue(result.success, result.reasons)
-            self.assertEqual(len(session.submitted), 1)
+            self.assertEqual(len(session.submitted), 0)
             self.assertEqual(viewer.ik_status.value, "SOLVED")
 
             viewer.left.position = (3.0, 3.0, 3.0)
             blocked = viewer.solve_once()
             self.assertIsNone(blocked)
-            self.assertEqual(len(session.submitted), 1)
+            self.assertEqual(len(session.submitted), 0)
             self.assertEqual(viewer.ik_status.value, "WORKSPACE_BLOCKED")
             self.assertIn("left_", viewer.diagnostics.value)
+        finally:
+            viewer.close()
+
+    def test_execute_enablement_requires_active_preview_and_zero_recent_misses(self) -> None:
+        from igris_pyroki.gui import RealRobotViewer
+
+        session = FakeSession(self.q0)
+        motion = FakeMotion()
+        viewer = RealRobotViewer(self.ik, session, motion=motion, port=0)
+        try:
+            session.state = ControlState.ACTIVE
+            motion.state = MotionState.PREVIEW_READY
+            session.status = lambda: SessionStatus(
+                session.state, (), None, 0.01, 0.01, 12, 0, 0, 100.0
+            )
+            viewer.tick()
+            self.assertFalse(viewer.execute_button.disabled)
+            session.status = lambda: SessionStatus(
+                session.state, (), None, 0.01, 0.01, 12, 1, 1, 100.0
+            )
+            viewer.tick()
+            self.assertTrue(viewer.execute_button.disabled)
         finally:
             viewer.close()
 

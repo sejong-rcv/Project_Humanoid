@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from typing import Any
+import math
+import time
 
 import numpy as np
 
@@ -12,7 +14,13 @@ from igris_pyroki.geometry import Pose
 from igris_pyroki.gui._viser_compat import viser_urdf_with_rgba
 from igris_pyroki.gui.gmr_replay import _port
 from igris_pyroki.result import IKResult
-from igris_pyroki.robot import ControlState
+from igris_pyroki.robot import (
+    BimanualMotionController,
+    ControlState,
+    MotionState,
+    ProfileSpec,
+    TrajectoryLimits,
+)
 from igris_pyroki.solver import BimanualIK, load_pyroki_urdf
 from igris_pyroki.workspace import FixedWaistWorkspace
 
@@ -23,7 +31,11 @@ class RealRobotViewer:
     control_labels = (
         "Capture",
         "Activate",
-        "Freeze arms",
+        "Freeze",
+        "Plan",
+        "Execute",
+        "Return to capture",
+        "Release control",
         "Reset targets",
         "Reset fault",
         "Close",
@@ -34,6 +46,7 @@ class RealRobotViewer:
         ik: BimanualIK,
         session: Any,
         *,
+        motion: BimanualMotionController | Any | None = None,
         port: int = 8080,
     ) -> None:
         import viser
@@ -43,12 +56,14 @@ class RealRobotViewer:
             raise ValueError("ik must be a BimanualIK")
         self.ik = ik
         self.session = session
+        self.motion = motion
         self.workspace = FixedWaistWorkspace.igris_default()
         self.port = _port(port)
         self.url = f"http://localhost:{self.port}"
         self.close_requested = False
         self._closed = False
         self._preview_result: IKResult | None = None
+        self._preview_started_s: float | None = None
 
         self.server = viser.ViserServer(port=self.port)
         self.server.scene.add_grid("/ground", width=3.0, height=3.0)
@@ -66,11 +81,19 @@ class RealRobotViewer:
             root_node_name="/igris/commanded",
             rgba=(80, 190, 255, 0.42),
         )
+        self.preview = viser_urdf_with_rgba(
+            ViserUrdf,
+            self.server,
+            visual_urdf,
+            root_node_name="/igris/preview",
+            rgba=(255, 175, 45, 0.35),
+        )
 
         initial = self._current_configuration()
         q_pyroki = self.ik.to_pyroki(initial)
         self.actual.update_cfg(q_pyroki)
         self.ghost.update_cfg(q_pyroki)
+        self.preview.update_cfg(q_pyroki)
         hands = self.ik.forward(initial)
         self.left = self.server.scene.add_transform_controls(
             "/igris/target_left", scale=0.12
@@ -100,9 +123,64 @@ class RealRobotViewer:
         self.stream = self.server.gui.add_text(
             "DDS stream", "publish=0 | misses=0", disabled=True
         )
+        self.motion_status = self.server.gui.add_text(
+            "Motion", "HOLD", disabled=True
+        )
+        self.plan_diagnostics = self.server.gui.add_text(
+            "Plan diagnostics", "not planned", disabled=True
+        )
+        self.executor_diagnostics = self.server.gui.add_text(
+            "Executor diagnostics", "not running", disabled=True
+        )
+        self.profile = self.server.gui.add_dropdown(
+            "Profile",
+            (
+                "symmetric_forward",
+                "symmetric_up",
+                "outward_inward",
+                "opposed_forward",
+                "symmetric_roll",
+                "symmetric_pitch",
+                "symmetric_yaw",
+                "opposed_roll",
+                "opposed_pitch",
+                "opposed_yaw",
+                "mirror_circle",
+                "phase_opposed_circle",
+                "figure_eight",
+                "lissajous_6dof",
+            ),
+            initial_value="symmetric_forward",
+        )
+        self.translation_amplitude_mm = self.server.gui.add_number(
+            "Translation amplitude (mm)", 20.0, min=2.0, max=100.0, step=1.0
+        )
+        self.orientation_amplitude_deg = self.server.gui.add_number(
+            "Orientation amplitude (deg)", 5.0, min=5.0, max=30.0, step=5.0
+        )
+        self.duration_s = self.server.gui.add_number(
+            "Nominal duration (s)", 4.0, min=0.5, max=60.0, step=0.5
+        )
+        self.cycles = self.server.gui.add_number(
+            "Cycles", 1, min=1, max=100, step=1
+        )
+        self.velocity_stage = self.server.gui.add_dropdown(
+            "Joint velocity stage (rad/s)", ("0.10", "0.20", "0.30"), initial_value="0.10"
+        )
         self.capture = self.server.gui.add_button("Capture", disabled=True)
         self.activate = self.server.gui.add_button("Activate", disabled=True)
-        self.freeze = self.server.gui.add_button("Freeze arms", disabled=True)
+        self.plan_button = self.server.gui.add_button("Plan", disabled=motion is None)
+        self.preview_play = self.server.gui.add_button(
+            "Preview play", disabled=True
+        )
+        self.execute_button = self.server.gui.add_button("Execute", disabled=True)
+        self.freeze = self.server.gui.add_button("Freeze", disabled=True)
+        self.return_button = self.server.gui.add_button(
+            "Return to capture", disabled=True
+        )
+        self.release_button = self.server.gui.add_button(
+            "Release control", disabled=True
+        )
         self.reset_targets = self.server.gui.add_button("Reset targets")
         self.reset_fault = self.server.gui.add_button("Reset fault", disabled=True)
         self.close_button = self.server.gui.add_button("Close")
@@ -125,7 +203,49 @@ class RealRobotViewer:
 
         @self.freeze.on_click
         def _freeze(_event) -> None:
-            self._action("freeze", self.session.freeze_arms)
+            action = self.session.freeze_arms if self.motion is None else self.motion.freeze
+            self._action("freeze", action)
+
+        @self.plan_button.on_click
+        def _plan(_event) -> None:
+            if self.motion is None:
+                return
+            try:
+                spec, limits = self._selected_profile()
+                self.motion.set_spec(spec, limits)
+                self.motion.start_plan()
+                self.tick()
+            except Exception as exc:
+                self.diagnostics.value = f"reasons=plan_failed | {exc}"
+
+        @self.preview_play.on_click
+        def _preview_play(_event) -> None:
+            self._preview_started_s = time.monotonic()
+
+        @self.execute_button.on_click
+        def _execute(_event) -> None:
+            if self.motion is not None:
+                self._action("execute", self.motion.execute)
+
+        @self.return_button.on_click
+        def _return(_event) -> None:
+            if self.motion is not None:
+                self._action("return", self.motion.return_to_capture)
+
+        @self.release_button.on_click
+        def _release(_event) -> None:
+            if self.motion is not None:
+                self._action("release", self.motion.release_control)
+
+        for control in (
+            self.profile,
+            self.translation_amplitude_mm,
+            self.orientation_amplitude_deg,
+            self.duration_s,
+            self.cycles,
+            self.velocity_stage,
+        ):
+            control.on_update(self._invalidate_motion_settings)
 
         @self.reset_targets.on_click
         def _reset_targets(_event) -> None:
@@ -206,9 +326,63 @@ class RealRobotViewer:
         )
         if result.success:
             self._preview_result = result
-            self.ghost.update_cfg(self.ik.to_pyroki(result.configuration))
-            self.session.submit_ik(result)
+            self.preview.update_cfg(self.ik.to_pyroki(result.configuration))
         return result
+
+    def _selected_profile(self) -> tuple[ProfileSpec, TrajectoryLimits]:
+        name = str(self.profile.value)
+        translation = float(self.translation_amplitude_mm.value) / 1000.0
+        orientation = math.radians(float(self.orientation_amplitude_deg.value))
+        duration = float(self.duration_s.value)
+        cycles = int(self.cycles.value)
+        common = {"duration_s": duration, "cycles": cycles}
+        if name == "symmetric_forward":
+            spec = ProfileSpec.symmetric_translation(axis="x", amplitude_m=translation, **common)
+        elif name == "symmetric_up":
+            spec = ProfileSpec.symmetric_translation(axis="z", amplitude_m=translation, **common)
+        elif name == "outward_inward":
+            spec = ProfileSpec.outward_inward(amplitude_m=translation, **common)
+        elif name == "opposed_forward":
+            spec = ProfileSpec.opposed_translation(axis="x", amplitude_m=translation, **common)
+        elif name.startswith("symmetric_"):
+            spec = ProfileSpec.symmetric_orientation(
+                axis=name.removeprefix("symmetric_"), amplitude_rad=orientation, **common
+            )
+        elif name.startswith("opposed_"):
+            spec = ProfileSpec.opposed_orientation(
+                axis=name.removeprefix("opposed_"), amplitude_rad=orientation, **common
+            )
+        elif name == "mirror_circle":
+            spec = ProfileSpec.mirror_circle(radius_m=translation / 2.0, **common)
+        elif name == "phase_opposed_circle":
+            spec = ProfileSpec.phase_opposed_circle(radius_m=translation / 2.0, **common)
+        elif name == "figure_eight":
+            spec = ProfileSpec.figure_eight(
+                amplitude_m=(translation, translation * 0.6),
+                orientation_amplitude_rad=orientation,
+                **common,
+            )
+        else:
+            spec = ProfileSpec.lissajous_6dof(
+                position_amplitude_m=(translation, translation * 0.6, translation * 0.8),
+                rpy_amplitude_rad=(orientation, orientation * 0.67, orientation * 0.33),
+                **common,
+            )
+        return spec, TrajectoryLimits(
+            max_joint_velocity_rad_s=float(self.velocity_stage.value)
+        )
+
+    def _invalidate_motion_settings(self, _event=None) -> None:
+        if self.motion is None:
+            return
+        try:
+            spec, limits = self._selected_profile()
+            self.motion.set_spec(spec, limits)
+            self._preview_started_s = None
+        except RuntimeError as exc:
+            self.diagnostics.value = f"reasons=settings_locked | {exc}"
+        except Exception as exc:
+            self.diagnostics.value = f"reasons=invalid_profile | {exc}"
 
     def reset_target_controls(self) -> None:
         current = self.ik.forward(self._current_configuration())
@@ -218,6 +392,8 @@ class RealRobotViewer:
 
     def tick(self) -> None:
         self.session.poll()
+        if self.motion is not None:
+            self.motion.poll()
         status = self.session.status()
         state = self.session.latest_lowstate()
         if state is not None:
@@ -225,12 +401,40 @@ class RealRobotViewer:
                 self.ik.to_pyroki(RobotConfiguration.from_sdk(state.q_joint))
             )
         frame = self.session.latest_command_frame()
-        if frame is not None and (
-            status.state is ControlState.ACTIVE or self._preview_result is None
-        ):
+        if frame is not None:
             self.ghost.update_cfg(
                 self.ik.to_pyroki(RobotConfiguration.from_sdk(frame.q))
             )
+
+        motion_status = None if self.motion is None else self.motion.status()
+        if motion_status is not None:
+            self.motion_status.value = (
+                f"{motion_status.state.value} | progress={motion_status.progress * 100.0:.1f}%"
+            )
+            if motion_status.planned_duration_s is not None:
+                self.plan_diagnostics.value = (
+                    f"duration={motion_status.planned_duration_s:.2f} s"
+                    f" | position={motion_status.max_position_residual_m * 1000.0:.1f} mm"
+                    f" | orientation={motion_status.max_orientation_residual_rad:.3f} rad"
+                    f" | q_vel={motion_status.max_joint_velocity_rad_s:.3f} rad/s"
+                    f" | q_acc={motion_status.max_joint_acceleration_rad_s2:.3f} rad/s²"
+                )
+            if motion_status.executor is not None:
+                executor = motion_status.executor
+                rate = "--" if executor.effective_update_rate_hz is None else f"{executor.effective_update_rate_hz:.1f}"
+                self.executor_diagnostics.value = (
+                    f"update={rate} Hz | skipped={executor.skipped_samples}"
+                    f" | max late={executor.max_lateness_s * 1000.0:.1f} ms"
+                )
+            plan = self.motion.planned_trajectory()
+            if plan is not None and self._preview_started_s is not None:
+                elapsed = time.monotonic() - self._preview_started_s
+                index = min(int(elapsed * plan.command.rate_hz), plan.command.full_q.shape[0] - 1)
+                self.preview.update_cfg(
+                    self.ik.to_pyroki(RobotConfiguration.from_sdk(plan.command.full_q[index]))
+                )
+                if index == plan.command.full_q.shape[0] - 1:
+                    self._preview_started_s = None
 
         self.session_state.value = status.state.value
         self.blockers.value = ",".join(status.blockers) if status.blockers else "none"
@@ -249,7 +453,8 @@ class RealRobotViewer:
                 f" | arm q error={arm_error:.4f} rad"
             )
         self.stream.value = (
-            f"publish={status.publish_count} | misses={status.deadline_miss_count}"
+            f"actual={'--' if status.publish_rate_hz is None else f'{status.publish_rate_hz:.1f}'} Hz"
+            f" | publish={status.publish_count} | misses={status.deadline_miss_count}"
             f" | recent misses={status.recent_deadline_miss_count}"
             f" | LowCmd age={lowcmd_age} ms | LowState age={lowstate_age} ms"
             f"{tracking}"
@@ -264,7 +469,33 @@ class RealRobotViewer:
             and self.session.enable_lowcmd
             and "lowcmd_disabled" not in status.blockers
         )
-        self.freeze.disabled = status.state is not ControlState.ACTIVE
+        if motion_status is None:
+            self.freeze.disabled = status.state is not ControlState.ACTIVE
+        else:
+            self.plan_button.disabled = motion_status.state in (
+                MotionState.PLANNING, MotionState.EXECUTING, MotionState.RETURNING
+            )
+            self.preview_play.disabled = motion_status.state is not MotionState.PREVIEW_READY
+            self.execute_button.disabled = not (
+                status.state is ControlState.ACTIVE
+                and motion_status.state is MotionState.PREVIEW_READY
+                and status.recent_deadline_miss_count == 0
+            )
+            self.freeze.disabled = motion_status.state not in (
+                MotionState.EXECUTING, MotionState.RETURNING
+            )
+            self.return_button.disabled = not (
+                status.state is ControlState.ACTIVE
+                and motion_status.state in (
+                    MotionState.ABORTED, MotionState.COMPLETE, MotionState.PREVIEW_READY
+                )
+            )
+            self.release_button.disabled = not (
+                status.state is ControlState.ACTIVE
+                and motion_status.state is MotionState.COMPLETE
+                and motion_status.return_completed
+                and status.recent_deadline_miss_count == 0
+            )
         self.reset_fault.disabled = status.state is not ControlState.FAULT_LOCKED
 
     def _action(self, label: str, action) -> None:
@@ -279,6 +510,8 @@ class RealRobotViewer:
             return
         self._closed = True
         try:
+            if self.motion is not None:
+                self.motion.close()
             self.session.close()
         finally:
             self.server.stop()
