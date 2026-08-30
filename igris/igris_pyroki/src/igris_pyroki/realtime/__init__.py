@@ -36,9 +36,16 @@ from igris_pyroki.realtime.transforms import (
     relative_pose,
 )
 from igris_pyroki.realtime.fixed_waist import FixedWaistUpperBodyAdapter
+from igris_pyroki.realtime.target_generator import (
+    GeneratedTarget,
+    StreamingTargetGenerator,
+    TargetGeneratorConfig,
+    TargetGeneratorStatus,
+)
 
 __all__ = [
     "GmrTrackerSource",
+    "GeneratedTarget",
     "FixedWaistUpperBodyAdapter",
     "SDK_GUI_HOME_Q",
     "BenchmarkConfig",
@@ -53,6 +60,9 @@ __all__ = [
     "RealtimeIKSession",
     "RealtimeMetricsSnapshot",
     "RobotHomeDetector",
+    "StreamingTargetGenerator",
+    "TargetGeneratorConfig",
+    "TargetGeneratorStatus",
     "TrackerSample",
     "TrackedPose",
     "TrackerPacket",
