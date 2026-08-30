@@ -22,6 +22,11 @@ from igris_pyroki.robot.trajectory_planner import (
     PlanFailure,
     PlannedArmTrajectory,
 )
+from igris_pyroki.robot.trajectory_executor import (
+    ExecutorStatus,
+    SubmitFrame,
+    TrajectoryExecutor,
+)
 from igris_pyroki.robot.types import (
     CommandFrame,
     ControlState,
@@ -39,6 +44,7 @@ __all__ = [
     "CapturedCommandComposer",
     "CommandFrame",
     "ControlState",
+    "ExecutorStatus",
     "LowCmdSnapshot",
     "LowStateSnapshot",
     "PreflightConfig",
@@ -53,6 +59,8 @@ __all__ = [
     "RealRobotSession",
     "RobotTransport",
     "SessionStatus",
+    "SubmitFrame",
     "TrajectoryLimits",
+    "TrajectoryExecutor",
     "generate_profile",
 ]
