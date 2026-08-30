@@ -8,6 +8,14 @@ from igris_pyroki.robot.preflight import (
 )
 from igris_pyroki.robot.sdk_transport import IgrisSdkTransport
 from igris_pyroki.robot.session import RealRobotSession, RobotTransport
+from igris_pyroki.robot.trajectory import (
+    BimanualPoseSample,
+    BimanualPoseTrajectory,
+    ProfileKind,
+    ProfileSpec,
+    TrajectoryLimits,
+    generate_profile,
+)
 from igris_pyroki.robot.types import (
     CommandFrame,
     ControlState,
@@ -18,6 +26,8 @@ from igris_pyroki.robot.types import (
 )
 
 __all__ = [
+    "BimanualPoseSample",
+    "BimanualPoseTrajectory",
     "CapturedCommandComposer",
     "CommandFrame",
     "ControlState",
@@ -25,10 +35,14 @@ __all__ = [
     "LowStateSnapshot",
     "PreflightConfig",
     "PreflightReport",
+    "ProfileKind",
+    "ProfileSpec",
     "RealRobotPreflight",
     "IgrisSdkTransport",
     "RobotControlConfig",
     "RealRobotSession",
     "RobotTransport",
     "SessionStatus",
+    "TrajectoryLimits",
+    "generate_profile",
 ]
