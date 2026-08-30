@@ -170,6 +170,19 @@ class StreamingTargetGenerator:
                 desired[:] = 0.0
             delta_velocity = self.config.max_arm_acceleration_rad_s2 * dt
             previous_velocity = self._velocity[ARM_SDK_INDICES]
+            if not stale:
+                acceleration = self.config.max_arm_acceleration_rad_s2
+                braking_speed = np.maximum(
+                    0.0,
+                    -acceleration * dt
+                    + np.sqrt(
+                        (acceleration * dt) ** 2
+                        + 2.0 * acceleration * np.abs(error)
+                    ),
+                )
+                desired = np.sign(error) * np.minimum(
+                    np.abs(desired), braking_speed
+                )
             arm_velocity = np.clip(
                 desired,
                 previous_velocity - delta_velocity,

@@ -228,6 +228,74 @@ worker와 분리된 30 Hz latest-only renderer에서 수행되어 시각화 fram
 latency는 성능 자격 수치로 사용하지 않는다. 성능 측정은 반드시 `--viser` 없이
 실행한다.
 
+## VIVE neutral-delta read-only preview
+
+VIVE Tracker 3.0용 첫 단계는 **명령을 내보내지 않는** 상지 preview다. SDK GUI의
+`Home` 자세를 로봇 neutral로 두고, chest·왼손목·오른손목 tracker의 2초 평균을 VR
+neutral로 캡처한다. 이후 chest 기준 양 wrist의 pose 변화량만 fixed-waist 양팔 IK로
+보낸다. waist·하지·neck은 캡처한 로봇 neutral에 고정된다.
+
+VR 의존성은 현재 PyRoki와 함께 검증한 Viser 범위를 유지한다.
+
+```bash
+python -m pip install -e '.[vr]'
+```
+
+실제 tracker 대신 기존 GMR pickle을 90 Hz virtual tracker stream으로 재생하려면 두
+터미널을 사용한다.
+
+터미널 1:
+
+```bash
+igris-vr-virtual-bridge \
+  /home/tjkim/Downloads/igris_teleop_0068.pkl \
+  --tracker-hz 90 \
+  --endpoint tcp://127.0.0.1:5555
+```
+
+터미널 2:
+
+```bash
+igris-vr-neutral-viser \
+  --endpoint tcp://127.0.0.1:5555 \
+  --robot-source nominal \
+  --target-rate-hz 100
+```
+
+`nominal`은 SDK GUI의 low-level Home 관절값을 시뮬레이션할 뿐이며 측정된 로봇 검증이
+아니다. virtual bridge는 `virtual-chest`, `virtual-left`, `virtual-right` identity
+mount를 사용한다. Viser에서 `Capture robot neutral`을 확인하고 `Begin VR neutral`
+뒤 2초 동안 자세를 유지한 다음 `Capture VR neutral`, `Start preview` 순으로 누른다.
+fault가 나면 `Reset` 후 두 neutral을 모두 다시 캡처한다.
+
+실제 로봇 LowState와 물리 VIVE bridge를 연결할 때는 Python 3.12 SDK Pixi 환경에서
+다음처럼 monitor-only viewer를 실행한다. `vive_mounts.json`에는 실제 세 tracker의
+고유 serial, tracker-to-body/wrist pose와 standing universe의 축 회전 행렬을 넣어야
+한다.
+
+```bash
+export CYCLONEDDS_URI="file://$(realpath ../cyclonedds.xml)"
+
+pixi run igris-vr-neutral-viser \
+  --endpoint tcp://127.0.0.1:5555 \
+  --mount-config /path/to/vive_mounts.json \
+  --robot-source sdk \
+  --domain-id 0 \
+  --namespace igris_c_IG17 \
+  --target-rate-hz 100
+```
+
+이 명령은 LowCmd publisher나 streamer를 생성하지 않는다. SDK mode의 LowCmd는
+상태 관찰을 위한 no-op subscriber일 뿐이고, 생성된 100 Hz 관절 target은 파란 ghost와
+로그에만 반영된다. 물리 VIVE/OpenVR 수신, tracker mount 보정, 실로봇 LowState 기반
+preview는 아직 현실에서 검증되지 않았다. VR target을 LowCmd로 보내는 경로는
+의도적으로 구현하지 않았으며, 향후 추가하려면 먼저 현재 README의 공격적 양팔
+trajectory 실기 gate를 통과하고 별도의 command activation 설계를 승인해야 한다.
+
+이 기능의 `viser>=1.1.0,<2` 및 `pyzmq>=26,<28` 범위는 `vr` extra가 관리한다.
+고정된 PyRoki commit은 `viser==0.2.23`을 요구하지 않는다. `igris_c_sdk` native
+extension은 현재 Python 3.12 ABI이므로 일반 Python 3.13 환경과 혼용하지 않는다.
+
 ## Real robot Viser + CycloneDDS
 
 > **현실 로봇 검증 상태 (2026-08-30)**

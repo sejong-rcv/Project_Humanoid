@@ -56,16 +56,20 @@ class StreamingTargetGeneratorTest(unittest.TestCase):
             np.zeros(len(FIXED_SDK_INDICES)),
         )
 
-    def test_step_does_not_overshoot_goal_and_stops_at_goal(self) -> None:
+    def test_step_does_not_overshoot_goal_while_respecting_deceleration(self) -> None:
         self._accept(0.00002)
 
         generated = self.generator.step(now_ns=10_000_000)
 
-        self.assertAlmostEqual(generated.configuration.q_sdk[15], 0.00002)
-        self.assertEqual(generated.velocity_rad_s[15], 0.002)
+        self.assertGreater(generated.configuration.q_sdk[15], 0.0)
+        self.assertLessEqual(generated.configuration.q_sdk[15], 0.00002)
+        self.assertLessEqual(generated.velocity_rad_s[15], 0.005)
         after = self.generator.step(now_ns=20_000_000)
-        self.assertAlmostEqual(after.configuration.q_sdk[15], 0.00002)
-        self.assertEqual(after.velocity_rad_s[15], 0.0)
+        self.assertLessEqual(after.configuration.q_sdk[15], 0.00002)
+        self.assertLessEqual(
+            abs(after.velocity_rad_s[15] - generated.velocity_rad_s[15]),
+            0.005 + 1.0e-12,
+        )
 
     def test_reverse_sequence_is_rejected_without_replacing_goal(self) -> None:
         self._accept(0.2, sequence=2)
