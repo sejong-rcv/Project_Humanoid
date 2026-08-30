@@ -42,6 +42,13 @@ from igris_pyroki.realtime.target_generator import (
     TargetGeneratorConfig,
     TargetGeneratorStatus,
 )
+from igris_pyroki.realtime.teleop import (
+    ReadOnlyVRTeleopSession,
+    VRTeleopConfig,
+    VRTeleopState,
+    VRTeleopStatus,
+)
+from igris_pyroki.realtime.teleop_log import VRTeleopPaths, VRTeleopRecorder
 
 __all__ = [
     "GmrTrackerSource",
@@ -59,11 +66,17 @@ __all__ = [
     "HomeStatus",
     "RealtimeIKSession",
     "RealtimeMetricsSnapshot",
+    "ReadOnlyVRTeleopSession",
     "RobotHomeDetector",
     "StreamingTargetGenerator",
     "TargetGeneratorConfig",
     "TargetGeneratorStatus",
     "TrackerSample",
+    "VRTeleopConfig",
+    "VRTeleopPaths",
+    "VRTeleopRecorder",
+    "VRTeleopState",
+    "VRTeleopStatus",
     "TrackedPose",
     "TrackerPacket",
     "TrackerRole",
