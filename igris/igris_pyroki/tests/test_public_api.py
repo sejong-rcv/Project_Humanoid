@@ -33,6 +33,8 @@ class PublicApiTest(unittest.TestCase):
             "UpperBodyDiagnostics",
             "RealtimeUpperBodyIK",
             "RealtimeUpperBodySolverConfig",
+            "RealtimeBimanualIK",
+            "RealtimeBimanualSolverConfig",
             "UpperBodyIK",
             "UpperBodyIKResult",
             "UpperBodyPoses",

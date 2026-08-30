@@ -23,7 +23,7 @@ from igris_pyroki.assets import (
 )
 from igris_pyroki.configuration import RobotConfiguration
 from igris_pyroki.constants import ARM_SDK_INDICES, FIXED_SDK_INDICES
-from igris_pyroki.geometry import HandPoses, Pose, PoseDelta
+from igris_pyroki.geometry import HandPoses, Pose, PoseDelta, UpperBodyPoses
 from igris_pyroki.joint_map import IgrisJointMap
 from igris_pyroki.result import IKResult, SolverDiagnostics
 
@@ -38,6 +38,13 @@ class SolverConfig:
     collision_weight: jdc.Static[float] = 2.0
     max_position_error_m: jdc.Static[float] = 0.008
     max_orientation_error_rad: jdc.Static[float] = 0.08
+
+
+@jdc.pytree_dataclass
+class RealtimeBimanualSolverConfig(SolverConfig):
+    """Static iteration budget for latency-bounded arm-only IK."""
+
+    max_iterations: jdc.Static[int] = 3
 
 
 def load_pyroki_urdf(*, load_meshes: bool = False) -> yourdfpy.URDF:
@@ -142,6 +149,64 @@ def _solve_jax(
     return solution[joint_var]
 
 
+@jdc.jit
+def _solve_realtime_bimanual_jax(
+    robot: pk.Robot,
+    collision: pk.collision.RobotCollision,
+    target_wxyz: jax.Array,
+    target_position: jax.Array,
+    target_link_indices: jax.Array,
+    rest_pose: jax.Array,
+    rest_weights: jax.Array,
+    joint_mask: jax.Array,
+    config: RealtimeBimanualSolverConfig,
+) -> jax.Array:
+    JointVar = robot.joint_var_cls
+    joint_var = JointVar(0)
+    target_pose = jaxlie.SE3.from_rotation_and_translation(
+        jaxlie.SO3(target_wxyz), target_position
+    )
+    batched_joint_mask = jnp.broadcast_to(
+        joint_mask,
+        target_pose.get_batch_axes() + joint_mask.shape,
+    )
+    costs = [
+        pk.costs.pose_cost_analytic_jac(
+            jax.tree.map(lambda value: value[None], robot),
+            JointVar(jnp.zeros(target_pose.get_batch_axes(), dtype=jnp.int32)),
+            target_pose,
+            target_link_indices,
+            pos_weight=config.position_weight,
+            ori_weight=config.orientation_weight,
+            joint_mask=batched_joint_mask,
+        ),
+        pk.costs.rest_cost(joint_var, rest_pose=rest_pose, weight=rest_weights),
+        pk.costs.limit_constraint(robot, joint_var),
+        pk.costs.self_collision_cost(
+            robot,
+            collision,
+            joint_var,
+            margin=config.collision_margin_m,
+            weight=config.collision_weight,
+        ),
+    ]
+    solution = (
+        jaxls.LeastSquaresProblem(costs=costs, variables=[joint_var])
+        .analyze()
+        .solve(
+            initial_vals=jaxls.VarValues.make([joint_var.with_value(rest_pose)]),
+            verbose=False,
+            linear_solver="dense_cholesky",
+            trust_region=jaxls.TrustRegionConfig(lambda_initial=10.0),
+            termination=jaxls.TerminationConfig(
+                max_iterations=config.max_iterations,
+                gradient_tolerance_start_step=min(3, config.max_iterations),
+            ),
+        )
+    )
+    return solution[joint_var]
+
+
 def _configuration(
     value: RobotConfiguration | Sequence[float],
 ) -> RobotConfiguration:
@@ -177,6 +242,7 @@ class BimanualIK:
             ],
             dtype=np.int32,
         )
+        self._torso_index = self.robot.links.names.index("torso")
         self._arm_pyroki_indices = self.mapping.sdk_to_pyroki_indices[
             ARM_SDK_INDICES
         ]
@@ -201,6 +267,17 @@ class BimanualIK:
     def default_configuration() -> RobotConfiguration:
         return load_default_pose()
 
+    def reset(
+        self,
+        q_sdk: RobotConfiguration | Sequence[float] | None = None,
+    ) -> None:
+        """Reset the temporal arm warm start to a measured configuration."""
+
+        configuration = (
+            self.default_configuration() if q_sdk is None else _configuration(q_sdk)
+        )
+        self._last_q = self.mapping.sdk_to_pyroki(configuration.q_sdk)
+
     def to_pyroki(
         self, q_sdk: RobotConfiguration | Sequence[float]
     ) -> np.ndarray:
@@ -222,6 +299,40 @@ class BimanualIK:
         ]
         return HandPoses(left=poses[0], right=poses[1])
 
+    def forward_upper_body(
+        self,
+        q_sdk: RobotConfiguration | Sequence[float],
+    ) -> UpperBodyPoses:
+        q = self.to_pyroki(q_sdk)
+        fk = np.asarray(self.robot.forward_kinematics(jnp.asarray(q)))
+        torso = Pose(
+            position=fk[self._torso_index, 4:],
+            wxyz=fk[self._torso_index, :4],
+        )
+        hands = tuple(
+            Pose(position=fk[index, 4:], wxyz=fk[index, :4])
+            for index in self._target_indices
+        )
+        return UpperBodyPoses(torso=torso, left=hands[0], right=hands[1])
+
+    def _optimize(
+        self,
+        *,
+        target_wxyz: jax.Array,
+        target_position: jax.Array,
+        rest: jax.Array,
+    ) -> jax.Array:
+        return _solve_jax(
+            self.robot,
+            self.collision,
+            target_wxyz,
+            target_position,
+            jnp.asarray(self._target_indices),
+            rest,
+            jnp.asarray(self._rest_weights),
+            self.config,
+        )
+
     @staticmethod
     def _orientation_error(left: np.ndarray, right: np.ndarray) -> float:
         dot = float(np.clip(abs(np.dot(left, right)), -1.0, 1.0))
@@ -241,15 +352,12 @@ class BimanualIK:
         rest = q_seed.copy()
         rest[self._arm_pyroki_indices] = self._last_q[self._arm_pyroki_indices]
         q_solved = np.array(
-            _solve_jax(
-                self.robot,
-                self.collision,
-                jnp.asarray(np.stack((left.wxyz, right.wxyz))),
-                jnp.asarray(np.stack((left.position, right.position))),
-                jnp.asarray(self._target_indices),
-                jnp.asarray(rest),
-                jnp.asarray(self._rest_weights),
-                self.config,
+            self._optimize(
+                target_wxyz=jnp.asarray(np.stack((left.wxyz, right.wxyz))),
+                target_position=jnp.asarray(
+                    np.stack((left.position, right.position))
+                ),
+                rest=jnp.asarray(rest),
             ),
             dtype=np.float64,
             copy=True,
@@ -335,4 +443,44 @@ class BimanualIK:
             configuration,
             left_delta.apply(base.left),
             right_delta.apply(base.right),
+        )
+
+
+class RealtimeBimanualIK(BimanualIK):
+    """Bounded arm-only solver for latest-only realtime tracker input."""
+
+    def __init__(
+        self,
+        config: RealtimeBimanualSolverConfig = RealtimeBimanualSolverConfig(),
+    ) -> None:
+        if (
+            isinstance(config.max_iterations, bool)
+            or not isinstance(config.max_iterations, int)
+            or config.max_iterations <= 0
+        ):
+            raise ValueError("max_iterations must be a positive integer")
+        super().__init__(config)
+        self.config = config
+        self._arm_mask = np.zeros(
+            len(self.mapping.pyroki_joint_names), dtype=np.float64
+        )
+        self._arm_mask[self._arm_pyroki_indices] = 1.0
+
+    def _optimize(
+        self,
+        *,
+        target_wxyz: jax.Array,
+        target_position: jax.Array,
+        rest: jax.Array,
+    ) -> jax.Array:
+        return _solve_realtime_bimanual_jax(
+            self.robot,
+            self.collision,
+            target_wxyz,
+            target_position,
+            jnp.asarray(self._target_indices),
+            rest,
+            jnp.asarray(self._rest_weights),
+            jnp.asarray(self._arm_mask),
+            self.config,
         )

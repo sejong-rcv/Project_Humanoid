@@ -35,9 +35,11 @@ from igris_pyroki.realtime.transforms import (
     inverse_pose,
     relative_pose,
 )
+from igris_pyroki.realtime.fixed_waist import FixedWaistUpperBodyAdapter
 
 __all__ = [
     "GmrTrackerSource",
+    "FixedWaistUpperBodyAdapter",
     "SDK_GUI_HOME_Q",
     "BenchmarkConfig",
     "LatestSampleMailbox",

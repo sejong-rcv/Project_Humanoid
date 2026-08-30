@@ -11,7 +11,12 @@ from igris_pyroki.workspace import FixedWaistWorkspace
 
 if TYPE_CHECKING:
     from igris_pyroki.gmr import GmrTrajectory, GmrUpperBodyReplay
-    from igris_pyroki.solver import BimanualIK, SolverConfig
+    from igris_pyroki.solver import (
+        BimanualIK,
+        RealtimeBimanualIK,
+        RealtimeBimanualSolverConfig,
+        SolverConfig,
+    )
     from igris_pyroki.upper_body import (
         RealtimeUpperBodyIK,
         RealtimeUpperBodySolverConfig,
@@ -34,6 +39,8 @@ __all__ = [
     "UpperBodyIK",
     "RealtimeUpperBodyIK",
     "RealtimeUpperBodySolverConfig",
+    "RealtimeBimanualIK",
+    "RealtimeBimanualSolverConfig",
     "UpperBodyIKResult",
     "UpperBodyPoses",
     "UpperBodySolverConfig",
@@ -41,10 +48,25 @@ __all__ = [
 
 
 def __getattr__(name: str) -> Any:
-    if name in {"BimanualIK", "SolverConfig"}:
-        from igris_pyroki.solver import BimanualIK, SolverConfig
+    if name in {
+        "BimanualIK",
+        "RealtimeBimanualIK",
+        "RealtimeBimanualSolverConfig",
+        "SolverConfig",
+    }:
+        from igris_pyroki.solver import (
+            BimanualIK,
+            RealtimeBimanualIK,
+            RealtimeBimanualSolverConfig,
+            SolverConfig,
+        )
 
-        return {"BimanualIK": BimanualIK, "SolverConfig": SolverConfig}[name]
+        return {
+            "BimanualIK": BimanualIK,
+            "RealtimeBimanualIK": RealtimeBimanualIK,
+            "RealtimeBimanualSolverConfig": RealtimeBimanualSolverConfig,
+            "SolverConfig": SolverConfig,
+        }[name]
     if name in {
         "RealtimeUpperBodyIK",
         "RealtimeUpperBodySolverConfig",
