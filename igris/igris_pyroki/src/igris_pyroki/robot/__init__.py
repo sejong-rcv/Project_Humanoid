@@ -16,6 +16,12 @@ from igris_pyroki.robot.trajectory import (
     TrajectoryLimits,
     generate_profile,
 )
+from igris_pyroki.robot.trajectory_planner import (
+    ArmJointTrajectory,
+    BimanualTrajectoryPlanner,
+    PlanFailure,
+    PlannedArmTrajectory,
+)
 from igris_pyroki.robot.types import (
     CommandFrame,
     ControlState,
@@ -26,8 +32,10 @@ from igris_pyroki.robot.types import (
 )
 
 __all__ = [
+    "ArmJointTrajectory",
     "BimanualPoseSample",
     "BimanualPoseTrajectory",
+    "BimanualTrajectoryPlanner",
     "CapturedCommandComposer",
     "CommandFrame",
     "ControlState",
@@ -35,6 +43,8 @@ __all__ = [
     "LowStateSnapshot",
     "PreflightConfig",
     "PreflightReport",
+    "PlanFailure",
+    "PlannedArmTrajectory",
     "ProfileKind",
     "ProfileSpec",
     "RealRobotPreflight",
