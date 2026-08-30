@@ -6,6 +6,11 @@ from igris_pyroki.robot.experiment_log import (
     ExperimentRecorder,
     ResultKind,
 )
+from igris_pyroki.robot.motion import (
+    BimanualMotionController,
+    MotionState,
+    MotionStatus,
+)
 from igris_pyroki.robot.preflight import (
     PreflightConfig,
     PreflightReport,
@@ -45,6 +50,7 @@ __all__ = [
     "ArmJointTrajectory",
     "BimanualPoseSample",
     "BimanualPoseTrajectory",
+    "BimanualMotionController",
     "BimanualTrajectoryPlanner",
     "CapturedCommandComposer",
     "CommandFrame",
@@ -54,6 +60,8 @@ __all__ = [
     "ExperimentRecorder",
     "LowCmdSnapshot",
     "LowStateSnapshot",
+    "MotionState",
+    "MotionStatus",
     "PreflightConfig",
     "PreflightReport",
     "PlanFailure",
