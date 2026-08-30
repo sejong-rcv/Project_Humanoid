@@ -230,6 +230,16 @@ latency는 성능 자격 수치로 사용하지 않는다. 성능 측정은 반�
 
 ## Real robot Viser + CycloneDDS
 
+> **현실 로봇 검증 상태 (2026-08-30)**
+>
+> 기존의 제한적인 단일 팔 왕복·3축 translation 및 LowCmd 주기 시험은 별도로
+> 수행됐지만, 아래에 설명한 새 양팔 6-DoF profile과
+> `Plan → Preview play → Execute → Return to capture → Release control` 전체 절차는
+> 아직 현실 로봇에서 수행되지 않았다. 현재 완료된 범위는 단위·통합 테스트와 실제
+> URDF를 사용한 read-only dry-run이다. 따라서 이 절을 실기 검증 완료 또는 운용
+> 승인으로 해석하면 안 된다. 첫 실기 테스트 절차를 통과하기 전에는 해당 브랜치를
+> 병합하거나 VR command 단계로 확장하지 않는다.
+
 `igris-real-viser`는 기존 `igris_c_sdk`의 subscriber와 C++
 `MitCommandStreamer`를 그대로 사용한다. 별도의 Python DDS 구현은 포함하지 않는다.
 기본 실행은 **monitor-only**이므로 LowCmd를 발행하지 않는다.
