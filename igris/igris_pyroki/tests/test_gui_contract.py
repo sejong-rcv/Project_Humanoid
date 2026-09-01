@@ -252,6 +252,82 @@ class GuiContractTest(unittest.TestCase):
         self.assertNotIn("--domain-id", completed.stdout)
         self.assertNotIn("--enable-lowcmd", completed.stdout)
 
+    def test_viser_object_pose_source_copies_pose_and_increments_sequence(self) -> None:
+        from igris_pyroki.gui.object_teleop import ViserObjectPoseSource
+
+        class Marker:
+            position = np.asarray([0.3, -0.1, 0.4])
+            wxyz = np.asarray([1.0, 0.0, 0.0, 0.0])
+
+        times = iter((12.0, 12.01))
+        source = ViserObjectPoseSource(Marker(), clock=lambda: next(times))
+
+        first = source.sample()
+        second = source.sample()
+
+        np.testing.assert_allclose(first.marker.position, [0.3, -0.1, 0.4])
+        np.testing.assert_allclose(first.marker.wxyz, [1.0, 0.0, 0.0, 0.0])
+        self.assertEqual((first.sequence, second.sequence), (1, 2))
+        self.assertEqual((first.source_timestamp_s, second.source_timestamp_s), (12.0, 12.01))
+        self.assertEqual(first.source, "viser")
+
+    def test_object_viewer_places_locks_solves_and_retains_blocked_ghost(self) -> None:
+        from igris_pyroki.gui.object_teleop import ObjectCentricIKViewer
+        from igris_pyroki.object_control import ObjectCentricBimanualIK
+        from igris_pyroki.object_pose import ObjectTeleopState, RigidBimanualGrasp
+        from igris_pyroki.geometry import Pose
+        from igris_pyroki.waist_assist import WaistAssistedBimanualIK
+
+        ik = WaistAssistedBimanualIK()
+        q0 = ik.default_configuration()
+        grasp = RigidBimanualGrasp(
+            Pose([0.0, 0.0, 0.0], [1.0, 0.0, 0.0, 0.0])
+        )
+        controller = ObjectCentricBimanualIK(ik, grasp)
+        viewer = ObjectCentricIKViewer(controller, q0, port=0)
+        try:
+            self.assertIs(controller.grasp.state, ObjectTeleopState.UNLOCKED)
+            self.assertEqual(viewer.status.value, "UNLOCKED")
+            hands = ik.forward(q0)
+            np.testing.assert_allclose(
+                viewer.object_pose.position,
+                0.5 * (hands.left.position + hands.right.position),
+            )
+            self.assertEqual(viewer.box_dimensions_m, (0.30, 0.20, 0.15))
+
+            record = viewer.capture_grasp_lock()
+            self.assertEqual(viewer.status.value, "LOCKED")
+            self.assertEqual(viewer.session.value, str(record.session_id))
+            self.assertTrue(viewer.left_grasp_frame.visible)
+            self.assertTrue(viewer.right_grasp_frame.visible)
+
+            viewer.marker.position = np.asarray(viewer.marker.position) + [
+                0.03,
+                0.0,
+                0.0,
+            ]
+            accepted = viewer.solve_once()
+            self.assertTrue(accepted.success, accepted.reasons)
+            accepted_q = viewer.ghost_configuration.q_sdk.copy()
+
+            viewer.marker.position = np.asarray(viewer.marker.position) + [
+                1.0,
+                0.0,
+                0.0,
+            ]
+            rejected = viewer.solve_once()
+            self.assertFalse(rejected.success)
+            self.assertEqual(viewer.status.value, "OBJECT_IK_BLOCKED")
+            np.testing.assert_array_equal(viewer.ghost_configuration.q_sdk, accepted_q)
+            self.assertIn("reasons=OBJECT_IK_BLOCKED", viewer.diagnostics.value)
+
+            viewer.unlock()
+            self.assertEqual(viewer.status.value, "UNLOCKED")
+            self.assertFalse(viewer.left_grasp_frame.visible)
+            self.assertFalse(viewer.right_grasp_frame.visible)
+        finally:
+            viewer.close()
+
 
 if __name__ == "__main__":
     unittest.main()
