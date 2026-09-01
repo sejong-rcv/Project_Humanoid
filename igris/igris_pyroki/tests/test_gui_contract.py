@@ -12,11 +12,13 @@ class GuiContractTest(unittest.TestCase):
     def test_gui_module_exposes_standalone_viewer(self) -> None:
         from igris_pyroki.gui import (
             BimanualIKViewer,
+            ObjectCentricIKViewer,
             RealtimeBenchmarkViewer,
             VRNeutralViewer,
         )
 
         self.assertTrue(callable(BimanualIKViewer))
+        self.assertTrue(callable(ObjectCentricIKViewer))
         self.assertTrue(callable(RealtimeBenchmarkViewer))
         self.assertTrue(callable(VRNeutralViewer))
 
@@ -270,6 +272,49 @@ class GuiContractTest(unittest.TestCase):
         self.assertEqual((first.sequence, second.sequence), (1, 2))
         self.assertEqual((first.source_timestamp_s, second.source_timestamp_s), (12.0, 12.01))
         self.assertEqual(first.source, "viser")
+
+    def test_object_teleop_cli_help_is_dds_free(self) -> None:
+        environment = os.environ.copy()
+        environment["PYTHONPATH"] = "src"
+        code = "from igris_pyroki.cli import object_teleop_viser; object_teleop_viser()"
+        completed = subprocess.run(
+            [sys.executable, "-c", code, "--help"],
+            check=False,
+            capture_output=True,
+            text=True,
+            env=environment,
+        )
+
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertIn("--port", completed.stdout)
+        self.assertIn("--no-browser", completed.stdout)
+        self.assertIn("--box-dimensions-m", completed.stdout)
+        self.assertIn("DDS-free", completed.stdout)
+        self.assertNotIn("--domain-id", completed.stdout)
+        self.assertNotIn("--enable-lowcmd", completed.stdout)
+
+    def test_object_teleop_cli_rejects_nonpositive_box_dimension(self) -> None:
+        environment = os.environ.copy()
+        environment["PYTHONPATH"] = "src"
+        code = "from igris_pyroki.cli import object_teleop_viser; object_teleop_viser()"
+        completed = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                code,
+                "--box-dimensions-m",
+                "0.30",
+                "0",
+                "0.15",
+            ],
+            check=False,
+            capture_output=True,
+            text=True,
+            env=environment,
+        )
+
+        self.assertEqual(completed.returncode, 2)
+        self.assertIn("positive", completed.stderr)
 
     def test_object_viewer_places_locks_solves_and_retains_blocked_ghost(self) -> None:
         from igris_pyroki.gui.object_teleop import ObjectCentricIKViewer

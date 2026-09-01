@@ -7,6 +7,71 @@ import math
 import time
 
 
+def object_teleop_viser() -> None:
+    """Run the DDS-free object-centric grasp-lock simulation."""
+
+    parser = argparse.ArgumentParser(
+        description=(
+            "DDS-free Viser simulation for virtual ArUco object poses, explicit "
+            "grasp lock, and atomic waist-assisted bimanual IK."
+        ),
+        formatter_class=argparse.ArgumentDefaultsHelpFormatter,
+    )
+    parser.add_argument("--port", type=int, default=8080, help="Viser server port")
+    parser.add_argument(
+        "--no-browser", action="store_true", help="do not open the Viser URL"
+    )
+    parser.add_argument(
+        "--box-dimensions-m",
+        type=float,
+        nargs=3,
+        default=(0.30, 0.20, 0.15),
+        metavar=("X", "Y", "Z"),
+        help="virtual box dimensions in object-frame X/Y/Z",
+    )
+    args = parser.parse_args()
+    if not all(
+        math.isfinite(value) and value > 0.0 for value in args.box_dimensions_m
+    ):
+        parser.error("--box-dimensions-m values must be finite and positive")
+
+    # Parse --help before importing JAX/PyRoki/Viser. No robot transport is used.
+    from igris_pyroki import (
+        ObjectCentricBimanualIK,
+        Pose,
+        RigidBimanualGrasp,
+        WaistAssistedBimanualIK,
+    )
+    from igris_pyroki.gui import ObjectCentricIKViewer
+
+    ik = WaistAssistedBimanualIK()
+    q0 = ik.default_configuration()
+    print("Warming up object-centric IK...", flush=True)
+    ik.warmup(q0)
+    grasp = RigidBimanualGrasp(
+        Pose([0.0, 0.0, 0.0], [1.0, 0.0, 0.0, 0.0])
+    )
+    controller = ObjectCentricBimanualIK(ik, grasp)
+    viewer = ObjectCentricIKViewer(
+        controller,
+        q0,
+        port=args.port,
+        box_dimensions_m=tuple(args.box_dimensions_m),
+    )
+    print(f"Viser: {viewer.url}", flush=True)
+    if not args.no_browser:
+        import webbrowser
+
+        webbrowser.open(viewer.url)
+    try:
+        while True:
+            time.sleep(0.05)
+    except KeyboardInterrupt:
+        print("Object-centric Viser stopped.", flush=True)
+    finally:
+        viewer.close()
+
+
 def waist_assisted_viser() -> None:
     """Run the DDS-free waist-assisted bimanual kinematic preview."""
 

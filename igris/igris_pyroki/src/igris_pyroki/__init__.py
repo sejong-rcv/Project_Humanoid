@@ -30,15 +30,37 @@ if TYPE_CHECKING:
         UpperBodySolverConfig,
     )
     from igris_pyroki.waist_assist import WaistAssistConfig, WaistAssistedBimanualIK
+    from igris_pyroki.object_control import (
+        ObjectCentricBimanualIK,
+        ObjectCentricDiagnostics,
+        ObjectCentricIKResult,
+        ObjectTrackingError,
+    )
+    from igris_pyroki.object_pose import (
+        GraspLockRecord,
+        ObjectPoseSample,
+        ObjectTeleopFault,
+        ObjectTeleopState,
+        RigidBimanualGrasp,
+    )
 
 __all__ = [
     "BimanualIK",
     "FixedWaistWorkspace",
     "HandPoses",
+    "GraspLockRecord",
     "IKResult",
     "Pose",
     "PoseDelta",
+    "ObjectCentricBimanualIK",
+    "ObjectCentricDiagnostics",
+    "ObjectCentricIKResult",
+    "ObjectPoseSample",
+    "ObjectTeleopFault",
+    "ObjectTeleopState",
+    "ObjectTrackingError",
     "RobotConfiguration",
+    "RigidBimanualGrasp",
     "SolverConfig",
     "GmrTrajectory",
     "GmrUpperBodyReplay",
@@ -87,6 +109,47 @@ def __getattr__(name: str) -> Any:
         return {
             "WaistAssistConfig": WaistAssistConfig,
             "WaistAssistedBimanualIK": WaistAssistedBimanualIK,
+        }[name]
+    if name in {
+        "GraspLockRecord",
+        "ObjectPoseSample",
+        "ObjectTeleopFault",
+        "ObjectTeleopState",
+        "RigidBimanualGrasp",
+    }:
+        from igris_pyroki.object_pose import (
+            GraspLockRecord,
+            ObjectPoseSample,
+            ObjectTeleopFault,
+            ObjectTeleopState,
+            RigidBimanualGrasp,
+        )
+
+        return {
+            "GraspLockRecord": GraspLockRecord,
+            "ObjectPoseSample": ObjectPoseSample,
+            "ObjectTeleopFault": ObjectTeleopFault,
+            "ObjectTeleopState": ObjectTeleopState,
+            "RigidBimanualGrasp": RigidBimanualGrasp,
+        }[name]
+    if name in {
+        "ObjectCentricBimanualIK",
+        "ObjectCentricDiagnostics",
+        "ObjectCentricIKResult",
+        "ObjectTrackingError",
+    }:
+        from igris_pyroki.object_control import (
+            ObjectCentricBimanualIK,
+            ObjectCentricDiagnostics,
+            ObjectCentricIKResult,
+            ObjectTrackingError,
+        )
+
+        return {
+            "ObjectCentricBimanualIK": ObjectCentricBimanualIK,
+            "ObjectCentricDiagnostics": ObjectCentricDiagnostics,
+            "ObjectCentricIKResult": ObjectCentricIKResult,
+            "ObjectTrackingError": ObjectTrackingError,
         }[name]
     if name in {
         "RealtimeUpperBodyIK",
