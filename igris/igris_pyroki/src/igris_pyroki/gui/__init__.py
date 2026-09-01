@@ -5,6 +5,7 @@ from igris_pyroki.gui.gmr_replay import GmrReplayViewer
 from igris_pyroki.gui.realtime_benchmark import RealtimeBenchmarkViewer
 from igris_pyroki.gui.real_robot import RealRobotViewer
 from igris_pyroki.gui.vr_neutral import VRNeutralViewer
+from igris_pyroki.gui.waist_assist import WaistAssistedIKViewer
 
 __all__ = [
     "BimanualIKViewer",
@@ -12,4 +13,5 @@ __all__ = [
     "RealtimeBenchmarkViewer",
     "RealRobotViewer",
     "VRNeutralViewer",
+    "WaistAssistedIKViewer",
 ]

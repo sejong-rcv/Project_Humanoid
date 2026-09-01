@@ -39,6 +39,10 @@ class PublicApiTest(unittest.TestCase):
             "UpperBodyIKResult",
             "UpperBodyPoses",
             "UpperBodySolverConfig",
+            "WaistAssistConfig",
+            "WaistAssistDiagnostics",
+            "WaistAssistIKResult",
+            "WaistAssistedBimanualIK",
         }
         self.assertEqual(set(igris_pyroki.__all__), expected)
         environment = os.environ.copy()

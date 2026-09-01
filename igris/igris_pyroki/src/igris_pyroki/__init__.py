@@ -6,7 +6,13 @@ from typing import TYPE_CHECKING, Any
 
 from igris_pyroki.configuration import RobotConfiguration
 from igris_pyroki.geometry import HandPoses, Pose, PoseDelta, UpperBodyPoses
-from igris_pyroki.result import IKResult, UpperBodyDiagnostics, UpperBodyIKResult
+from igris_pyroki.result import (
+    IKResult,
+    UpperBodyDiagnostics,
+    UpperBodyIKResult,
+    WaistAssistDiagnostics,
+    WaistAssistIKResult,
+)
 from igris_pyroki.workspace import FixedWaistWorkspace
 
 if TYPE_CHECKING:
@@ -23,6 +29,7 @@ if TYPE_CHECKING:
         UpperBodyIK,
         UpperBodySolverConfig,
     )
+    from igris_pyroki.waist_assist import WaistAssistConfig, WaistAssistedBimanualIK
 
 __all__ = [
     "BimanualIK",
@@ -44,6 +51,10 @@ __all__ = [
     "UpperBodyIKResult",
     "UpperBodyPoses",
     "UpperBodySolverConfig",
+    "WaistAssistConfig",
+    "WaistAssistDiagnostics",
+    "WaistAssistIKResult",
+    "WaistAssistedBimanualIK",
 ]
 
 
@@ -66,6 +77,16 @@ def __getattr__(name: str) -> Any:
             "RealtimeBimanualIK": RealtimeBimanualIK,
             "RealtimeBimanualSolverConfig": RealtimeBimanualSolverConfig,
             "SolverConfig": SolverConfig,
+        }[name]
+    if name in {"WaistAssistConfig", "WaistAssistedBimanualIK"}:
+        from igris_pyroki.waist_assist import (
+            WaistAssistConfig,
+            WaistAssistedBimanualIK,
+        )
+
+        return {
+            "WaistAssistConfig": WaistAssistConfig,
+            "WaistAssistedBimanualIK": WaistAssistedBimanualIK,
         }[name]
     if name in {
         "RealtimeUpperBodyIK",

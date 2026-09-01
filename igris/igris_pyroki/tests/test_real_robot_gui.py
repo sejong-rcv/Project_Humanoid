@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import unittest
 
 import numpy as np
@@ -182,6 +183,74 @@ class RealRobotGuiTest(unittest.TestCase):
             np.testing.assert_allclose(updates[-1], expected)
             self.assertIn("Measured (LowState)", viewer.visuals.value)
             self.assertIn("Commanded (LowCmd)", viewer.visuals.value)
+        finally:
+            viewer.close()
+
+    def test_imu_axes_follow_torso_mount_in_pelvis_root_model(self) -> None:
+        from igris_pyroki.gui import RealRobotViewer
+
+        session = FakeSession(self.q0)
+        viewer = RealRobotViewer(self.ik, session, port=0)
+        try:
+            self.assertEqual(
+                viewer.imu_frame.name,
+                "/igris/measured/visual/pelvis/waist_follower/waist_frame/torso/imu",
+            )
+            np.testing.assert_allclose(
+                viewer.imu_frame.position,
+                (0.050, 0.0, 0.047),
+                atol=1.0e-12,
+            )
+            np.testing.assert_allclose(
+                viewer.imu_frame.wxyz,
+                (0.7071068, 0.0, 0.7071068, 0.0),
+                atol=1.0e-7,
+            )
+            self.assertTrue(viewer.imu_frame.visible)
+        finally:
+            viewer.close()
+
+    def test_robot_root_tracks_mapped_imu_pitch_and_yaw_with_zero_roll(self) -> None:
+        from igris_pyroki.gui import RealRobotViewer
+
+        session = FakeSession(self.q0)
+        initial_pitch = 0.3
+        initial_yaw = 0.7
+        cp, sp = math.cos(initial_pitch / 2.0), math.sin(initial_pitch / 2.0)
+        cy, sy = math.cos(initial_yaw / 2.0), math.sin(initial_yaw / 2.0)
+        initial_wxyz = [cp * cy, -sp * sy, sp * cy, cp * sy]
+        session.lowstate = LowStateSnapshot(
+            self.q0,
+            1.0,
+            imu_wxyz=initial_wxyz,
+            imu_rpy=[0.0, initial_pitch, initial_yaw],
+        )
+        viewer = RealRobotViewer(self.ik, session, port=0)
+        try:
+            np.testing.assert_allclose(
+                viewer.root.wxyz,
+                initial_wxyz,
+                atol=1.0e-12,
+            )
+            self.assertEqual(tuple(viewer.root.position), (0.0, 0.0, 0.89064))
+
+            current_pitch = -0.2
+            current_yaw = -0.4
+            cp, sp = math.cos(current_pitch / 2.0), math.sin(current_pitch / 2.0)
+            cy, sy = math.cos(current_yaw / 2.0), math.sin(current_yaw / 2.0)
+            current_wxyz = [cp * cy, -sp * sy, sp * cy, cp * sy]
+            session.lowstate = LowStateSnapshot(
+                self.q0,
+                2.0,
+                imu_wxyz=current_wxyz,
+                imu_rpy=[0.0, current_pitch, current_yaw],
+            )
+            viewer.tick()
+            np.testing.assert_allclose(
+                viewer.root.wxyz,
+                current_wxyz,
+                atol=1.0e-12,
+            )
         finally:
             viewer.close()
 

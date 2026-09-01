@@ -7,6 +7,45 @@ import math
 import time
 
 
+def waist_assisted_viser() -> None:
+    """Run the DDS-free waist-assisted bimanual kinematic preview."""
+
+    parser = argparse.ArgumentParser(
+        description=(
+            "DDS-free Viser simulation for arm-first bimanual IK with gentle "
+            "waist yaw and reach-dependent waist pitch assistance."
+        ),
+        formatter_class=argparse.ArgumentDefaultsHelpFormatter,
+    )
+    parser.add_argument("--port", type=int, default=8080, help="Viser server port")
+    parser.add_argument(
+        "--no-browser", action="store_true", help="do not open the Viser URL"
+    )
+    args = parser.parse_args()
+
+    # Parse --help before importing JAX/PyRoki/Viser. No robot transport is used.
+    from igris_pyroki import WaistAssistedBimanualIK
+    from igris_pyroki.gui import WaistAssistedIKViewer
+
+    ik = WaistAssistedBimanualIK()
+    q0 = ik.default_configuration()
+    print("Warming up waist-assisted IK...", flush=True)
+    ik.warmup(q0)
+    viewer = WaistAssistedIKViewer(ik, q0, port=args.port)
+    print(f"Viser: {viewer.url}", flush=True)
+    if not args.no_browser:
+        import webbrowser
+
+        webbrowser.open(viewer.url)
+    try:
+        while True:
+            time.sleep(0.25)
+    except KeyboardInterrupt:
+        print("Waist-assisted Viser stopped.", flush=True)
+    finally:
+        viewer.close()
+
+
 def vr_virtual_bridge() -> None:
     """Publish a trusted GMR trajectory as versioned virtual tracker packets."""
 
@@ -346,6 +385,17 @@ def real_robot_viser() -> None:
     parser.add_argument("--namespace", default="igris_c_IG17")
     parser.add_argument("--lowcmd-topic", default="rt/lowcmd")
     parser.add_argument("--lowstate-topic", default="rt/lowstate")
+    parser.add_argument(
+        "--imu-mount-rpy-deg",
+        type=float,
+        nargs=3,
+        metavar=("ROLL", "PITCH", "YAW"),
+        default=(0.0, 90.0, 0.0),
+        help=(
+            "torso-to-IMU fixed mount used to recover the pelvis root from "
+            "LowState IMU orientation"
+        ),
+    )
     parser.add_argument("--port", type=int, default=8080)
     parser.add_argument(
         "--rate-hz", type=float, default=100.0,
@@ -405,6 +455,8 @@ def real_robot_viser() -> None:
         parser.error("--plan-orientation-residual-rad must be in (0, 0.05]")
     if not 0.0 < args.return_tolerance_rad <= 0.01:
         parser.error("--return-tolerance-rad must be in (0, 0.01]")
+    if not all(math.isfinite(value) for value in args.imu_mount_rpy_deg):
+        parser.error("--imu-mount-rpy-deg values must be finite")
 
     # Parse --help before importing the Python-3.12-only native SDK.
     from igris_pyroki import BimanualIK
@@ -440,11 +492,25 @@ def real_robot_viser() -> None:
     print("Warming up fixed-waist IK...", flush=True)
     ik.warmup(ik.default_configuration())
 
+    roll, pitch, yaw = (
+        math.radians(value) / 2.0 for value in args.imu_mount_rpy_deg
+    )
+    cr, sr = math.cos(roll), math.sin(roll)
+    cp, sp = math.cos(pitch), math.sin(pitch)
+    cy, sy = math.cos(yaw), math.sin(yaw)
+    imu_mount_wxyz = (
+        cr * cp * cy + sr * sp * sy,
+        sr * cp * cy - cr * sp * sy,
+        cr * sp * cy + sr * cp * sy,
+        cr * cp * sy - sr * sp * cy,
+    )
+
     transport = IgrisSdkTransport(
         args.domain_id,
         args.namespace,
         lowcmd_topic=args.lowcmd_topic,
         lowstate_topic=args.lowstate_topic,
+        imu_mount_wxyz=imu_mount_wxyz,
         rate_hz=args.rate_hz,
     )
     session = RealRobotSession(

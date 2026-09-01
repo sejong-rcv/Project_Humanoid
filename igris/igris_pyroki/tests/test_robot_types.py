@@ -76,6 +76,8 @@ class RobotTypesTest(unittest.TestCase):
 
         state = LowStateSnapshot(np.arange(31), received_at_s=2.0)
         self.assertFalse(state.q_joint.flags.writeable)
+        self.assertIsNone(state.imu_wxyz)
+        self.assertIsNone(state.imu_rpy)
         with self.assertRaises(ValueError):
             LowStateSnapshot(np.full(31, np.inf), received_at_s=2.0)
 
@@ -85,6 +87,35 @@ class RobotTypesTest(unittest.TestCase):
         self.assertFalse(frame.kp.flags.writeable)
         with self.assertRaises(ValueError):
             CommandFrame(np.zeros(30), np.zeros(31), np.zeros(31), np.zeros(31), np.zeros(31))
+
+    def test_lowstate_owns_and_validates_optional_imu_orientation(self) -> None:
+        from igris_pyroki.robot import LowStateSnapshot
+
+        quaternion = np.array([2.0, 0.0, 0.0, 0.0])
+        rpy = np.array([0.1, -0.2, 0.3])
+        state = LowStateSnapshot(
+            np.arange(31),
+            received_at_s=2.0,
+            imu_wxyz=quaternion,
+            imu_rpy=rpy,
+        )
+        quaternion[:] = 7.0
+        rpy[:] = 7.0
+
+        np.testing.assert_allclose(state.imu_wxyz, [1.0, 0.0, 0.0, 0.0])
+        np.testing.assert_allclose(state.imu_rpy, [0.1, -0.2, 0.3])
+        self.assertFalse(state.imu_wxyz.flags.writeable)
+        self.assertFalse(state.imu_rpy.flags.writeable)
+
+        for kwargs in (
+            {"imu_wxyz": [1.0, 0.0, 0.0]},
+            {"imu_wxyz": [0.0, 0.0, 0.0, 0.0]},
+            {"imu_wxyz": [np.nan, 0.0, 0.0, 0.0]},
+            {"imu_rpy": [0.0, 0.0]},
+            {"imu_rpy": [0.0, np.inf, 0.0]},
+        ):
+            with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
+                LowStateSnapshot(np.arange(31), received_at_s=2.0, **kwargs)
 
     def test_control_config_rejects_nonpositive_limits(self) -> None:
         from igris_pyroki.robot import RobotControlConfig

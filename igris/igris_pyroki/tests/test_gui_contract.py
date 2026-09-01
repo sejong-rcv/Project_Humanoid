@@ -82,6 +82,7 @@ class GuiContractTest(unittest.TestCase):
         for option in (
             "--domain-id",
             "--namespace",
+            "--imu-mount-rpy-deg",
             "--enable-lowcmd",
             "--lowstate-timeout-s",
             "--stream-echo-timeout-s",
@@ -101,6 +102,12 @@ class GuiContractTest(unittest.TestCase):
             self.assertIn(option, completed.stdout)
         self.assertIn("monitor-only", completed.stdout)
         self.assertIn("default: 100", completed.stdout)
+        self.assertNotIn("--imu-topic", completed.stdout)
+        self.assertIn("LowState IMU", completed.stdout)
+        self.assertRegex(
+            completed.stdout,
+            r"default: \(0\.0,\s+90\.0, 0\.0\)",
+        )
 
     def test_real_robot_preflight_help_is_explicitly_read_only(self) -> None:
         environment = os.environ.copy()
@@ -156,6 +163,64 @@ class GuiContractTest(unittest.TestCase):
             self.assertTrue(result.success, result.reasons)
         finally:
             viewer.close()
+
+    def test_waist_assisted_viewer_solves_and_reports_assistance(self) -> None:
+        import igris_pyroki.gui as gui
+        from igris_pyroki import WaistAssistedBimanualIK
+
+        viewer_type = getattr(gui, "WaistAssistedIKViewer", None)
+        self.assertIsNotNone(
+            viewer_type, "WaistAssistedIKViewer must be publicly exported"
+        )
+        ik = WaistAssistedBimanualIK()
+        viewer = viewer_type(ik, ik.default_configuration(), port=0)
+        try:
+            result = viewer.solve_once()
+            self.assertTrue(result.success, result.reasons)
+            self.assertIn("reach=", viewer.diagnostics.value)
+            self.assertIn("pitch assist=", viewer.diagnostics.value)
+            self.assertIn("waist yaw=", viewer.diagnostics.value)
+            self.assertIn("waist pitch=", viewer.diagnostics.value)
+        finally:
+            viewer.close()
+
+    def test_waist_assisted_viewer_does_not_hard_block_fixed_waist_bounds(self) -> None:
+        from igris_pyroki import Pose, WaistAssistedBimanualIK
+        from igris_pyroki.gui import WaistAssistedIKViewer
+
+        ik = WaistAssistedBimanualIK()
+        viewer = WaistAssistedIKViewer(ik, ik.default_configuration(), port=0)
+        try:
+            viewer.left.position = np.asarray(viewer.left.position) + [0.0, -0.35, 0.0]
+            workspace = ik.workspace.check(
+                Pose(viewer.left.position, viewer.left.wxyz),
+                Pose(viewer.right.position, viewer.right.wxyz),
+            )
+            result = viewer.solve_once()
+
+            self.assertFalse(workspace.accepted)
+            self.assertNotEqual(viewer.status.value, "WORKSPACE_BLOCKED")
+            self.assertIn("fixed-waist workspace=advisory", viewer.diagnostics.value)
+        finally:
+            viewer.close()
+
+    def test_waist_assisted_cli_help_is_dds_free(self) -> None:
+        environment = os.environ.copy()
+        environment["PYTHONPATH"] = "src"
+        code = "from igris_pyroki.cli import waist_assisted_viser; waist_assisted_viser()"
+        completed = subprocess.run(
+            [sys.executable, "-c", code, "--help"],
+            check=False,
+            capture_output=True,
+            text=True,
+            env=environment,
+        )
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertIn("--port", completed.stdout)
+        self.assertIn("--no-browser", completed.stdout)
+        self.assertIn("DDS-free", completed.stdout)
+        self.assertNotIn("--domain-id", completed.stdout)
+        self.assertNotIn("--enable-lowcmd", completed.stdout)
 
 
 if __name__ == "__main__":

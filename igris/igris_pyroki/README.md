@@ -321,11 +321,18 @@ extension은 현재 Python 3.12 ABI이므로 일반 Python 3.13 환경과 혼용
   - 공통 chest 이동이 wrist target에서 상쇄되고 좌·우 translation/rotation 방향과
     크기가 의도와 일치하는지 확인한다.
 - [ ] **LowState 기반 read-only 현실 로봇 preview**
-  - Python 3.12 SDK 환경에서 `--robot-source sdk`로 실행하고 solid measured robot이
-    실제 LowState를 반영하는지 확인한다.
-  - amber IK와 blue generated ghost만 움직이며 LowCmd publisher·streamer가 생성되지
-    않음을 로그와 DDS 관찰로 확인한다.
-  - neutral 이탈, tracker timeout, serial/session 변경과 IK 실패가 자동 복귀 없이
+  - [x] Python 3.12 SDK 환경에서 solid measured robot의 관절이 실제 LowState를
+    반영하는지 확인했다.
+  - [ ] `rt/lowstate`의 내장 `LowState.imu_state().quaternion()`으로 호이스트 상태의
+    전신 root 기울기가 실제 로봇과 지속적으로 일치하는지 확인한다. 내장 `rpy()`는
+    실측상 degree이므로 직접 사용하지 않고 quaternion에서 radian 회전을 계산한다.
+    pelvis-root 모델에서는 torso 기준 IMU의 고정 장착 회전 `(0°, 90°, 0°)`과 현재
+    waist pitch/roll/yaw 회전을 원시 IMU quaternion에서 역으로 제거해 pelvis 자세를
+    복원한다. IMU z에서 관측되는 yaw drift는 현재 그대로 표시하며, 실제 호이스트
+    자세와의 지속 일치 여부가 확인되기 전까지 이 항목은 완료로 표시하지 않는다.
+  - [ ] `--robot-source sdk` VR preview에서 amber IK와 blue generated ghost만 움직이며
+    LowCmd publisher·streamer가 생성되지 않음을 로그와 DDS 관찰로 확인한다.
+  - [ ] neutral 이탈, tracker timeout, serial/session 변경과 IK 실패가 자동 복귀 없이
     fault-lock되는지 시험한다.
 - [ ] **기존 양팔 trajectory의 현실 로봇 안전 gate 완료**
   - 아래 `첫 실기 테스트 순서`에 따라 preflight, 무부하 Activate, 작은 단일 팔 이동,
@@ -390,6 +397,15 @@ publisher discovery와 발행을 동시에 시작해 discovery 지연을
 `stream_deadline_misses`로 잘못 포함한다. `prepare`가 없다는 runtime error가 나면
 `igris_c_sdk_public/python_compat` wheel을 Python 3.12로 다시 빌드·설치해야 한다.
 
+전신 root 자세 preview는 이미 수신 중인 `rt/lowstate`의 내장
+`LowState.imu_state().quaternion()`을 사용한다. 별도 `IMUStateSubscriber`나
+`rt/imu_state` subscription은 필요하지 않다. 내장 `rpy()`는 단위가 degree인 반면
+Viser는 radian을 사용하므로 직접 전달하지 않는다. 원시 orientation은 torso에 장착된
+IMU frame 기준이므로 기본 장착 회전 `--imu-mount-rpy-deg 0 90 0`과 LowState의 현재
+waist pitch/roll/yaw를 역변환해 pelvis root quaternion을 계산한다. IMU z의 yaw drift는
+현재 제거하거나 neutral 기준으로 고정하지 않고 그대로 표시한다. D435 IMU는 camera
+mount 때문에 robot body root의 fallback으로 사용하지 않는다.
+
 ```bash
 cd /home/tjkim/workspaces/Project2026.Humanoid/igris/igris_c_sdk_public/python
 pixi run python -m pip install -e \
@@ -401,7 +417,8 @@ export LD_LIBRARY_PATH="$PWD/.pixi/envs/default/lib${LD_LIBRARY_PATH:+:$LD_LIBRA
 
 pixi run igris-real-viser \
   --domain-id 0 \
-  --namespace igris_c_IG17
+  --namespace igris_c_IG17 \
+  --imu-mount-rpy-deg 0 90 0
 ```
 
 명령 모드를 의도적으로 허용할 때만 `--enable-lowcmd`를 추가한다.

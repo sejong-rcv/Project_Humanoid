@@ -88,10 +88,22 @@ class LowCmdSnapshot:
 class LowStateSnapshot:
     q_joint: np.ndarray
     received_at_s: float
+    imu_wxyz: np.ndarray | None = None
+    imu_rpy: np.ndarray | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "q_joint", _finite_vector(self.q_joint, 31, "q_joint"))
         object.__setattr__(self, "received_at_s", _timestamp(self.received_at_s, "received_at_s"))
+        if self.imu_wxyz is not None:
+            quaternion = _finite_vector(self.imu_wxyz, 4, "imu_wxyz")
+            norm = float(np.linalg.norm(quaternion))
+            if norm <= 1.0e-12:
+                raise ValueError("imu_wxyz must have non-zero norm")
+            quaternion = np.array(quaternion / norm, dtype=np.float64, copy=True)
+            quaternion.setflags(write=False)
+            object.__setattr__(self, "imu_wxyz", quaternion)
+        if self.imu_rpy is not None:
+            object.__setattr__(self, "imu_rpy", _finite_vector(self.imu_rpy, 3, "imu_rpy"))
 
 
 @dataclass(frozen=True)

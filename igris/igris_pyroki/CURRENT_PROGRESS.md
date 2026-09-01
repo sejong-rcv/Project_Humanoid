@@ -1,0 +1,104 @@
+# IGRIS PyRoki Current Progress
+
+Snapshot date: 2026-09-01
+Development branch: `feat/igris-real-viser`
+
+## Current implemented path
+
+The latest simulation-only manipulation path is:
+
+```text
+left/right 6D wrist targets
+  -> arm-first bimanual PyRoki IK
+  -> gentle waist-yaw following
+  -> reach-dependent waist-pitch assistance
+  -> SDK-order q
+  -> DDS-free Viser kinematic ghost
+```
+
+- The arm-only stage is solved before waist pitch is recruited.
+- Waist yaw responds to small common hand-turn motion with a conservative follow gain.
+- Waist pitch assistance is zero through a `0.75` arm-reach ratio and transitions
+  smoothly to full assistance at `0.90`.
+- Waist roll, both legs, neck, and gripper joints remain fixed to the input
+  configuration.
+- The old fixed-waist workspace is advisory in this mode. Joint limits,
+  self-collision, and hand-pose residuals determine `SOLVED` versus `IK_BLOCKED`.
+- `igris-waist-assisted-viser` does not construct CycloneDDS, a LowCmd writer,
+  MuJoCo dynamics, or a real-robot session.
+
+Run the current preview with:
+
+```bash
+igris-waist-assisted-viser
+```
+
+or without opening a browser:
+
+```bash
+igris-waist-assisted-viser --no-browser --port 8080
+```
+
+## Real-robot preparation already present on this branch
+
+- The guarded Viser real-robot workflow starts monitor-only and requires explicit
+  activation before LowCmd publication.
+- Measured joint state is read from LowState and displayed on the solid robot.
+- Pelvis-root visualization can use the embedded LowState IMU quaternion while
+  removing current waist rotation and the configured torso-to-IMU mount.
+- SDK/URDF joint routing remains name-based because waist joint order differs
+  between the two representations.
+
+These items are preparation and software-level validation. They do not constitute
+completed real-robot validation for the new waist-assisted controller.
+
+## Not implemented in the current waist-assisted path
+
+The following intended stack is a roadmap, not the present implementation:
+
+```text
+object task
+  -> grasp-constrained bimanual IK
+  -> torque-aware nullspace optimization
+  -> rate / acceleration / increment limits
+  -> q_des, dq_des, tau_ff
+  -> joint PD or MIT control
+```
+
+Specifically:
+
+- There is no object pose plus fixed left/right grasp-transform layer yet.
+- The current waist behavior is reach/hand-motion based; it is not torque-aware
+  and does not compute torque margins, `J^T F`, or a nullspace torque objective.
+- The DDS-free Viser path produces kinematic joint positions only. Existing
+  MuJoCo PD utilities and real LowCmd `q/dq/tau/kp/kd` transport are separate
+  paths and are not connected to this controller.
+- Live VR/VIVE input has not been connected to this waist-assisted path.
+- The new waist-assisted path has not been executed on the physical robot.
+
+## Verification boundary
+
+Focused tests cover:
+
+- pitch-assistance blending at the `0.75` and `0.90` reach thresholds;
+- small-motion waist-yaw recruitment;
+- exact preservation of waist roll, legs, and neck;
+- removal of the invalid fixed-waist hard gate in the waist-assisted viewer;
+- DDS-free CLI help and Viser startup/diagnostics contracts;
+- LowState IMU conversion and guarded real-robot GUI contracts.
+
+The full 259-test suite contains a long bimanual trajectory dry-run that exceeds
+the current command runner's single-call wait window. Relevant suites are run in
+bounded groups and their exact results must be recorded at each handoff.
+
+## Next recommended design step
+
+Keep this commit as the kinematic baseline. Before changing the controller,
+define the object-task contract:
+
+1. Object pose frame and command source.
+2. Fixed object-to-left-grasp and object-to-right-grasp transforms.
+3. Primary rigid-grasp residuals and acceptable translation/orientation errors.
+4. Torque model, torque-margin definition, and nullspace priority.
+5. MuJoCo acceptance using the actual joint PD/MIT loop before any physical
+   robot command path is enabled.

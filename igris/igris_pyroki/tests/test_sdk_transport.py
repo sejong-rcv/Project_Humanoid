@@ -1,12 +1,30 @@
 from __future__ import annotations
 
 import importlib
+import math
 import unittest
 from unittest import mock
 
 import numpy as np
 
 from igris_pyroki.robot import CommandFrame
+
+
+def multiply_wxyz(left, right):
+    lw, lx, ly, lz = left
+    rw, rx, ry, rz = right
+    return (
+        lw * rw - lx * rx - ly * ry - lz * rz,
+        lw * rx + lx * rw + ly * rz - lz * ry,
+        lw * ry - lx * rz + ly * rw + lz * rx,
+        lw * rz + lx * ry - ly * rx + lz * rw,
+    )
+
+
+def axis_angle_wxyz(axis, angle):
+    half = angle / 2.0
+    scale = math.sin(half)
+    return (math.cos(half), *(scale * value for value in axis))
 
 
 class ScalarField:
@@ -74,9 +92,42 @@ class FakeJoint:
         return self._q
 
 
+class FakeImu:
+    def __init__(
+        self,
+        quaternion=(0.9, 0.1, 0.2, 0.3),
+        rpy=(0.1, -0.2, 0.7),
+    ) -> None:
+        self._quaternion = quaternion
+        self._rpy = rpy
+
+    def quaternion(self):
+        return self._quaternion
+
+    def rpy(self):
+        return self._rpy
+
+
 class FakeLowState:
     def joint_state(self):
         return [FakeJoint(index) for index in range(31)]
+
+    def imu_state(self):
+        pelvis_to_torso = multiply_wxyz(
+            multiply_wxyz(
+                axis_angle_wxyz((0.0, -1.0, 0.0), 0.2),
+                axis_angle_wxyz((-1.0, 0.0, 0.0), 0.1),
+            ),
+            axis_angle_wxyz((0.0, 0.0, -1.0), 0.0),
+        )
+        half_sqrt = math.sqrt(0.5)
+        return FakeImu(
+            quaternion=multiply_wxyz(
+                pelvis_to_torso,
+                (half_sqrt, 0.0, half_sqrt, 0.0),
+            ),
+            rpy=(9.0, 9.0, 9.0),
+        )
 
 
 class FakeSubscriber:
@@ -163,6 +214,7 @@ class FakeSdkModule:
         self.channel = FakeChannel()
         self.lowcmd_subscribers: list[FakeSubscriber] = []
         self.lowstate_subscribers: list[FakeSubscriber] = []
+        self.imu_subscribers: list[FakeSubscriber] = []
         self.streamers: list[FakeStreamer] = []
 
         owner = self
@@ -182,6 +234,11 @@ class FakeSdkModule:
                 super().__init__(topic, qos)
                 owner.lowstate_subscribers.append(self)
 
+        class IMUStateSubscriber(FakeSubscriber):
+            def __init__(self, topic, qos):
+                super().__init__(topic, qos)
+                owner.imu_subscribers.append(self)
+
         class MitCommandStreamer(FakeStreamer):
             def __init__(self, topic, qos, rate_hz):
                 super().__init__(topic, qos, rate_hz)
@@ -190,6 +247,7 @@ class FakeSdkModule:
         self.ChannelFactory = ChannelFactory
         self.LowCmdSubscriber = LowCmdSubscriber
         self.LowStateSubscriber = LowStateSubscriber
+        self.IMUStateSubscriber = IMUStateSubscriber
         self.MitCommandStreamer = MitCommandStreamer
 
 
@@ -229,6 +287,13 @@ class SdkTransportTest(unittest.TestCase):
         np.testing.assert_array_equal(commands[0].q, np.arange(31))
         np.testing.assert_array_equal(commands[0].kd, np.arange(31) + 400.0)
         np.testing.assert_allclose(states[0].q_joint, np.arange(31) / 10.0)
+        np.testing.assert_allclose(
+            states[0].imu_wxyz, [1.0, 0.0, 0.0, 0.0], atol=1.0e-12
+        )
+        np.testing.assert_allclose(
+            states[0].imu_rpy, [0.0, 0.0, 0.0], atol=1.0e-12
+        )
+        self.assertEqual(sdk.imu_subscribers, [])
 
         transport.prepare_stream(frame(), command_timeout_s=0.25)
         streamer = sdk.streamers[0]
@@ -282,6 +347,95 @@ class SdkTransportTest(unittest.TestCase):
         self.assertEqual(sdk.lowstate_subscribers[0].stop_count, 1)
         self.assertEqual(sdk.streamers[0].stop_count, 1)
         self.assertEqual(sdk.channel.release_count, 1)
+
+    def test_invalid_embedded_imu_does_not_drop_lowstate_joint_sample(self) -> None:
+        from igris_pyroki.robot.sdk_transport import IgrisSdkTransport
+
+        class InvalidImuLowState(FakeLowState):
+            def imu_state(self):
+                return FakeImu(quaternion=(0.0, 0.0, 0.0, 0.0))
+
+        sdk = FakeSdkModule()
+        states = []
+        transport = IgrisSdkTransport(
+            0,
+            "igris_c_IG17",
+            sdk_module=sdk,
+        )
+        transport.start(lambda _command: None, states.append)
+
+        sdk.lowstate_subscribers[0].emit(InvalidImuLowState())
+
+        self.assertEqual(len(states), 1)
+        np.testing.assert_allclose(states[0].q_joint, np.arange(31) / 10.0)
+        self.assertIsNone(states[0].imu_wxyz)
+        self.assertIsNone(states[0].imu_rpy)
+        transport.close()
+
+    def test_torso_imu_mount_is_removed_for_level_pelvis(self) -> None:
+        from igris_pyroki.robot.sdk_transport import IgrisSdkTransport
+
+        class LevelMountedImuLowState(FakeLowState):
+            def joint_state(self):
+                return [FakeJoint(0) for _ in range(31)]
+
+            def imu_state(self):
+                half_sqrt = math.sqrt(0.5)
+                return FakeImu(quaternion=(half_sqrt, 0.0, half_sqrt, 0.0))
+
+        sdk = FakeSdkModule()
+        states = []
+        transport = IgrisSdkTransport(0, "igris_c_IG17", sdk_module=sdk)
+        transport.start(lambda _command: None, states.append)
+
+        sdk.lowstate_subscribers[0].emit(LevelMountedImuLowState())
+
+        np.testing.assert_allclose(states[0].imu_wxyz, [1.0, 0.0, 0.0, 0.0])
+        np.testing.assert_allclose(states[0].imu_rpy, [0.0, 0.0, 0.0])
+        transport.close()
+
+    def test_recovers_pelvis_orientation_after_removing_waist_and_mount(self) -> None:
+        from igris_pyroki.robot.sdk_transport import IgrisSdkTransport
+
+        pelvis = multiply_wxyz(
+            axis_angle_wxyz((0.0, 0.0, 1.0), 0.4),
+            axis_angle_wxyz((0.0, 1.0, 0.0), -0.2),
+        )
+        waist_yaw, waist_roll, waist_pitch = 0.3, -0.1, 0.2
+        pelvis_to_torso = multiply_wxyz(
+            multiply_wxyz(
+                axis_angle_wxyz((0.0, -1.0, 0.0), waist_pitch),
+                axis_angle_wxyz((-1.0, 0.0, 0.0), waist_roll),
+            ),
+            axis_angle_wxyz((0.0, 0.0, -1.0), waist_yaw),
+        )
+        half_sqrt = math.sqrt(0.5)
+        raw_imu = multiply_wxyz(
+            multiply_wxyz(pelvis, pelvis_to_torso),
+            (half_sqrt, 0.0, half_sqrt, 0.0),
+        )
+
+        class PelvisPoseLowState(FakeLowState):
+            def joint_state(self):
+                joints = [FakeJoint(0) for _ in range(31)]
+                joints[0]._q = waist_yaw
+                joints[1]._q = waist_roll
+                joints[2]._q = waist_pitch
+                return joints
+
+            def imu_state(self):
+                return FakeImu(quaternion=raw_imu)
+
+        sdk = FakeSdkModule()
+        states = []
+        transport = IgrisSdkTransport(0, "igris_c_IG17", sdk_module=sdk)
+        transport.start(lambda _command: None, states.append)
+
+        sdk.lowstate_subscribers[0].emit(PelvisPoseLowState())
+
+        np.testing.assert_allclose(states[0].imu_wxyz, pelvis, atol=1.0e-12)
+        np.testing.assert_allclose(states[0].imu_rpy, [0.0, -0.2, 0.4], atol=1.0e-12)
+        transport.close()
 
     def test_stop_stream_releases_only_writer_and_keeps_subscribers(self) -> None:
         from igris_pyroki.robot.sdk_transport import IgrisSdkTransport

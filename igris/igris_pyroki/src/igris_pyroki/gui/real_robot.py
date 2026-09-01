@@ -73,12 +73,20 @@ class RealRobotViewer:
 
         self.server = viser.ViserServer(port=self.port)
         self.server.scene.add_grid("/ground", width=3.0, height=3.0)
-        self.server.scene.add_frame(
+        self.root = self.server.scene.add_frame(
             "/igris", position=(0.0, 0.0, 0.89064), show_axes=False
         )
         visual_urdf = load_pyroki_urdf(load_meshes=True)
         self.actual = ViserUrdf(
             self.server, visual_urdf, root_node_name="/igris/measured"
+        )
+        self.imu_frame = self.server.scene.add_frame(
+            "/igris/measured/visual/pelvis/waist_follower/waist_frame/torso/imu",
+            position=(0.050, 0.0, 0.047),
+            wxyz=(0.7071068, 0.0, 0.7071068, 0.0),
+            axes_length=0.12,
+            axes_radius=0.006,
+            show_axes=True,
         )
         self.ghost = viser_urdf_with_rgba(
             ViserUrdf,
@@ -399,6 +407,23 @@ class RealRobotViewer:
         self.right.position, self.right.wxyz = current.right.position, current.right.wxyz
         self.solve_once()
 
+    def _update_root_orientation(self, imu_rpy: np.ndarray | None) -> None:
+        if imu_rpy is None:
+            return
+        roll, pitch, yaw = (float(value) for value in imu_rpy)
+        half_roll = roll / 2.0
+        half_pitch = pitch / 2.0
+        half_yaw = yaw / 2.0
+        cr, sr = math.cos(half_roll), math.sin(half_roll)
+        cp, sp = math.cos(half_pitch), math.sin(half_pitch)
+        cy, sy = math.cos(half_yaw), math.sin(half_yaw)
+        self.root.wxyz = (
+            cr * cp * cy + sr * sp * sy,
+            sr * cp * cy - cr * sp * sy,
+            cr * sp * cy + sr * cp * sy,
+            cr * cp * sy - sr * sp * cy,
+        )
+
     def tick(self) -> None:
         self.session.poll()
         if self.motion is not None:
@@ -406,6 +431,7 @@ class RealRobotViewer:
         status = self.session.status()
         state = self.session.latest_lowstate()
         if state is not None:
+            self._update_root_orientation(state.imu_rpy)
             self.actual.update_cfg(
                 self.ik.to_pyroki(RobotConfiguration.from_sdk(state.q_joint))
             )
