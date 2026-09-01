@@ -1,6 +1,6 @@
 # IGRIS PyRoki Current Progress
 
-Snapshot date: 2026-09-01
+Snapshot date: 2026-09-02
 Development branch: `feat/igris-palm-facing`
 
 ## Current implemented path
@@ -47,6 +47,41 @@ or without opening a browser:
 igris-waist-assisted-viser --no-browser --port 8080
 ```
 
+## Object-centric grasp-lock simulation
+
+The ideal-pose object path is now:
+
+```text
+Viser virtual ArUco marker pose
+  -> marker-to-object transform
+  -> explicit Capture grasp & lock
+  -> fixed object-to-left/right-hand transforms
+  -> atomic waist-assisted bimanual IK
+  -> left/right reconstructed object and closure diagnostics
+  -> DDS-free Viser kinematic ghost
+```
+
+- `Place object between palms` initializes a robot-aligned virtual box at the
+  midpoint of the current FK hands.
+- `Capture grasp & lock` records the current object-to-hand transforms. Locked
+  solves disable the palm-facing rewrite so these captured transforms remain
+  authoritative.
+- Both hands are generated from one object sample and accepted atomically.
+  Rejected IK keeps the last accepted blue ghost and reports
+  `OBJECT_IK_BLOCKED`; invalid ordering/session state produces `FAULT_LOCKED`.
+- Each actual solved hand independently reconstructs the object pose. Left,
+  right, and bimanual closure translation/orientation errors are reported.
+- Deterministic ideal-pose profiles validate X/Y/Z translation, roll/pitch/yaw,
+  combined motion, round trip, and atomic unreachable rejection. From the home
+  grasp, verified downward translation is `-0.010 m` and verified roll is
+  `+/-0.03 rad`; larger tested values exceeded unchanged solver residual gates.
+
+Run the object-centric preview with:
+
+```bash
+igris-object-teleop-viser --no-browser --port 8080
+```
+
 ## Real-robot preparation already present on this branch
 
 - The guarded Viser real-robot workflow starts monitor-only and requires explicit
@@ -60,13 +95,12 @@ igris-waist-assisted-viser --no-browser --port 8080
 These items are preparation and software-level validation. They do not constitute
 completed real-robot validation for the new waist-assisted controller.
 
-## Not implemented in the current waist-assisted path
+## Not implemented in the current object-centric path
 
 The following intended stack is a roadmap, not the present implementation:
 
 ```text
-object task
-  -> grasp-constrained bimanual IK
+object task and grasp-constrained bimanual IK  [implemented kinematically]
   -> torque-aware nullspace optimization
   -> rate / acceleration / increment limits
   -> q_des, dq_des, tau_ff
@@ -75,14 +109,14 @@ object task
 
 Specifically:
 
-- There is no object pose plus fixed left/right grasp-transform layer yet.
 - The current waist behavior is reach/hand-motion based; it is not torque-aware
   and does not compute torque margins, `J^T F`, or a nullspace torque objective.
 - The DDS-free Viser path produces kinematic joint positions only. Existing
   MuJoCo PD utilities and real LowCmd `q/dq/tau/kp/kd` transport are separate
   paths and are not connected to this controller.
-- Live VR/VIVE input has not been connected to this waist-assisted path.
-- The new waist-assisted path has not been executed on the physical robot.
+- OpenCV ArUco, camera calibration, marker latency/noise/dropout, physical
+  contact, gripper force, and live VR/VIVE input have not been connected.
+- The object-centric path has not been executed on the physical robot.
 
 ## Verification boundary
 
@@ -95,6 +129,8 @@ Focused tests cover:
 - local `+X` palm-normal alignment, minimum-separation disablement, GUI weight
   ramp, palm-angle error, and hand-separation diagnostics;
 - DDS-free CLI help and Viser startup/diagnostics contracts;
+- grasp-lock capture, ordered object samples, atomic rejection, reconstructed
+  object/closure metrics, and ideal object-motion profiles;
 - LowState IMU conversion and guarded real-robot GUI contracts.
 
 The full 259-test suite contains a long bimanual trajectory dry-run that exceeds
@@ -103,12 +139,10 @@ bounded groups and their exact results must be recorded at each handoff.
 
 ## Next recommended design step
 
-Keep this commit as the kinematic baseline. Before changing the controller,
-define the object-task contract:
+Keep this implementation as the ideal-pose kinematic baseline. Next define:
 
-1. Object pose frame and command source.
-2. Fixed object-to-left-grasp and object-to-right-grasp transforms.
-3. Primary rigid-grasp residuals and acceptable translation/orientation errors.
-4. Torque model, torque-margin definition, and nullspace priority.
-5. MuJoCo acceptance using the actual joint PD/MIT loop before any physical
+1. ArUco camera calibration and marker-to-object measurement procedure.
+2. Pose latency, jitter, noise, dropout, timeout, and filter acceptance.
+3. Torque model, torque-margin definition, and nullspace priority.
+4. MuJoCo acceptance using the actual joint PD/MIT loop before any physical
    robot command path is enabled.
