@@ -190,3 +190,10 @@ class RigidBimanualGrasp:
         self.record = None
         self._last_sequence = None
         self.state = ObjectTeleopState.UNLOCKED
+
+    def fault(self, reason: str) -> ObjectTeleopFault:
+        """Enter fault-lock explicitly for a controller-level session fault."""
+
+        fault = ObjectTeleopFault(reason)
+        self.state = ObjectTeleopState.FAULT_LOCKED
+        return fault
