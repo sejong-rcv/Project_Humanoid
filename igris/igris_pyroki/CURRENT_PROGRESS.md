@@ -1,7 +1,7 @@
 # IGRIS PyRoki Current Progress
 
 Snapshot date: 2026-09-01
-Development branch: `feat/igris-real-viser`
+Development branch: `feat/igris-palm-facing`
 
 ## Current implemented path
 
@@ -9,6 +9,7 @@ The latest simulation-only manipulation path is:
 
 ```text
 left/right 6D wrist targets
+  -> optional soft palm-facing orientation relation
   -> arm-first bimanual PyRoki IK
   -> gentle waist-yaw following
   -> reach-dependent waist-pitch assistance
@@ -17,6 +18,13 @@ left/right 6D wrist targets
 ```
 
 - The arm-only stage is solved before waist pitch is recruited.
+- Viser starts with `Palm-facing` enabled at full weight. Its comparison toggle
+  ramps the orientation relation on/off over `0.50 s`.
+  Both `hand_root` local `+X` palm normals are aimed toward the other hand. Their
+  local `+Z` finger directions are also aligned to one shared projected direction,
+  removing differential wrist twist so the complete palm planes face each other.
+- Palm-facing is disabled automatically below `0.12 m` hand separation. Joint
+  limits and self-collision remain authoritative.
 - Waist yaw responds to small common hand-turn motion with a conservative follow gain.
 - Waist pitch assistance is zero through a `0.75` arm-reach ratio and transitions
   smoothly to full assistance at `0.90`.
@@ -84,6 +92,8 @@ Focused tests cover:
 - small-motion waist-yaw recruitment;
 - exact preservation of waist roll, legs, and neck;
 - removal of the invalid fixed-waist hard gate in the waist-assisted viewer;
+- local `+X` palm-normal alignment, minimum-separation disablement, GUI weight
+  ramp, palm-angle error, and hand-separation diagnostics;
 - DDS-free CLI help and Viser startup/diagnostics contracts;
 - LowState IMU conversion and guarded real-robot GUI contracts.
 

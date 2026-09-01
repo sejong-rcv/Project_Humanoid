@@ -39,7 +39,8 @@ def waist_assisted_viser() -> None:
         webbrowser.open(viewer.url)
     try:
         while True:
-            time.sleep(0.25)
+            viewer.tick()
+            time.sleep(0.05)
     except KeyboardInterrupt:
         print("Waist-assisted Viser stopped.", flush=True)
     finally:

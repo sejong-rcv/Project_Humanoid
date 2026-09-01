@@ -181,6 +181,36 @@ class GuiContractTest(unittest.TestCase):
             self.assertIn("pitch assist=", viewer.diagnostics.value)
             self.assertIn("waist yaw=", viewer.diagnostics.value)
             self.assertIn("waist pitch=", viewer.diagnostics.value)
+            self.assertIn("palm weight=", viewer.diagnostics.value)
+            self.assertIn("palm normal angle=", viewer.diagnostics.value)
+            self.assertIn("finger alignment=", viewer.diagnostics.value)
+            self.assertIn("hand separation=", viewer.diagnostics.value)
+        finally:
+            viewer.close()
+
+    def test_waist_assisted_viewer_ramps_palm_facing_weight(self) -> None:
+        from igris_pyroki import WaistAssistedBimanualIK
+        from igris_pyroki.gui import WaistAssistedIKViewer
+
+        ik = WaistAssistedBimanualIK()
+        viewer = WaistAssistedIKViewer(
+            ik, ik.default_configuration(), port=0, palm_ramp_s=0.50
+        )
+        try:
+            self.assertTrue(viewer.palm_facing.value)
+            self.assertEqual(viewer.palm_facing_weight, 1.0)
+
+            viewer.set_palm_facing(False)
+            viewer.tick(dt_s=0.25)
+            self.assertAlmostEqual(viewer.palm_facing_weight, 0.5)
+
+            viewer.tick(dt_s=0.25)
+            self.assertAlmostEqual(viewer.palm_facing_weight, 0.0)
+
+            viewer.set_palm_facing(True)
+            viewer.tick(dt_s=0.50)
+            self.assertAlmostEqual(viewer.palm_facing_weight, 1.0)
+            self.assertIn("palm weight=1.000", viewer.diagnostics.value)
         finally:
             viewer.close()
 

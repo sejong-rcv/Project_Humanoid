@@ -3,10 +3,73 @@ from __future__ import annotations
 import unittest
 
 import igris_pyroki
+import igris_pyroki.waist_assist as waist_assist
 import numpy as np
 
 from igris_pyroki import HandPoses, Pose, RobotConfiguration
 from igris_pyroki.constants import UPPER_BODY_FIXED_SDK_INDICES
+from igris_pyroki.realtime.transforms import rotate_vector
+
+
+class PalmFacingTargetPolicyTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.apply = getattr(waist_assist, "apply_palm_facing", None)
+        self.assertIsNotNone(self.apply, "apply_palm_facing must be available")
+
+    @staticmethod
+    def targets(separation_m: float = 0.40) -> HandPoses:
+        return HandPoses(
+            left=Pose([0.0, -separation_m / 2.0, 0.0], [1.0, 0.0, 0.0, 0.0]),
+            right=Pose([0.0, separation_m / 2.0, 0.0], [1.0, 0.0, 0.0, 0.0]),
+        )
+
+    def test_zero_weight_preserves_both_target_orientations(self) -> None:
+        targets = self.targets()
+
+        result = self.apply(targets, weight=0.0, min_separation_m=0.12)
+
+        self.assertEqual(result.applied_weight, 0.0)
+        np.testing.assert_array_equal(result.targets.left.wxyz, targets.left.wxyz)
+        np.testing.assert_array_equal(result.targets.right.wxyz, targets.right.wxyz)
+
+    def test_full_weight_points_local_positive_x_normals_at_each_other(self) -> None:
+        result = self.apply(self.targets(), weight=1.0, min_separation_m=0.12)
+        direction = result.targets.right.position - result.targets.left.position
+        direction /= np.linalg.norm(direction)
+
+        left_normal = rotate_vector(result.targets.left.wxyz, [1.0, 0.0, 0.0])
+        right_normal = rotate_vector(result.targets.right.wxyz, [1.0, 0.0, 0.0])
+
+        self.assertAlmostEqual(float(left_normal @ direction), 1.0, places=12)
+        self.assertAlmostEqual(float(right_normal @ -direction), 1.0, places=12)
+        self.assertAlmostEqual(result.max_angle_error_rad, 0.0, places=12)
+
+    def test_full_weight_aligns_both_finger_directions_as_one_palm_plane(self) -> None:
+        half_angle = np.pi / 4.0
+        targets = HandPoses(
+            left=Pose([0.0, -0.20, 0.0], [1.0, 0.0, 0.0, 0.0]),
+            right=Pose(
+                [0.0, 0.20, 0.0],
+                [np.cos(half_angle), np.sin(half_angle), 0.0, 0.0],
+            ),
+        )
+
+        result = self.apply(targets, weight=1.0, min_separation_m=0.12)
+        left_fingers = rotate_vector(result.targets.left.wxyz, [0.0, 0.0, 1.0])
+        right_fingers = rotate_vector(result.targets.right.wxyz, [0.0, 0.0, 1.0])
+
+        self.assertAlmostEqual(float(left_fingers @ right_fingers), 1.0, places=12)
+        self.assertAlmostEqual(result.finger_alignment_error_rad, 0.0, places=12)
+
+    def test_close_hands_disable_constraint_without_changing_orientation(self) -> None:
+        targets = self.targets(separation_m=0.05)
+
+        result = self.apply(targets, weight=1.0, min_separation_m=0.12)
+
+        self.assertEqual(result.applied_weight, 0.0)
+        self.assertAlmostEqual(result.separation_m, 0.05, places=12)
+        np.testing.assert_array_equal(result.targets.left.wxyz, targets.left.wxyz)
+        np.testing.assert_array_equal(result.targets.right.wxyz, targets.right.wxyz)
 
 
 class WaistAssistPolicyTest(unittest.TestCase):
@@ -86,6 +149,44 @@ class WaistAssistedBimanualIKTest(unittest.TestCase):
 
         fixed = np.concatenate(([1], UPPER_BODY_FIXED_SDK_INDICES))
         np.testing.assert_array_equal(result.q_sdk[fixed], q_seed[fixed])
+
+    def test_solver_reports_applied_palm_facing_relation(self) -> None:
+        targets = self.ik.forward(self.q0)
+
+        result = self.ik.solve(self.q0, targets, palm_facing_weight=1.0)
+
+        self.assertTrue(result.success, result.reasons)
+        self.assertEqual(result.diagnostics.palm_facing_weight, 1.0)
+        self.assertGreater(result.diagnostics.hand_separation_m, 0.40)
+        self.assertLess(result.diagnostics.palm_angle_error_rad, 0.15)
+        self.assertLess(result.diagnostics.finger_alignment_error_rad, 0.15)
+
+    def test_translated_hands_are_solved_with_actual_palms_facing(self) -> None:
+        hands = self.ik.forward(self.q0)
+        targets = HandPoses(
+            left=Pose(
+                hands.left.position + np.asarray([0.08, -0.03, 0.02]),
+                hands.left.wxyz,
+            ),
+            right=Pose(
+                hands.right.position + np.asarray([0.08, 0.03, 0.02]),
+                hands.right.wxyz,
+            ),
+        )
+
+        result = self.ik.solve(self.q0, targets, palm_facing_weight=1.0)
+
+        self.assertTrue(result.success, result.reasons)
+        self.assertLess(result.diagnostics.palm_angle_error_rad, 1e-3)
+        self.assertLess(result.diagnostics.finger_alignment_error_rad, 1e-3)
+
+    def test_solver_rejects_invalid_palm_facing_weight(self) -> None:
+        with self.assertRaisesRegex(ValueError, "palm_facing_weight"):
+            self.ik.solve(
+                self.q0,
+                self.ik.forward(self.q0),
+                palm_facing_weight=1.01,
+            )
 
 
 if __name__ == "__main__":
