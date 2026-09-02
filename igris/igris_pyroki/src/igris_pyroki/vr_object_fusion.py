@@ -8,13 +8,13 @@ import math
 import numpy as np
 
 from igris_pyroki.geometry import HandPoses, Pose, UpperBodyPoses
-from igris_pyroki.realtime.source import slerp_wxyz
-from igris_pyroki.realtime.transforms import (
+from igris_pyroki._rigid import (
     compose_pose,
     inverse_pose,
     quaternion_angle,
     relative_pose,
     rotate_vector,
+    slerp_wxyz,
 )
 
 

@@ -9,7 +9,7 @@ from typing import Sequence
 import numpy as np
 
 from igris_pyroki.geometry import HandPoses, Pose
-from igris_pyroki.realtime.transforms import (
+from igris_pyroki._rigid import (
     compose_pose,
     inverse_pose,
     quaternion_angle,

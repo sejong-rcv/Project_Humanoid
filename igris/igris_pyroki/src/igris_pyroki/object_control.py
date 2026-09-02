@@ -18,7 +18,7 @@ from igris_pyroki.object_pose import (
     RigidBimanualGrasp,
 )
 from igris_pyroki.result import WaistAssistDiagnostics
-from igris_pyroki.realtime.transforms import (
+from igris_pyroki._rigid import (
     compose_pose,
     inverse_pose,
     quaternion_angle,

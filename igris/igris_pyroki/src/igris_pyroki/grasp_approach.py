@@ -12,7 +12,7 @@ from igris_pyroki.palm_contact import (
     BimanualPalmResiduals,
     PalmContactModel,
 )
-from igris_pyroki.realtime.source import slerp_wxyz
+from igris_pyroki._rigid import slerp_wxyz
 
 
 @dataclass(frozen=True)

@@ -7,6 +7,100 @@ import math
 import time
 
 
+def live_grasp_viser() -> None:
+    """Run the DDS-free live hand-to-object grasp-lock simulation."""
+
+    parser = argparse.ArgumentParser(
+        description=(
+            "DDS-free Viser simulation for live two-hand approach, explicit "
+            "grasp lock, and rigid virtual-object teleoperation."
+        ),
+        formatter_class=argparse.ArgumentDefaultsHelpFormatter,
+    )
+    parser.add_argument("--port", type=int, default=8080, help="Viser server port")
+    parser.add_argument(
+        "--no-browser", action="store_true", help="do not open the Viser URL"
+    )
+    parser.add_argument(
+        "--box-dimensions-m",
+        type=float,
+        nargs=3,
+        default=(0.30, 0.20, 0.15),
+        metavar=("X", "Y", "Z"),
+        help="virtual box dimensions in object-frame X/Y/Z",
+    )
+    args = parser.parse_args()
+    if not all(
+        math.isfinite(value) and value > 0.0 for value in args.box_dimensions_m
+    ):
+        parser.error("--box-dimensions-m values must be finite and positive")
+
+    # Parse --help before importing NumPy, JAX/PyRoki, or Viser. This command
+    # never constructs a robot transport or command publisher.
+    import numpy as np
+
+    from igris_pyroki import (
+        GraspApproachController,
+        HandPoses,
+        LiveGraspTeleopSession,
+        PalmContactConfig,
+        PalmContactModel,
+        Pose,
+        VirtualObjectFusion,
+        WaistAssistedBimanualIK,
+    )
+    from igris_pyroki.gui import LiveGraspTeleopViewer
+    from igris_pyroki.realtime.transforms import relative_pose
+
+    ik = WaistAssistedBimanualIK()
+    q0 = ik.default_configuration()
+    print("Warming up live grasp-lock IK...", flush=True)
+    ik.warmup(q0)
+
+    dimensions = tuple(args.box_dimensions_m)
+    wrists = ik.forward(q0)
+    initial_object = Pose(
+        0.5 * (wrists.left.position + wrists.right.position),
+        np.asarray([1.0, 0.0, 0.0, 0.0]),
+    )
+    nominal_config = PalmContactConfig.for_box(dimensions)
+    nominal_palms = PalmContactModel(nominal_config).grasp_palms(initial_object)
+    contact = PalmContactModel(
+        PalmContactConfig.for_box(
+            dimensions,
+            wrist_palms=HandPoses(
+                relative_pose(wrists.left, nominal_palms.left),
+                relative_pose(wrists.right, nominal_palms.right),
+            ),
+        )
+    )
+    session = LiveGraspTeleopSession(
+        ik,
+        contact,
+        GraspApproachController(contact),
+        VirtualObjectFusion(),
+    )
+    viewer = LiveGraspTeleopViewer(
+        session,
+        q0,
+        port=args.port,
+        box_dimensions_m=dimensions,
+    )
+    print(f"Viser: {viewer.url}", flush=True)
+    if not args.no_browser:
+        import webbrowser
+
+        webbrowser.open(viewer.url)
+    try:
+        while True:
+            viewer.update_once()
+            time.sleep(0.02)
+    except KeyboardInterrupt:
+        print("Live grasp-lock Viser stopped.", flush=True)
+    finally:
+        viewer.close()
+
+
 def object_teleop_viser() -> None:
     """Run the DDS-free object-centric grasp-lock simulation."""
 

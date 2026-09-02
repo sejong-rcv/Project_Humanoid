@@ -16,6 +16,34 @@ from igris_pyroki.result import (
 from igris_pyroki.workspace import FixedWaistWorkspace
 
 if TYPE_CHECKING:
+    from igris_pyroki.grasp_approach import (
+        GraspApproachConfig,
+        GraspApproachController,
+        GraspApproachResult,
+        GraspEligibility,
+    )
+    from igris_pyroki.live_grasp import (
+        LiveGraspDiagnostics,
+        LiveGraspFault,
+        LiveGraspInput,
+        LiveGraspMode,
+        LiveGraspResult,
+        LiveGraspTeleopSession,
+    )
+    from igris_pyroki.palm_contact import (
+        BimanualPalmResiduals,
+        PalmContactConfig,
+        PalmContactModel,
+        PalmResidual,
+    )
+    from igris_pyroki.vr_object_fusion import (
+        OperatorClosureError,
+        VirtualObjectFusion,
+        VirtualObjectFusionConfig,
+        VirtualObjectFusionResult,
+        VirtualObjectLock,
+        VrControllerSample,
+    )
     from igris_pyroki.gmr import GmrTrajectory, GmrUpperBodyReplay
     from igris_pyroki.solver import (
         BimanualIK,
@@ -45,11 +73,26 @@ if TYPE_CHECKING:
     )
 
 __all__ = [
+    "BimanualPalmResiduals",
     "BimanualIK",
     "FixedWaistWorkspace",
+    "GraspApproachConfig",
+    "GraspApproachController",
+    "GraspApproachResult",
+    "GraspEligibility",
     "HandPoses",
     "GraspLockRecord",
     "IKResult",
+    "LiveGraspDiagnostics",
+    "LiveGraspFault",
+    "LiveGraspInput",
+    "LiveGraspMode",
+    "LiveGraspResult",
+    "LiveGraspTeleopSession",
+    "OperatorClosureError",
+    "PalmContactConfig",
+    "PalmContactModel",
+    "PalmResidual",
     "Pose",
     "PoseDelta",
     "ObjectCentricBimanualIK",
@@ -77,10 +120,103 @@ __all__ = [
     "WaistAssistDiagnostics",
     "WaistAssistIKResult",
     "WaistAssistedBimanualIK",
+    "VirtualObjectFusion",
+    "VirtualObjectFusionConfig",
+    "VirtualObjectFusionResult",
+    "VirtualObjectLock",
+    "VrControllerSample",
 ]
 
 
 def __getattr__(name: str) -> Any:
+    if name in {
+        "BimanualPalmResiduals",
+        "PalmContactConfig",
+        "PalmContactModel",
+        "PalmResidual",
+    }:
+        from igris_pyroki.palm_contact import (
+            BimanualPalmResiduals,
+            PalmContactConfig,
+            PalmContactModel,
+            PalmResidual,
+        )
+
+        return {
+            "BimanualPalmResiduals": BimanualPalmResiduals,
+            "PalmContactConfig": PalmContactConfig,
+            "PalmContactModel": PalmContactModel,
+            "PalmResidual": PalmResidual,
+        }[name]
+    if name in {
+        "GraspApproachConfig",
+        "GraspApproachController",
+        "GraspApproachResult",
+        "GraspEligibility",
+    }:
+        from igris_pyroki.grasp_approach import (
+            GraspApproachConfig,
+            GraspApproachController,
+            GraspApproachResult,
+            GraspEligibility,
+        )
+
+        return {
+            "GraspApproachConfig": GraspApproachConfig,
+            "GraspApproachController": GraspApproachController,
+            "GraspApproachResult": GraspApproachResult,
+            "GraspEligibility": GraspEligibility,
+        }[name]
+    if name in {
+        "OperatorClosureError",
+        "VirtualObjectFusion",
+        "VirtualObjectFusionConfig",
+        "VirtualObjectFusionResult",
+        "VirtualObjectLock",
+        "VrControllerSample",
+    }:
+        from igris_pyroki.vr_object_fusion import (
+            OperatorClosureError,
+            VirtualObjectFusion,
+            VirtualObjectFusionConfig,
+            VirtualObjectFusionResult,
+            VirtualObjectLock,
+            VrControllerSample,
+        )
+
+        return {
+            "OperatorClosureError": OperatorClosureError,
+            "VirtualObjectFusion": VirtualObjectFusion,
+            "VirtualObjectFusionConfig": VirtualObjectFusionConfig,
+            "VirtualObjectFusionResult": VirtualObjectFusionResult,
+            "VirtualObjectLock": VirtualObjectLock,
+            "VrControllerSample": VrControllerSample,
+        }[name]
+    if name in {
+        "LiveGraspDiagnostics",
+        "LiveGraspFault",
+        "LiveGraspInput",
+        "LiveGraspMode",
+        "LiveGraspResult",
+        "LiveGraspTeleopSession",
+    }:
+        from igris_pyroki.live_grasp import (
+            LiveGraspDiagnostics,
+            LiveGraspFault,
+            LiveGraspInput,
+            LiveGraspMode,
+            LiveGraspResult,
+            LiveGraspTeleopSession,
+        )
+
+        return {
+            "LiveGraspDiagnostics": LiveGraspDiagnostics,
+            "LiveGraspFault": LiveGraspFault,
+            "LiveGraspInput": LiveGraspInput,
+            "LiveGraspMode": LiveGraspMode,
+            "LiveGraspResult": LiveGraspResult,
+            "LiveGraspTeleopSession": LiveGraspTeleopSession,
+        }[name]
     if name in {
         "BimanualIK",
         "RealtimeBimanualIK",

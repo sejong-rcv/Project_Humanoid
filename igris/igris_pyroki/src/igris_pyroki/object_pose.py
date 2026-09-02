@@ -7,7 +7,7 @@ from enum import Enum
 import math
 
 from igris_pyroki.geometry import HandPoses, Pose
-from igris_pyroki.realtime.transforms import compose_pose, inverse_pose, relative_pose
+from igris_pyroki._rigid import compose_pose, inverse_pose, relative_pose
 
 
 class ObjectTeleopState(str, Enum):

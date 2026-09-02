@@ -21,7 +21,7 @@ from igris_pyroki.palm_contact import (
     BimanualPalmResiduals,
     PalmContactModel,
 )
-from igris_pyroki.realtime.transforms import compose_pose, inverse_pose, relative_pose
+from igris_pyroki._rigid import compose_pose, inverse_pose, relative_pose
 from igris_pyroki.vr_object_fusion import (
     OperatorClosureError,
     VirtualObjectFusion,
