@@ -61,9 +61,17 @@ def sample(marker: Pose, sequence: int) -> ObjectPoseSample:
 
 
 class ObjectTeleopProfileTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.ik = WaistAssistedBimanualIK()
+        cls.ik.warmup(cls.ik.default_configuration())
+
     def setUp(self) -> None:
-        self.ik = WaistAssistedBimanualIK()
+        self._reset_controller()
+
+    def _reset_controller(self) -> None:
         self.q0 = self.ik.default_configuration()
+        self.ik.reset(self.q0)
         self.grasp = RigidBimanualGrasp(
             Pose([0.0, 0.0, 0.0], [1.0, 0.0, 0.0, 0.0])
         )
@@ -92,7 +100,7 @@ class ObjectTeleopProfileTest(unittest.TestCase):
     def test_translation_profiles_preserve_locked_object(self) -> None:
         for translation in TRANSLATIONS:
             with self.subTest(translation=translation):
-                self.setUp()
+                self._reset_controller()
                 moved = self.marker0.translated(translation)
                 result = self.controller.solve(
                     sample(moved, 2), expected_session_id=self.record.session_id
@@ -103,7 +111,7 @@ class ObjectTeleopProfileTest(unittest.TestCase):
     def test_rotation_profiles_preserve_locked_object(self) -> None:
         for rotation_vector in ROTATION_VECTORS_RAD:
             with self.subTest(rotation_vector=rotation_vector):
-                self.setUp()
+                self._reset_controller()
                 moved = Pose(
                     self.marker0.position,
                     rotation_vector_wxyz(rotation_vector),

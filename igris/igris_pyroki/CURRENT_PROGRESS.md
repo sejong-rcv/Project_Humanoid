@@ -82,6 +82,48 @@ Run the object-centric preview with:
 igris-object-teleop-viser --no-browser --port 8080
 ```
 
+## Live VR grasp-lock simulation
+
+The new interaction path models a user approaching a box with two independent
+ideal VR controllers and changing ownership only when the user explicitly locks:
+
+```text
+independent ideal VR controllers
+  -> soft box grasp alignment
+  -> solved-FK GRASP_READY gate
+  -> explicit zero-jump lock
+  -> two-controller virtual-object fusion
+  -> atomic object-centric waist-assisted IK
+  -> explicit zero-jump unlock
+  -> DDS-free Viser ghost
+```
+
+- Wrist-to-palm transforms and box-relative left/right grasp sites are explicit.
+  The packaged preview calibrates wrist-to-palm transforms from the default FK
+  pose so the visible palms coincide with the nominal opposing box faces.
+- Before lock, each controller owns one hand. Soft position/orientation alignment
+  begins only inside the configured approach envelope, while readiness is decided
+  from solved FK rather than requested targets.
+- `Grasp lock` is enabled only in `GRASP_READY`. The transition captures both
+  controller-to-virtual-object transforms and the robot object-to-hand transforms
+  without changing the accepted joint configuration.
+- After lock, common rigid controller motion defines one desired object delta.
+  Controller disagreement is scaled in a warning band and rejected atomically at
+  the closure gate. Rejected updates retain the complete last accepted joint
+  command and object ghost.
+- Unlock recenters independent hand control at the current accepted pose, also
+  without a first-step jump. Invalid ordering or a changed source session enters
+  `FAULT_LOCKED` and requires an explicit reset.
+- The Viser controls are an ideal kinematic source and ideal measured-object
+  plant. They do not model camera noise, contact, force, transport, or actuator
+  dynamics.
+
+Run the live interaction preview with:
+
+```bash
+igris-live-grasp-viser --no-browser --port 8080
+```
+
 ## Real-robot preparation already present on this branch
 
 - The guarded Viser real-robot workflow starts monitor-only and requires explicit
@@ -116,6 +158,10 @@ Specifically:
   paths and are not connected to this controller.
 - OpenCV ArUco, camera calibration, marker latency/noise/dropout, physical
   contact, gripper force, and live VR/VIVE input have not been connected.
+- OpenVR/VIVE tracker acquisition, controller button bindings, real ArUco pose
+  measurement, sensor timestamps, and VR-to-robot calibration are unimplemented.
+- MuJoCo contact and actuator dynamics are not connected to the live grasp-lock
+  path.
 - The object-centric path has not been executed on the physical robot.
 
 ## Verification boundary
@@ -131,18 +177,36 @@ Focused tests cover:
 - DDS-free CLI help and Viser startup/diagnostics contracts;
 - grasp-lock capture, ordered object samples, atomic rejection, reconstructed
   object/closure metrics, and ideal object-motion profiles;
+- live hand-to-object approach, solved-FK readiness, zero-jump lock/unlock,
+  rigid two-controller X/Y/Z and roll/pitch/yaw profiles, closure disagreement,
+  unreachable-object rejection, and source order/session faults;
 - LowState IMU conversion and guarded real-robot GUI contracts.
 
-The full 259-test suite contains a long bimanual trajectory dry-run that exceeds
-the current command runner's single-call wait window. Relevant suites are run in
-bounded groups and their exact results must be recorded at each handoff.
+The 2026-09-02 focused qualification passed in bounded fresh processes:
+
+- live domain/API contracts: `30 passed, 3 subtests passed`;
+- live real-solver profiles: `7 passed, 14 subtests passed`;
+- object pose: `9 passed, 7 subtests passed`;
+- object controller: `8 passed`;
+- existing object profiles: `4 passed, 59 subtests passed`;
+- waist assistance: `11 passed`;
+- Viser GUI contracts: `17 passed`.
+
+That is `69 passed, 83 subtests passed` for the non-GUI qualification plus
+`17 passed` for the socket-using GUI contracts. A single-process aggregate run
+was not used as evidence because accumulated JAX/PyRoki resources terminated the
+runner after 69% without an assertion report; the same suites passed in the
+bounded groups above. The full repository suite remains outside this feature
+qualification boundary.
 
 ## Next recommended design step
 
 Keep this implementation as the ideal-pose kinematic baseline. Next define:
 
-1. ArUco camera calibration and marker-to-object measurement procedure.
-2. Pose latency, jitter, noise, dropout, timeout, and filter acceptance.
-3. Torque model, torque-margin definition, and nullspace priority.
-4. MuJoCo acceptance using the actual joint PD/MIT loop before any physical
+1. VIVE/OpenVR source packets, controller-button lock binding, and VR-to-robot
+   neutral calibration.
+2. ArUco camera calibration and marker-to-object measurement procedure.
+3. Pose latency, jitter, noise, dropout, timeout, and filter acceptance.
+4. Torque model, torque-margin definition, and nullspace priority.
+5. MuJoCo acceptance using the actual joint PD/MIT loop before any physical
    robot command path is enabled.
