@@ -27,6 +27,7 @@ class PublicApiTest(unittest.TestCase):
             "GraspApproachController",
             "GraspApproachResult",
             "GraspEligibility",
+            "GraspReadiness",
             "HandPoses",
             "IKResult",
             "GraspLockRecord",

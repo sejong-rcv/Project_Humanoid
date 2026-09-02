@@ -21,6 +21,7 @@ if TYPE_CHECKING:
         GraspApproachController,
         GraspApproachResult,
         GraspEligibility,
+        GraspReadiness,
     )
     from igris_pyroki.live_grasp import (
         LiveGraspDiagnostics,
@@ -80,6 +81,7 @@ __all__ = [
     "GraspApproachController",
     "GraspApproachResult",
     "GraspEligibility",
+    "GraspReadiness",
     "HandPoses",
     "GraspLockRecord",
     "IKResult",
@@ -153,12 +155,14 @@ def __getattr__(name: str) -> Any:
         "GraspApproachController",
         "GraspApproachResult",
         "GraspEligibility",
+        "GraspReadiness",
     }:
         from igris_pyroki.grasp_approach import (
             GraspApproachConfig,
             GraspApproachController,
             GraspApproachResult,
             GraspEligibility,
+            GraspReadiness,
         )
 
         return {
@@ -166,6 +170,7 @@ def __getattr__(name: str) -> Any:
             "GraspApproachController": GraspApproachController,
             "GraspApproachResult": GraspApproachResult,
             "GraspEligibility": GraspEligibility,
+            "GraspReadiness": GraspReadiness,
         }[name]
     if name in {
         "OperatorClosureError",

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from enum import Enum
 import math
 
 import numpy as np
@@ -21,6 +22,8 @@ class GraspApproachConfig:
     assist_inner_distance_m: float = 0.03
     ready_position_error_m: float = 0.01
     ready_orientation_error_rad: float = math.radians(10.0)
+    readiness_position_m: float = 0.05
+    readiness_orientation_rad: float = math.radians(45.0)
 
     def __post_init__(self) -> None:
         for name in (
@@ -28,6 +31,8 @@ class GraspApproachConfig:
             "assist_inner_distance_m",
             "ready_position_error_m",
             "ready_orientation_error_rad",
+            "readiness_position_m",
+            "readiness_orientation_rad",
         ):
             value = float(getattr(self, name))
             if not math.isfinite(value) or value <= 0.0:
@@ -53,11 +58,18 @@ class GraspApproachResult:
         object.__setattr__(self, "weights", tuple(float(v) for v in self.weights))
 
 
+class GraspReadiness(str, Enum):
+    FAR = "FAR"
+    NEAR = "NEAR"
+    ALIGNED = "ALIGNED"
+
+
 @dataclass(frozen=True)
 class GraspEligibility:
     ready: bool
     blockers: tuple[str, ...]
     residuals: BimanualPalmResiduals
+    readiness: GraspReadiness
 
     def __post_init__(self) -> None:
         if type(self.ready) is not bool:
@@ -70,6 +82,8 @@ class GraspEligibility:
             raise ValueError("residuals must be BimanualPalmResiduals")
         if self.ready != (not blockers):
             raise ValueError("ready must agree with blockers")
+        if not isinstance(self.readiness, GraspReadiness):
+            raise ValueError("readiness must be a GraspReadiness value")
 
 
 def _assist_weight(distance_m: float, inner_m: float, outer_m: float) -> float:
@@ -160,8 +174,24 @@ class GraspApproachController:
             blockers.append("self_collision")
         if not joint_limits_ok:
             blockers.append("joint_limits")
+        position_near = all(
+            residual.position_m <= self.config.readiness_position_m
+            for residual in (residuals.left, residuals.right)
+        )
+        orientation_aligned = all(
+            residual.orientation_rad <= self.config.readiness_orientation_rad
+            for residual in (residuals.left, residuals.right)
+        )
+        readiness = (
+            GraspReadiness.ALIGNED
+            if position_near and orientation_aligned
+            else GraspReadiness.NEAR
+            if position_near
+            else GraspReadiness.FAR
+        )
         return GraspEligibility(
             ready=not blockers,
             blockers=tuple(blockers),
             residuals=residuals,
+            readiness=readiness,
         )

@@ -6,8 +6,12 @@ import unittest
 import numpy as np
 
 from igris_pyroki.geometry import HandPoses, Pose
-from igris_pyroki.grasp_approach import GraspApproachController
+from igris_pyroki.grasp_approach import (
+    GraspApproachController,
+    GraspReadiness,
+)
 from igris_pyroki.palm_contact import PalmContactConfig, PalmContactModel
+from igris_pyroki._rigid import compose_pose
 
 
 class GraspApproachControllerTest(unittest.TestCase):
@@ -117,6 +121,51 @@ class GraspApproachControllerTest(unittest.TestCase):
                 "joint_limits",
             ),
         )
+
+    def test_readiness_is_geometry_only(self) -> None:
+        solved_wrists = self.contact.wrists_from_palms(self.nominal)
+
+        result = self.controller.eligibility(
+            solved_wrists,
+            self.object_pose,
+            ik_success=False,
+            sources_valid=False,
+            collision_free=False,
+            joint_limits_ok=False,
+        )
+
+        self.assertIs(result.readiness, GraspReadiness.ALIGNED)
+        self.assertFalse(result.ready)
+
+    def test_readiness_distinguishes_near_orientation_from_far_position(self) -> None:
+        half_angle = math.pi / 4.0
+        quarter_turn = Pose(
+            [0.0, 0.0, 0.0],
+            [math.cos(half_angle), math.sin(half_angle), 0.0, 0.0],
+        )
+        near_palms = HandPoses(
+            compose_pose(self.nominal.left, quarter_turn),
+            compose_pose(self.nominal.right, quarter_turn),
+        )
+        near = self.controller.eligibility(
+            self.contact.wrists_from_palms(near_palms),
+            self.object_pose,
+            ik_success=True,
+            sources_valid=True,
+            collision_free=True,
+            joint_limits_ok=True,
+        )
+        far = self.controller.eligibility(
+            self.contact.wrists_from_palms(self._displaced(0.08)),
+            self.object_pose,
+            ik_success=True,
+            sources_valid=True,
+            collision_free=True,
+            joint_limits_ok=True,
+        )
+
+        self.assertIs(near.readiness, GraspReadiness.NEAR)
+        self.assertIs(far.readiness, GraspReadiness.FAR)
 
 
 if __name__ == "__main__":
