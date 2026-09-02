@@ -99,8 +99,11 @@ independent ideal VR controllers
 ```
 
 - Wrist-to-palm transforms and box-relative left/right grasp sites are explicit.
-  The packaged preview calibrates wrist-to-palm transforms from the default FK
-  pose so the visible palms coincide with the nominal opposing box faces.
+  The packaged preview no longer fabricates a perfect initial grasp: it uses the
+  configured contact frames directly.
+- At startup the box center is placed once at `+0.35 m` on the initial robot
+  torso X axis and then remains fixed in the world. The controllers start at the
+  default FK wrists, so the initial mode is `HAND_TELEOP`, not `GRASP_READY`.
 - Before lock, each controller owns one hand. Soft position/orientation alignment
   begins only inside the configured approach envelope, while readiness is decided
   from solved FK rather than requested targets.

@@ -21,6 +21,7 @@ from igris_pyroki.live_grasp import (
 from igris_pyroki.object_pose import ObjectPoseSample
 from igris_pyroki.realtime.transforms import compose_pose, inverse_pose, relative_pose
 from igris_pyroki.solver import load_pyroki_urdf
+from igris_pyroki.upper_body import UpperBodyIK
 from igris_pyroki.vr_object_fusion import VrControllerSample
 
 
@@ -236,7 +237,7 @@ class LiveGraspTeleopViewer:
             "Enable grasp assist", True
         )
         self.place_box_button = self.server.gui.add_button(
-            "Place box between palms"
+            "Reset box 35 cm from torso"
         )
         self.place_controllers_button = self.server.gui.add_button(
             "Place controllers at grasp sites"
@@ -249,10 +250,11 @@ class LiveGraspTeleopViewer:
             "Reset fault", disabled=True
         )
 
-        self.chest.position = np.zeros(3)
-        self.chest.wxyz = np.asarray([1.0, 0.0, 0.0, 0.0])
+        upper_body = UpperBodyIK.forward(self.session.ik, self.configuration)
+        self.initial_torso = upper_body.torso
+        self._set_pose(self.chest, self.initial_torso)
         self._set_controller_poses(self.session.ik.forward(self.configuration))
-        self.place_box_between_palms()
+        self.place_box_in_front_of_torso()
         self.source = ViserLiveGraspSource(
             self.chest,
             self.left_controller,
@@ -264,7 +266,7 @@ class LiveGraspTeleopViewer:
 
         @self.place_box_button.on_click
         def _place_box(_event) -> None:
-            self.place_box_between_palms()
+            self.place_box_in_front_of_torso()
 
         @self.place_controllers_button.on_click
         def _place_controllers(_event) -> None:
@@ -288,9 +290,8 @@ class LiveGraspTeleopViewer:
         handle.wxyz = value.wxyz
 
     def _set_controller_poses(self, wrists: HandPoses) -> None:
-        chest = Pose(self.chest.position, self.chest.wxyz)
-        self._set_pose(self.left_controller, compose_pose(chest, wrists.left))
-        self._set_pose(self.right_controller, compose_pose(chest, wrists.right))
+        self._set_pose(self.left_controller, wrists.left)
+        self._set_pose(self.right_controller, wrists.right)
 
     @property
     def measured_object(self) -> Pose:
@@ -307,17 +308,15 @@ class LiveGraspTeleopViewer:
         )
         self._set_pose(self.marker, marker)
 
-    def place_box_between_palms(self) -> None:
+    def place_box_in_front_of_torso(self) -> None:
         if self.session.mode in {
             LiveGraspMode.OBJECT_TELEOP,
             LiveGraspMode.FAULT_LOCKED,
         }:
             return
-        wrists = self.session.ik.forward(self.ghost_configuration)
-        palms = self.session.contact.palms_from_wrists(wrists)
-        world_object = Pose(
-            0.5 * (palms.left.position + palms.right.position),
-            [1.0, 0.0, 0.0, 0.0],
+        world_object = compose_pose(
+            self.initial_torso,
+            Pose([0.35, 0.0, 0.0], [1.0, 0.0, 0.0, 0.0]),
         )
         self._set_measured_object(world_object)
         self._redraw_static_object()

@@ -37,20 +37,15 @@ def live_grasp_viser() -> None:
 
     # Parse --help before importing NumPy, JAX/PyRoki, or Viser. This command
     # never constructs a robot transport or command publisher.
-    import numpy as np
-
     from igris_pyroki import (
         GraspApproachController,
-        HandPoses,
         LiveGraspTeleopSession,
         PalmContactConfig,
         PalmContactModel,
-        Pose,
         VirtualObjectFusion,
         WaistAssistedBimanualIK,
     )
     from igris_pyroki.gui import LiveGraspTeleopViewer
-    from igris_pyroki.realtime.transforms import relative_pose
 
     ik = WaistAssistedBimanualIK()
     q0 = ik.default_configuration()
@@ -58,22 +53,7 @@ def live_grasp_viser() -> None:
     ik.warmup(q0)
 
     dimensions = tuple(args.box_dimensions_m)
-    wrists = ik.forward(q0)
-    initial_object = Pose(
-        0.5 * (wrists.left.position + wrists.right.position),
-        np.asarray([1.0, 0.0, 0.0, 0.0]),
-    )
-    nominal_config = PalmContactConfig.for_box(dimensions)
-    nominal_palms = PalmContactModel(nominal_config).grasp_palms(initial_object)
-    contact = PalmContactModel(
-        PalmContactConfig.for_box(
-            dimensions,
-            wrist_palms=HandPoses(
-                relative_pose(wrists.left, nominal_palms.left),
-                relative_pose(wrists.right, nominal_palms.right),
-            ),
-        )
-    )
+    contact = PalmContactModel(PalmContactConfig.for_box(dimensions))
     session = LiveGraspTeleopSession(
         ik,
         contact,

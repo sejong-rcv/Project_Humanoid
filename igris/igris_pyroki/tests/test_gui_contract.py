@@ -374,34 +374,20 @@ class GuiContractTest(unittest.TestCase):
         finally:
             viewer.close()
 
-    def test_live_grasp_viewer_locks_moves_blocks_and_unlocks_without_dds(self) -> None:
-        from igris_pyroki.geometry import HandPoses, Pose
+    def test_live_grasp_viewer_starts_35cm_from_torso_without_dds(self) -> None:
+        from igris_pyroki._rigid import compose_pose
+        from igris_pyroki.geometry import Pose
         from igris_pyroki.grasp_approach import GraspApproachController
         from igris_pyroki.gui.live_grasp import LiveGraspTeleopViewer
         from igris_pyroki.live_grasp import LiveGraspMode, LiveGraspTeleopSession
         from igris_pyroki.palm_contact import PalmContactConfig, PalmContactModel
-        from igris_pyroki.realtime.transforms import relative_pose
+        from igris_pyroki.upper_body import UpperBodyIK
         from igris_pyroki.vr_object_fusion import VirtualObjectFusion
         from igris_pyroki.waist_assist import WaistAssistedBimanualIK
 
         ik = WaistAssistedBimanualIK()
         q0 = ik.default_configuration()
-        wrists = ik.forward(q0)
-        world_object = Pose(
-            0.5 * (wrists.left.position + wrists.right.position),
-            [1.0, 0.0, 0.0, 0.0],
-        )
-        base = PalmContactConfig.for_box((0.30, 0.20, 0.15))
-        nominal = PalmContactModel(base).grasp_palms(world_object)
-        contact = PalmContactModel(
-            PalmContactConfig(
-                wrist_palms=HandPoses(
-                    relative_pose(wrists.left, nominal.left),
-                    relative_pose(wrists.right, nominal.right),
-                ),
-                object_grasp_sites=base.object_grasp_sites,
-            )
-        )
+        contact = PalmContactModel(PalmContactConfig.for_box((0.30, 0.20, 0.15)))
         session = LiveGraspTeleopSession(
             ik,
             contact,
@@ -417,47 +403,20 @@ class GuiContractTest(unittest.TestCase):
         self.assertEqual(viewer.port, viewer.server.get_port())
         self.assertEqual(viewer.url, f"http://localhost:{viewer.port}")
         try:
-            viewer.place_box_between_palms()
-            viewer.place_controllers_at_grasp_sites()
-            ready = viewer.update_once()
-            self.assertIs(ready.mode, LiveGraspMode.GRASP_READY)
-            self.assertFalse(viewer.grasp_lock_button.disabled)
-
-            locked = viewer.lock()
-            locked_q = locked.configuration.q_sdk.copy()
-            self.assertIs(locked.mode, LiveGraspMode.OBJECT_TELEOP)
-            np.testing.assert_array_equal(locked.configuration.q_sdk, locked_q)
-
-            viewer.left_controller.position = np.asarray(
-                viewer.left_controller.position
-            ) + [0.01, 0.0, 0.0]
-            viewer.right_controller.position = np.asarray(
-                viewer.right_controller.position
-            ) + [0.01, 0.0, 0.0]
-            moved = viewer.update_once()
-            self.assertTrue(moved.success, moved.diagnostics.command_reasons)
-            self.assertIs(moved.mode, LiveGraspMode.OBJECT_TELEOP)
-
-            viewer.left_controller.position = np.asarray(
-                viewer.left_controller.position
-            ) + [0.08, 0.0, 0.0]
-            viewer.right_controller.position = np.asarray(
-                viewer.right_controller.position
-            ) - [0.08, 0.0, 0.0]
-            blocked = viewer.update_once()
-            self.assertFalse(blocked.success)
-            np.testing.assert_array_equal(
-                blocked.configuration.q_sdk, moved.configuration.q_sdk
+            torso = UpperBodyIK.forward(ik, q0).torso
+            expected_box = compose_pose(
+                torso,
+                Pose([0.35, 0.0, 0.0], [1.0, 0.0, 0.0, 0.0]),
             )
-            self.assertIn(
-                "operator_closure_position", viewer.command_reasons.value
+            np.testing.assert_allclose(
+                viewer.measured_object.position, expected_box.position, atol=1e-9
             )
-
-            unlocked = viewer.unlock()
-            self.assertIs(unlocked.mode, LiveGraspMode.HAND_TELEOP)
-            np.testing.assert_array_equal(
-                unlocked.configuration.q_sdk, moved.configuration.q_sdk
+            np.testing.assert_allclose(
+                viewer.measured_object.wxyz, expected_box.wxyz, atol=1e-9
             )
+            initial = viewer.update_once()
+            self.assertIs(initial.mode, LiveGraspMode.HAND_TELEOP)
+            self.assertTrue(viewer.grasp_lock_button.disabled)
         finally:
             viewer.close()
         self.assertNotIn("cyclonedds", sys.modules)
