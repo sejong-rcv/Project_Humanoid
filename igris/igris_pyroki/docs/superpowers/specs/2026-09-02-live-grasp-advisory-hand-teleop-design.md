@@ -2,7 +2,7 @@
 
 Date: 2026-09-02
 
-Status: proposed for user review
+Status: approved
 
 Target branch: `feat/igris-palm-facing`
 
@@ -11,9 +11,9 @@ Target branch: `feat/igris-palm-facing`
 Restore direct two-hand ownership in the live grasp Viser simulation and make
 kinematic quality errors observable without preventing exploratory motion. The
 operator must be able to move both hand targets throughout `HAND_TELEOP`, see
-the best collision-free IK candidate, and explicitly capture the current
-object-to-hand relationships without first matching one predefined grasp
-orientation.
+the best collision-free IK candidate, and request a visible 0.8-second
+alignment from the current FK hands to box-size-derived contact poses before
+the system captures the rigid grasp.
 
 This remains a simulation-only change. It does not weaken the existing real
 robot command gates and does not create DDS or LowCmd publishers.
@@ -40,15 +40,18 @@ though the operator is moving both controls.
 Only states that change command ownership remain modes:
 
 ```text
-HAND_TELEOP -- explicit grasp lock --> OBJECT_TELEOP
-     ^                                  |
-     +----------- explicit unlock ------+
+HAND_TELEOP -- Lock --> GRASP_ALIGN -- alignment complete --> OBJECT_TELEOP
+     ^                    |                                      |
+     +-- alignment fail --+------------- Unlock ----------------+
 
-HAND_TELEOP or OBJECT_TELEOP -- hard fault --> FAULT_LOCKED
+HAND_TELEOP, GRASP_ALIGN, or OBJECT_TELEOP -- source hard fault --> FAULT_LOCKED
 ```
 
 - `HAND_TELEOP`: left and right controller deltas independently own the left
   and right wrist targets.
+- `GRASP_ALIGN`: after an explicit Lock request, a minimum-jerk interpolator
+  owns both wrist targets for 0.8 seconds and moves them from current solved FK
+  to the box-size-derived contact poses.
 - `OBJECT_TELEOP`: the fused controller-derived object delta owns one rigid
   pair of hand targets.
 - `FAULT_LOCKED`: invalid or discontinuous source state prevents further
@@ -121,11 +124,12 @@ The result contract must distinguish:
 
 The GUI must not label an advisory residual as `IK_BLOCKED`.
 
-## 6. Explicit grasp lock
+## 6. Contact alignment and explicit grasp lock
 
-In simulation, grasp lock represents the user's assertion that the object is
-already grasped. It therefore does not require the hands to match the nominal
-grasp-site orientation.
+In simulation, Lock represents a request to complete the grasp. The user owns
+both hands until the button press. The system then temporarily owns both hand
+targets, aligns them to the nominal contact poses derived from the current box
+dimensions, and captures the grasp only after alignment finishes.
 
 The lock button is available when:
 
@@ -133,15 +137,39 @@ The lock button is available when:
 - the current robot configuration and FK are finite;
 - the current candidate is not hard-rejected.
 
-At the button press, capture the actual current transforms:
+At the button press:
+
+1. freeze the current solved-FK wrist poses as the interpolation start;
+2. compute both palm contact poses with `PalmContactModel.grasp_palms()` and
+   convert them to wrist poses;
+3. enter `GRASP_ALIGN` and ignore subsequent controller pose changes for hand
+   target generation;
+4. interpolate translation linearly with the minimum-jerk scalar
+   `10u^3 - 15u^4 + 6u^5` and interpolate rotation with quaternion slerp;
+5. solve one atomic bimanual candidate at every viewer update;
+6. after 0.8 seconds, capture the rigid transforms from the final solved FK
+   and enter `OBJECT_TELEOP`.
+
+At completed alignment, capture:
 
 ```text
 T_object_left_hand  = inverse(T_world_object) * T_world_left_hand
 T_object_right_hand = inverse(T_world_object) * T_world_right_hand
 ```
 
-`grasp_readiness` and palm residuals remain visible as warnings in the captured
-record, but they do not block the lock. The capture is atomic for both hands.
+Position and orientation residuals remain advisory during alignment. A finite,
+joint-valid, collision-free candidate continues the transition even when the
+contact pose is only approximately reached. A self-collision or unusable
+candidate cancels the pending lock, creates no grasp record, recenters the
+controller reference at the retained configuration, and returns to
+`HAND_TELEOP` with an explicit alignment failure reason. Source-integrity hard
+faults still enter `FAULT_LOCKED`.
+
+Unlock from `OBJECT_TELEOP` releases both rigid grasp records, recenters the
+current controllers against current solved FK, and returns ownership to
+`HAND_TELEOP` without a first-frame jump.
+Unlock during `GRASP_ALIGN` cancels the pending alignment without creating a
+grasp record, recenters in the same way, and returns to `HAND_TELEOP`.
 
 ## 7. Object-teleop behavior
 
@@ -163,8 +191,10 @@ that measurement boundary only.
 
 The primary panel fields are:
 
-- `Mode`: `HAND_TELEOP`, `OBJECT_TELEOP`, or `FAULT_LOCKED`;
-- `Control owner`: `left+right controllers`, `fused object`, or `none`;
+- `Mode`: `HAND_TELEOP`, `GRASP_ALIGN`, `OBJECT_TELEOP`, or `FAULT_LOCKED`;
+- `Control owner`: `left+right controllers`, `contact aligner`, `fused object`,
+  or `none`;
+- `Alignment`: elapsed time, normalized progress, or `inactive`;
 - `Candidate`: `VALID` or `HARD_REJECTED`;
 - `IK quality`: `OK` or `ADVISORY`;
 - `Grasp readiness`: `FAR`, `NEAR`, or `ALIGNED`;
@@ -174,6 +204,28 @@ The primary panel fields are:
 The ghost visually follows every valid candidate. Suggested grasp sites remain
 separate frames so the user can compare the requested, solved, and suggested
 poses without losing controller ownership.
+
+### Handle origin colors
+
+Viser 1.1.x does not expose a center-color property for transform controls.
+Each editable handle therefore owns a non-interactive child frame at local
+identity with `show_axes=False`, a visible `origin_radius`, and a role-specific
+`origin_color`. Scene-tree inheritance makes the marker follow its parent
+without a pose-copy loop.
+
+Use high-contrast solid color families. For paired hand roles, left is the dark
+variant and right is the light variant:
+
+- controller: dark blue / light blue;
+- contact pose: dark red / light red;
+- raw hand target: dark violet / light violet;
+- solved palm: dark green / light green;
+- measured object and desired object: teal and orange;
+- torso/chest reference: neutral grey.
+
+No role marker uses the default yellow origin color. Child role markers have
+no click callback and do not take input ownership from the parent transform
+control.
 
 ## 9. Testing and acceptance
 
@@ -188,18 +240,25 @@ Automated tests must prove:
    replace the last hard-valid configuration.
 5. `GRASP_READY` is not a `LiveGraspMode`; readiness changes do not change
    control ownership.
-6. Explicit lock captures the current actual object-to-hand transforms while
-   readiness is `FAR`, `NEAR`, or `ALIGNED`.
-7. Object teleop remains atomic while reporting tracking and closure residuals
+6. Lock enters `GRASP_ALIGN`, follows the 0.8-second minimum-jerk contact path,
+   and captures only the final solved-FK object-to-hand transforms.
+7. A hard alignment failure creates no grasp record and returns to
+   `HAND_TELEOP`; Unlock recenters without a jump.
+8. Object teleop remains atomic while reporting tracking and closure residuals
    as advisory.
-8. The CLI remains DDS-free and creates no LowCmd publisher.
+9. Every handle role marker inherits its parent pose, uses the specified color
+   family, and no role marker is yellow.
+10. The CLI remains DDS-free and creates no LowCmd publisher.
 
 Manual Viser acceptance checks:
 
 - freely move each hand around and near the box without snapping or freezing;
 - observe the ghost continue with the closest collision-free IK candidate;
 - inspect readiness and residual changes without losing hand control;
-- lock from a non-nominal but visually plausible grasp and move the object;
+- press Lock near the box, observe the 0.8-second contact alignment, then move
+  the object in `OBJECT_TELEOP`;
+- Unlock and confirm both controllers regain hand ownership without a jump;
+- visually distinguish every origin marker role and left/right pair;
 - confirm a deliberate collision causes a hard hold with an explicit reason.
 
 ## 10. Non-goals
