@@ -136,9 +136,9 @@ class LiveGraspTeleopViewer:
                 resolved_port = int(probe.getsockname()[1])
         if not 1 <= resolved_port <= 65535:
             raise ValueError("port must be between 0 and 65535")
-        self.port = resolved_port
+        self.server = viser.ViserServer(port=resolved_port)
+        self.port = int(self.server.get_port())
         self.url = f"http://localhost:{self.port}"
-        self.server = viser.ViserServer(port=self.port)
         self.server.scene.add_grid("/ground", width=3.0, height=3.0)
         self.server.scene.add_frame(
             "/igris", position=(0.0, 0.0, 0.89064), show_axes=False

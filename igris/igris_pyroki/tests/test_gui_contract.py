@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import socket
 import subprocess
 import sys
 import unittest
@@ -407,7 +408,14 @@ class GuiContractTest(unittest.TestCase):
             GraspApproachController(contact),
             VirtualObjectFusion(),
         )
-        viewer = LiveGraspTeleopViewer(session, q0, port=0)
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as occupied:
+            occupied.bind(("127.0.0.1", 0))
+            occupied.listen()
+            requested_port = occupied.getsockname()[1]
+            viewer = LiveGraspTeleopViewer(session, q0, port=requested_port)
+        self.assertNotEqual(viewer.port, requested_port)
+        self.assertEqual(viewer.port, viewer.server.get_port())
+        self.assertEqual(viewer.url, f"http://localhost:{viewer.port}")
         try:
             viewer.place_box_between_palms()
             viewer.place_controllers_at_grasp_sites()
