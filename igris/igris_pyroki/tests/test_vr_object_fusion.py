@@ -178,6 +178,30 @@ class VirtualObjectFusionTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "degenerate_controller_baseline"):
             fusion.capture(vr_sample(self.chest, self.left, self.left, 1))
 
+    def test_facing_palm_normals_use_common_finger_axis_for_object_frame(self) -> None:
+        half = math.pi / 4.0
+        facing_left = Pose(
+            self.left.position,
+            [math.cos(half), 0.0, 0.0, -math.sin(half)],
+        )
+        facing_right = Pose(
+            self.right.position,
+            [math.cos(half), 0.0, 0.0, math.sin(half)],
+        )
+        fusion = VirtualObjectFusion()
+
+        record = fusion.capture(
+            vr_sample(self.chest, facing_left, facing_right, 1)
+        )
+
+        self.assertLess(
+            quaternion_angle(
+                record.chest_virtual_object.wxyz,
+                np.asarray([1.0, 0.0, 0.0, 0.0]),
+            ),
+            1e-9,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

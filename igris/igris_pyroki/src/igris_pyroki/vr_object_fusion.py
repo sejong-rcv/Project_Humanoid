@@ -226,20 +226,20 @@ class VirtualObjectFusion:
         if separation < 1e-6:
             raise ValueError("degenerate_controller_baseline")
         lateral = baseline / separation
-        left_normal = rotate_vector(controllers.left.wxyz, [1.0, 0.0, 0.0])
-        right_normal = rotate_vector(controllers.right.wxyz, [1.0, 0.0, 0.0])
-        forward = left_normal + right_normal
-        forward -= lateral * float(forward @ lateral)
+        left_fingers = rotate_vector(controllers.left.wxyz, [0.0, 0.0, 1.0])
+        right_fingers = rotate_vector(controllers.right.wxyz, [0.0, 0.0, 1.0])
+        upward = left_fingers + right_fingers
+        upward -= lateral * float(upward @ lateral)
+        upward_norm = float(np.linalg.norm(upward))
+        if upward_norm < 1e-6:
+            raise ValueError("degenerate_controller_orientation")
+        upward /= upward_norm
+        forward = np.cross(lateral, upward)
         forward_norm = float(np.linalg.norm(forward))
         if forward_norm < 1e-6:
             raise ValueError("degenerate_controller_orientation")
         forward /= forward_norm
         upward = np.cross(forward, lateral)
-        upward_norm = float(np.linalg.norm(upward))
-        if upward_norm < 1e-6:
-            raise ValueError("degenerate_controller_orientation")
-        upward /= upward_norm
-        lateral = np.cross(upward, forward)
         rotation = np.column_stack((forward, lateral, upward))
         return Pose(
             0.5 * (controllers.left.position + controllers.right.position),
