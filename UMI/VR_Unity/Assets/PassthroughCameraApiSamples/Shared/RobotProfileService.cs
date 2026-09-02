@@ -47,6 +47,11 @@ namespace PassthroughCameraSamples
             onLoaded?.Invoke(selectedProfile);
         }
 
+        public static IEnumerator LoadById(string robotId, Action<RobotProfile> onLoaded)
+        {
+            yield return LoadProfile(robotId, onLoaded);
+        }
+
         public static IEnumerator LoadAvailableProfiles(Action<List<RobotProfile>> onLoaded)
         {
             var profiles = new List<RobotProfile>();

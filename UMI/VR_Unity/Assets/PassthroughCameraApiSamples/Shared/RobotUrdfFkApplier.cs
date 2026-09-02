@@ -8,6 +8,51 @@ namespace PassthroughCameraSamples
 {
     internal static class RobotUrdfFkApplier
     {
+        internal sealed class Prepared
+        {
+            private readonly PreparedJoint[] m_joints;
+            private readonly HashSet<string> m_jointNames;
+            private readonly int m_missingLinks;
+
+            internal Prepared(List<PreparedJoint> joints, int missingLinks)
+            {
+                m_joints = joints.ToArray();
+                m_missingLinks = missingLinks;
+                m_jointNames = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var entry in m_joints)
+                {
+                    m_jointNames.Add(entry.joint.name);
+                }
+            }
+
+            internal bool ContainsJoint(string jointName) => m_jointNames.Contains(jointName);
+
+            internal bool TryApply(
+                IReadOnlyDictionary<string, float> qpos,
+                bool syncPhysics,
+                out int appliedJointCount,
+                out string summary)
+            {
+                appliedJointCount = 0;
+                foreach (var entry in m_joints)
+                {
+                    var localPose = RosTransformToUnity(
+                        ComposeUrdf(entry.joint.origin, JointMotionTransform(entry.joint, qpos)));
+                    entry.child.SetLocalPositionAndRotation(localPose.position, localPose.rotation);
+                    appliedJointCount++;
+                }
+
+                if (syncPhysics)
+                {
+                    Physics.SyncTransforms();
+                }
+
+                summary = $"applied={appliedJointCount}/{appliedJointCount + m_missingLinks}, " +
+                          $"missingChildLinks={m_missingLinks}";
+                return appliedJointCount > 0;
+            }
+        }
+
         public static bool TryApplyQposToLinkTransforms(
             Transform robotRoot,
             string urdfText,
@@ -15,7 +60,22 @@ namespace PassthroughCameraSamples
             out int appliedJointCount,
             out string summary)
         {
-            appliedJointCount = 0;
+            if (!TryPrepare(robotRoot, urdfText, out var prepared, out summary))
+            {
+                appliedJointCount = 0;
+                return false;
+            }
+
+            return prepared.TryApply(qpos, true, out appliedJointCount, out summary);
+        }
+
+        internal static bool TryPrepare(
+            Transform robotRoot,
+            string urdfText,
+            out Prepared prepared,
+            out string summary)
+        {
+            prepared = null;
             if (robotRoot == null)
             {
                 summary = "missing robot root";
@@ -38,6 +98,7 @@ namespace PassthroughCameraSamples
             var transformsByName = new Dictionary<string, Transform>(StringComparer.Ordinal);
             CollectTransforms(robotRoot, transformsByName);
 
+            var preparedJoints = new List<PreparedJoint>(joints.Count);
             var missingLinks = 0;
             foreach (var joint in joints)
             {
@@ -47,14 +108,12 @@ namespace PassthroughCameraSamples
                     continue;
                 }
 
-                var localPose = RosTransformToUnity(ComposeUrdf(joint.origin, JointMotionTransform(joint, qpos)));
-                child.SetLocalPositionAndRotation(localPose.position, localPose.rotation);
-                appliedJointCount++;
+                preparedJoints.Add(new PreparedJoint(joint, child));
             }
 
-            Physics.SyncTransforms();
-            summary = $"applied={appliedJointCount}/{joints.Count}, missingChildLinks={missingLinks}";
-            return appliedJointCount > 0;
+            prepared = new Prepared(preparedJoints, missingLinks);
+            summary = $"prepared={preparedJoints.Count}/{joints.Count}, missingChildLinks={missingLinks}";
+            return preparedJoints.Count > 0;
         }
 
         private static void CollectTransforms(Transform root, Dictionary<string, Transform> transformsByName)
@@ -277,7 +336,7 @@ namespace PassthroughCameraSamples
             return new Quaternion(rotation.x / length, rotation.y / length, rotation.z / length, rotation.w / length);
         }
 
-        private readonly struct UrdfJoint
+        internal readonly struct UrdfJoint
         {
             public readonly string name;
             public readonly string type;
@@ -297,7 +356,19 @@ namespace PassthroughCameraSamples
             }
         }
 
-        private readonly struct UrdfTransform
+        internal readonly struct PreparedJoint
+        {
+            public readonly UrdfJoint joint;
+            public readonly Transform child;
+
+            public PreparedJoint(UrdfJoint joint, Transform child)
+            {
+                this.joint = joint;
+                this.child = child;
+            }
+        }
+
+        internal readonly struct UrdfTransform
         {
             public static readonly UrdfTransform Identity = new(Vector3.zero, Identity3x3());
 

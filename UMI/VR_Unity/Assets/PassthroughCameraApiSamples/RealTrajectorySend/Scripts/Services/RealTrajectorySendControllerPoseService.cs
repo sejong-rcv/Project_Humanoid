@@ -338,7 +338,7 @@ namespace PassthroughCameraSamples.RealTrajectorySend
                 : PlacementPoseMetadata.Invalid();
         }
 
-        private static PoseValue UnityRobotBasePoseToUrdfPose(PoseValue unityPose)
+        internal static PoseValue UnityRobotBasePoseToUrdfPose(PoseValue unityPose)
         {
             return new PoseValue(
                 UnityDirectionToUrdfDirection(unityPose.position),
