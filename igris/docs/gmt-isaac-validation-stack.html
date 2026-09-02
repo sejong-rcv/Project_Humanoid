@@ -1,0 +1,327 @@
+<title>GMT 검증 스택 · Isaac Sim</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@300;400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap">
+<style>
+  :root{
+    --bg:#e9edf1; --surface:#ffffff; --surface-2:#f3f6f9; --sunk:#eef2f6;
+    --ink:#141b23; --muted:#556472; --faint:#7d8a97; --line:#d3dbe3; --line-2:#e3e9ef;
+    --accent:#31558a;
+    --real:#b8791f;      /* 실기 유래 (정책/게인/지오메트리) */
+    --sim:#0e857b;       /* Isaac 네이티브 (물리/매니저/추론) */
+    --unused:#8b96a2;    /* SDK 미사용 (ROS2/DDS/C++/MuJoCo) */
+    --ok:#2f8f57;        /* 검증됨 */
+    --warn:#b3453b;      /* 갭/주의 (gear_sonic 차이) */
+    --real-bg:#f6eddb; --sim-bg:#e2f2f0; --unused-bg:#eef1f4; --ok-bg:#e6f2ea; --warn-bg:#f7e9e7;
+    --shadow:0 1px 2px rgba(20,27,35,.05),0 8px 28px -14px rgba(20,27,35,.22);
+    --mono:"IBM Plex Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
+    --sans:"IBM Plex Sans KR","IBM Plex Sans",system-ui,sans-serif;
+  }
+  @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+    --bg:#0e141a; --surface:#151d26; --surface-2:#111922; --sunk:#0d141b;
+    --ink:#dde5ed; --muted:#8496a6; --faint:#657585; --line:#28323d; --line-2:#1e262f;
+    --accent:#7ea3d8; --real:#d99f42; --sim:#3fbcae; --unused:#7a8794; --ok:#5cb783; --warn:#e0776a;
+    --real-bg:#241f14; --sim-bg:#12262a; --unused-bg:#1a222b; --ok-bg:#16241c; --warn-bg:#271817;
+    --shadow:0 1px 2px rgba(0,0,0,.3),0 10px 30px -16px rgba(0,0,0,.6);
+  }}
+  :root[data-theme="dark"]{
+    --bg:#0e141a; --surface:#151d26; --surface-2:#111922; --sunk:#0d141b;
+    --ink:#dde5ed; --muted:#8496a6; --faint:#657585; --line:#28323d; --line-2:#1e262f;
+    --accent:#7ea3d8; --real:#d99f42; --sim:#3fbcae; --unused:#7a8794; --ok:#5cb783; --warn:#e0776a;
+    --real-bg:#241f14; --sim-bg:#12262a; --unused-bg:#1a222b; --ok-bg:#16241c; --warn-bg:#271817;
+    --shadow:0 1px 2px rgba(0,0,0,.3),0 10px 30px -16px rgba(0,0,0,.6);
+  }
+  *{box-sizing:border-box}
+  html{-webkit-text-size-adjust:100%}
+  body{margin:0; background:var(--bg); color:var(--ink); font-family:var(--sans);
+    font-size:17px; line-height:1.65; -webkit-font-smoothing:antialiased; letter-spacing:-.003em}
+  .wrap{max-width:940px; margin:0 auto; padding:0 24px}
+  .prose{max-width:680px}
+  p{margin:0 0 1.05em}
+  a{color:var(--accent)}
+  code,.mono{font-family:var(--mono); font-size:.86em; letter-spacing:0}
+  h1,h2,h3{text-wrap:balance; letter-spacing:-.02em; line-height:1.14; margin:0}
+  .eyebrow{font-family:var(--mono); font-size:.7rem; font-weight:500; text-transform:uppercase;
+    letter-spacing:.16em; color:var(--muted)}
+
+  header.hero{padding:60px 0 38px; border-bottom:1px solid var(--line)}
+  .kicker{display:flex; gap:8px; flex-wrap:wrap; margin-bottom:24px}
+  .kicker .tag{font-family:var(--mono); font-size:.72rem; letter-spacing:.03em; padding:4px 9px;
+    border:1px solid var(--line); border-radius:100px; color:var(--muted); background:var(--surface)}
+  h1{font-size:clamp(2rem,5vw,3.1rem); font-weight:700; margin-bottom:.4em}
+  .lede{font-size:clamp(1.04rem,2.2vw,1.24rem); color:var(--muted); max-width:660px; line-height:1.5}
+  .lede b{color:var(--ink); font-weight:600}
+  .verdict{display:inline-flex; align-items:center; gap:9px; margin-top:22px; padding:9px 15px;
+    border-radius:100px; background:var(--ok-bg); border:1px solid color-mix(in srgb,var(--ok) 35%,var(--line));
+    color:var(--ok); font-weight:600; font-size:.92rem}
+  .verdict .d{width:9px;height:9px;border-radius:50%;background:var(--ok)}
+
+  .legend{margin:30px 0 0; display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:1px;
+    background:var(--line); border:1px solid var(--line); border-radius:12px; overflow:hidden}
+  .legend .li{background:var(--surface); padding:12px 15px}
+  .legend .sw{display:inline-flex; align-items:center; gap:8px; font-weight:600; font-size:.9rem}
+  .legend .dot{width:11px; height:11px; border-radius:3px; flex:none}
+  .legend .desc{display:block; font-size:.77rem; color:var(--muted); margin-top:3px; line-height:1.4}
+
+  section{padding:50px 0; border-bottom:1px solid var(--line-2)}
+  .shead{display:flex; align-items:baseline; gap:14px; margin-bottom:24px}
+  .snum{font-family:var(--mono); font-size:.82rem; font-weight:600; color:var(--accent); flex:none; padding-top:.3em}
+  h2{font-size:clamp(1.45rem,3.2vw,1.95rem); font-weight:700}
+  h2 + .sub{color:var(--muted); margin-top:.5em; font-size:1rem}
+  h3{font-size:1.08rem; font-weight:600; margin:26px 0 10px}
+
+  /* stack diagram */
+  .stack{margin:24px 0; display:flex; flex-direction:column; gap:8px}
+  .row{display:grid; grid-template-columns:118px 1fr; gap:14px; align-items:stretch}
+  .rlabel{font-family:var(--mono); font-size:.7rem; text-transform:uppercase; letter-spacing:.06em;
+    color:var(--faint); display:flex; align-items:center; justify-content:flex-end; text-align:right}
+  .layer{border:1px solid var(--line); border-left:4px solid var(--sim); border-radius:10px;
+    padding:13px 16px; background:var(--surface); box-shadow:var(--shadow)}
+  .layer.real{border-left-color:var(--real); background:var(--real-bg)}
+  .layer.sim{border-left-color:var(--sim); background:var(--sim-bg)}
+  .layer .lt{font-weight:600; font-size:.98rem; display:flex; align-items:center; gap:8px; flex-wrap:wrap}
+  .layer .lt .src{font-family:var(--mono); font-size:.62rem; text-transform:uppercase; letter-spacing:.06em;
+    padding:2px 7px; border-radius:5px; font-weight:600}
+  .src.real{background:color-mix(in srgb,var(--real) 20%,transparent); color:var(--real)}
+  .src.sim{background:color-mix(in srgb,var(--sim) 20%,transparent); color:var(--sim)}
+  .layer .ld{font-size:.85rem; color:var(--muted); margin-top:5px; line-height:1.5}
+  .layer .ld code{color:var(--ink)}
+  .flowdown{display:flex; justify-content:center; color:var(--faint); font-family:var(--mono); margin:-2px 0}
+
+  .sdivider{grid-column:1/-1; display:flex; align-items:center; gap:12px; margin:6px 0 2px; padding-left:132px}
+  .sdivider .txt{font-family:var(--mono); font-size:.68rem; text-transform:uppercase; letter-spacing:.08em;
+    color:var(--unused)}
+  .sdivider .ln{height:1px; flex:1; background:repeating-linear-gradient(90deg,var(--line) 0 6px,transparent 6px 12px)}
+
+  /* not-used SDK band */
+  .notused{margin:22px 0; border:1px dashed color-mix(in srgb,var(--unused) 50%,var(--line));
+    border-radius:12px; padding:18px 20px; background:var(--unused-bg)}
+  .notused .nt{font-family:var(--mono); font-size:.72rem; text-transform:uppercase; letter-spacing:.08em;
+    color:var(--unused); font-weight:600; display:flex; align-items:center; gap:8px}
+  .notused ul{margin:12px 0 0; padding-left:0; list-style:none; display:grid;
+    grid-template-columns:repeat(auto-fit,minmax(210px,1fr)); gap:8px}
+  .notused li{font-size:.86rem; color:var(--muted); padding-left:22px; position:relative; line-height:1.45}
+  .notused li::before{content:"✕"; position:absolute; left:0; color:var(--unused); font-family:var(--mono);
+    font-size:.8rem; top:1px}
+  .notused li b{color:var(--ink); font-weight:600}
+
+  .tbl{width:100%; border-collapse:collapse; margin:14px 0; font-size:.9rem; font-variant-numeric:tabular-nums}
+  .tbl th,.tbl td{text-align:left; padding:10px 12px; border-bottom:1px solid var(--line-2); vertical-align:top}
+  .tbl th{font-family:var(--mono); font-size:.67rem; text-transform:uppercase; letter-spacing:.06em;
+    color:var(--muted); font-weight:600; border-bottom:1px solid var(--line)}
+  .tbl td.m{font-family:var(--mono); font-size:.82rem}
+  .tbl tr td:first-child{font-weight:600; white-space:nowrap}
+  .colhead-real{color:var(--sim)} .colhead-mj{color:var(--real)}
+  .chip{display:inline-block; font-family:var(--mono); font-size:.68rem; padding:2px 8px; border-radius:100px}
+  .chip.y{background:var(--sim-bg); color:var(--sim)} .chip.n{background:var(--unused-bg); color:var(--unused)}
+
+  .note{display:grid; grid-template-columns:auto 1fr; gap:14px; padding:16px 18px; border-radius:12px;
+    margin:22px 0; background:var(--surface-2); border:1px solid var(--line); align-items:start}
+  .note .mk{font-family:var(--mono); font-weight:600; font-size:.7rem; letter-spacing:.03em;
+    padding:3px 9px; border-radius:6px; white-space:nowrap}
+  .note.ok{background:var(--ok-bg); border-color:color-mix(in srgb,var(--ok) 32%,var(--line))}
+  .note.ok .mk{background:var(--ok); color:#fff}
+  .note.warn{background:var(--warn-bg); border-color:color-mix(in srgb,var(--warn) 32%,var(--line))}
+  .note.warn .mk{background:var(--warn); color:#fff}
+  .note p{margin:0; font-size:.95rem} .note p + p{margin-top:.5em}
+  .note b{font-weight:600}
+
+  .answer{border:1px solid var(--line); border-radius:16px; overflow:hidden; margin:24px 0; box-shadow:var(--shadow)}
+  .answer .q{padding:16px 20px; background:var(--surface-2); font-weight:600; font-size:1.02rem;
+    border-bottom:1px solid var(--line); display:flex; gap:10px; align-items:baseline}
+  .answer .q .qm{font-family:var(--mono); color:var(--accent); font-weight:700}
+  .answer .a{padding:18px 20px; background:var(--surface)}
+  .answer .a .row2{display:grid; grid-template-columns:auto 1fr; gap:12px 14px; align-items:start}
+  .answer .a .tag2{font-family:var(--mono); font-size:.66rem; font-weight:600; text-transform:uppercase;
+    letter-spacing:.05em; padding:3px 9px; border-radius:6px; white-space:nowrap; margin-top:2px}
+  .tag2.yes{background:var(--ok-bg); color:var(--ok)} .tag2.but{background:var(--warn-bg); color:var(--warn)}
+  .answer .a p{margin:0 0 14px; font-size:.94rem} .answer .a p:last-child{margin-bottom:0}
+
+  ul.clean{margin:.4em 0 1.1em; padding-left:1.15em}
+  ul.clean li{margin:.32em 0} ul.clean li::marker{color:var(--faint)}
+  .prose b{font-weight:600}
+  footer{padding:42px 0 60px; color:var(--muted); font-size:.85rem}
+  footer .fp{font-family:var(--mono); font-size:.74rem; color:var(--faint); margin-top:6px; word-break:break-all}
+  @media (max-width:560px){
+    body{font-size:16px}
+    .row{grid-template-columns:1fr} .rlabel{justify-content:flex-start; text-align:left}
+    .sdivider{padding-left:0} .note,.answer .a .row2{grid-template-columns:1fr}
+  }
+</style>
+
+<div class="wrap">
+<header class="hero">
+  <div class="kicker">
+    <span class="tag">GMT student · Isaac Sim 5.1</span>
+    <span class="tag">rcv-hand USD</span>
+    <span class="tag">igris_c_isaacsim_public</span>
+    <span class="tag">2026-08-28</span>
+  </div>
+  <h1>GMT walk 를 Isaac Sim 에서 검증한 스택</h1>
+  <p class="lede">이 영상은 <b>배포 트래커(GMT student)</b>가 IGRIS-C rcv-hand USD 위에서 walk 모션을
+    낙상 없이 추종한 것이다. 그 실행 환경이 <b>어떤 USD·액츄에이터·물리·추론</b>으로 구성됐고,
+    로봇 SDK 는 <b>어디까지 쓰였고 어디부터 안 쓰였는지</b>를 정리한다. 그리고 "여기서 학습·실행하는
+    정책은 환경 문제가 없는가?"에 정확히 답한다.</p>
+  <div class="verdict"><span class="d"></span>결론 미리보기 — 임베디먼트·물리는 검증됨. 단, SONIC 은 별도 env 에서 돌았다.</div>
+
+  <div class="legend" aria-label="색상 범례">
+    <div class="li"><span class="sw"><span class="dot" style="background:var(--real)"></span>실기 유래</span>
+      <span class="desc">정책 가중치·액츄에이터 게인·USD 지오메트리 — 실제 로봇에서 넘어온 것.</span></div>
+    <div class="li"><span class="sw"><span class="dot" style="background:var(--sim)"></span>Isaac 네이티브</span>
+      <span class="desc">PhysX 물리·Isaac Lab 매니저·in-process 추론.</span></div>
+    <div class="li"><span class="sw"><span class="dot" style="background:var(--unused)"></span>SDK 미사용</span>
+      <span class="desc">ROS2·DDS·C++ 컨트롤러·planner_bridge·MuJoCo — 이 경로엔 없음.</span></div>
+    <div class="li"><span class="sw"><span class="dot" style="background:var(--warn)"></span>gear_sonic 차이</span>
+      <span class="desc">SONIC 이 돌던 env 는 이것과 다름(주의).</span></div>
+  </div>
+</header>
+
+<!-- 1 -->
+<section>
+  <div class="shead"><span class="snum">01</span><div>
+    <h2>스택 한눈에</h2>
+    <p class="sub">위(레퍼런스)에서 아래(물리)로. 왼쪽 색이 그 층의 출처다.</p>
+  </div></div>
+
+  <div class="stack">
+    <div class="row"><div class="rlabel">레퍼런스</div>
+      <div class="layer sim"><div class="lt">NPZ 모션 <span class="src sim">Isaac</span></div>
+        <div class="ld"><code>recorded_walk_2.npz</code> (243프레임·50Hz·4.84s) → command manager 가 "따라갈 관절/바디" 목표로 공급. 실기의 planner_bridge 레퍼런스와 같은 역할, 다른 전달 방식.</div></div></div>
+    <div class="flowdown">↓</div>
+    <div class="row"><div class="rlabel">정책</div>
+      <div class="layer real"><div class="lt">GMT Student Policy <span class="src real">실기 유래</span></div>
+        <div class="ld"><code>student_108.pt</code> (iter 2400) — obs <code>1601</code> → action <code>23</code>. <b>이 Isaac env 에서 학습</b>돼 실기엔 ONNX 로 배포되는 그 정책. torch 로 in-process 추론.</div></div></div>
+    <div class="flowdown">↓ action 23</div>
+    <div class="row"><div class="rlabel">액션·관측</div>
+      <div class="layer sim"><div class="lt">Isaac Lab 매니저 <span class="src sim">Isaac</span></div>
+        <div class="ld">ManagerBasedRLEnv — JointPositionAction(23) + student 관측(1601: 관절각/속도·중력·각속도·직전행동 ×10 이력 + 모션 레퍼런스). 손목·손은 보조 컨트롤러가 기본자세 홀드.</div></div></div>
+    <div class="flowdown">↓ PD 타깃</div>
+    <div class="row"><div class="rlabel">액츄에이터</div>
+      <div class="layer real"><div class="lt">Delayed DC-Motor (+slack) <span class="src real">실기 유래</span></div>
+        <div class="ld">다리·몸통 = <code>DelayedDCMotorWithSlack</code> (실제 MyActuator X12-150/X8-120/X6-60 의 <b>지연+백래시</b> 모델), 손목·손 = delayed implicit. 게인(stiffness/damping/armature/effort)은 실기 스펙. <b>이상적 PD 가 아니라 실모터를 흉내</b>낸다.</div></div></div>
+    <div class="flowdown">↓ 토크</div>
+    <div class="row"><div class="rlabel">물리·지오메트리</div>
+      <div class="layer real"><div class="lt">rcv-hand USD <span class="src real">실기 유래</span></div>
+        <div class="ld"><code>wrist_hand_independent/igris_c.usd</code> (로봇 URDF→USD, 레이어드: base·robot·physics·sensor). 링크 질량/관성/충돌은 로봇 description 에서.</div></div></div>
+    <div class="flowdown">↓</div>
+    <div class="row"><div class="rlabel">시뮬레이터</div>
+      <div class="layer sim"><div class="lt">Isaac Sim PhysX <span class="src sim">Isaac</span></div>
+        <div class="ld">물리 <code>dt=0.005</code>(200Hz), decimation 4 → 제어 <code>0.02s</code>(50Hz, 실기와 동일). GPU PhysX. 종료조건·보상 없음(순수 추론).</div></div></div>
+  </div>
+</section>
+
+<!-- 2 -->
+<section>
+  <div class="shead"><span class="snum">02</span><div>
+    <h2>SDK 는 어디까지 쓰였나</h2>
+    <p class="sub">실기 배포의 ROS2/DDS/C++ 스택은 이 경로에 없다. 넘어온 건 "산출물"뿐.</p>
+  </div></div>
+  <div class="prose">
+    <p>혼동을 피하려면 <b>두 가지를 분리</b>해야 한다 — 실제 로봇 SDK 에서 <b>넘어온 산출물</b>(정책 가중치,
+      액츄에이터 게인, USD 지오메트리)과, 실기 배포를 굴리는 <b>런타임 SDK</b>(ROS2 노드, DDS 전송,
+      C++ 컨트롤러, planner_bridge). 이 Isaac 검증 경로는 <b>전자만</b> 이어받고, 후자는 Isaac 네이티브로 대체했다.</p>
+  </div>
+
+  <div class="notused">
+    <div class="nt"><span>이 경로에서 쓰이지 않은 것 (실기/MuJoCo 배포 스택)</span></div>
+    <ul>
+      <li><b>igris_c_gmt_public</b> C++ 컨트롤러</li>
+      <li><b>DDS</b> lowcmd/lowstate 전송</li>
+      <li><b>ROS2</b> 노드·토픽 그래프</li>
+      <li><b>planner_bridge.py</b> (redis 레퍼런스)</li>
+      <li><b>MuJoCo</b> 물리 백엔드</li>
+      <li>SDK obs 구성 C++ 경로</li>
+    </ul>
+  </div>
+
+  <h3>같은 정책, 두 검증 경로</h3>
+  <div style="overflow-x:auto">
+  <table class="tbl">
+    <thead><tr><th>요소</th><th class="colhead-real">이 영상 (Isaac Sim)</th><th class="colhead-mj">sim_local (MuJoCo)</th></tr></thead>
+    <tbody>
+      <tr><td>물리 백엔드</td><td class="m">Isaac PhysX</td><td class="m">MuJoCo (Docker)</td></tr>
+      <tr><td>정책 실행</td><td class="m">in-process torch (.pt)</td><td class="m">SDK C++ + ONNX</td></tr>
+      <tr><td>레퍼런스 공급</td><td class="m">Isaac command manager (NPZ)</td><td class="m">planner_bridge → DDS</td></tr>
+      <tr><td>로봇↔제어 전송</td><td class="m">함수 호출 (in-env)</td><td class="m">DDS lowcmd/lowstate</td></tr>
+      <tr><td>액츄에이터 모델</td><td class="m">Delayed DC-motor + slack</td><td class="m">SDK PD + 지연</td></tr>
+      <tr><td>ROS2/DDS 스택</td><td><span class="chip n">미사용</span></td><td><span class="chip y">사용</span></td></tr>
+      <tr><td>USD/USD 지오메트리</td><td><span class="chip y">rcv-hand USD</span></td><td><span class="chip n">MJCF</span></td></tr>
+    </tbody>
+  </table>
+  </div>
+  <div class="note"><span class="mk" style="background:var(--sim);color:#fff">요점</span>
+    <p>이 검증은 <b>로봇 자체(USD 지오메트리) + 실모터 액츄에이터 모델 + PhysX 물리 + 정책</b>을 시험한다.
+      배포 <b>전송 계층(ROS2/DDS/C++)</b>은 시험하지 않는다 — 그건 sim_local(MuJoCo) 또는 실기의 몫.</p>
+  </div>
+</section>
+
+<!-- 3 -->
+<section>
+  <div class="shead"><span class="snum">03</span><div>
+    <h2>그래서 환경 문제는 없나?</h2>
+    <p class="sub">이 env 는 검증됐다. 하지만 SONIC 은 이 env 에서 돌지 않았다.</p>
+  </div></div>
+
+  <div class="answer">
+    <div class="q"><span class="qm">Q</span><span>이 환경에서 학습·실행하는 정책은 환경 문제가 없다는 거네?</span></div>
+    <div class="a">
+      <div class="row2">
+        <span class="tag2 yes">그렇다</span>
+        <p><b>이 env(igris_c_isaacsim_public) 안에서는.</b> 여기서 학습된 student 정책이 실제로 걷는다 →
+          rcv-hand USD·실모터 액츄에이터·PhysX·관측/행동 파이프라인이 <b>안정 보행을 낼 만큼 정상</b>이다.
+          즉 <b>"IGRIS-C 가 Isaac 에서 걸을 수 없다"는 가능성은 제거</b>됐다.</p>
+      </div>
+      <div class="row2">
+        <span class="tag2 but">그러나</span>
+        <p><b>SONIC(S3)은 이 env 에서 돌지 않았다.</b> SONIC 은 <span style="color:var(--warn);font-weight:600">gear_sonic</span>
+          이라는 별도 프레임워크에서 돌았고, 그 안의 (1) <b>USD 는 내가 MJCF→USD 로 변환한 다른 것</b>,
+          (2) <b>액츄에이터는 이상적 <code>ImplicitActuator</code></b>(여기의 Delayed DC-motor 가 아님),
+          (3) <b>거기에 코덱까지</b> 얹혔다. 그래서 이 영상은 <b>gear_sonic env 가 문제없다는 증명은 아니다.</b></p>
+      </div>
+    </div>
+  </div>
+
+  <div class="note ok"><span class="mk">제거된 것</span>
+    <p>"IGRIS-C 임베디먼트/물리가 근본적으로 보행 불가"라는 원인. → <b>아님. 걷는다.</b></p>
+  </div>
+  <div class="note warn"><span class="mk">후보 좁히기</span>
+    <p>SONIC 저하의 원인은 <b>(A) SONIC-특정</b>(코덱·보상 경사·frozen 전이·LoRA) 또는
+      <b>(B) gear_sonic env 설정 차이</b>(가장 유력했던 것: <b>액츄에이터 모델</b> — 이상적 PD vs 실모터 지연+백래시)로 좁혀졌었다.</p>
+  </div>
+
+  <div class="note ok"><span class="mk">추가 실험 · 액츄에이터 정렬</span>
+    <p>gear_sonic 의 액츄에이터를 robros <code>DelayedDCMotorWithSlack</code>(지연 50ms + 백래시 + 마찰)로 스왑해 SONIC 재측정.
+      결과 <b>생존은 그대로 ~4s</b>(정렬 3.96 vs 기존 4.20, 추세 동일), <b>종료도 낙상(ee_body_pos) 92% 로 동일</b>,
+      추종만 소폭 악화. → <b>실모터 액츄에이터는 원인이 아니다. (B) 배제.</b></p>
+  </div>
+
+  <div class="note warn"><span class="mk">확정</span>
+    <p>따라서 SONIC 저하는 <b>(A) SONIC-특정</b>으로 확정된다 — 얼린 G1 정책을 코덱으로 이식하는 <b>전이 자체</b>(코덱 정확도,
+      보상 경사가 순간추종을 선호, frozen 디코더의 IGRIS 동역학 부적합)의 문제이지, <b>임베디먼트·물리·액츄에이터가 아니다.</b>
+      비교하자면 GMT 는 <b>IGRIS 네이티브로 학습</b>돼서 걷고, SONIC 은 <b>G1 정책의 불완전한 코덱 이식</b>이라 못 버틴다.</p>
+  </div>
+
+  <h3>다음 (선택)</h3>
+  <ul class="clean">
+    <li>USD 까지 정렬(순서맵 재유도) — 다만 지오메트리 동등하고 액츄에이터가 이미 무죄라 우선순위 낮음.</li>
+    <li>SONIC-특정 쪽: 코덱 closed-form(waist/shoulder) 정확도↑, 보상 재설계(survival), 또는 SONIC 을 이 검증 env 로 이식.</li>
+  </ul>
+</section>
+
+<section style="border-bottom:none">
+  <div class="shead"><span class="snum">04</span><div><h2>한 줄 정리</h2></div></div>
+  <div class="prose">
+    <p>이 영상은 <b>IGRIS-C rcv-hand 로봇이 Isaac Sim(실모터 액츄에이터·PhysX)에서 안정적으로 걸을 수 있음</b>을
+      배포 GMT 정책으로 증명한다. 실기 SDK 의 <b>ROS2/DDS/C++ 전송 계층은 쓰이지 않았고</b>, 넘어온 건
+      정책·게인·지오메트리라는 산출물뿐이다. 그리고 그 마지막 한 걸음 — gear_sonic 의 액츄에이터를 이 검증 env 의
+      실모터 모델로 정렬해 재측정 — 을 실제로 밟았고, <b>결과는 변화 없음(생존 여전히 ~4s)</b>이었다. 따라서 결론은
+      명확하다: <b>임베디먼트·물리·액츄에이터는 무죄, SONIC 저하는 전이(코덱·보상·frozen 정책) 자체의 문제로 확정.</b></p>
+  </div>
+</section>
+
+<footer>
+  <div>GMT student(student_108.pt) · recorded_walk_2.npz · igris_c_isaacsim_public (Isaac Sim 5.1 / robros_lab) · env_isaaclab_2.3.2 로 구동, RTX 4090.</div>
+  <div class="fp">영상 · igris_c_isaacsim_public/usd/renders/videos/gmt_walk_isaac.mp4 · 러너 scripts/motion_tracking/igris_c_motion_tracking_video.py</div>
+</footer>
+</div>

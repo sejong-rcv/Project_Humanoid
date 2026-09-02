@@ -36,7 +36,9 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from lowcmd_pub import NUM_MOTORS, SYS_JOINT_NAMES  # noqa: E402
 
-YAML = "/igris/sim_local/action_wrist_hold.yaml"
+# SONIC_PARAMS_YAML lets the sonic runner swap in the vendor sim2real gains
+# (params_sonic_vendor.yaml) without touching the proven teleop wrist-hold config.
+YAML = os.environ.get("SONIC_PARAMS_YAML", "/igris/sim_local/action_wrist_hold.yaml")
 CYCLONEDDS_XML = "/robros/configs/cyclonedds/cyclonedds_local.xml"
 OUT_JSON = "/igris/sim_local/logs/spike_hold.json"
 

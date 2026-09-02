@@ -155,3 +155,38 @@ sim_local C++ 컨트롤러 중력보상 = **RBDL 중력 토크 g(q) × 관절별
 **검증 순서:** 중력보상 env(`*-GC-v0`) 만든 뒤 (1) 기존 학생/우리 학생을 그 env 에서 `play_onnx.py` 로 평가 —
 우리 학생(중력보상 없이 학습)이 무너지고 student_130 이 서면 가설 확정, (2) 교사·학생 재학습 → sim_local.
 Newton 백엔드는 `gravity_compensation_forces` 미구현이나 우리는 PhysX 라 무관.
+
+## 2026-08-26 14:30 재검증 — sim_local 붕괴는 스택 결함이었다, 남은 건 클립 끝 홀드
+
+06:08 까지의 "모든 학생이 sim_local 인계 즉시 붕괴"는 sim_local 스택 결함(GMT 노드 ORT 스레드 폭주 + MuJoCo 물리 스레드 SCHED_OTHER) 아래서 측정된 것.
+스택 수정(`igris_c_gmt_public/src/modules/onnx_runner.cpp` 1스레드 + `sim_local/rt_physics.sh` 물리 스레드 FIFO 50, `sim_local/README.md` 참고) 뒤
+같은 ONNX·같은 params·같은 컨트롤러/MuJoCo 바이너리로 `sim_local/run_replay.sh` 재실행(06:08 런과의 차이는 그 둘뿐, `git diff` 로 확인).
+런 중 물리 스레드 FF 50, Control 300 Hz, action_hz 50, 추론 0.2 ms 확인. 로그는 `sim_local/logs/reval_0826/`, 영상·npz 는 `sim_local/videos/*_v2|v3*`.
+
+| 정책 (`params_teleop_*.yaml`) | 06:08 (패치 전) | 재검증 (패치 후) | 비고 |
+|---|---|---|---|
+| student_130 (대조, `wristhold`) | 선다 | 선다, z 최소 0.73, yaw −1°, 스텝 0 | 정제 A/B 표와 동일 재현 → 파이프라인 정상 |
+| **DC 학생 `box_student_dc` (`wbt_dc`)** | 붕괴 z 0.10 (t=0) | **클립 15 s 생존 ×2** (z 최소 0.67 / 0.78, 스쿼트 추종, yaw 추종 93 %, 스텝 3~10 cm) | 낙상은 클립 종료 후 홀드 구간(18.0 s / 20.6 s) |
+| 학습게인 학생 `box_student` (`wbt`) | 붕괴 | 붕괴 z 0.09 (인계 즉시) | 암시 PD·학습 게인 |
+| 배포게인 학생 `box_student_deploy` (`wbt_deploy`) | 붕괴 | 인계는 버팀(z 0.87) → 11 s 낙상 | 암시 PD·배포 게인 |
+| 지연강건 학생 `box_student_delay2000` (`wbt_delay`) | 붕괴 | 붕괴 ×2 (인계 +1~3 s) | 두 런 모두 인계 직후 8~10 s 간 Control 2~6 Hz 동반 — 인과 미확정 |
+
+**결론:** 액추에이터(DC) 재학습과 스택 수정 **둘 다** 필요했다. DC 학생은 sim_local(중력보상 포함 C++ 경로 + MuJoCo)에서 이미 서므로
+"다음 단계: 중력보상 반영" 가설의 전제(우리 학생은 중력보상이 더해지면 튕긴다)는 약해졌다 — 우선순위 하락.
+06:08 런의 컨테이너 로그도 LOW 구간 Control 300 Hz·LowCmd 50 Hz 였으므로, 붕괴 기전은 평균 Hz 저하가 아니라 ORT 스핀 스레드(코어 고정 24개)가
+정책 노드 타이밍에 준 영향으로 추정(미확정; 확정하려면 패치 하나씩 되돌린 A/B 필요).
+
+### 남은 문제: 클립 종료 후 홀드 구간 낙상 — 미학습·미평가 구간 (Isaac 재현)
+
+`gmr_pkl_pub.py --no-loop` 는 클립이 끝나면 마지막 프레임을 반복 발행한다. DC 학생은 정확히 이 구간에서 넘어졌다(클립 끝 17.9 s → 낙상 18.0 s / 20.6 s).
+학습 env 는 클립 끝에서 다른 프레임으로 재샘플(텔레포트, `mdp/commands.py _update_command`)하고, 평가 env 는 홀드하지만 `episode_length = 클립 길이`라
+홀드 구간이 학습·평가 어디서도 나온 적이 없다. `scripts/play_onnx.py --hold_s N`(추가) 으로 Isaac `Eval-DC-v0` 에서 확인:
+
+| 정책 | hold 0 s | **hold 5 s** |
+|---|---|---|
+| student_130 | 100 % | **100 %** |
+| DC 학생 | 100 % (body 3.6 cm) | **12 %** (body 4.9 cm) |
+
+**다음 단계(우선):** 학습 에피소드에 클립 끝 홀드 N 초를 포함(끝 프레임 정지 구간을 `time_steps` 클램프로 유지, 재샘플 지연)하거나
+NPZ 끝에 정지 프레임을 덧붙여 재학습 → `play_onnx.py --hold_s 5` 로 게이트(≥ student_130) → `run_replay.sh` 로 sim_local 확인.
+부차: 배포게인 학생이 인계는 버티고 11 s 에 넘어진 것은 DC 동역학 없이도 스택 수정만으로 인계 붕괴가 사라졌다는 뜻 → 게인/지연 실험을 다시 해석할 것.

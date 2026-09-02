@@ -59,3 +59,28 @@
 /igris/retargeting/phi/igris/
 /igris/retargeting/phi/g1/
 /igris/retargeting/phi/*.log
+
+# 서드파티 클론·로컬 환경 (자체 git 리포, 각자 원격에서 복원).
+/igris/GR00T-WholeBodyControl/
+/igris/holosoma/
+/igris/igris_c_description_public/
+/igris/igris_c_gmt_public/
+/igris/igris_c_isaacsim_public/
+/igris/igris_c_pixi_env/
+/igris/igris_c_sdk_public/
+/igris/retargeting/GMR/
+/igris/robros_lab_public/
+/igris/sonic-x2/
+/igris/igris-lerobot/lerobot/
+
+# 결과물: 아카이브·휠·영상·모션 데이터 (소스 아님).
+**/*.zip
+**/*.tar.gz
+**/*.whl
+**/*.mp4
+**/*.avi
+**/*.webm
+**/*.pkl
+**/*.npz
+/bones_pair_data/
+/pair_10/

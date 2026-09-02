@@ -14,12 +14,18 @@ if [ "${IGRIS_SIM_GUI:-0}" = "1" ]; then
   GUI_ARGS=(-e DISPLAY="${DISPLAY:-:0}" -e QT_X11_NO_MITSHM=1 -v /tmp/.X11-unix:/tmp/.X11-unix)
 fi
 
+# GPU 는 있으면 쓴다. nvidia-container-toolkit 이 없는 서버에서 --gpus all 은 docker run 자체를 실패시킨다
+# (MuJoCo 뷰어는 mesa llvmpipe 로 떨어져도 돈다).
+GPU_ARGS=()
+if docker info --format '{{json .Runtimes}}' 2>/dev/null | grep -q nvidia; then
+  GPU_ARGS=(--gpus all -e NVIDIA_DRIVER_CAPABILITIES=all)
+fi
+
 docker run -d --name igris-sim \
   --shm-size=2g \
   -p 127.0.0.1:6379:6379 \
   --add-host=host.docker.internal:host-gateway \
-  --gpus all \
-  -e NVIDIA_DRIVER_CAPABILITIES=all \
+  ${GPU_ARGS[@]+"${GPU_ARGS[@]}"} \
   --ulimit memlock=-1 --ulimit rtprio=99 --cap-add=SYS_NICE \
   ${GUI_ARGS[@]+"${GUI_ARGS[@]}"} \
   -v "$IG":/igris \

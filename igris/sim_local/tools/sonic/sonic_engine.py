@@ -53,6 +53,11 @@ from igris_codec import PhiDecoder, closed_form_invert  # noqa: E402,F401  (re-e
 _RELEASE = _REPO / "GR00T-WholeBodyControl" / "gear_sonic_deploy" / "policy" / "release"
 DEFAULT_ENC_ONNX = _RELEASE / "model_encoder.onnx"
 DEFAULT_DEC_ONNX = _RELEASE / "model_decoder.onnx"
+# P4 sim2sim gate: SONIC_DEC_ONNX 로 학습 ckpt에서 내보낸 디코더를 꽂는다 (인코더는 release 유지).
+import os as _os_dec
+if _os_dec.environ.get("SONIC_DEC_ONNX"):
+    DEFAULT_DEC_ONNX = Path(_os_dec.environ["SONIC_DEC_ONNX"])
+    print(f"[sonic_engine] decoder override: {DEFAULT_DEC_ONNX}")
 DEFAULT_PHI_ENC = _REPO / "retargeting" / "phi" / "phi_igris_enc.json"
 DEFAULT_PHI_DEC = _REPO / "retargeting" / "phi" / "phi_igris_29dof.json"
 
@@ -280,3 +285,62 @@ if __name__ == "__main__":
     vals = np.array(list(out.values()))
     assert len(out) == 29 and np.all(np.isfinite(vals)), out
     print("sonic_engine self-check OK:", {k: round(v, 3) for k, v in list(out.items())[:4]})
+
+
+# --- Matrix codec (element #3 of the 4-part deploy port, 2026-08-31) ----------------------------
+# Same 29x29 linear codec the Isaac zero-shot (55% walk completion, ref_v25) runs on:
+#   dec: q_ig = A @ q_g1 + b      enc: q_g1 = A_inv @ (q_ig - b)      vel: linear part only.
+# Replaces the S2-era per-joint affine (PhiEnc json, low-R2 on ankle-roll/waist) and the closed-form
+# inverse. Name bridge: npz `igris_mjcf` (Joint_*) is index-aligned with `igris_joints` (lowercase);
+# g1_joints share the *_joint convention with C.G1_HW_NAMES / C.G1_ISAACLAB_NAMES.
+NEWCODEC_NPZ = _REPO / "GR00T-WholeBodyControl" / "gear_sonic" / "data" / "igris_codec" / "newcodec_linear.npz"
+
+
+class _MatrixCodec:
+    def __init__(self, npz_path=NEWCODEC_NPZ):
+        z = np.load(npz_path, allow_pickle=True)
+        self.A = np.asarray(z["A"], dtype=np.float64)
+        self.b = np.asarray(z["b"], dtype=np.float64)
+        self.Ainv = np.linalg.inv(self.A)
+        self.g1_names = [str(x) for x in z["g1_joints"]]
+        self.ig_names = [str(x) for x in z["igris_mjcf"]]  # Joint_* style (proprio/build_q31 keys)
+
+
+class PhiEncMatrix:
+    """Drop-in for PhiEnc: IGRIS proprio -> G1Proprio via the linear matrix codec."""
+
+    def __init__(self, npz_path=NEWCODEC_NPZ, align_rot=None):
+        self.m = _MatrixCodec(npz_path)
+        self.align_rot = np.eye(3) if align_rot is None else np.asarray(align_rot, dtype=np.float64)
+        il = {name: i for i, name in enumerate(C.G1_ISAACLAB_NAMES)}
+        self._to_il = np.array([il[n] for n in self.m.g1_names], dtype=int)
+
+    def __call__(self, proprio):
+        q = np.array([float(proprio.joint_pos[n]) for n in self.m.ig_names], dtype=np.float64)
+        v = np.array([float(proprio.joint_vel[n]) for n in self.m.ig_names], dtype=np.float64)
+        qg = self.m.Ainv @ (q - self.m.b)
+        vg = self.m.Ainv @ v
+        jpos = np.zeros(NUM_JOINTS, dtype=np.float64)
+        jvel = np.zeros(NUM_JOINTS, dtype=np.float64)
+        jpos[self._to_il] = qg
+        jvel[self._to_il] = vg
+        return G1Proprio(
+            jpos_isaaclab=jpos,
+            jvel_isaaclab=jvel,
+            base_angvel=self.align_rot @ np.asarray(proprio.base_angvel, dtype=np.float64),
+            gravity=self.align_rot @ np.asarray(proprio.gravity, dtype=np.float64),
+        )
+
+
+class PhiDecoderMatrix:
+    """Drop-in for PhiDecoder.joints: G1 target (29, hardware order) -> {Joint_*: igris target}."""
+
+    def __init__(self, npz_path=NEWCODEC_NPZ):
+        self.m = _MatrixCodec(npz_path)
+        hw = {name: i for i, name in enumerate(C.G1_HW_NAMES)}
+        self._from_hw = np.array([hw[n] for n in self.m.g1_names], dtype=int)
+
+    def joints(self, q_g1_hw):
+        qg = np.asarray(q_g1_hw, dtype=np.float64).reshape(-1)[self._from_hw]
+        qi = self.m.A @ qg + self.m.b
+        return {n: float(qi[i]) for i, n in enumerate(self.m.ig_names)}

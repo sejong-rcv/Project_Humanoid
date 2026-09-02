@@ -14,7 +14,7 @@ from scipy.spatial.transform import Rotation, Slerp
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
-MJCF_PATH = ROOT / "GMR" / "assets" / "robros_igris_c_v2" / "igris_c_v2.xml"
+MJCF_PATH = ROOT / "GMR" / "assets" / "robros_igris_c_v2_pelvis" / "igris_c_v2_pelvis.xml"   # pelvis 루트 (2026-08-25 전환)
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 from qc_scan import ground_support_points  # noqa: E402  (QC 와 같은 지지점 정의)

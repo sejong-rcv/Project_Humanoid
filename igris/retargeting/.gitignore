@@ -3,8 +3,6 @@
 
 # Keep the retargeting source and entry points under version control.
 !.gitignore
-!GMR/
-!GMR/**
 !README.md
 !retarget_shard.py
 !run_full_retarget.sh

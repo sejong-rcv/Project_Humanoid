@@ -189,24 +189,24 @@
       <geom class="collision" mesh="pelvis_lower" name="pelvis_collision_lower" pos="0 0 0" quat="1 0 0 0" type="mesh"/>
       <geom class="visual" material="random" mesh="pelvis" name="pelvis_visual" pos="0 0 0" quat="1 0 0 0" rgba="0.9 0.9 0.9 0.3" type="mesh"/>
       <body name="l_hip_frame" pos="-0.0115 0.0897 -0.14" quat="1 0 0 0">
-        <joint axis="0 1 0" class="actuator_150" name="l_hip_pitch" range="-2.059488517 0.523598776" ref="0.0" type="hinge"/>
+        <joint frictionloss="0.5" damping="2.4" armature="0.3" axis="0 1 0" class="actuator_150" name="l_hip_pitch" range="-2.059488517 0.523598776" ref="0.0" type="hinge"/>
         <joint axis="0 1 0" class="slack" name="l_hip_pitch_backlash" range="-0.01 0.01" ref="0.0" type="hinge"/>
         <inertial fullinertia="0.00261 0.00267 0.00258 -0.00001 0.00000 0.00000" mass="1.894" pos="0.00973 -0.00102 0.00002"/>
         <geom class="visual" material="random" mesh="l_hip_frame" name="l_hip_frame_visual" pos="0 0 0" quat="1 0 0 0" type="mesh"/>
         <body name="l_hip_bracket" pos="0 0 0" quat="1 0 0 0">
-          <joint axis="1 0 0" class="actuator_120" name="l_hip_roll" range="-0.331612558 2.35619449" ref="0.0" type="hinge"/>
+          <joint frictionloss="0.1" damping="3.0" armature="0.06" axis="1 0 0" class="actuator_120" name="l_hip_roll" range="-0.331612558 2.35619449" ref="0.0" type="hinge"/>
           <joint axis="1 0 0" class="slack" name="l_hip_roll_backlash" range="-0.005 0.005" ref="0.0" type="hinge"/>
           <inertial fullinertia="0.00103 0.00226 0.00206 -0.00006 0.00012 0.00006" mass="0.573" pos="-0.01497 0.00570 -0.03564"/>
           <geom class="visual" material="random" mesh="l_hip_bracket" name="l_hip_bracket_visual" pos="0 0 0" quat="1 0 0 0" type="mesh"/>
           <geom class="collision" material="random" mesh="l_hip_bracket" name="l_hip_bracket_collision" pos="0 0 0" quat="1 0 0 0" type="mesh"/>
           <body name="l_upper_leg" pos="0.002 0 -0.076" quat="1 0 0 0">
-            <joint axis="0 0 1" class="actuator_60" name="l_hip_yaw" range="-1.570796327 1.570796327" ref="0.0" type="hinge"/>
+            <joint frictionloss="1.01" damping="1.8" armature="0.02" axis="0 0 1" class="actuator_60" name="l_hip_yaw" range="-1.570796327 1.570796327" ref="0.0" type="hinge"/>
             <joint axis="0 0 1" class="slack" name="l_hip_yaw_backlash" range="-0.005 0.005" ref="0.0" type="hinge"/>
             <inertial fullinertia="0.03161 0.03396 0.01135 -0.00007 -0.00101 -0.00084" mass="4.813" pos="-0.01286 -0.00388 -0.10563"/>
             <geom class="collision" mesh="l_hip_yaw_collision" name="l_upper_leg_collision" pos="0 0 0" quat="1 0 0 0" type="mesh"/>
             <geom class="visual" material="random" mesh="l_upper_leg" name="l_upper_leg_visual" pos="0 0 0" quat="1 0 0 0" type="mesh"/>
             <body name="l_lower_leg" pos="-0.055 0 -0.263" quat="1 0 0 0">
-              <joint axis="0 1 0" class="actuator_150" name="l_knee_pitch" range="0 2.28638132" ref="0.0" type="hinge"/>
+              <joint frictionloss="0.5" damping="2.2" armature="0.18" axis="0 1 0" class="actuator_150" name="l_knee_pitch" range="0 2.28638132" ref="0.0" type="hinge"/>
               <joint axis="0 1 0" class="slack" name="l_knee_pitch_backlash" range="-0.01 0.01" ref="0.0" type="hinge"/>
               <inertial fullinertia="0.02686 0.02845 0.0052 0.00000 -0.00201 -0.00048" mass="3.212" pos="0.01044 0.00096 -0.12320"/>
               <geom class="collision" mesh="l_lower_leg" name="l_lower_leg_collision" pos="0 0 0" quat="1 0 0 0" type="mesh"/>
@@ -249,24 +249,24 @@
         </body>
       </body>
       <body name="r_hip_frame" pos="-0.0115 -0.0897 -0.14" quat="1 0 0 0">
-        <joint axis="0 1 0" class="actuator_150" name="r_hip_pitch" range="-2.059488517 0.523598776" ref="0.0" type="hinge"/>
+        <joint frictionloss="0.5" damping="2.4" armature="0.3" axis="0 1 0" class="actuator_150" name="r_hip_pitch" range="-2.059488517 0.523598776" ref="0.0" type="hinge"/>
         <joint axis="0 1 0" class="slack" name="r_hip_pitch_backlash" range="-0.01 0.01" ref="0.0" type="hinge"/>
         <inertial fullinertia="0.00261 0.00267 0.00258 0.00001 0.00000 0.00000" mass="1.894" pos="0.00973 0.00102 0.00002"/>
         <geom class="visual" material="random" mesh="r_hip_frame" name="r_hip_frame_visual" pos="0 0 0" quat="1 0 0 0" type="mesh"/>
         <body name="r_hip_bracket" pos="0 0 0" quat="1 0 0 0">
-          <joint axis="1 0 0" class="actuator_120" name="r_hip_roll" range="-2.35619449 0.331612558" ref="0.0" type="hinge"/>
+          <joint frictionloss="0.1" damping="3.0" armature="0.06" axis="1 0 0" class="actuator_120" name="r_hip_roll" range="-2.35619449 0.331612558" ref="0.0" type="hinge"/>
           <joint axis="1 0 0" class="slack" name="r_hip_roll_backlash" range="-0.005 0.005" ref="0.0" type="hinge"/>
           <inertial fullinertia="0.00103 0.00226 0.00206 0.00006 0.00012 -0.00006" mass="0.573" pos="-0.01497 -0.00570 -0.03564"/>
           <geom class="visual" material="random" mesh="r_hip_bracket" name="r_hip_bracket_visual" pos="0 0 0" quat="1 0 0 0" type="mesh"/>
           <geom class="collision" material="random" mesh="r_hip_bracket" name="r_hip_bracket_collision" pos="0 0 0" quat="1 0 0 0" type="mesh"/>
           <body name="r_upper_leg" pos="0.002 0 -0.076" quat="1 0 0 0">
-            <joint axis="0 0 1" class="actuator_60" name="r_hip_yaw" range="-1.570796327 1.570796327" ref="0.0" type="hinge"/>
+            <joint frictionloss="1.01" damping="1.8" armature="0.02" axis="0 0 1" class="actuator_60" name="r_hip_yaw" range="-1.570796327 1.570796327" ref="0.0" type="hinge"/>
             <joint axis="0 0 1" class="slack" name="r_hip_yaw_backlash" range="-0.005 0.005" ref="0.0" type="hinge"/>
             <inertial fullinertia="0.03161 0.03396 0.01135 0.00007 -0.00101 0.00084" mass="4.813" pos="-0.01286 0.00388 -0.10563"/>
             <geom class="collision" mesh="r_hip_yaw_collision" name="r_upper_leg_collision" pos="0 0 0" quat="1 0 0 0" type="mesh"/>
             <geom class="visual" material="random" mesh="r_upper_leg" name="r_upper_leg_visual" pos="0 0 0" quat="1 0 0 0" type="mesh"/>
             <body name="r_lower_leg" pos="-0.055 0 -0.263" quat="1 0 0 0">
-              <joint axis="0 1 0" class="actuator_150" name="r_knee_pitch" range="0 2.28638132" ref="0.0" type="hinge"/>
+              <joint frictionloss="0.5" damping="2.2" armature="0.18" axis="0 1 0" class="actuator_150" name="r_knee_pitch" range="0 2.28638132" ref="0.0" type="hinge"/>
               <joint axis="0 1 0" class="slack" name="r_knee_pitch_backlash" range="-0.01 0.01" ref="0.0" type="hinge"/>
               <inertial fullinertia="0.02686 0.02845 0.0052 -0.00000 -0.00201 0.00048" mass="3.212" pos="0.01044 -0.00096 -0.12320"/>
               <geom class="collision" mesh="r_lower_leg" name="r_lower_leg_collision" pos="0 0 0" quat="1 0 0 0" type="mesh"/>
@@ -339,29 +339,29 @@
           <inertial fullinertia="0.00031 0.00031 0.00058 0.00000 0.00003 0.00000" mass="0.208" pos="0.02597 0.00000 -0.00927"/>
           <geom class="visual" material="random" mesh="waist_frame" name="waist_frame_visual" pos="-0.05 0 0.026" quat="1 0 0 0" type="mesh"/>
           <body name="torso" pos="-0.05 0 0.026" quat="1 0 0 0">
-            <joint axis="0 0 -1" class="actuator_60" name="waist_yaw" range="-1.570796327 1.570796327" ref="0.0" type="hinge"/>
+            <joint frictionloss="1.01" damping="1.8" armature="0.02" axis="0 0 -1" class="actuator_60" name="waist_yaw" range="-1.570796327 1.570796327" ref="0.0" type="hinge"/>
             <joint axis="0 0 -1" class="slack" name="waist_yaw_backlash" range="-0.005 0.005" ref="0.0" type="hinge"/>
             <site name="base_link_imu_site" pos="0.050 0 0.047" quat="0.7071068 0 0.7071068 0" size="0.01"/>
             <inertial fullinertia="0.15110 0.12880 0.08070 -0.00136 0.00843 -0.00089" mass="12.974" pos="0.00175 0.00112 0.15154"/>
             <geom class="collision" mesh="torso" name="torso_collision" pos="0 0 0" quat="1 0 0 0" type="mesh"/>
             <geom class="visual" material="random" mesh="torso" name="torso_visual" pos="0 0 0" quat="1 0 0 0" type="mesh"/>
             <body name="l_shoulder_frame" pos="0 0.171 0.266" quat="1 0 0 0">
-              <joint axis="0 1 0" class="actuator_60" name="l_shoulder_pitch" range="-3.141592654 1.047197551" ref="0.0" type="hinge"/>
+              <joint frictionloss="1.01" damping="1.8" armature="0.02" axis="0 1 0" class="actuator_60" name="l_shoulder_pitch" range="-3.141592654 1.047197551" ref="0.0" type="hinge"/>
               <joint axis="0 1 0" class="slack" name="l_shoulder_pitch_backlash" range="-0.005 0.005" ref="0.0" type="hinge"/>
               <inertial fullinertia="0.00181 0.00180 0.00101 -0.00000 -0.00008 -0.00000" mass="1.105" pos="-0.00458 0.00011 0.04499"/>
               <geom class="visual" material="random" mesh="l_shoulder_frame" name="l_shoulder_frame_visual" pos="0 0 0" quat="1 0 0 0" type="mesh"/>
               <body name="l_shoulder_bracket" pos="0 0 0" quat="1 0 0 0">
-                <joint axis="1 0 0" class="actuator_60" name="l_shoulder_roll" range="-0.174532925 3.141592654" ref="0.0" type="hinge"/>
+                <joint frictionloss="1.01" damping="1.8" armature="0.02" axis="1 0 0" class="actuator_60" name="l_shoulder_roll" range="-0.174532925 3.141592654" ref="0.0" type="hinge"/>
                 <joint axis="1 0 0" class="slack" name="l_shoulder_roll_backlash" range="-0.005 0.005" ref="0.0" type="hinge"/>
                 <inertial fullinertia="0.00006 0.00034 0.00035 0.00003 0.00000 0.00000" mass="0.253" pos="0.01754 0.02514 0.00000"/>
                 <geom class="visual" material="random" mesh="l_shoulder_bracket" name="l_shoulder_bracket_visual" pos="0 0 0" quat="1 0 0 0" type="mesh"/>
                 <body name="l_upper_arm" pos="0 0 0" quat="1 0 0 0">
-                  <joint axis="0 0 1" class="actuator_60" name="l_shoulder_yaw" range="-1.570796327 1.570796327" ref="0.0" type="hinge"/>
+                  <joint frictionloss="1.01" damping="1.8" armature="0.02" axis="0 0 1" class="actuator_60" name="l_shoulder_yaw" range="-1.570796327 1.570796327" ref="0.0" type="hinge"/>
                   <joint axis="0 0 1" class="slack" name="l_shoulder_yaw_backlash" range="-0.005 0.005" ref="0.0" type="hinge"/>
                   <inertial fullinertia="0.00966 0.00981 0.00217 -0.00001 -0.00010 -0.00034" mass="2.144" pos="-0.00169 -0.00639 -0.10638"/>
                   <geom class="visual" material="random" mesh="l_upper_arm" name="l_upper_arm_visual" pos="0 0 0" quat="1 0 0 0" type="mesh"/>
                   <body name="l_elbow_bracket" pos="0.01 0 -0.197" quat="1 0 0 0">
-                    <joint axis="0 1 0" class="actuator_60" name="l_elbow_pitch" range="-2.094395102 0" ref="0.0" type="hinge"/>
+                    <joint frictionloss="1.01" damping="1.8" armature="0.02" axis="0 1 0" class="actuator_60" name="l_elbow_pitch" range="-2.094395102 0" ref="0.0" type="hinge"/>
                     <joint axis="0 1 0" class="slack" name="l_elbow_pitch_backlash" range="-0.005 0.005" ref="0.0" type="hinge"/>
                     <inertial fullinertia="0.00008 0.00010 0.00004 -0.00000 -0.00001 -0.00001" mass="0.137" pos="0.00544 0.00380 -0.03838"/>
                     <geom class="visual" material="random" mesh="l_elbow_bracket" name="l_elbow_bracket_visual" pos="0 0 0" quat="1 0 0 0" type="mesh"/>
@@ -411,7 +411,7 @@
                           <joint axis="0 1 0" class="slack" name="l_wrist_pitch_backlash" range="-0.01 0.01" ref="0.0" type="hinge"/>
                           <inertial fullinertia="0.00001 0.00001 0.00001 0 0 0" mass="0.032" pos="0 0.01203 -0.02699"/>
                           <geom class="visual" material="random" mesh="l_wrist_connector" name="l_wrist_connector_visual" pos="0 0 0" quat="1 0 0 0" type="mesh"/>
-<body name="l_hand_rcv" pos="0 0.0109 -0.024" quat="0.00079632671 0.99999968 0 0">
+<body name="l_hand_rcv" pos="0 0.0109 -0.024" quat="0 0.70710678 -0.70710678 0">
   <inertial diaginertia="0.00293736 0.00294484 0.00129941" mass="0.6" pos="0.012410 -0.011831 0.107037"/>
   <geom class="visual" mesh="rcvh_l___1_5_l" name="l_hand_rcv_g0" pos="0 0 0" quat="9.3818395e-07 0.70710808 -9.3818739e-07 0.70710548" rgba="0.25 0.25 0.28 1" type="mesh"/>
   <geom class="visual" mesh="rcvh_l___1_2_l" name="l_hand_rcv_g1" pos="-0.0034234157 -1.4753234e-08 0.11300001" quat="0.70710642 0.70710714 -9.3818615e-07 -3.5355348e-06" rgba="0.25 0.25 0.28 1" type="mesh"/>
@@ -480,22 +480,22 @@
               </body>
             </body>
             <body name="r_shoulder_frame" pos="0 -0.171 0.266" quat="1 0 0 0">
-              <joint axis="0 1 0" class="actuator_60" name="r_shoulder_pitch" range="-3.141592654 1.047197551" ref="0.0" type="hinge"/>
+              <joint frictionloss="1.01" damping="1.8" armature="0.02" axis="0 1 0" class="actuator_60" name="r_shoulder_pitch" range="-3.141592654 1.047197551" ref="0.0" type="hinge"/>
               <joint axis="0 1 0" class="slack" name="r_shoulder_pitch_backlash" range="-0.005 0.005" ref="0.0" type="hinge"/>
               <inertial fullinertia="0.00181 0.00180 0.00101 0.00000 -0.00008 0.00000" mass="1.105" pos="-0.00458 -0.00011 0.04499"/>
               <geom class="visual" material="random" mesh="r_shoulder_frame" name="r_shoulder_frame_visual" pos="0 0 0" quat="1 0 0 0" type="mesh"/>
               <body name="r_shoulder_bracket" pos="0 0 0" quat="1 0 0 0">
-                <joint axis="1 0 0" class="actuator_60" name="r_shoulder_roll" range="-3.141592654 0.174532925" ref="0.0" type="hinge"/>
+                <joint frictionloss="1.01" damping="1.8" armature="0.02" axis="1 0 0" class="actuator_60" name="r_shoulder_roll" range="-3.141592654 0.174532925" ref="0.0" type="hinge"/>
                 <joint axis="1 0 0" class="slack" name="r_shoulder_roll_backlash" range="-0.005 0.005" ref="0.0" type="hinge"/>
                 <inertial fullinertia="0.00006 0.00034 0.00035 -0.00003 0.00000 -0.00000" mass="0.253" pos="0.01754 -0.02514 0.00000"/>
                 <geom class="visual" material="random" mesh="r_shoulder_bracket" name="r_shoulder_bracket_visual" pos="0 0 0" quat="1 0 0 0" type="mesh"/>
                 <body name="r_upper_arm" pos="0 0 0" quat="1 0 0 0">
-                  <joint axis="0 0 1" class="actuator_60" name="r_shoulder_yaw" range="-1.570796327 1.570796327" ref="0.0" type="hinge"/>
+                  <joint frictionloss="1.01" damping="1.8" armature="0.02" axis="0 0 1" class="actuator_60" name="r_shoulder_yaw" range="-1.570796327 1.570796327" ref="0.0" type="hinge"/>
                   <joint axis="0 0 1" class="slack" name="r_shoulder_yaw_backlash" range="-0.005 0.005" ref="0.0" type="hinge"/>
                   <inertial fullinertia="0.00966 0.00981 0.00217 0.00001 -0.00010 0.00034" mass="2.144" pos="-0.00169 0.00639 -0.10638"/>
                   <geom class="visual" material="random" mesh="r_upper_arm" name="r_upper_arm_visual" pos="0 0 0" quat="1 0 0 0" type="mesh"/>
                   <body name="r_elbow_bracket" pos="0.01 0 -0.197" quat="1 0 0 0">
-                    <joint axis="0 1 0" class="actuator_60" name="r_elbow_pitch" range="-2.094395102 0" ref="0.0" type="hinge"/>
+                    <joint frictionloss="1.01" damping="1.8" armature="0.02" axis="0 1 0" class="actuator_60" name="r_elbow_pitch" range="-2.094395102 0" ref="0.0" type="hinge"/>
                     <joint axis="0 1 0" class="slack" name="r_elbow_pitch_backlash" range="-0.005 0.005" ref="0.0" type="hinge"/>
                     <inertial fullinertia="0.00008 0.00010 0.00004 0.00000 -0.00001 0.00001" mass="0.137" pos="0.00544 -0.00380 -0.03838"/>
                     <geom class="visual" material="random" mesh="r_elbow_bracket" name="r_elbow_bracket_visual" pos="0 0 0" quat="1 0 0 0" type="mesh"/>
@@ -545,7 +545,7 @@
                           <joint axis="0 1 0" class="slack" name="r_wrist_pitch_backlash" range="-0.01 0.01" ref="0.0" type="hinge"/>
                           <inertial fullinertia="0.00001 0.00001 0.00001 0 0 0" mass="0.032" pos="0 -0.01203 -0.02699"/>
                           <geom class="visual" material="random" mesh="r_wrist_connector" name="r_wrist_connector_visual" pos="0 0 0" quat="1 0 0 0" type="mesh"/>
-<body name="r_hand_rcv" pos="0 -0.0109 -0.024" quat="0.00079632671 0.99999968 0 0">
+<body name="r_hand_rcv" pos="0 -0.0109 -0.024" quat="0 0.70710678 0.70710678 0">
   <inertial diaginertia="0.00293736 0.00294484 0.00129941" mass="0.6" pos="0.012410 0.011831 0.107037"/>
   <geom class="visual" mesh="rcvh_r___1_5" name="r_hand_rcv_g0" pos="0 0 0" quat="-9.3818395e-07 0.70710808 9.3818739e-07 0.70710548" rgba="0.25 0.25 0.28 1" type="mesh"/>
   <geom class="visual" mesh="rcvh_r___1_2" name="r_hand_rcv_g1" pos="-0.0034234157 1.4753234e-08 0.11300001" quat="0.70710642 -0.70710714 -9.3818615e-07 3.5355348e-06" rgba="0.25 0.25 0.28 1" type="mesh"/>

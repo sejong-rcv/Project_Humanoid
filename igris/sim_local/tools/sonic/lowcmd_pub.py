@@ -117,6 +117,41 @@ class LowCmdPublisher:
                              motors=motors))
 
 
+class LowCmdPublisherROS:
+    """SDK-ROS-path lowcmd publisher: igris_c_sdk/msg/LowCmd on ROS topic igris_c_001/rt/lowcmd.
+
+    Why this exists (2026-08-31): the sim's NATIVE LowCmd reader declares
+    TypeConsistency.DisallowTypeCoercion — with XTypes-era cyclonedds-python (>=0.10.5/11.x) our
+    self-defined IdlStruct ships a type object that fails that exact-match check, so the raw
+    LowCmdPublisher above publishes into the void (S2-era bindings predated type objects and matched
+    by name). The supported route is the same one student_130 uses: publish the SDK ROS message and
+    let igris_c_bridge forward ROS -> native. Interface mirrors LowCmdPublisher.send exactly.
+    """
+
+    def __init__(self, node):
+        from rclpy.qos import qos_profile_sensor_data
+        from igris_c_sdk.msg import LowCmd as RosLowCmd
+        self._RosLowCmd = RosLowCmd
+        self._pub = node.create_publisher(RosLowCmd, "igris_c_001/rt/lowcmd",
+                                          qos_profile_sensor_data)
+        self._seq = 0
+
+    def send(self, q31, dq31, kp31, kd31, kinematic_modes: "KinematicMode" = PJS):
+        assert len(q31) == len(dq31) == len(kp31) == len(kd31) == NUM_MOTORS
+        m = self._RosLowCmd()
+        self._seq = (self._seq + 1) & 0xFFFFFFFF
+        m.header.seq = self._seq
+        m.header.frame_id = ""  # raw path의 _FRAME_ID는 char[256] 배열이라 ROS string에 부적합
+        km = int(getattr(kinematic_modes, "value", kinematic_modes))
+        m.kinematic_modes = [km] * 5
+        for i in range(NUM_MOTORS):
+            mc = m.motors[i]
+            mc.id = i
+            mc.q = float(q31[i]); mc.dq = float(dq31[i]); mc.tau = 0.0
+            mc.kp = float(kp31[i]); mc.kd = float(kd31[i])
+        self._pub.publish(m)
+
+
 # --- LowState (igris_c_001/rt/lowstate) — optional; lets the spike self-verify
 #     that the controller applied our lowcmd (joints track the commanded pose). --
 @dataclass

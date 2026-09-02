@@ -37,6 +37,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import socket
 import sys
 import time
@@ -206,8 +207,16 @@ class SonicTracker:
                  enc=DEFAULT_ENC_ONNX, dec=DEFAULT_DEC_ONNX,
                  phi_enc=DEFAULT_PHI_ENC, phi_dec=DEFAULT_PHI_DEC):
         self.engine = SonicEngine(enc, dec)
-        self.phi_enc = PhiEnc(phi_enc, align_rot=ALIGN_ROT if align_rot is None else align_rot)
-        self.phi_dec = PhiDecoder(str(phi_dec))
+        if os.environ.get("SONIC_CODEC_MATRIX", "1") == "1":
+            # element #3: same linear matrix codec as the Isaac zero-shot (see sonic_engine)
+            from sonic_engine import PhiEncMatrix, PhiDecoderMatrix
+            self.phi_enc = PhiEncMatrix(align_rot=ALIGN_ROT if align_rot is None else align_rot)
+            self.phi_dec = PhiDecoderMatrix()
+            print("[sonic_tracker] codec=MATRIX (newcodec_linear)")
+        else:
+            self.phi_enc = PhiEnc(phi_enc, align_rot=ALIGN_ROT if align_rot is None else align_rot)
+            self.phi_dec = PhiDecoder(str(phi_dec))
+            print("[sonic_tracker] codec=affine/closed-form (S2-era)")
         self.step = SonicStep(self.engine, self.phi_dec, self.phi_enc)
         self.kp, self.kd = load_gains()
         self.jmin, self.jmax = load_bounds()
@@ -247,7 +256,7 @@ class SonicTracker:
         from rclpy.node import Node
         from rclpy.qos import qos_profile_sensor_data
         from sensor_msgs.msg import JointState, Imu
-        from lowcmd_pub import LowCmdPublisher, PJS
+        from lowcmd_pub import LowCmdPublisherROS, PJS  # ROS-bridge route; raw DDS path dead (type-object mismatch, see lowcmd_pub)
 
         rclpy.init()
         node = Node("sonic_tracker")
@@ -278,7 +287,25 @@ class SonicTracker:
                 raise RuntimeError(f"no {STATE_TOPIC}/{IMU_TOPIC} within 10 s")
             time.sleep(0.05)
 
-        pub = LowCmdPublisher(domain=0)
+        pub = LowCmdPublisherROS(node)
+        # --- element #4: sonic-x2 deploy tuning (configs/real_deploy_tuning/bigrun.yaml) ---------
+        #   max_target_dev: leg 0.7 / waist 0.45 / arm 2.0 rad (측정 q 기준 편차 클램프)
+        #   target_lpf_hz : leg 16 Hz 1차 LPF (waist/arm 0 = off), wrist freeze 는 build_q31 이 이미 수행
+        deploy_tune = os.environ.get("SONIC_DEPLOY_TUNE", "1") == "1"
+        if deploy_tune:
+            import re as _re
+            def _grp(name):
+                if _re.search(r"Hip|Knee|Ankle", name): return "leg"
+                if "Waist" in name: return "waist"
+                return "arm"
+            _dev = {"leg": 0.7, "waist": 0.45, "arm": 2.0}
+            _names23 = list(mc.POLICY_JOINT_NAMES)
+            _devv = np.array([_dev[_grp(n)] for n in _names23])
+            _alpha = 1.0 - np.exp(-2.0 * np.pi * 16.0 / hz)   # leg 16 Hz @ control rate
+            _lpf_mask = np.array([1.0 if (_grp(n) == "leg" and os.environ.get("SONIC_TUNE_LPF","1")=="1") else 0.0 for n in _names23])
+            _lpf_state = {}
+            print(f"[sonic_tracker] deploy-tune ON: dev(leg0.7/waist0.45/arm2.0), leg LPF 16Hz (a={_alpha:.2f})")
+        
         zeros = [0.0] * NUM_MOTORS
         dt = 1.0 / hz
         nxt = time.monotonic()
@@ -290,6 +317,17 @@ class SonicTracker:
                     time.sleep(dt); continue
                 q31, _codec, live, n_clamp = self.tick(self._jpos, self._jvel,
                                                        self._imu, self._gyro)
+                if deploy_tune:
+                    q31 = np.asarray(q31, dtype=np.float64).copy()
+                    _slots = list(K_ACTIONS_TO_SYSTEM)
+                    _tgt = q31[_slots]
+                    _meas = np.asarray(self._jpos, dtype=np.float64)[_slots]
+                    _tgt = np.clip(_tgt, _meas - _devv, _meas + _devv)      # max_target_dev
+                    _prev = _lpf_state.get("t", _tgt)
+                    _filt = _prev + _alpha * (_tgt - _prev)                  # leg 16 Hz LPF
+                    _tgt = _lpf_mask * _filt + (1.0 - _lpf_mask) * _tgt
+                    _lpf_state["t"] = _tgt
+                    q31[_slots] = _tgt
                 pub.send(list(q31), zeros, self.kp, self.kd, PJS)
                 n += 1
                 now = time.monotonic()

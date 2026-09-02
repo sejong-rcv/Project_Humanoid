@@ -597,6 +597,21 @@ student_130 이 읽는 `action_retarget_frame` 은 안 낸다. 그래서 bringup
 바로 sonic 에 인계된다. 함정: sonic_tracker 를 중복 기동하면 LowCmd 100 Hz(두 퍼블리셔 충돌) 로 즉붕 —
 `pkill -9 -f sonic_tracker.py` 로 1개만 유지. 실측 지표는 sim.log 의 `LowCmd: Hz`(권위값, sonic stdout 은 버퍼링됨).
 
+### G2 측정 — 보행 zero-shot (2026-08-27 04:10, Φ_enc 닫힌형 역 `640c9ca` 적용 후)
+
+플래너를 `--reference --script --start-file` 로 띄우면(`--start-file`: 파일이 생기는 순간이 스크립트 t=0, 그 전엔 idle
+발행) 인계 순간에 맞춰 보행 레퍼런스를 시작할 수 있다. `SKIP_LOW=1 ./bringup.sh` 는 4단계(HIGH 스탠바이 기립)까지만
+돌고 끝난다. 두 타이밍으로 측정(`tools/scripts/s2_walk_fwd{,_b}.json`, 녹화 `logs/s2_walk_fwd{,_b}.npz`,
+영상 `videos/s2_zeroshot_walk_fwd.mp4`):
+
+| 시도 | 레퍼런스 타이밍 | 결과 |
+|---|---|---|
+| A | idle 로 인계 → LOW +1.5 s 뒤 slowWalk 0.3 트리거 | **인계 +2.8 s 붕괴**(보행 명령 도달 직전, 기립 게이트 재현. z 0.884→0.12, 뒤-우측) |
+| B | 인계 직전에 트리거(slowWalk 이 인계 시점부터 흐름) | **인계 +0.94 s 붕괴**, 첫 스텝 없이 뒤로 0.4 m 밀리며 낙상 |
+
+LowCmd 50 Hz·물리 300 Hz 는 두 시도 모두 낙상 구간까지 유지(sim.log). 보행 레퍼런스는 기립을 돕지 않고 오히려
+앞당긴다 — zero-shot 보행 갭은 기립 갭보다 크다. S3(디코더 LoRA) 착수 근거는 그대로.
+
 ### 결과: **G1 FAIL** — 자세는 유지, 균형은 못 버팀 (`logs/g1_standing.json`)
 | 지표 | 값 | 게이트 |
 |---|---|---|
@@ -624,3 +639,48 @@ waist-roll/pitch 0.30/0.38) 이 관절들은 관측되며 동시에 구동되므
 가장 나쁜 영역으로 들어가 얼린 디코더가 오염된 proprio 를 먹는다 — 질량 갭과 같은 낙상 서명. G0(G1-native)는
 Φ_enc 를 우회하므로 배제 근거가 아니다. **S3(LoRA) 확정 전** 판별 실험(이탈 구간 ankle-roll/waist Φ_enc 잔차
 bound 또는 채널 ablate 후 재게이트) 필요. 상세·권고: `../docs/superpowers/specs/2026-08-26-s2-gap-report.md`.
+
+## S2 재측정 — 4요소 이식 + 대조실험 (2026-08-31)
+
+Isaac zero-shot(걷기 55% 완주, ref_v25)을 배포 심으로 가져오는 Track A. 결론 먼저:
+**Isaac 성능은 배포 성능이 아니다.** 이상적 serial 플랜트의 55%가 이 플랜트(병렬 링키지+백래시)
+에서는 기립 ~5 s로 붕괴하고, 같은 플랜트에서 student_130은 무한 직립한다(플랜트 무죄).
+잔여 갭 = G1-학습 정책의 플랜트 모델 불일치(서서히 기움) — 학습 없이는 닫히지 않는다.
+
+### 측정표 (인계 후 기립 생존, 게이트별)
+| 게인 | 코덱 | 튜닝 | 생존 |
+|---|---|---|---|
+| 벤더(robros_lab) | matrix | 클램프+LPF | 2.74 s |
+| 구형(wrist-hold) | matrix | 클램프+LPF | 3.44 s |
+| 구형 | matrix/affine | off | 4.3~5.1 s (S2 4.4 패리티) |
+| 구형 | matrix | **클램프만** | **5.20 s (최적)** |
+| student_130 | — | — | 60 s+ 무한 |
+
+### 새 러너 게이트 (start_sonic.sh / sonic_tracker.py)
+- `SONIC_PARAMS_YAML=/igris/sim_local/params_sonic_vendor.yaml` — 벤더 게인(**이 플랜트에선 비권장**,
+  위 표). 미설정 = 구형 action_wrist_hold(= student 실발행 게인과 동일, lowcmd 캡처로 확인).
+- `SONIC_CODEC_MATRIX=1`(기본) — Isaac zero-shot과 동일한 29×29 행렬 코덱(`newcodec_linear.npz`).
+  구코덱의 hip_yaw ±0.32 rad 데이터-적합 오프셋 제거. 왕복 항등 1e-16.
+- `SONIC_DEPLOY_TUNE=1`(기본) + `SONIC_TUNE_LPF=0`(**권장**) — sonic-x2 dev-클램프(leg0.7/waist0.45/
+  arm2.0)만. 다리 16 Hz LPF는 균형 보정을 지연시켜 −1 s.
+
+### ⚠️ lowcmd 발행 경로 변경 (필수 지식)
+sim의 네이티브 LowCmd 리더는 `TypeConsistency.DisallowTypeCoercion` — XTypes 타입객체를 보내는
+현행 cyclonedds-python(0.10.5 소스빌드/11.x 휠 모두)의 자작 IdlStruct는 **매칭 자체가 거부**된다
+(디스커버리는 되므로 조용히 0 Hz). S2 시절은 타입객체 없던 구바인딩이라 이름 매칭으로 통과했던 것.
+현행 경로: `LowCmdPublisherROS`(lowcmd_pub.py) — student_130과 동일하게 `igris_c_sdk/msg/LowCmd`를
+ROS 토픽 `igris_c_001/rt/lowcmd`로 발행, `igris_c_bridge`가 네이티브로 포워딩. 주의: ROS msg의
+`frame_id`는 str만(`_FRAME_ID` char 배열 넣으면 publish에서 "bad argument type").
+`LowCmd: N Hz` 카운터는 sim.log의 `[LOW_LEVEL_MODE]` 줄에서만 유효(HIGH에선 항상 0).
+
+### 재현 도구
+- 컨테이너 재생성 시 cyclonedds/scipy는 start_sonic.sh가 멱등 설치(이미지에 없음).
+- 측정 1사이클 자동화: `/tmp/measure_once.sh <tag>` (reset→bringup→sonic→60 s 녹화→판정;
+  tools/ 에 영구 보관..
+- 플랜트: 직렬 관절 17개에 robros_lab 물리(armature/점성/마찰) 이식됨. 발목·waist p/r 링키지와
+  백래시는 벤더 배포 모델 원값(student 직립으로 유효성 검증).
+
+### 다음(P4 수정판): 배포-정렬 학습
+학습은 배포에서 보낼 게인(구형)·지연(DelayedPD 0-2스텝)·obs 노이즈로 정렬한 Isaac 환경 +
+KL-anchored PPO(표준 PPO는 ref_v26까지 전 조합 반증), **ckpt 선정은 이 심의 measure_once 생존시간**
+으로 한다(sim2sim 게이트). 성공 기준: 기립 5.2 s → 30 s+.

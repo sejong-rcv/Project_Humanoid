@@ -67,3 +67,14 @@ for _suffix, _cls in (("", "IgrisTrackingFlatDCEnvCfg"), ("-Distill", "IgrisTrac
             "rsl_rl_distillation_cfg_entry_point": f"{__name__}.agents.rsl_rl_distillation_cfg:IgrisTrackingDistillationRunnerCfg",
         },
     )
+
+gym.register(
+    id="Igris-Tracking-Flat-Eval-DC-RCV-v0",
+    entry_point="isaaclab.envs:ManagerBasedRLEnv",
+    disable_env_checker=True,
+    kwargs={
+        "env_cfg_entry_point": f"{__name__}.flat_env_cfg:IgrisTrackingFlatEvalDCRcvEnvCfg",
+        "rsl_rl_cfg_entry_point": f"{__name__}.agents.rsl_rl_ppo_cfg:IgrisTrackingPPORunnerCfg",
+        "rsl_rl_distillation_cfg_entry_point": f"{__name__}.agents.rsl_rl_distillation_cfg:IgrisTrackingDistillationRunnerCfg",
+    },
+)

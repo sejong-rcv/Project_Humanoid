@@ -158,11 +158,18 @@ class Serving:
 class ScriptInput:
     """JSON 리스트 [{"t":초, "mode":int, "speed":float|null, "move":[x,y]|null, "face":[x,y]|null, "height":float|null}]"""
 
-    def __init__(self, path):
+    def __init__(self, path, start_file=None):
         self.events = sorted(json.loads(Path(path).read_text()), key=lambda e: e["t"])
         self.i = 0
+        self.start_file, self.t_off = start_file, 0.0   # --start-file: 파일이 생길 때까지 idle, 그 순간이 스크립트 t=0
 
     def poll(self, intent, now):
+        if self.start_file is not None:
+            if not Path(self.start_file).exists():
+                return False
+            print(f"[planner] start-file seen at t={now:.2f}s → script t=0", flush=True)
+            self.t_off, self.start_file = now, None
+        now -= self.t_off
         while self.i < len(self.events) and self.events[self.i]["t"] <= now:
             e = self.events[self.i]; self.i += 1
             intent.mode = int(e.get("mode", intent.mode))
@@ -391,10 +398,11 @@ def main():
     ap.add_argument("--audit", action="store_true"); ap.add_argument("--out", default=None)
     ap.add_argument("--reference", action="store_true", help="코덱 디코드 없이 원본 G1 qpos(50Hz)를 redis 키 sonic_g1_reference 로 발행 (S2 SONIC 트래커)")
     ap.add_argument("--duration", type=float, default=None)
+    ap.add_argument("--start-file", default=None, help="--script 의 t=0 을 이 파일이 생기는 순간으로 (그 전엔 idle 발행)")
     ap.add_argument("--redis_host", default="127.0.0.1"); ap.add_argument("--redis_port", type=int, default=6379)
     a = ap.parse_args()
     planner = OnnxPlanner(a.model, a.provider) if a.model else StubPlanner()
-    inp = None if a.keyboard else (ScriptInput(a.script) if a.script else None)
+    inp = None if a.keyboard else (ScriptInput(a.script, a.start_file) if a.script else None)
     sink = (ReferenceSink(a.redis_host, a.redis_port) if a.reference
             else AuditSink(a.out) if a.audit else RedisSink(a.redis_host, a.redis_port))
     pb = None if a.reference else ic.PayloadBuilder()          # 레퍼런스 모드는 코덱/FK 불필요

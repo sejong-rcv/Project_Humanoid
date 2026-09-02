@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Retarget the full AMASS dataset onto IGRIS-C.
 #
-# Robot: robros_igris_c_v2 — the torso-rooted articulation the motion-tracking
+# Robot: robros_igris_c_v2_pelvis — pelvis-rooted IGRIS-C + RCV hand (tools/build_pelvis_model.py, 2026-08-25).
+# (이전: robros_igris_c_v2 — the torso-rooted articulation the motion-tracking
 # student policy trains and deploys on. Regenerate its MJCF with
 # tools/sync_mjcf_from_isaaclab.py; do not hand-edit it.
 #
@@ -18,9 +19,9 @@ set -u
 
 ROOT=/home/rcv/workspace/Project_Humanoid/igris/retargeting
 SRC="$ROOT/AMASS_dataset"
-OUT="$ROOT/retargeted"
+OUT="$ROOT/retargeted_pelvis"     # torso 모델 산출물(retargeted/)과 섞이지 않게 분리
 LOG="$OUT/run.log"
-ROBOT=robros_igris_c_v2
+ROBOT=robros_igris_c_v2_pelvis
 
 SHARDS=26            # ~80% of 32 cores
 MAX_PASSES=8         # extra passes mop up clips lost to shard crashes

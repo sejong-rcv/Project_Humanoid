@@ -95,17 +95,23 @@ def mjcf_dof_spec(mjcf_path):
     return n_bodies, specs
 
 
-def convert_sequence(src: dict, specs, n_bodies: int) -> dict:
+def convert_sequence(src: dict, specs, n_bodies: int, quat_order: str = "wxyz") -> dict:
     """Convert one source pelvis-retarget dict to a SONIC motion-lib entry."""
     root_pos = np.asarray(src["root_pos"], dtype=np.float32)          # (T,3) world
-    root_rot_wxyz = np.asarray(src["root_rot"], dtype=np.float64)     # (T,4) wxyz
+    # quat_order: producers differ — soma_to_gmr-era inputs store wxyz, retarget_shard (GMR pelvis
+    # batch) stores xyzw. Feeding xyzw through the wxyz swap double-swaps the root orientation and the
+    # output FKs to folded-leg garbage (found 0831: igris_c_v15_bend ee_body_pos 0.95 at spawn).
+    root_rot_wxyz = np.asarray(src["root_rot"], dtype=np.float64)     # (T,4) in `quat_order`
     dof = np.asarray(src["dof_pos"], dtype=np.float32)                # (T,29) mj order
     T = root_pos.shape[0]
     assert dof.shape == (T, NUM_DOF), f"dof shape {dof.shape}"
     assert root_rot_wxyz.shape == (T, 4)
 
     # scipy uses xyzw; source stores wxyz -> reorder for both rotvec and entry root_rot.
-    root_rot_xyzw = root_rot_wxyz[:, [1, 2, 3, 0]]
+    if quat_order == "wxyz":
+        root_rot_xyzw = root_rot_wxyz[:, [1, 2, 3, 0]]
+    else:  # already xyzw
+        root_rot_xyzw = root_rot_wxyz
     root_rotvec = R.from_quat(root_rot_xyzw).as_rotvec().astype(np.float32)  # (T,3)
 
     pose_aa = np.zeros((T, n_bodies, 3), dtype=np.float32)
@@ -165,6 +171,8 @@ def main():
                     help="source PKL dirs/files (pelvis retarget)")
     ap.add_argument("--output", default=str(DEFAULT_OUTPUT), help="output dir for SONIC PKLs")
     ap.add_argument("--mjcf", default=str(DEFAULT_MJCF), help="FK MJCF (joint axes/order)")
+    ap.add_argument("--root-quat-order", choices=["wxyz", "xyzw"], default="wxyz",
+                    help="source root_rot convention (retarget_shard outputs xyzw)")
     ap.add_argument("--fk-check", type=int, default=0,
                     help="run real Humanoid_Batch.fk_batch geometry check on first N clips")
     args = ap.parse_args()
@@ -186,7 +194,7 @@ def main():
             continue
         try:
             src = joblib.load(src_path)
-            entry = convert_sequence(src, specs, n_bodies)
+            entry = convert_sequence(src, specs, n_bodies, quat_order=args.root_quat_order)
             assert_entry(entry, key)
         except Exception as e:  # noqa: BLE001
             skipped.append((str(src_path), repr(e)))

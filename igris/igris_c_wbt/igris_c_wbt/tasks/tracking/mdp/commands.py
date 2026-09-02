@@ -30,15 +30,20 @@ class MotionCommand(CommandTerm):
     def __init__(self, cfg: "MotionCommandCfg", env: "ManagerBasedRLEnv"):
         super().__init__(cfg, env)
         self.robot: Articulation = env.scene[cfg.asset_name]
-        if cfg.body_names[0] != self.robot.body_names[0] or cfg.body_names[0] != cfg.anchor_body_name:
-            raise ValueError(f"body_names[0]={cfg.body_names[0]} 는 articulation root({self.robot.body_names[0]}) 이자 앵커여야 한다")
+        bm = dict(cfg.body_name_map or {})
+        root_name = bm.get(cfg.reset_root_body_name or cfg.anchor_body_name, cfg.reset_root_body_name or cfg.anchor_body_name)
+        if cfg.body_names[0] != cfg.anchor_body_name or root_name != self.robot.body_names[0]:
+            raise ValueError(f"body_names[0]={cfg.body_names[0]} 는 앵커({cfg.anchor_body_name})여야 하고, 리셋 루트 "
+                             f"{root_name} 는 articulation root({self.robot.body_names[0]}) 여야 한다")
         policy_fps = 1.0 / (env.cfg.decimation * env.cfg.sim.dt)
         self.motion = MultiClipMotion(cfg.motion_file, self.robot.joint_names, self.robot.body_names, list(cfg.body_names),
-                                      anchor_body_name=cfg.anchor_body_name, device=self.device, expected_fps=policy_fps)
+                                      anchor_body_name=cfg.anchor_body_name, device=self.device, expected_fps=policy_fps,
+                                      joint_name_map=cfg.joint_name_map, body_name_map=cfg.body_name_map,
+                                      reset_root_body_name=cfg.reset_root_body_name)
         self.joint_ids = self.motion.joint_ids
         self.body_ids = self.motion.body_ids
         self.anchor_idx = self.motion.anchor_idx
-        self.robot_anchor_body_index = self.robot.body_names.index(cfg.anchor_body_name)
+        self.robot_anchor_body_index = self.robot.body_names.index(bm.get(cfg.anchor_body_name, cfg.anchor_body_name))
         self.sampler = AdaptiveClipSampler(self.motion.clip_offsets, self.motion.clip_weights, fps=self.motion.fps,
                                            bin_seconds=cfg.adaptive_bin_seconds, uniform_ratio=cfg.adaptive_uniform_ratio,
                                            alpha=cfg.adaptive_alpha, device=self.device)
@@ -143,10 +148,10 @@ class MotionCommand(CommandTerm):
         self.time_steps[env_ids] = frames
 
         origins = self._env.scene.env_origins[env_ids]
-        root_pos = self.motion.body_pos_w[frames, 0] + origins
-        root_quat = self.motion.body_quat_w[frames, 0].clone()
-        root_lin = self.motion.body_lin_vel_w[frames, 0].clone()
-        root_ang = self.motion.body_ang_vel_w[frames, 0].clone()
+        root_pos = self.motion.root_pos_w[frames] + origins
+        root_quat = self.motion.root_quat_w[frames].clone()
+        root_lin = self.motion.root_lin_vel_w[frames].clone()
+        root_ang = self.motion.root_ang_vel_w[frames].clone()
         joint_pos = self.motion.joint_pos[frames].clone()
         joint_vel = self.motion.joint_vel[frames].clone()
         if not self.cfg.eval_mode:
@@ -203,6 +208,10 @@ class MotionCommandCfg(CommandTermCfg):
     motion_file: str = MISSING
     anchor_body_name: str = "base_link"
     body_names: list[str] = MISSING
+    # 다른 USD 자산(예: 골반 루트 RCV 손 USD)용: NPZ 계약 이름 → 로봇 이름, 리셋 시 루트에 쓸 NPZ 바디(기본 앵커)
+    joint_name_map: dict[str, str] | None = None
+    body_name_map: dict[str, str] | None = None
+    reset_root_body_name: str | None = None
     pose_range: dict[str, tuple[float, float]] = {}
     velocity_range: dict[str, tuple[float, float]] = {}
     joint_position_range: tuple[float, float] = (-0.1, 0.1)
