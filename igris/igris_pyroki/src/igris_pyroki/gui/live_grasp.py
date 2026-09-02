@@ -161,58 +161,58 @@ class LiveGraspTeleopViewer:
         self.ghost.update_cfg(q_pyroki)
 
         self.chest = self.server.scene.add_transform_controls(
-            "/operator/chest", scale=0.12
+            "/igris/operator/chest", scale=0.12
         )
         self.left_controller = self.server.scene.add_transform_controls(
-            "/operator/controller_left", scale=0.10
+            "/igris/operator/controller_left", scale=0.10
         )
         self.right_controller = self.server.scene.add_transform_controls(
-            "/operator/controller_right", scale=0.10
+            "/igris/operator/controller_right", scale=0.10
         )
         self.marker = self.server.scene.add_transform_controls(
-            "/object/measured_marker", scale=0.10
+            "/igris/object/measured_marker", scale=0.10
         )
         self.box = self.server.scene.add_box(
-            "/object/measured_box",
+            "/igris/object/measured_box",
             dimensions=self.box_dimensions_m,
             color=self._HAND_COLOR,
             opacity=0.45,
         )
         self.measured_object_frame = self.server.scene.add_frame(
-            "/object/measured_frame", axes_length=0.10
+            "/igris/object/measured_frame", axes_length=0.10
         )
         self.desired_object_frame = self.server.scene.add_frame(
-            "/object/desired_frame", axes_length=0.12, visible=False
+            "/igris/object/desired_frame", axes_length=0.12, visible=False
         )
         self.left_grasp_site = self.server.scene.add_frame(
-            "/object/grasp_site_left", axes_length=0.07
+            "/igris/object/grasp_site_left", axes_length=0.07
         )
         self.right_grasp_site = self.server.scene.add_frame(
-            "/object/grasp_site_right", axes_length=0.07
+            "/igris/object/grasp_site_right", axes_length=0.07
         )
         self.left_raw_palm = self.server.scene.add_frame(
-            "/targets/raw_palm_left", axes_length=0.06, visible=False
+            "/igris/targets/raw_palm_left", axes_length=0.06, visible=False
         )
         self.right_raw_palm = self.server.scene.add_frame(
-            "/targets/raw_palm_right", axes_length=0.06, visible=False
+            "/igris/targets/raw_palm_right", axes_length=0.06, visible=False
         )
         self.left_assisted_palm = self.server.scene.add_frame(
-            "/targets/assisted_palm_left", axes_length=0.07, visible=False
+            "/igris/targets/assisted_palm_left", axes_length=0.07, visible=False
         )
         self.right_assisted_palm = self.server.scene.add_frame(
-            "/targets/assisted_palm_right", axes_length=0.07, visible=False
+            "/igris/targets/assisted_palm_right", axes_length=0.07, visible=False
         )
         self.left_solved_palm = self.server.scene.add_frame(
-            "/solved/palm_left", axes_length=0.08
+            "/igris/solved/palm_left", axes_length=0.08
         )
         self.right_solved_palm = self.server.scene.add_frame(
-            "/solved/palm_right", axes_length=0.08
+            "/igris/solved/palm_right", axes_length=0.08
         )
         self.left_virtual_object = self.server.scene.add_frame(
-            "/operator/object_from_left", axes_length=0.07, visible=False
+            "/igris/operator/object_from_left", axes_length=0.07, visible=False
         )
         self.right_virtual_object = self.server.scene.add_frame(
-            "/operator/object_from_right", axes_length=0.07, visible=False
+            "/igris/operator/object_from_right", axes_length=0.07, visible=False
         )
 
         self.mode = self.server.gui.add_text(

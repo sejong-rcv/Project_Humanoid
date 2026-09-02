@@ -414,6 +414,29 @@ class GuiContractTest(unittest.TestCase):
             np.testing.assert_allclose(
                 viewer.measured_object.wxyz, expected_box.wxyz, atol=1e-9
             )
+            scene_handles = (
+                viewer.chest,
+                viewer.left_controller,
+                viewer.right_controller,
+                viewer.marker,
+                viewer.box,
+                viewer.measured_object_frame,
+                viewer.desired_object_frame,
+                viewer.left_grasp_site,
+                viewer.right_grasp_site,
+                viewer.left_raw_palm,
+                viewer.right_raw_palm,
+                viewer.left_assisted_palm,
+                viewer.right_assisted_palm,
+                viewer.left_solved_palm,
+                viewer.right_solved_palm,
+                viewer.left_virtual_object,
+                viewer.right_virtual_object,
+            )
+            self.assertTrue(
+                all(handle.name.startswith("/igris/") for handle in scene_handles),
+                [handle.name for handle in scene_handles],
+            )
             initial = viewer.update_once()
             self.assertIs(initial.mode, LiveGraspMode.HAND_TELEOP)
             self.assertTrue(viewer.grasp_lock_button.disabled)
