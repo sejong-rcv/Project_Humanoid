@@ -106,7 +106,8 @@ namespace PassthroughCameraSamples.RealTrajectorySend
             m_robotMarkerTransformName = m_robotProfile.robot_marker_transform_name;
             Debug.Log(
                 $"RealTrajectorySend selected robot profile '{m_robotProfile.robot_id}': " +
-                $"root={m_robotRootName}, marker={m_robotMarkerTransformName}, qpos={m_robotQposStreamingRelativePath}, urdf={m_robotUrdfStreamingRelativePath}");
+                $"root={m_robotRootName}, tableOnly={m_robotProfile.use_table_marker_only_placement}, " +
+                $"qpos={m_robotQposStreamingRelativePath}, urdf={m_robotUrdfStreamingRelativePath}");
         }
 
         private void ApplyCurrentPlacementPose()
@@ -230,6 +231,7 @@ namespace PassthroughCameraSamples.RealTrajectorySend
                 m_tableMarkerToRobotMarkerSessionFileName);
             m_placementService = new RealTrajectorySendPlacementService(
                 pairService,
+                m_robotProfile,
                 m_robotQposStreamingRelativePath,
                 m_robotUrdfStreamingRelativePath,
                 m_robotPrefab,

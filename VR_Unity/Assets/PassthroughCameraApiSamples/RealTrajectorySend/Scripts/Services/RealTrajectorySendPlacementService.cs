@@ -15,6 +15,7 @@ namespace PassthroughCameraSamples.RealTrajectorySend
     internal sealed class RealTrajectorySendPlacementService
     {
         private readonly CalibrationPairService m_pairService;
+        private readonly RobotProfile m_profile;
         private readonly string m_robotQposStreamingRelativePath;
         private readonly string m_robotUrdfStreamingRelativePath;
         private readonly GameObject m_robotPrefab;
@@ -42,6 +43,7 @@ namespace PassthroughCameraSamples.RealTrajectorySend
 
         public RealTrajectorySendPlacementService(
             CalibrationPairService pairService,
+            RobotProfile profile,
             string robotQposStreamingRelativePath,
             string robotUrdfStreamingRelativePath,
             GameObject robotPrefab,
@@ -57,6 +59,7 @@ namespace PassthroughCameraSamples.RealTrajectorySend
             bool disableArticulationSimulationAfterQpos)
         {
             m_pairService = pairService;
+            m_profile = profile ?? RobotProfile.Default();
             m_robotQposStreamingRelativePath = robotQposStreamingRelativePath;
             m_robotUrdfStreamingRelativePath = robotUrdfStreamingRelativePath;
             m_robotPrefab = robotPrefab;
@@ -353,6 +356,41 @@ namespace PassthroughCameraSamples.RealTrajectorySend
         {
             vrTableMarker = PoseValue.Identity;
             vrRobotBase = PoseValue.Identity;
+
+            if (m_profile.use_table_marker_only_placement)
+            {
+                if (!m_pairService.TryResolveLatestTableMarker(
+                        out var detectedTableMarker,
+                        out var tableError))
+                {
+                    PlacementLoadStatus = $"placement load failed: {tableError}";
+                    Debug.LogWarning(
+                        $"RealTrajectorySend table-only placement load failed: {tableError}");
+                    return false;
+                }
+
+                var detectedVrTableMarker = ToPoseValue(detectedTableMarker);
+                var tableMarkerFrameCorrection = new PoseValue(
+                    Vector3.zero,
+                    m_profile.TableMarkerFrameCorrection());
+                vrTableMarker = Compose(
+                    detectedVrTableMarker,
+                    tableMarkerFrameCorrection);
+                var tableMarkerToRobotBase = new PoseValue(
+                    m_profile.table_marker_to_robot_base_position_meters,
+                    m_profile.TableMarkerToRobotBaseRotation());
+                vrRobotBase = Compose(vrTableMarker, tableMarkerToRobotBase);
+                PlacementLoadStatus =
+                    "placement loaded: latest TableCalibration marker with " +
+                    "predefined TableMarker-to-RobotBase relation";
+                Debug.Log(
+                    "RealTrajectorySend table-only placement selected: " +
+                    "T_VR_RobotBase=(T_VR_TableMarkerDetected*R_TableMarkerCorrection)" +
+                    "*T_TableMarker_RobotBase, " +
+                    $"tableDetected={detectedVrTableMarker}, " +
+                    $"tableCorrected={vrTableMarker}, robotBase={vrRobotBase}");
+                return true;
+            }
 
             if (!m_pairService.TryResolveCurrentPair(
                     out var selection,
