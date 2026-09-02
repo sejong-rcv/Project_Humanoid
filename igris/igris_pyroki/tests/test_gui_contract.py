@@ -1,0 +1,89 @@
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+import unittest
+
+import numpy as np
+
+
+class GuiContractTest(unittest.TestCase):
+    def test_gui_module_exposes_standalone_viewer(self) -> None:
+        from igris_pyroki.gui import BimanualIKViewer, RealtimeBenchmarkViewer
+
+        self.assertTrue(callable(BimanualIKViewer))
+        self.assertTrue(callable(RealtimeBenchmarkViewer))
+
+    def test_realtime_viewer_updates_reference_ghost_targets_and_diagnostics(self) -> None:
+        from igris_pyroki import GmrTrajectory, RealtimeUpperBodyIK
+        from igris_pyroki.gui import RealtimeBenchmarkViewer
+        from igris_pyroki.realtime.types import TrackerSample
+        from igris_pyroki.result import UpperBodyDiagnostics, UpperBodyIKResult
+
+        ik = RealtimeUpperBodyIK()
+        q0 = ik.default_configuration()
+        trajectory = GmrTrajectory(
+            fps=1.0,
+            root_pos=np.asarray([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]]),
+            root_rot=np.tile([1.0, 0.0, 0.0, 0.0], (2, 1)),
+            dof_pos=np.tile(q0.q_sdk, (2, 1)),
+        )
+        sample = TrackerSample(1, 1.0, 0.5, ik.forward(q0), q0)
+        result = UpperBodyIKResult(
+            q0,
+            True,
+            True,
+            (),
+            UpperBodyDiagnostics(0.012, 0.001, 0.002, 0.003, 0.004, 0.005, 0.006, 0.01),
+        )
+        viewer = RealtimeBenchmarkViewer(ik, trajectory, port=0, deadline_ms=16.67)
+        try:
+            viewer.update(sample, result)
+            np.testing.assert_allclose(viewer.root.position, [0.5, 0.0, 0.0])
+            self.assertEqual(viewer.status.value, "SOLVED")
+            self.assertIn("solve=12.0 ms", viewer.diagnostics.value)
+            self.assertIn("sequence=1", viewer.stream.value)
+        finally:
+            viewer.close()
+
+    def test_realtime_benchmark_cli_exposes_viser_options(self) -> None:
+        environment = os.environ.copy()
+        environment["PYTHONPATH"] = "src"
+        code = "from igris_pyroki.cli import vr_realtime_benchmark; vr_realtime_benchmark()"
+        completed = subprocess.run(
+            [sys.executable, "-c", code, "--help"],
+            check=False,
+            capture_output=True,
+            text=True,
+            env=environment,
+        )
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertIn("--viser", completed.stdout)
+        self.assertIn("--port", completed.stdout)
+
+    def test_core_import_does_not_import_gui_module(self) -> None:
+        environment = os.environ.copy()
+        environment["PYTHONPATH"] = "src"
+        code = (
+            "import sys, igris_pyroki; "
+            "assert 'igris_pyroki.gui.viser_app' not in sys.modules; "
+            "assert 'viser' not in sys.modules"
+        )
+        subprocess.run([sys.executable, "-c", code], check=True, env=environment)
+
+    def test_viewer_solves_default_targets_and_closes(self) -> None:
+        from igris_pyroki import BimanualIK
+        from igris_pyroki.gui import BimanualIKViewer
+
+        ik = BimanualIK()
+        viewer = BimanualIKViewer(ik, ik.default_configuration(), port=0)
+        try:
+            result = viewer.solve_once()
+            self.assertTrue(result.success, result.reasons)
+        finally:
+            viewer.close()
+
+
+if __name__ == "__main__":
+    unittest.main()
