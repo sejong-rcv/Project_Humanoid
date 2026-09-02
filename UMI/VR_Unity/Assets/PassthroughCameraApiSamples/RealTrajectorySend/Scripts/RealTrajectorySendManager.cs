@@ -36,6 +36,7 @@ namespace PassthroughCameraSamples.RealTrajectorySend
         [SerializeField] private bool m_zmqSendImage = true;
         [SerializeField] private bool m_zmqSendRgb = true;
         [SerializeField] private bool m_zmqImageFlipV = true;
+        [SerializeField] private bool m_showRawCameraPreview;
         [SerializeField] private Vector3 m_rawPreviewLocalPosition = new(0.34f, 0.2f, 1.1f);
         [SerializeField] private Vector2 m_rawPreviewSize = new(320f, 240f);
         [SerializeField] private float m_rawPreviewScale = 0.00065f;
@@ -69,8 +70,11 @@ namespace PassthroughCameraSamples.RealTrajectorySend
             m_controllerPoseService.LoadUmiControllerTcpCalibrations();
             m_cameraService.Initialize();
             m_cameraAccess = m_cameraService.Camera;
-            m_view.CreateRawCameraPreview();
-            StartCoroutine(m_view.InitializeRawCameraPreview(m_cameraService.Camera));
+            if (m_showRawCameraPreview)
+            {
+                m_view.CreateRawCameraPreview();
+                StartCoroutine(m_view.InitializeRawCameraPreview(m_cameraService.Camera));
+            }
             SetStatus("Loading robot placement inputs...");
 
             yield return m_placementService.PrepareRobot();
@@ -102,7 +106,8 @@ namespace PassthroughCameraSamples.RealTrajectorySend
             m_robotMarkerTransformName = m_robotProfile.robot_marker_transform_name;
             Debug.Log(
                 $"RealTrajectorySend selected robot profile '{m_robotProfile.robot_id}': " +
-                $"root={m_robotRootName}, marker={m_robotMarkerTransformName}, qpos={m_robotQposStreamingRelativePath}, urdf={m_robotUrdfStreamingRelativePath}");
+                $"root={m_robotRootName}, tableOnly={m_robotProfile.use_table_marker_only_placement}, " +
+                $"qpos={m_robotQposStreamingRelativePath}, urdf={m_robotUrdfStreamingRelativePath}");
         }
 
         private void ApplyCurrentPlacementPose()
@@ -226,6 +231,7 @@ namespace PassthroughCameraSamples.RealTrajectorySend
                 m_tableMarkerToRobotMarkerSessionFileName);
             m_placementService = new RealTrajectorySendPlacementService(
                 pairService,
+                m_robotProfile,
                 m_robotQposStreamingRelativePath,
                 m_robotUrdfStreamingRelativePath,
                 m_robotPrefab,
@@ -235,6 +241,7 @@ namespace PassthroughCameraSamples.RealTrajectorySend
                 m_robotMarkerTransformName,
                 m_robotRootEulerCorrectionDegrees,
                 m_robotScale,
+                m_robotProfile.visual_ground_offset_meters,
                 m_useTeleportRoot,
                 m_freezeRobotPhysics,
                 m_disableArticulationSimulationAfterQpos);

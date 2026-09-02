@@ -53,7 +53,7 @@ class VRReceiver:
         self.address = config.address
         self.port = config.port
         self.timeout_ms = config.timeout_ms
-        # Resolution auto-detected from the first received frame.
+        # Resolution auto-detected only when the publisher includes an image.
         self.width: int | None = None
         self.height: int | None = None
 
@@ -93,8 +93,11 @@ class VRReceiver:
                 raise ConnectionError(f"{self} received no frame during warmup ({self.config.warmup_s}s)")
             with self.frame_lock:
                 self.latest_frame = first
-            self.height, self.width = first.image_rgb.shape[:2]
-            logger.info(f"{self} resolution detected: {self.width}x{self.height}")
+            if first.image_rgb is not None:
+                self.height, self.width = first.image_rgb.shape[:2]
+                logger.info(f"{self} resolution detected: {self.width}x{self.height}")
+            else:
+                logger.info(f"{self} connected to pose-only stream.")
 
             self._start_read_thread()
             logger.info(f"{self} connected.")
@@ -109,12 +112,11 @@ class VRReceiver:
                 parts = self.socket.recv_multipart()
             except zmq.Again:
                 continue
-            if len(parts) != 2:
-                logger.warning(f"{self} expected 2-part message, got {len(parts)}; skipping")
+            if len(parts) not in (1, 2):
+                logger.warning(f"{self} expected 1- or 2-part message, got {len(parts)}; skipping")
                 continue
-            meta_bytes, image_bytes = parts
             try:
-                return decode_message(json.loads(meta_bytes), image_bytes)
+                return decode_message(json.loads(parts[0]), parts[1] if len(parts) == 2 else None)
             except Exception as e:
                 logger.warning(f"{self} failed to decode warmup message: {e}")
                 continue
@@ -136,12 +138,11 @@ class VRReceiver:
                     logger.error(f"{self} exceeded max consecutive recv failures; stopping read loop.")
                     break
                 continue
-            if len(parts) != 2:
-                logger.warning(f"{self} expected 2-part message, got {len(parts)}; skipping")
+            if len(parts) not in (1, 2):
+                logger.warning(f"{self} expected 1- or 2-part message, got {len(parts)}; skipping")
                 continue
-            meta_bytes, image_bytes = parts
             try:
-                frame = decode_message(json.loads(meta_bytes), image_bytes)
+                frame = decode_message(json.loads(parts[0]), parts[1] if len(parts) == 2 else None)
             except Exception as e:
                 logger.warning(f"{self} decode error: {e}")
                 continue

@@ -1,0 +1,69 @@
+{
+  "backup_kind": "pre_restore",
+  "created_utc": "2026-07-23T12:33:56.351267+00:00",
+  "device_serial": "2G0YC5ZH2D01TD",
+  "files": [
+    {
+      "mtime": 1784809080,
+      "payload_relative_path": "payload/TableCalibrationCaptures/20260723_121719/T_VR_TableMarker.json",
+      "remote_relative_path": "TableCalibrationCaptures/20260723_121719/T_VR_TableMarker.json",
+      "role": "table",
+      "sha256": "61f60049e7cde00d8963b8ed743a25bdd158c5d93adfba9a1c2d57c92d5714d4",
+      "size": 290
+    },
+    {
+      "mtime": 1784209958,
+      "payload_relative_path": "payload/RobotMarkerCalibrationCaptures/rcv_worker/20260716_135209/T_TableMarker_RobotMarker.json",
+      "profile": "rcv_worker",
+      "remote_relative_path": "RobotMarkerCalibrationCaptures/rcv_worker/20260716_135209/T_TableMarker_RobotMarker.json",
+      "role": "robot_marker",
+      "sha256": "7b175bcaf654b5385fed51ac838deccdf698a1005c1eff113da3fbcbcb8389c3",
+      "size": 298
+    },
+    {
+      "mtime": 1784809086,
+      "payload_relative_path": "payload/RobotMarkerCalibrationInputs/rcv_worker/T_RobotBase_RightEE.json",
+      "profile": "rcv_worker",
+      "remote_relative_path": "RobotMarkerCalibrationInputs/rcv_worker/T_RobotBase_RightEE.json",
+      "role": "mount",
+      "sha256": "09eb8fbe98f04dfa83a0866fa0712c8b3709ad2100194b48b94d439be6fa8cfb",
+      "size": 687
+    },
+    {
+      "mtime": 1784809080,
+      "payload_relative_path": "payload/RobotPlacementLogs/rcv_worker/pairs/20260723_121719/20260716_135209/T_VR_RobotBase.json",
+      "profile": "rcv_worker",
+      "remote_relative_path": "RobotPlacementLogs/rcv_worker/pairs/20260723_121719/20260716_135209/T_VR_RobotBase.json",
+      "role": "pair_original",
+      "sha256": "f26faf3a6b99fa4ec38c02b840fb52ee33abf44aef970c4719c202f277e4047e",
+      "size": 297
+    },
+    {
+      "mtime": 1784688689,
+      "payload_relative_path": "payload/UMICalibrationCaptures/selected/controller_marker_calibration_left_controller.json",
+      "remote_relative_path": "UMICalibrationCaptures/controller_marker_calibration_left_controller.json",
+      "role": "umi_left",
+      "sha256": "0c221ea3b0aca18376c0f5efbc41ebffc1f99ed9f09fe95f8a143334cf9e1172",
+      "size": 178281
+    },
+    {
+      "mtime": 1784688416,
+      "payload_relative_path": "payload/UMICalibrationCaptures/selected/controller_marker_calibration_right_controller.json",
+      "remote_relative_path": "UMICalibrationCaptures/controller_marker_calibration_right_controller.json",
+      "role": "umi_right",
+      "sha256": "256d99847ba63cd0a3cb8fe04c7e4612a182b24648de7e0ae76dcf5d8b294e95",
+      "size": 178390
+    }
+  ],
+  "package": "com.samples.passthroughcamera",
+  "persistent_root": "/sdcard/Android/data/com.samples.passthroughcamera/files",
+  "schema_version": 1,
+  "source": {
+    "profiles": {
+      "rcv_worker": {
+        "robot_session_id": "20260716_135209"
+      }
+    },
+    "table_session_id": "20260723_121719"
+  }
+}

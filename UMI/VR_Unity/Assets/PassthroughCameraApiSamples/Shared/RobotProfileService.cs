@@ -19,13 +19,13 @@ namespace PassthroughCameraSamples
         {
             get
             {
-                var selectedId = PlayerPrefs.GetString(PlayerPrefsKey, DefaultRobotId);
-                return selectedId == DefaultRobotId ? selectedId : DefaultRobotId;
+                return PlayerPrefs.GetString(PlayerPrefsKey, DefaultRobotId);
             }
             set
             {
-                // Worker-only mode: ignore stale my_yor PlayerPrefs and any UI writes.
-                PlayerPrefs.SetString(PlayerPrefsKey, DefaultRobotId);
+                PlayerPrefs.SetString(
+                    PlayerPrefsKey,
+                    string.IsNullOrWhiteSpace(value) ? DefaultRobotId : value);
                 PlayerPrefs.Save();
             }
         }
@@ -67,12 +67,6 @@ namespace PassthroughCameraSamples
 
             foreach (var profileId in profileIds)
             {
-                // Keep legacy my_yor files in StreamingAssets, but hide them from runtime selection.
-                if (profileId != DefaultRobotId)
-                {
-                    continue;
-                }
-
                 RobotProfile profile = null;
                 yield return LoadProfile(profileId, loaded => profile = loaded);
                 if (profile != null)
@@ -181,6 +175,11 @@ namespace PassthroughCameraSamples
         public string robot_marker_transform_name;
         public string left_robot_base_transform_name;
         public string right_robot_base_transform_name;
+        public float visual_ground_offset_meters;
+        public bool use_table_marker_only_placement = false;
+        public Vector3 table_marker_frame_euler_degrees = Vector3.zero;
+        public Vector3 table_marker_to_robot_base_position_meters = Vector3.zero;
+        public Quaternion table_marker_to_robot_base_rotation_xyzw = Quaternion.identity;
         public Vector3 right_tcp_to_detected_marker_position_meters;
         public Vector3 right_tcp_to_detected_marker_euler_degrees;
 
@@ -203,6 +202,7 @@ namespace PassthroughCameraSamples
                 robot_marker_transform_name = "right_tcp",
                 left_robot_base_transform_name = "arm_base_link",
                 right_robot_base_transform_name = "arm_base_link",
+                visual_ground_offset_meters = 0f,
                 right_tcp_to_detected_marker_position_meters = Vector3.zero,
                 right_tcp_to_detected_marker_euler_degrees = new Vector3(0f, -90f, 0f)
             };
@@ -230,6 +230,16 @@ namespace PassthroughCameraSamples
         public Quaternion RightTcpToDetectedMarkerRotation()
         {
             return Quaternion.Euler(right_tcp_to_detected_marker_euler_degrees);
+        }
+
+        public Quaternion TableMarkerToRobotBaseRotation()
+        {
+            return table_marker_to_robot_base_rotation_xyzw;
+        }
+
+        public Quaternion TableMarkerFrameCorrection()
+        {
+            return Quaternion.Euler(table_marker_frame_euler_degrees);
         }
 
         private static string ValueOrFallback(string value, string fallback)

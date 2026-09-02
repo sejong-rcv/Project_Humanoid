@@ -1,0 +1,22 @@
+{
+    "schema": "pose_value_v1",
+    "frame": "RobotBase_to_RightEE",
+    "robot_base_link": "base_link",
+    "robot_ee_link": "right_tcp",
+    "source": "computed_at_RobotMarkerCalibration_session_start_from_urdf_fk_and_qpos",
+    "urdf": "Robots/rcv_worker/rcv_worker.urdf",
+    "qpos": "RobotMarkerCalibrationInputs/rcv_worker/robot_qpos.json",
+    "unit": "meter",
+    "rotation_order": "xyzw",
+    "position": {
+        "x": 0.23822703957557679,
+        "y": 0.9574366211891174,
+        "z": 0.6181127429008484
+    },
+    "rotation_xyzw": {
+        "x": 0.6261288523674011,
+        "y": 0.02338915318250656,
+        "z": 0.021035240963101388,
+        "w": 0.7790848612785339
+    }
+}

@@ -17,6 +17,8 @@ namespace PassthroughCameraSamples.StartScene
     {
         private StartSceneView m_view;
         private StartSceneHoverService m_hoverService;
+        private StartSceneHoverService m_robotHoverService;
+        private bool m_isLoading;
 
         private IEnumerator Start()
         {
@@ -33,17 +35,28 @@ namespace PassthroughCameraSamples.StartScene
 
             var selectedRobotId = ResolveSelectedRobotId(robotProfiles);
             var view = StartSceneView.Instance;
-            view.BuildMenu(robotProfiles, selectedRobotId, scenes, SelectRobotProfile);
+            view.BuildMenu(robotProfiles, selectedRobotId, scenes, SelectRobotProfile, LoadScene);
             m_view = view;
             m_hoverService = new StartSceneHoverService(2f);
+            m_robotHoverService = new StartSceneHoverService(2f);
             view.Show();
         }
 
         private void Update()
         {
-            if (m_view == null || m_hoverService == null)
+            if (m_view == null || m_hoverService == null || m_robotHoverService == null)
             {
                 return;
+            }
+
+            var hasRobotTarget = m_view.TryGetHoveredRobot(out var robotIndex);
+            var robotUpdate = m_robotHoverService.Poll(
+                hasRobotTarget ? robotIndex : (int?)null,
+                Time.unscaledTime);
+            m_view.ShowRobotHoverProgress(robotUpdate);
+            if (robotUpdate.activated)
+            {
+                m_view.ActivateHoveredRobot(robotUpdate.sceneIndex.Value);
             }
 
             var hasTarget = m_view.TryGetHoveredScene(out var sceneIndex);
@@ -86,11 +99,26 @@ namespace PassthroughCameraSamples.StartScene
             Debug.Log($"Selected robot profile: {robotId}");
         }
 
-        private static void LoadScene(int idx)
+        private void LoadScene(int idx)
         {
-            StartSceneView.Instance.Hide();
+            if (m_isLoading)
+            {
+                return;
+            }
+
+            StartCoroutine(LoadSceneAsync(idx));
+        }
+
+        private IEnumerator LoadSceneAsync(int idx)
+        {
+            m_isLoading = true;
+            var scenePath = SceneUtility.GetScenePathByBuildIndex(idx);
+            m_view.ShowLoading($"Loading {System.IO.Path.GetFileNameWithoutExtension(scenePath)}...");
             Debug.Log("Load scene: " + idx);
-            SceneManager.LoadScene(idx);
+
+            // Let Unity render the status before the target scene begins loading.
+            yield return null;
+            yield return SceneManager.LoadSceneAsync(idx);
         }
     }
 }

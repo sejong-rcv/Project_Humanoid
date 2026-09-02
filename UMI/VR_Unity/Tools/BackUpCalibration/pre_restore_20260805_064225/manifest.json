@@ -1,0 +1,78 @@
+{
+  "backup_kind": "pre_restore",
+  "created_utc": "2026-08-05T06:42:25.578441+00:00",
+  "device_serial": "2G0YC5ZH2D01TD",
+  "files": [
+    {
+      "mtime": 1785903153,
+      "payload_relative_path": "payload/TableCalibrationCaptures/20260805_041223/T_VR_TableMarker.json",
+      "remote_relative_path": "TableCalibrationCaptures/20260805_041223/T_VR_TableMarker.json",
+      "role": "table",
+      "sha256": "93b627ce4553bc825139cca4dd7541cc266ecf3170b7824c67ba85b00d440822",
+      "size": 289
+    },
+    {
+      "mtime": 1784883622,
+      "payload_relative_path": "payload/RobotMarkerCalibrationCaptures/rcv_worker/20260724_085857/T_TableMarker_RobotMarker.json",
+      "profile": "rcv_worker",
+      "remote_relative_path": "RobotMarkerCalibrationCaptures/rcv_worker/20260724_085857/T_TableMarker_RobotMarker.json",
+      "role": "robot_marker",
+      "sha256": "d0f9dd43a2294232f16c1606f7b21b7ef90d1345793fc2e1f713d2bf5229314f",
+      "size": 296
+    },
+    {
+      "mtime": 1784883537,
+      "payload_relative_path": "payload/RobotMarkerCalibrationInputs/rcv_worker/T_RobotBase_RightEE.json",
+      "profile": "rcv_worker",
+      "remote_relative_path": "RobotMarkerCalibrationInputs/rcv_worker/T_RobotBase_RightEE.json",
+      "role": "mount",
+      "sha256": "09eb8fbe98f04dfa83a0866fa0712c8b3709ad2100194b48b94d439be6fa8cfb",
+      "size": 687
+    },
+    {
+      "mtime": 1785903153,
+      "payload_relative_path": "payload/RobotPlacementLogs/rcv_worker/pairs/20260805_041223/20260724_085857/T_VR_RobotBase.json",
+      "profile": "rcv_worker",
+      "remote_relative_path": "RobotPlacementLogs/rcv_worker/pairs/20260805_041223/20260724_085857/T_VR_RobotBase.json",
+      "role": "pair_original",
+      "sha256": "6c099175bdf6810721205dee6ef241712e9962be5918f7666eea1a81d18ff508",
+      "size": 292
+    },
+    {
+      "mtime": 1785824802,
+      "payload_relative_path": "payload/RobotPlacementLogs/rcv_worker/robot-marker-adjustments/20260724_085857/T_RobotBaseOriginal_RobotBaseAdjusted.json",
+      "profile": "rcv_worker",
+      "remote_relative_path": "RobotPlacementLogs/rcv_worker/robot-marker-adjustments/20260724_085857/T_RobotBaseOriginal_RobotBaseAdjusted.json",
+      "role": "robot_marker_adjustment",
+      "sha256": "df098f4d1def1b3dc62b6c65dfcd1af8183387b47fdff8b726f8575797cc5edd",
+      "size": 303
+    },
+    {
+      "mtime": 1784810147,
+      "payload_relative_path": "payload/UMICalibrationCaptures/selected/controller_marker_calibration_left_controller.json",
+      "remote_relative_path": "UMICalibrationCaptures/20260723_123356/controller_marker_calibration_left_controller.json",
+      "role": "umi_left",
+      "sha256": "0c221ea3b0aca18376c0f5efbc41ebffc1f99ed9f09fe95f8a143334cf9e1172",
+      "size": 178281
+    },
+    {
+      "mtime": 1784810147,
+      "payload_relative_path": "payload/UMICalibrationCaptures/selected/controller_marker_calibration_right_controller.json",
+      "remote_relative_path": "UMICalibrationCaptures/20260723_123356/controller_marker_calibration_right_controller.json",
+      "role": "umi_right",
+      "sha256": "256d99847ba63cd0a3cb8fe04c7e4612a182b24648de7e0ae76dcf5d8b294e95",
+      "size": 178390
+    }
+  ],
+  "package": "com.samples.passthroughcamera",
+  "persistent_root": "/sdcard/Android/data/com.samples.passthroughcamera/files",
+  "schema_version": 1,
+  "source": {
+    "profiles": {
+      "rcv_worker": {
+        "robot_session_id": "20260724_085857"
+      }
+    },
+    "table_session_id": "20260805_041223"
+  }
+}

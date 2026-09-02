@@ -38,6 +38,7 @@ namespace PassthroughCameraSamples.TableCalibration
         private LineRenderer m_rightRayLine;
         private LineRenderer[] m_worldMarkerBorderLines;
         private LineRenderer[] m_worldMarkerAxisLines;
+        private readonly List<LineRenderer[]> m_worldRobotBaseAxisLines = new();
         private bool m_previewVisible;
         private bool m_hasMarker;
         private bool m_hoveringSaveButton;
@@ -53,10 +54,8 @@ namespace PassthroughCameraSamples.TableCalibration
 
         public bool RequiresCameraTexture =>
             m_previewVisible && m_cameraRawImage != null && m_cameraRawImage.texture == null;
-        public bool IsSaveHoverActive =>
-            m_hoveringSaveButton &&
-            m_hoveredSaveControl == SaveControlAction.Save &&
-            !m_saveInProgress;
+        public bool IsControlHoverActive =>
+            m_hoveringSaveButton && !m_saveInProgress;
         public bool IsSaving => m_saveInProgress;
 
         public TableCalibrationView(
@@ -72,7 +71,8 @@ namespace PassthroughCameraSamples.TableCalibration
             float axisLengthMeters,
             float hoverActivationSeconds,
             float rayMaxDistance,
-            Vector3 saveButtonLocalPosition)
+            Vector3 saveButtonLocalPosition,
+            bool createSaveControls = true)
         {
             m_head = head;
             m_leftController = leftController;
@@ -86,7 +86,10 @@ namespace PassthroughCameraSamples.TableCalibration
             m_saveButtonLocalPosition = saveButtonLocalPosition;
 
             CreateOverlay(overlayLocalPosition, overlayScale, lineThickness);
-            CreateSaveControls();
+            if (createSaveControls)
+            {
+                CreateSaveControls();
+            }
         }
 
         public void InitializeCamera(Texture texture, Vector2Int resolution)
@@ -163,6 +166,37 @@ namespace PassthroughCameraSamples.TableCalibration
             m_markerOverlay.SetVisible(false);
             SetLinesVisible(m_worldMarkerBorderLines, false);
             SetLinesVisible(m_worldMarkerAxisLines, false);
+        }
+
+        public void AddRobotBaseVisual(
+            TableCalibrationPose pose,
+            int sampleIndex)
+        {
+            var axes = CreatePoseAxisLines(
+                $"TableCalibrationRobotBaseAxis_{sampleIndex:D3}",
+                0.004f,
+                new[] { Color.red, Color.green, Color.blue });
+            SetPoseAxes(axes, pose, m_axisLengthMeters * 3f);
+            m_worldRobotBaseAxisLines.Add(axes);
+        }
+
+        public void RemoveMostRecentRobotBaseVisual()
+        {
+            if (m_worldRobotBaseAxisLines.Count == 0)
+            {
+                return;
+            }
+
+            var index = m_worldRobotBaseAxisLines.Count - 1;
+            foreach (var axis in m_worldRobotBaseAxisLines[index])
+            {
+                if (axis != null)
+                {
+                    UnityEngine.Object.Destroy(axis.gameObject);
+                }
+            }
+
+            m_worldRobotBaseAxisLines.RemoveAt(index);
         }
 
         public void SetStatus(string message)

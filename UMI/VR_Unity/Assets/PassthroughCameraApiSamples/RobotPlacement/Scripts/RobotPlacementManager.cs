@@ -55,7 +55,10 @@ namespace PassthroughCameraSamples.RobotPlacement
                 m_initialPlacement.effectiveVrRobotBase);
             m_hasInitialPlacement = true;
             m_view.UpdateTableMarkerAxes(m_initialPlacement.vrTableMarker);
-            m_view.UpdateRobotMarkerAxes(m_initialPlacement.vrRobotMarker);
+            if (!m_placementService.UsesTableMarkerOnlyPlacement)
+            {
+                m_view.UpdateRobotMarkerAxes(m_initialPlacement.vrRobotMarker);
+            }
             ApplyPlacement(m_initialPlacement.effectiveVrRobotBase, true);
             RefreshStatus(true);
         }
@@ -118,7 +121,9 @@ namespace PassthroughCameraSamples.RobotPlacement
             var message =
                 "Robot placement ready\n" +
                 $"Calibration: {m_placementService.CalibrationStatus}\n" +
-                "Y: rotation/translation   X: axis   A/B: +/-   A+B: reset\n" +
+                (m_placementService.UsesTableMarkerOnlyPlacement
+                    ? "Table marker only placement\n"
+                    : "Y: rotation/translation   X: axis   A/B: +/-   A+B: reset\n") +
                 $"Adjustment: {m_adjustmentService.ModeName} " +
                 $"{m_adjustmentService.AxisName}\n" +
                 m_placementService.LastJsonSaveStatus;
@@ -174,7 +179,8 @@ namespace PassthroughCameraSamples.RobotPlacement
 
         private void Update()
         {
-            if (m_hasInitialPlacement)
+            if (m_hasInitialPlacement &&
+                !m_placementService.UsesTableMarkerOnlyPlacement)
             {
                 ProcessPlacementAdjustment();
             }

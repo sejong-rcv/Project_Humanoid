@@ -18,6 +18,10 @@ namespace PassthroughCameraSamples
         private const string OriginalFileName = "T_VR_RobotBase.json";
         private const string AdjustedFileName =
             "T_VR_RobotBase_adjusted.json";
+        private const string AdjustmentDirectoryName =
+            "robot-marker-adjustments";
+        private const string AdjustmentFileName =
+            "T_RobotBaseOriginal_RobotBaseAdjusted.json";
         private const string InvalidMarkerFileName = ".pair-invalid";
         private const string RefreshPendingMarkerFileName =
             ".pair-refresh-pending";
@@ -30,6 +34,7 @@ namespace PassthroughCameraSamples
         private readonly string m_robotMarkerCaptureDirectoryName;
         private readonly string m_robotBaseToRightEeRelativePath;
         private readonly string m_pairRoot;
+        private readonly string m_adjustmentRoot;
         private readonly string m_refreshPendingMarkerFileName;
 
         public CalibrationPairService(
@@ -68,10 +73,13 @@ namespace PassthroughCameraSamples
             var placementDirectoryName = ValueOrFallback(
                 m_profile.robot_placement_log_directory_name,
                 fallbackProfile.robot_placement_log_directory_name);
-            m_pairRoot = Path.Combine(
+            var placementRoot = Path.Combine(
                 m_persistentDataPath,
-                placementDirectoryName,
-                PairDirectoryName);
+                placementDirectoryName);
+            m_pairRoot = Path.Combine(placementRoot, PairDirectoryName);
+            m_adjustmentRoot = Path.Combine(
+                placementRoot,
+                AdjustmentDirectoryName);
         }
 
         public CalibrationPairUpdateResult RefreshFromTableSession(
@@ -124,6 +132,30 @@ namespace PassthroughCameraSamples
                 robotMarkerSessionDirectory);
         }
 
+        public bool TryResolveLatestTableMarker(
+            out Pose vrTableMarker,
+            out string error)
+        {
+            vrTableMarker = default;
+            if (!TryFindLatestSession(
+                    TableCaptureRoot,
+                    m_tablePoseFileName,
+                    out var tableSessionDirectory,
+                    out error))
+            {
+                error = string.IsNullOrEmpty(error)
+                    ? "No usable TableCalibration session exists."
+                    : error;
+                return false;
+            }
+
+            return TryReadPose(
+                Path.Combine(tableSessionDirectory, m_tablePoseFileName),
+                "T_VR_TableMarker",
+                out vrTableMarker,
+                out error);
+        }
+
         public CalibrationPairUpdateResult RefreshFromRobotMarkerSession(
             string robotMarkerSessionDirectory)
         {
@@ -170,9 +202,19 @@ namespace PassthroughCameraSamples
                     : FailedUpdate(error);
             }
 
-            return WritePair(
+            var update = WritePair(
                 tableSessionDirectory,
                 robotMarkerSessionDirectory);
+            if (update.succeeded &&
+                !DeleteAdjustment(robotMarkerSessionDirectory, out var deleteError))
+            {
+                return FailedUpdate(
+                    $"Robot Marker calibration was refreshed but its placement " +
+                    $"adjustment could not be reset: {deleteError}",
+                    update.pairDirectory);
+            }
+
+            return update;
         }
 
         public CalibrationPairUpdateResult InvalidateTableSession(
@@ -224,6 +266,11 @@ namespace PassthroughCameraSamples
                     "RobotMarkerCalibration",
                     out var robotMarkerSessionId,
                     out var error))
+            {
+                return FailedUpdate(error);
+            }
+
+            if (!DeleteAdjustment(robotMarkerSessionDirectory, out error))
             {
                 return FailedUpdate(error);
             }
@@ -343,9 +390,10 @@ namespace PassthroughCameraSamples
             var originalPath = Path.Combine(
                 pairDirectory,
                 OriginalFileName);
-            var adjustedPath = Path.Combine(
+            var legacyAdjustedPath = Path.Combine(
                 pairDirectory,
                 AdjustedFileName);
+            var adjustedPath = AdjustmentPath(robotMarkerSessionId);
             var invalidMarkerPath = Path.Combine(
                 pairDirectory,
                 InvalidMarkerFileName);
@@ -386,14 +434,45 @@ namespace PassthroughCameraSamples
 
             var effectiveVrRobotBase = originalVrRobotBase;
             var hasAdjusted = File.Exists(adjustedPath);
+            var adjustment = default(Pose);
             if (hasAdjusted &&
                 !TryReadPose(
                     adjustedPath,
-                    "T_VR_RobotBase_adjusted",
-                    out effectiveVrRobotBase,
+                    "T_RobotBaseOriginal_RobotBaseAdjusted",
+                    out adjustment,
                     out error))
             {
                 return false;
+            }
+            if (hasAdjusted)
+            {
+                effectiveVrRobotBase = Compose(originalVrRobotBase, adjustment);
+            }
+            else if (File.Exists(legacyAdjustedPath))
+            {
+                if (!TryReadPose(
+                        legacyAdjustedPath,
+                        "T_VR_RobotBase_adjusted",
+                        out var legacyEffectiveVrRobotBase,
+                        out error))
+                {
+                    return false;
+                }
+
+                var legacyAdjustment = Compose(
+                    Inverse(originalVrRobotBase),
+                    legacyEffectiveVrRobotBase);
+                if (!TryReplacePose(
+                        adjustedPath,
+                        legacyAdjustment,
+                        null,
+                        out error))
+                {
+                    return false;
+                }
+
+                effectiveVrRobotBase = legacyEffectiveVrRobotBase;
+                hasAdjusted = true;
             }
 
             selection = new CalibrationPairSelection(
@@ -467,9 +546,13 @@ namespace PassthroughCameraSamples
                 return false;
             }
 
+            var adjustment = Compose(
+                Inverse(selection.originalVrRobotBase),
+                normalized);
+
             if (!TryReplacePose(
                     selection.adjustedPath,
-                    normalized,
+                    adjustment,
                     null,
                     out status))
             {
@@ -477,7 +560,7 @@ namespace PassthroughCameraSamples
             }
 
             status =
-                $"Saved adjusted calibration pair: {selection.adjustedPath}";
+                $"Saved Robot Marker adjustment: {selection.adjustedPath}";
             return true;
         }
 
@@ -497,8 +580,16 @@ namespace PassthroughCameraSamples
                     File.Delete(selection.adjustedPath);
                 }
 
+                var legacyAdjustedPath = Path.Combine(
+                    selection.pairDirectory,
+                    AdjustedFileName);
+                if (File.Exists(legacyAdjustedPath))
+                {
+                    File.Delete(legacyAdjustedPath);
+                }
+
                 status =
-                    $"Deleted adjusted calibration pair: {selection.adjustedPath}";
+                    $"Deleted Robot Marker adjustment: {selection.adjustedPath}";
                 return true;
             }
             catch (Exception exception)
@@ -1154,15 +1245,14 @@ namespace PassthroughCameraSamples
             var expectedOriginal = Path.Combine(
                 selection.pairDirectory,
                 OriginalFileName);
-            var expectedAdjusted = Path.Combine(
-                selection.pairDirectory,
-                AdjustedFileName);
+            var expectedAdjusted = AdjustmentPath(selection.robotMarkerSessionId);
             if (!PathsEqual(
                     expectedOriginal,
                     selection.originalPath) ||
                 !PathsEqual(
                     expectedAdjusted,
-                    selection.adjustedPath))
+                    selection.adjustedPath) ||
+                !IsDescendant(m_adjustmentRoot, selection.adjustedPath))
             {
                 error =
                     "Calibration pair selection paths do not match the pair directory.";
@@ -1180,6 +1270,53 @@ namespace PassthroughCameraSamples
                 m_pairRoot,
                 tableSessionId,
                 robotMarkerSessionId);
+        }
+
+        private string AdjustmentPath(string robotMarkerSessionId)
+        {
+            return Path.Combine(
+                m_adjustmentRoot,
+                robotMarkerSessionId,
+                AdjustmentFileName);
+        }
+
+        private bool DeleteAdjustment(
+            string robotMarkerSessionDirectory,
+            out string error)
+        {
+            error = string.Empty;
+            if (!TryGetSessionId(
+                    robotMarkerSessionDirectory,
+                    "RobotMarkerCalibration",
+                    out var robotMarkerSessionId,
+                    out error))
+            {
+                return false;
+            }
+
+            var adjustmentPath = AdjustmentPath(robotMarkerSessionId);
+            if (!IsDescendant(m_adjustmentRoot, adjustmentPath))
+            {
+                error = $"Unsafe Robot Marker adjustment delete target: {adjustmentPath}";
+                return false;
+            }
+
+            try
+            {
+                if (File.Exists(adjustmentPath))
+                {
+                    File.Delete(adjustmentPath);
+                }
+
+                return true;
+            }
+            catch (Exception exception)
+            {
+                error =
+                    $"Failed to delete Robot Marker adjustment: " +
+                    $"{exception.GetType().Name}: {exception.Message}";
+                return false;
+            }
         }
 
         private static bool IsDescendant(

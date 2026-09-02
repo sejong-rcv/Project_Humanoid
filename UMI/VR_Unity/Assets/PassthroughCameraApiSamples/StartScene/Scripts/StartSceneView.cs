@@ -71,9 +71,15 @@ namespace PassthroughCameraSamples.StartScene
         private readonly RaycastHit[] m_sceneHoverHits = new RaycastHit[16];
         private readonly Dictionary<Collider, SceneHoverButton> m_sceneHoverButtons = new();
         private readonly Dictionary<int, SceneHoverButton> m_sceneHoverButtonsBySceneIndex = new();
+        private readonly Dictionary<Collider, RobotHoverButton> m_robotHoverButtons = new();
+        private readonly Dictionary<int, RobotHoverButton> m_robotHoverButtonsByIndex = new();
         private int m_sceneHoverLayerMask;
+        private int m_robotHoverLayerMask;
         private SceneHoverButton m_displayedSceneHoverButton;
+        private RobotHoverButton m_displayedRobotHoverButton;
+        private Text m_footerLabel;
         private int m_displayedSceneHoverStep = -1;
+        private int m_displayedRobotHoverStep = -1;
 
         [SerializeField]
         private bool m_followHead = true;
@@ -294,13 +300,15 @@ namespace PassthroughCameraSamples.StartScene
         }
 
         internal void BuildMenu(IReadOnlyList<RobotProfile> robotProfiles, string selectedRobotId,
-            IReadOnlyList<Tuple<int, string>> scenes, Action<string> onRobotSelected)
+            IReadOnlyList<Tuple<int, string>> scenes, Action<string> onRobotSelected,
+            Action<int> onSceneSelected)
         {
             if (robotProfiles != null && robotProfiles.Count > 0)
             {
                 _ = AddLabel("Robot", DEBUG_PANE_LEFT);
-                foreach (var profile in robotProfiles)
+                for (var robotIndex = 0; robotIndex < robotProfiles.Count; ++robotIndex)
                 {
+                    var profile = robotProfiles[robotIndex];
                     var robotId = profile.robot_id;
                     var radio = AddRadio(
                         profile.DisplayName,
@@ -318,6 +326,19 @@ namespace PassthroughCameraSamples.StartScene
                     {
                         toggle.isOn = robotId == selectedRobotId;
                     }
+
+                    var collider = radio.gameObject.AddComponent<BoxCollider>();
+                    collider.center = new Vector3(radio.rect.center.x, radio.rect.center.y, 0f);
+                    collider.size = new Vector3(radio.rect.width, radio.rect.height, 1f);
+                    m_robotHoverLayerMask |= 1 << radio.gameObject.layer;
+                    var robotHoverButton = new RobotHoverButton(
+                        robotIndex,
+                        radio.GetComponentInChildren<Text>(),
+                        toggle,
+                        profile.DisplayName,
+                        BuildRobotHoverLabels(profile.DisplayName));
+                    m_robotHoverButtons.Add(collider, robotHoverButton);
+                    m_robotHoverButtonsByIndex.Add(robotIndex, robotHoverButton);
                 }
 
                 _ = AddDivider(DEBUG_PANE_LEFT);
@@ -332,7 +353,7 @@ namespace PassthroughCameraSamples.StartScene
                     var originalLabel = Path.GetFileNameWithoutExtension(scene.Item2);
                     var buttonRT = AddButton(
                         originalLabel,
-                        null,
+                        () => onSceneSelected?.Invoke(sceneIndex),
                         DEBUG_PANE_LEFT);
                     var collider = buttonRT.gameObject.AddComponent<BoxCollider>();
                     collider.center = new Vector3(
@@ -355,7 +376,17 @@ namespace PassthroughCameraSamples.StartScene
                 }
             }
 
-            _ = AddLabel("Press ☰ at any time to return to scene selection", DEBUG_PANE_CENTER);
+            m_footerLabel = AddLabel(
+                "Press ☰ at any time to return to scene selection",
+                DEBUG_PANE_CENTER).GetComponent<Text>();
+        }
+
+        public void ShowLoading(string message)
+        {
+            if (m_footerLabel != null)
+            {
+                m_footerLabel.text = message;
+            }
         }
 
         public bool TryGetHoveredScene(out int sceneIndex)
@@ -377,6 +408,31 @@ namespace PassthroughCameraSamples.StartScene
             if (hasLeft)
             {
                 sceneIndex = leftSceneIndex;
+                return true;
+            }
+
+            return false;
+        }
+
+        public bool TryGetHoveredRobot(out int robotIndex)
+        {
+            robotIndex = -1;
+            if (m_rig == null || m_robotHoverLayerMask == 0)
+            {
+                return false;
+            }
+
+            var hasRight = TryGetHoveredRobot(m_rig.rightHandAnchor, out var rightRobotIndex, out _);
+            var hasLeft = TryGetHoveredRobot(m_rig.leftHandAnchor, out var leftRobotIndex, out _);
+            if (hasRight)
+            {
+                robotIndex = rightRobotIndex;
+                return true;
+            }
+
+            if (hasLeft)
+            {
+                robotIndex = leftRobotIndex;
                 return true;
             }
 
@@ -425,6 +481,57 @@ namespace PassthroughCameraSamples.StartScene
             m_displayedSceneHoverStep = -1;
         }
 
+        public void ShowRobotHoverProgress(StartSceneHoverUpdate update)
+        {
+            if (!update.sceneIndex.HasValue ||
+                !m_robotHoverButtonsByIndex.TryGetValue(
+                    update.sceneIndex.Value,
+                    out var robotHoverButton))
+            {
+                ResetRobotHoverProgress();
+                return;
+            }
+
+            if (m_displayedRobotHoverButton != robotHoverButton)
+            {
+                ResetRobotHoverProgress();
+                m_displayedRobotHoverButton = robotHoverButton;
+            }
+
+            var progressStep = Mathf.Clamp(
+                Mathf.CeilToInt(update.remaining * 10f),
+                0,
+                SceneHoverProgressSteps);
+            if (m_displayedRobotHoverStep == progressStep)
+            {
+                return;
+            }
+
+            robotHoverButton.label.text = robotHoverButton.progressLabels[progressStep];
+            m_displayedRobotHoverStep = progressStep;
+        }
+
+        public void ActivateHoveredRobot(int robotIndex)
+        {
+            if (m_robotHoverButtonsByIndex.TryGetValue(robotIndex, out var robotHoverButton) &&
+                robotHoverButton.toggle != null)
+            {
+                robotHoverButton.toggle.isOn = true;
+            }
+        }
+
+        public void ResetRobotHoverProgress()
+        {
+            if (m_displayedRobotHoverButton != null)
+            {
+                m_displayedRobotHoverButton.label.text =
+                    m_displayedRobotHoverButton.originalLabel;
+            }
+
+            m_displayedRobotHoverButton = null;
+            m_displayedRobotHoverStep = -1;
+        }
+
         private bool TryGetHoveredScene(
             Transform rayTransform,
             out int sceneIndex,
@@ -458,12 +565,56 @@ namespace PassthroughCameraSamples.StartScene
             return sceneIndex >= 0;
         }
 
+        private bool TryGetHoveredRobot(
+            Transform rayTransform,
+            out int robotIndex,
+            out float nearestDistance)
+        {
+            robotIndex = -1;
+            nearestDistance = float.PositiveInfinity;
+            if (rayTransform == null)
+            {
+                return false;
+            }
+
+            var hitCount = Physics.RaycastNonAlloc(
+                rayTransform.position,
+                rayTransform.forward,
+                m_sceneHoverHits,
+                5f,
+                m_robotHoverLayerMask,
+                QueryTriggerInteraction.Ignore);
+            for (var hitIndex = 0; hitIndex < hitCount; ++hitIndex)
+            {
+                var hit = m_sceneHoverHits[hitIndex];
+                if (m_robotHoverButtons.TryGetValue(hit.collider, out var robotHoverButton) &&
+                    hit.distance < nearestDistance)
+                {
+                    robotIndex = robotHoverButton.robotIndex;
+                    nearestDistance = hit.distance;
+                }
+            }
+
+            return robotIndex >= 0;
+        }
+
         private static string[] BuildSceneHoverLabels(string originalLabel)
         {
             var labels = new string[SceneHoverProgressSteps + 1];
             for (var step = 0; step <= SceneHoverProgressSteps; ++step)
             {
                 labels[step] = $"{originalLabel}\nOpen in {step / 10f:F1}s";
+            }
+
+            return labels;
+        }
+
+        private static string[] BuildRobotHoverLabels(string originalLabel)
+        {
+            var labels = new string[SceneHoverProgressSteps + 1];
+            for (var step = 0; step <= SceneHoverProgressSteps; ++step)
+            {
+                labels[step] = $"{originalLabel}\nSelect in {step / 10f:F1}s";
             }
 
             return labels;
@@ -539,6 +690,29 @@ namespace PassthroughCameraSamples.StartScene
                 this.sceneIndex = sceneIndex;
                 this.originalLabel = originalLabel;
                 this.label = label;
+                this.progressLabels = progressLabels;
+            }
+        }
+
+        private sealed class RobotHoverButton
+        {
+            public readonly int robotIndex;
+            public readonly Text label;
+            public readonly Toggle toggle;
+            public readonly string originalLabel;
+            public readonly string[] progressLabels;
+
+            public RobotHoverButton(
+                int robotIndex,
+                Text label,
+                Toggle toggle,
+                string originalLabel,
+                string[] progressLabels)
+            {
+                this.robotIndex = robotIndex;
+                this.label = label;
+                this.toggle = toggle;
+                this.originalLabel = originalLabel;
                 this.progressLabels = progressLabels;
             }
         }

@@ -51,9 +51,9 @@ VR_STATE_NAMES: list[str] = [
 
 @dataclass
 class VRFrame:
-    """A single decoded VR frame: head image + both hand poses + head pose."""
+    """A single decoded VR frame: optional head image + both hand poses + head pose."""
 
-    image_rgb: np.ndarray  # (H, W, 3) uint8
+    image_rgb: np.ndarray | None = None  # (H, W, 3) uint8 when the publisher includes an image
     pose_values: dict[str, float] = field(default_factory=dict)  # keys == VR_STATE_NAMES
     t_capture: float = 0.0
     seq: int | None = None
@@ -113,16 +113,19 @@ def poses_to_values(left: dict[str, Any], right: dict[str, Any], head: dict[str,
     return values
 
 
-def decode_message(meta: dict, image_bytes: bytes) -> VRFrame:
-    """Decode one VR multipart message into a VRFrame."""
-    img_meta = meta["image"]
-    h = img_meta["h"]
-    w = img_meta["w"]
-    c = img_meta["c"]
-    order = img_meta.get("order", "RGB")
-    flip_v = img_meta.get("flip_v", False)
+def decode_message(meta: dict, image_bytes: bytes | None = None) -> VRFrame:
+    """Decode a pose-only or image-plus-pose VR message into a VRFrame."""
+    image_rgb = None
+    if image_bytes is not None:
+        img_meta = meta["image"]
+        h = img_meta["h"]
+        w = img_meta["w"]
+        c = img_meta["c"]
+        order = img_meta.get("order", "RGB")
+        flip_v = img_meta.get("flip_v", False)
+        image_rgb = decode_raw_image(image_bytes, h=h, w=w, c=c, order=order, flip_v=flip_v)
     return VRFrame(
-        image_rgb=decode_raw_image(image_bytes, h=h, w=w, c=c, order=order, flip_v=flip_v),
+        image_rgb=image_rgb,
         pose_values=poses_to_values(meta["left"], meta["right"], meta["head"]),
         t_capture=float(meta.get("t_capture", 0.0)),
         seq=meta.get("seq"),
@@ -130,9 +133,14 @@ def decode_message(meta: dict, image_bytes: bytes) -> VRFrame:
     )
 
 
-def build_vr_features(width: int, height: int, use_video: bool = True) -> dict[str, dict]:
-    """Build the LeRobot dataset features dict for the VR recorder."""
-    return {
+def build_vr_features(
+    width: int | None = None,
+    height: int | None = None,
+    use_video: bool = True,
+    include_vr_head_image: bool = True,
+) -> dict[str, dict]:
+    """Build pose features and, optionally, the VR head-image feature for the recorder."""
+    features = {
         "action": {
             "dtype": "float32",
             "shape": (len(VR_STATE_NAMES),),
@@ -143,11 +151,6 @@ def build_vr_features(width: int, height: int, use_video: bool = True) -> dict[s
             "shape": (len(VR_STATE_NAMES),),
             "names": VR_STATE_NAMES,
         },
-        "observation.images.head": {
-            "dtype": "video" if use_video else "image",
-            "shape": (height, width, 3),
-            "names": ["height", "width", "channels"],
-        },
         # VR publisher message counter, recorded per frame for stream traceability
         # (effective rate = unique vr_seq / frames; gaps reveal drops). Same scalar
         # pattern as DEFAULT_FEATURES.frame_index. Filled with -1 if the message lacks `seq`.
@@ -157,3 +160,12 @@ def build_vr_features(width: int, height: int, use_video: bool = True) -> dict[s
             "names": None,
         },
     }
+    if include_vr_head_image:
+        if width is None or height is None:
+            raise ValueError("VR head image features require a received image resolution.")
+        features["observation.images.head"] = {
+            "dtype": "video" if use_video else "image",
+            "shape": (height, width, 3),
+            "names": ["height", "width", "channels"],
+        }
+    return features

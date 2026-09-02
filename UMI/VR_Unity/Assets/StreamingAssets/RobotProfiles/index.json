@@ -1,5 +1,6 @@
 {
   "profiles": [
-    "rcv_worker"
+    "rcv_worker",
+    "igris_c"
   ]
 }

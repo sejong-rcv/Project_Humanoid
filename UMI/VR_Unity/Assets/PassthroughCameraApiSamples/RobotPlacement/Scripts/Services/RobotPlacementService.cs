@@ -36,9 +36,15 @@ namespace PassthroughCameraSamples.RobotPlacement
         public string LastJsonSaveStatus { get; private set; } = "json save: none";
 
         public string CalibrationStatus =>
-            $"Table={(m_hasTableCalibration ? "ok" : "missing")}, " +
-            $"RobotMarker={(m_hasRobotMarkerCalibration ? "ok" : "missing")}, " +
-            $"RobotBaseRightEE={RobotBaseRightEeStatus}";
+            m_profile.use_table_marker_only_placement
+                ? $"Table={(m_hasTableCalibration ? "ok" : "missing")}, " +
+                  "RobotBase=predefined TableMarker relation"
+                : $"Table={(m_hasTableCalibration ? "ok" : "missing")}, " +
+                  $"RobotMarker={(m_hasRobotMarkerCalibration ? "ok" : "missing")}, " +
+                  $"RobotBaseRightEE={RobotBaseRightEeStatus}";
+
+        public bool UsesTableMarkerOnlyPlacement =>
+            m_profile.use_table_marker_only_placement;
 
         private string RobotBaseRightEeStatus =>
             m_hasRobotBaseToRobotMarker
@@ -151,6 +157,15 @@ namespace PassthroughCameraSamples.RobotPlacement
                     $"{e.GetType().Name}, urdf={urdfPath}");
             }
 
+            if (m_profile.use_table_marker_only_placement)
+            {
+                IsPrepared = true;
+                Debug.Log(
+                    "RobotPlacement table-only profile: skipped RobotMarker " +
+                    "mount transform preparation.");
+                yield break;
+            }
+
             var robotBaseToRightEePath = Path.Combine(
                 Application.persistentDataPath,
                 m_profile.robot_base_to_right_ee_relative_path);
@@ -200,6 +215,44 @@ namespace PassthroughCameraSamples.RobotPlacement
                 return false;
             }
 
+            if (m_profile.use_table_marker_only_placement)
+            {
+                if (!m_pairService.TryResolveLatestTableMarker(
+                        out var tableMarker,
+                        out error))
+                {
+                    return false;
+                }
+
+                m_hasTableCalibration = true;
+                var detectedVrTableMarkerPose = ToPoseValue(tableMarker);
+                var tableMarkerFrameCorrection = new PoseValue(
+                    Vector3.zero,
+                    m_profile.TableMarkerFrameCorrection());
+                var vrTableMarkerPose = Compose(
+                    detectedVrTableMarkerPose,
+                    tableMarkerFrameCorrection);
+                var tableMarkerToRobotBase = new PoseValue(
+                    m_profile.table_marker_to_robot_base_position_meters,
+                    m_profile.TableMarkerToRobotBaseRotation());
+                var vrRobotBase = Compose(vrTableMarkerPose, tableMarkerToRobotBase);
+                placement = new RobotPlacementPose(
+                    default,
+                    vrTableMarkerPose,
+                    PoseValue.Identity,
+                    vrRobotBase,
+                    vrRobotBase);
+                Debug.Log(
+                    $"RobotPlacement table-only placement selected: " +
+                    $"T_VR_RobotBase=(T_VR_TableMarkerDetected*R_TableMarkerCorrection)" +
+                    "*T_TableMarker_RobotBase, " +
+                    $"tableDetected={FormatPose(detectedVrTableMarkerPose)}, " +
+                    $"tableCorrected={FormatPose(vrTableMarkerPose)}, " +
+                    $"relation={FormatPose(tableMarkerToRobotBase)}, " +
+                    $"base={FormatPose(vrRobotBase)}");
+                return true;
+            }
+
             if (!m_pairService.TryResolveCurrentPair(
                     out var pair,
                     out error))
@@ -242,6 +295,8 @@ namespace PassthroughCameraSamples.RobotPlacement
             var correctedRotation =
                 vrRobotBase.rotation *
                 Quaternion.Euler(m_robotRootEulerCorrectionDegrees);
+            var visualRobotBasePosition =
+                vrRobotBase.position + Vector3.up * m_profile.visual_ground_offset_meters;
             m_robotInstanceRoot.localScale = Vector3.one * m_robotScale;
             var robotBase = ResolveRobotBaseTransform();
 
@@ -251,21 +306,22 @@ namespace PassthroughCameraSamples.RobotPlacement
                 robotBaseBody.enabled)
             {
                 robotBaseBody.TeleportRoot(
-                    vrRobotBase.position,
+                    visualRobotBasePosition,
                     correctedRotation);
             }
             else
             {
                 PlaceInstanceRootFromBasePose(
                     robotBase,
-                    new PoseValue(vrRobotBase.position, correctedRotation));
+                    new PoseValue(visualRobotBasePosition, correctedRotation));
             }
 
             if (logPlacement)
             {
                 Debug.Log(
                     $"RobotPlacement placed RobotBase '{robotBase?.name ?? "<missing>"}' " +
-                    $"{FormatPose(new PoseValue(vrRobotBase.position, correctedRotation))}, " +
+                    $"{FormatPose(new PoseValue(visualRobotBasePosition, correctedRotation))}, " +
+                    $"visualGroundOffset={m_profile.visual_ground_offset_meters:F3}m, " +
                     $"instanceRoot={m_robotInstanceRoot.name}");
             }
         }
@@ -364,30 +420,61 @@ namespace PassthroughCameraSamples.RobotPlacement
             error = "";
             if (m_configuredRobotRoot != null)
             {
-                m_robotInstanceRoot = m_configuredRobotRoot;
-                return true;
+                return UseRobotRoot(m_configuredRobotRoot);
             }
 
             if (m_robotPrefab != null)
             {
-                m_robotInstanceRoot =
-                    UnityEngine.Object.Instantiate(m_robotPrefab).transform;
-                m_robotInstanceRoot.name = m_robotPrefab.name;
-                return true;
+                var robotRoot = UnityEngine.Object.Instantiate(m_robotPrefab).transform;
+                robotRoot.name = m_robotPrefab.name;
+                return UseRobotRoot(robotRoot);
+            }
+
+            var profilePrefab = Resources.Load<GameObject>($"Robots/{m_profile.robot_id}");
+            if (profilePrefab != null)
+            {
+                var robotRoot = UnityEngine.Object.Instantiate(profilePrefab).transform;
+                robotRoot.name = m_profile.robot_root_name;
+                return UseRobotRoot(robotRoot);
             }
 
             if (!string.IsNullOrWhiteSpace(m_profile.robot_root_name))
             {
-                var existing = GameObject.Find(m_profile.robot_root_name);
-                if (existing != null)
+                foreach (var candidate in UnityEngine.Object.FindObjectsByType<Transform>(
+                             FindObjectsInactive.Include,
+                             FindObjectsSortMode.None))
                 {
-                    m_robotInstanceRoot = existing.transform;
-                    return true;
+                    if (candidate.name == m_profile.robot_root_name && candidate.CompareTag("robot"))
+                    {
+                        return UseRobotRoot(candidate);
+                    }
                 }
             }
 
             error = $"robot root not found: {m_profile.robot_root_name}";
             return false;
+        }
+
+        private bool UseRobotRoot(Transform robotRoot)
+        {
+            m_robotInstanceRoot = robotRoot;
+            m_robotInstanceRoot.gameObject.SetActive(true);
+            foreach (var candidate in UnityEngine.Object.FindObjectsByType<Transform>(
+                         FindObjectsInactive.Include,
+                         FindObjectsSortMode.None))
+            {
+                if (candidate == m_robotInstanceRoot ||
+                    candidate.IsChildOf(m_robotInstanceRoot) ||
+                    m_robotInstanceRoot.IsChildOf(candidate) ||
+                    !candidate.CompareTag("robot"))
+                {
+                    continue;
+                }
+
+                candidate.gameObject.SetActive(false);
+            }
+
+            return true;
         }
 
         private void ConfigureRobotPhysicsForPlacement()

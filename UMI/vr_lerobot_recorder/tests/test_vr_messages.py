@@ -39,6 +39,15 @@ class VRHeadPoseTests(unittest.TestCase):
         with self.assertRaises(KeyError):
             decode_message(self.meta, np.array([10, 20, 30], dtype=np.uint8).tobytes())
 
+    def test_decode_pose_only_message(self):
+        frame = decode_message(self.meta)
+        self.assertIsNone(frame.image_rgb)
+        self.assertEqual(frame.pose_values["head.z"], 9.0)
+
+    def test_pose_only_features_omit_vr_head_image(self):
+        features = build_vr_features(include_vr_head_image=False)
+        self.assertNotIn("observation.images.head", features)
+
     def test_record_v1_frame_contains_23d_state_and_action(self):
         features = build_vr_features(width=1, height=1, use_video=False)
         pose_values = {name: float(index) for index, name in enumerate(VR_STATE_NAMES)}

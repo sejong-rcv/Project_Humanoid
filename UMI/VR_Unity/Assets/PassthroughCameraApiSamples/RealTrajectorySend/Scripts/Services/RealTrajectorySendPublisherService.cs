@@ -511,9 +511,16 @@ namespace PassthroughCameraSamples.RealTrajectorySend
                 ? (Mathf.Abs(m_controllerPoseService.LatestHeadVr.position.y - robotHead.position.y) * 100f)
                     .ToString("F1", CultureInfo.InvariantCulture)
                 : "--";
+            var headRotationDifference = m_controllerPoseService.HasLatestHeadVr && robotHead != null
+                ? Quaternion.Angle(
+                        NormalizeQuaternion(m_controllerPoseService.LatestHeadVr.rotation),
+                        NormalizeQuaternion(robotHead.rotation))
+                    .ToString("F1", CultureInfo.InvariantCulture)
+                : "--";
             return
                 $"distance l_ee/r_ee/head: {leftDistance}/{rightDistance}/{headDistance} m " +
-                $"head_h: {headHeightDifferenceCm} cm";
+                $"head_h: {headHeightDifferenceCm} cm\n" +
+                $"head quat diff: {headRotationDifference} deg";
         }
 
         private sealed class RealtimeZmqPublisher : IDisposable
