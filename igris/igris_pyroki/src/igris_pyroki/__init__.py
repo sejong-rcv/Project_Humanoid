@@ -16,6 +16,11 @@ from igris_pyroki.result import (
 from igris_pyroki.workspace import FixedWaistWorkspace
 
 if TYPE_CHECKING:
+    from igris_pyroki.grasp_alignment import (
+        GraspAlignment,
+        GraspAlignmentConfig,
+        GraspAlignmentSample,
+    )
     from igris_pyroki.grasp_approach import (
         GraspApproachConfig,
         GraspApproachController,
@@ -80,6 +85,9 @@ __all__ = [
     "GraspApproachConfig",
     "GraspApproachController",
     "GraspApproachResult",
+    "GraspAlignment",
+    "GraspAlignmentConfig",
+    "GraspAlignmentSample",
     "GraspEligibility",
     "GraspReadiness",
     "HandPoses",
@@ -131,6 +139,22 @@ __all__ = [
 
 
 def __getattr__(name: str) -> Any:
+    if name in {
+        "GraspAlignment",
+        "GraspAlignmentConfig",
+        "GraspAlignmentSample",
+    }:
+        from igris_pyroki.grasp_alignment import (
+            GraspAlignment,
+            GraspAlignmentConfig,
+            GraspAlignmentSample,
+        )
+
+        return {
+            "GraspAlignment": GraspAlignment,
+            "GraspAlignmentConfig": GraspAlignmentConfig,
+            "GraspAlignmentSample": GraspAlignmentSample,
+        }[name]
     if name in {
         "BimanualPalmResiduals",
         "PalmContactConfig",
