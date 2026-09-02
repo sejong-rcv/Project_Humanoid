@@ -25,6 +25,16 @@ from igris_pyroki.upper_body import UpperBodyIK
 from igris_pyroki.vr_object_fusion import VrControllerSample
 
 
+ROLE_COLORS = {
+    "controller": {"left": (20, 70, 210), "right": (100, 190, 255)},
+    "contact": {"left": (190, 30, 45), "right": (255, 115, 125)},
+    "raw": {"left": (95, 35, 180), "right": (195, 140, 255)},
+    "solved": {"left": (0, 120, 70), "right": (90, 225, 160)},
+    "object": {"measured": (0, 145, 155), "desired": (255, 115, 20)},
+    "chest": (105, 115, 130),
+}
+
+
 class ViserLiveGraspSource:
     """Sample ideal chest, controller, and measured marker handles atomically."""
 
@@ -97,9 +107,9 @@ class ViserLiveGraspSource:
 class LiveGraspTeleopViewer:
     """Show ideal controller approach, grasp lock, and object teleoperation."""
 
-    _HAND_COLOR = (160, 160, 160)
-    _APPROACH_COLOR = (225, 165, 60)
-    _READY_COLOR = (70, 190, 100)
+    _HAND_COLOR = ROLE_COLORS["object"]["measured"]
+    _APPROACH_COLOR = (90, 135, 210)
+    _READY_COLOR = (40, 175, 95)
     _BLOCKED_COLOR = (220, 70, 70)
 
     def __init__(
@@ -175,7 +185,7 @@ class LiveGraspTeleopViewer:
         self.box = self.server.scene.add_box(
             "/igris/object/measured_box",
             dimensions=self.box_dimensions_m,
-            color=self._HAND_COLOR,
+            color=ROLE_COLORS["object"]["measured"],
             opacity=0.45,
         )
         self.measured_object_frame = self.server.scene.add_frame(
@@ -215,8 +225,72 @@ class LiveGraspTeleopViewer:
             "/igris/operator/object_from_right", axes_length=0.07, visible=False
         )
 
+        self.role_origins = {
+            "chest": self._add_role_origin(self.chest, ROLE_COLORS["chest"]),
+            "controller_left": self._add_role_origin(
+                self.left_controller, ROLE_COLORS["controller"]["left"]
+            ),
+            "controller_right": self._add_role_origin(
+                self.right_controller, ROLE_COLORS["controller"]["right"]
+            ),
+            "object_measured": self._add_role_origin(
+                self.marker, ROLE_COLORS["object"]["measured"]
+            ),
+            "object_measured_frame": self._add_role_origin(
+                self.measured_object_frame, ROLE_COLORS["object"]["measured"]
+            ),
+            "object_desired": self._add_role_origin(
+                self.desired_object_frame, ROLE_COLORS["object"]["desired"]
+            ),
+            "contact_left": self._add_role_origin(
+                self.left_grasp_site, ROLE_COLORS["contact"]["left"]
+            ),
+            "contact_right": self._add_role_origin(
+                self.right_grasp_site, ROLE_COLORS["contact"]["right"]
+            ),
+            "raw_left": self._add_role_origin(
+                self.left_raw_palm, ROLE_COLORS["raw"]["left"]
+            ),
+            "raw_right": self._add_role_origin(
+                self.right_raw_palm, ROLE_COLORS["raw"]["right"]
+            ),
+            "align_left": self._add_role_origin(
+                self.left_assisted_palm, ROLE_COLORS["contact"]["left"]
+            ),
+            "align_right": self._add_role_origin(
+                self.right_assisted_palm, ROLE_COLORS["contact"]["right"]
+            ),
+            "solved_left": self._add_role_origin(
+                self.left_solved_palm, ROLE_COLORS["solved"]["left"]
+            ),
+            "solved_right": self._add_role_origin(
+                self.right_solved_palm, ROLE_COLORS["solved"]["right"]
+            ),
+        }
+
         self.mode = self.server.gui.add_text(
             "Mode", LiveGraspMode.HAND_TELEOP.value, disabled=True
+        )
+        self.control_owner = self.server.gui.add_text(
+            "Control owner", "left+right controllers", disabled=True
+        )
+        self.alignment_status = self.server.gui.add_text(
+            "Alignment", "idle", disabled=True
+        )
+        self.candidate_status = self.server.gui.add_text(
+            "Candidate", "valid", disabled=True
+        )
+        self.ik_quality = self.server.gui.add_text(
+            "IK quality", "ok", disabled=True
+        )
+        self.grasp_readiness = self.server.gui.add_text(
+            "Grasp readiness", "FAR", disabled=True
+        )
+        self.warnings = self.server.gui.add_text(
+            "Warnings", "none", disabled=True
+        )
+        self.hard_reasons = self.server.gui.add_text(
+            "Hard reasons", "none", disabled=True
         )
         self.lock_blockers = self.server.gui.add_text(
             "Lock blockers", "grasp_not_evaluated", disabled=True
@@ -233,8 +307,8 @@ class LiveGraspTeleopViewer:
         self.object_errors = self.server.gui.add_text(
             "Object errors", "not locked", disabled=True
         )
-        self.grasp_assist_checkbox = self.server.gui.add_checkbox(
-            "Enable grasp assist", True
+        self.show_grasp_guides = self.server.gui.add_checkbox(
+            "Show grasp guides", True
         )
         self.place_box_button = self.server.gui.add_button(
             "Reset box 35 cm from torso"
@@ -284,10 +358,26 @@ class LiveGraspTeleopViewer:
         def _reset(_event) -> None:
             self.reset_fault()
 
+        @self.show_grasp_guides.on_update
+        def _show_guides(_event) -> None:
+            self._set_grasp_guide_visibility(bool(self.show_grasp_guides.value))
+
     @staticmethod
     def _set_pose(handle, value: Pose) -> None:
         handle.position = value.position
         handle.wxyz = value.wxyz
+
+    def _add_role_origin(self, parent, color):
+        return self.server.scene.add_frame(
+            f"{parent.name}/origin_marker",
+            show_axes=False,
+            origin_radius=0.012,
+            origin_color=color,
+        )
+
+    def _set_grasp_guide_visibility(self, visible: bool) -> None:
+        self.left_grasp_site.visible = visible
+        self.right_grasp_site.visible = visible
 
     def _set_controller_poses(self, wrists: HandPoses) -> None:
         self._set_pose(self.left_controller, wrists.left)
@@ -310,6 +400,7 @@ class LiveGraspTeleopViewer:
 
     def place_box_in_front_of_torso(self) -> None:
         if self.session.mode in {
+            LiveGraspMode.GRASP_ALIGN,
             LiveGraspMode.OBJECT_TELEOP,
             LiveGraspMode.FAULT_LOCKED,
         }:
@@ -323,6 +414,7 @@ class LiveGraspTeleopViewer:
 
     def place_controllers_at_grasp_sites(self) -> None:
         if self.session.mode in {
+            LiveGraspMode.GRASP_ALIGN,
             LiveGraspMode.OBJECT_TELEOP,
             LiveGraspMode.FAULT_LOCKED,
         }:
@@ -390,6 +482,38 @@ class LiveGraspTeleopViewer:
     def _redraw_diagnostics(self, result: LiveGraspResult) -> None:
         diagnostics = result.diagnostics
         self.mode.value = result.mode.value
+        owners = {
+            LiveGraspMode.HAND_TELEOP: "left+right controllers",
+            LiveGraspMode.GRASP_ALIGN: "contact aligner",
+            LiveGraspMode.OBJECT_TELEOP: "fused object",
+            LiveGraspMode.FAULT_LOCKED: "none",
+        }
+        self.control_owner.value = owners[result.mode]
+        self.alignment_status.value = (
+            f"{100.0 * result.alignment_progress:.0f}%"
+            if result.mode is LiveGraspMode.GRASP_ALIGN
+            and result.alignment_progress is not None
+            else "complete"
+            if result.mode is LiveGraspMode.OBJECT_TELEOP
+            else "idle"
+        )
+        self.candidate_status.value = "valid" if result.candidate_valid else "blocked"
+        self.ik_quality.value = (
+            "blocked"
+            if not result.candidate_valid
+            else "ok"
+            if result.quality_ok
+            else "advisory"
+        )
+        self.grasp_readiness.value = diagnostics.grasp_readiness.value
+        self.warnings.value = (
+            ",".join(diagnostics.warnings) if diagnostics.warnings else "none"
+        )
+        self.hard_reasons.value = (
+            ",".join(diagnostics.hard_reasons)
+            if diagnostics.hard_reasons
+            else "none"
+        )
         self.lock_blockers.value = (
             ",".join(diagnostics.lock_blockers)
             if diagnostics.lock_blockers
@@ -433,34 +557,28 @@ class LiveGraspTeleopViewer:
         if result.desired_object is not None:
             self._set_pose(self.desired_object_frame, result.desired_object)
         self._redraw_diagnostics(result)
-        self.grasp_lock_button.disabled = result.mode is not LiveGraspMode.GRASP_READY
-        self.unlock_button.disabled = result.mode is not LiveGraspMode.OBJECT_TELEOP
+        self.grasp_lock_button.disabled = not self.session.can_lock
+        self.unlock_button.disabled = result.mode not in {
+            LiveGraspMode.GRASP_ALIGN,
+            LiveGraspMode.OBJECT_TELEOP,
+        }
         self.reset_fault_button.disabled = result.mode is not LiveGraspMode.FAULT_LOCKED
         self.place_box_button.disabled = result.mode in {
+            LiveGraspMode.GRASP_ALIGN,
             LiveGraspMode.OBJECT_TELEOP,
             LiveGraspMode.FAULT_LOCKED,
         }
         self.place_controllers_button.disabled = self.place_box_button.disabled
         if result.mode is LiveGraspMode.FAULT_LOCKED or not result.success:
             self.box.color = self._BLOCKED_COLOR
-        elif result.mode is LiveGraspMode.GRASP_READY:
+        elif result.diagnostics.grasp_readiness.value == "ALIGNED":
             self.box.color = self._READY_COLOR
-        elif result.mode is LiveGraspMode.HAND_TELEOP and any(
-            weight > 0.0
-            for weight in self.session.approach.assist(
-                self.session.contact.palms_from_wrists(
-                    result.raw_wrist_targets
-                    or self.session.ik.forward(result.configuration)
-                ),
-                self.measured_object,
-            ).weights
-        ):
+        elif result.diagnostics.grasp_readiness.value == "NEAR":
             self.box.color = self._APPROACH_COLOR
         else:
             self.box.color = self._HAND_COLOR
 
     def update_once(self) -> LiveGraspResult:
-        self.session.grasp_assist_enabled = bool(self.grasp_assist_checkbox.value)
         result = self.session.update(self.source.sample())
         if result.success:
             self.ghost_configuration = result.configuration

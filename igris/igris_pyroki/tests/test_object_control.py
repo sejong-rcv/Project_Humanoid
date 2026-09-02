@@ -108,6 +108,7 @@ def locked_controller(
     success: bool = True,
     actual_left_offset=(0.0, 0.0, 0.0),
     actual_right_rotation_rad: float = 0.0,
+    advisory_residuals: bool = False,
 ) -> tuple[
     ObjectCentricBimanualIK,
     SpyIK,
@@ -120,7 +121,11 @@ def locked_controller(
         actual_right_rotation_rad=actual_right_rotation_rad,
     )
     grasp = RigidBimanualGrasp(IDENTITY)
-    controller = ObjectCentricBimanualIK(spy, grasp)
+    controller = ObjectCentricBimanualIK(
+        spy,
+        grasp,
+        advisory_residuals=advisory_residuals,
+    )
     lock_sample = sample(Pose([0.30, 0.0, 0.40], IDENTITY.wxyz), 1)
     controller.capture(
         lock_sample,
@@ -199,6 +204,39 @@ class ObjectCentricControllerTest(unittest.TestCase):
         self.assertFalse(result.success)
         self.assertIn("object_tracking_residual", result.reasons)
         self.assertIn("bimanual_closure_residual", result.reasons)
+        np.testing.assert_array_equal(
+            result.configuration.q_sdk, spy.capture_configuration.q_sdk
+        )
+
+    def test_advisory_tracking_residual_accepts_atomic_candidate_with_warning(self) -> None:
+        controller, spy, _, moved_sample = locked_controller(
+            success=True,
+            actual_left_offset=(0.03, 0.0, 0.0),
+            advisory_residuals=True,
+        )
+
+        result = controller.solve(moved_sample, expected_session_id=1)
+
+        self.assertTrue(result.success, result.reasons)
+        self.assertEqual(result.reasons, ())
+        self.assertIn("object_tracking_residual", result.warnings)
+        self.assertIn("bimanual_closure_residual", result.warnings)
+        self.assertIs(result.configuration, result.candidate_configuration)
+        self.assertFalse(
+            np.array_equal(result.configuration.q_sdk, spy.capture_configuration.q_sdk)
+        )
+
+    def test_advisory_mode_keeps_self_collision_as_hard_block(self) -> None:
+        controller, spy, _, moved_sample = locked_controller(
+            success=False,
+            advisory_residuals=True,
+        )
+
+        result = controller.solve(moved_sample, expected_session_id=1)
+
+        self.assertFalse(result.success)
+        self.assertEqual(result.reasons, ("OBJECT_IK_BLOCKED", "self_collision"))
+        self.assertEqual(result.warnings, ())
         np.testing.assert_array_equal(
             result.configuration.q_sdk, spy.capture_configuration.q_sdk
         )

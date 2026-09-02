@@ -58,7 +58,7 @@ def live_grasp_viser() -> None:
         ik,
         contact,
         GraspApproachController(contact),
-        VirtualObjectFusion(),
+        VirtualObjectFusion(advisory_closure=True),
     )
     viewer = LiveGraspTeleopViewer(
         session,

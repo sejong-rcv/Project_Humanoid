@@ -111,6 +111,7 @@ class VirtualObjectFusionResult:
     reasons: tuple[str, ...]
     motion_scale: float
     closure: OperatorClosureError
+    warnings: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if not isinstance(self.pose, Pose) or not isinstance(self.delta, Pose):
@@ -121,6 +122,10 @@ class VirtualObjectFusionResult:
         if any(not value for value in reasons):
             raise ValueError("reasons must contain non-empty strings")
         object.__setattr__(self, "reasons", reasons)
+        warnings = tuple(str(value) for value in self.warnings)
+        if any(not value for value in warnings):
+            raise ValueError("warnings must contain non-empty strings")
+        object.__setattr__(self, "warnings", warnings)
         scale = float(self.motion_scale)
         if not math.isfinite(scale) or not 0.0 <= scale <= 1.0:
             raise ValueError("motion_scale must be finite and in [0, 1]")
@@ -202,10 +207,15 @@ class VirtualObjectFusion:
     def __init__(
         self,
         config: VirtualObjectFusionConfig = VirtualObjectFusionConfig(),
+        *,
+        advisory_closure: bool = False,
     ) -> None:
         if not isinstance(config, VirtualObjectFusionConfig):
             raise ValueError("config must be a VirtualObjectFusionConfig")
         self.config = config
+        if type(advisory_closure) is not bool:
+            raise ValueError("advisory_closure must be bool")
+        self.advisory_closure = advisory_closure
         self.record: VirtualObjectLock | None = None
         self._session_counter = 0
         self._last_sequence: int | None = None
@@ -320,25 +330,33 @@ class VirtualObjectFusion:
             reasons.append("operator_closure_position")
         if closure.orientation_rad >= self.config.block_orientation_rad:
             reasons.append("operator_closure_orientation")
-        if reasons:
+        if reasons and not self.advisory_closure:
             return self._retained(tuple(reasons), closure=closure)
 
         raw_pose = Pose(
             0.5 * (left_object.position + right_object.position),
             _average_quaternion(left_object.wxyz, right_object.wxyz),
         )
-        scale = min(
-            _motion_scale(
-                closure.position_m,
-                self.config.warning_position_m,
-                self.config.block_position_m,
-            ),
-            _motion_scale(
-                closure.orientation_rad,
-                self.config.warning_orientation_rad,
-                self.config.block_orientation_rad,
-            ),
-        )
+        warnings: list[str] = []
+        if self.advisory_closure:
+            if closure.position_m >= self.config.warning_position_m:
+                warnings.append("operator_closure_position")
+            if closure.orientation_rad >= self.config.warning_orientation_rad:
+                warnings.append("operator_closure_orientation")
+            scale = 1.0
+        else:
+            scale = min(
+                _motion_scale(
+                    closure.position_m,
+                    self.config.warning_position_m,
+                    self.config.block_position_m,
+                ),
+                _motion_scale(
+                    closure.orientation_rad,
+                    self.config.warning_orientation_rad,
+                    self.config.block_orientation_rad,
+                ),
+            )
         assert self._last_pose is not None
         pose = Pose(
             self._last_pose.position
@@ -355,6 +373,7 @@ class VirtualObjectFusion:
             reasons=(),
             motion_scale=scale,
             closure=closure,
+            warnings=tuple(warnings),
         )
 
     def unlock(self) -> None:

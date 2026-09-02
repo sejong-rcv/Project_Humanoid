@@ -439,7 +439,40 @@ class GuiContractTest(unittest.TestCase):
             )
             initial = viewer.update_once()
             self.assertIs(initial.mode, LiveGraspMode.HAND_TELEOP)
-            self.assertTrue(viewer.grasp_lock_button.disabled)
+            self.assertFalse(viewer.grasp_lock_button.disabled)
+            self.assertEqual(viewer.control_owner.value, "left+right controllers")
+            self.assertEqual(viewer.alignment_status.value, "idle")
+            self.assertEqual(viewer.candidate_status.value, "valid")
+            self.assertEqual(viewer.hard_reasons.value, "none")
+            self.assertTrue(viewer.show_grasp_guides.value)
+            self.assertFalse(hasattr(viewer, "grasp_assist_checkbox"))
+            left_before = np.asarray(viewer.left_controller.position).copy()
+            right_before = np.asarray(viewer.right_controller.position).copy()
+            viewer.show_grasp_guides.value = False
+            viewer.update_once()
+            np.testing.assert_array_equal(
+                viewer.left_controller.position, left_before
+            )
+            np.testing.assert_array_equal(
+                viewer.right_controller.position, right_before
+            )
+            for role, origin in viewer.role_origins.items():
+                self.assertTrue(origin.name.endswith("/origin_marker"), role)
+                self.assertNotEqual(tuple(origin.origin_color), (255, 255, 0), role)
+            self.assertLess(
+                sum(viewer.role_origins["controller_left"].origin_color),
+                sum(viewer.role_origins["controller_right"].origin_color),
+            )
+            self.assertLess(
+                sum(viewer.role_origins["contact_left"].origin_color),
+                sum(viewer.role_origins["contact_right"].origin_color),
+            )
+            aligning = viewer.lock()
+            self.assertIs(aligning.mode, LiveGraspMode.GRASP_ALIGN)
+            self.assertTrue(viewer.place_box_button.disabled)
+            self.assertTrue(viewer.place_controllers_button.disabled)
+            self.assertFalse(viewer.unlock_button.disabled)
+            viewer.unlock()
         finally:
             viewer.close()
         self.assertNotIn("cyclonedds", sys.modules)

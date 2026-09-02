@@ -277,7 +277,7 @@ class LiveGraspSessionTest(unittest.TestCase):
         self.assertIsNone(self.session.virtual_object.record)
         self.assertIsNone(self.session.object_controller.grasp.record)
 
-    def test_blocked_object_update_retains_complete_last_success(self) -> None:
+    def test_operator_disagreement_is_advisory_in_object_mode(self) -> None:
         self.session.update(make_input(self.nominal, 2))
         self.session.lock()
         self._finish_alignment()
@@ -291,7 +291,7 @@ class LiveGraspSessionTest(unittest.TestCase):
                 timestamp=1.83,
             )
         )
-        blocked = self.session.update(
+        warned = self.session.update(
             make_input(
                 self.nominal,
                 5,
@@ -302,17 +302,13 @@ class LiveGraspSessionTest(unittest.TestCase):
         )
 
         self.assertTrue(accepted.success)
-        self.assertFalse(blocked.success)
-        self.assertIs(blocked.mode, LiveGraspMode.OBJECT_TELEOP)
+        self.assertTrue(warned.success)
+        self.assertIs(warned.mode, LiveGraspMode.OBJECT_TELEOP)
         self.assertIn(
-            "operator_closure_position", blocked.diagnostics.command_reasons
+            "operator_closure_position", warned.diagnostics.warnings
         )
-        np.testing.assert_array_equal(
-            blocked.configuration.q_sdk, accepted.configuration.q_sdk
-        )
-        np.testing.assert_array_equal(
-            blocked.desired_object.position, accepted.desired_object.position
-        )
+        self.assertEqual(warned.diagnostics.hard_reasons, ())
+        self.assertFalse(warned.quality_ok)
 
     def test_unlock_recenters_independent_hands_without_jump(self) -> None:
         self.session.update(make_input(self.nominal, 2))

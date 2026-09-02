@@ -153,6 +153,25 @@ class VirtualObjectFusionTest(unittest.TestCase):
         np.testing.assert_array_equal(rejected.delta.position, accepted.delta.position)
         np.testing.assert_array_equal(rejected.pose.position, accepted.pose.position)
 
+    def test_advisory_closure_advances_without_motion_scaling(self) -> None:
+        fusion = VirtualObjectFusion(advisory_closure=True)
+        fusion.capture(vr_sample(self.chest, self.left, self.right, 1))
+
+        result = fusion.fuse(
+            vr_sample(
+                self.chest,
+                self.left.translated([0.08, 0.0, 0.0]),
+                self.right.translated([-0.04, 0.0, 0.0]),
+                2,
+            )
+        )
+
+        self.assertTrue(result.success, result.reasons)
+        self.assertEqual(result.reasons, ())
+        self.assertIn("operator_closure_position", result.warnings)
+        self.assertEqual(result.motion_scale, 1.0)
+        np.testing.assert_allclose(result.delta.position, [0.02, 0.0, 0.0])
+
     def test_changed_source_session_retains_and_reports_fault_reason(self) -> None:
         value = vr_sample(self.chest, self.left, self.right, 2)
         changed = dataclasses.replace(value, session_id="viser-vr-2")

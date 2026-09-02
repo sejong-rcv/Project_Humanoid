@@ -89,9 +89,10 @@ ideal VR controllers and changing ownership only when the user explicitly locks:
 
 ```text
 independent ideal VR controllers
-  -> soft box grasp alignment
-  -> solved-FK GRASP_READY gate
-  -> explicit zero-jump lock
+  -> direct two-hand IK in HAND_TELEOP
+  -> explicit Lock
+  -> 0.8 s minimum-jerk move to box contact poses
+  -> final-FK grasp capture
   -> two-controller virtual-object fusion
   -> atomic object-centric waist-assisted IK
   -> explicit zero-jump unlock
@@ -104,19 +105,31 @@ independent ideal VR controllers
 - At startup the box center is placed once at `+0.35 m` on the initial robot
   torso X axis and then remains fixed in the world. The controllers start at the
   default FK wrists, so the initial mode is `HAND_TELEOP`, not `GRASP_READY`.
-- Before lock, each controller owns one hand. Soft position/orientation alignment
-  begins only inside the configured approach envelope, while readiness is decided
-  from solved FK rather than requested targets.
-- `Grasp lock` is enabled only in `GRASP_READY`. The transition captures both
-  controller-to-virtual-object transforms and the robot object-to-hand transforms
-  without changing the accepted joint configuration.
+- Before lock, each controller continuously owns one hand. The raw torso-relative
+  controller targets are sent directly to bimanual IK; the old automatic grasp
+  assist no longer rewrites either target. `FAR`, `NEAR`, and `ALIGNED` remain
+  visible diagnostics rather than ownership modes.
+- `Grasp lock` starts `GRASP_ALIGN`. The controller poses are ignored for `0.8 s`
+  while a minimum-jerk path moves both hands from current solved FK to the
+  box-derived contact poses. On completion, both controller-to-object transforms
+  and robot object-to-hand transforms are captured from the final solved FK, then
+  ownership transfers atomically to `OBJECT_TELEOP`.
+- Unlock during alignment cancels the pending capture. Unlock from object mode
+  releases both records. Both paths recenter independent hand control at the
+  current accepted pose to avoid a first-frame jump.
 - After lock, common rigid controller motion defines one desired object delta.
-  Controller disagreement is scaled in a warning band and rejected atomically at
-  the closure gate. Rejected updates retain the complete last accepted joint
-  command and object ghost.
-- Unlock recenters independent hand control at the current accepted pose, also
-  without a first-step jump. Invalid ordering or a changed source session enters
-  `FAULT_LOCKED` and requires an explicit reset.
+  Controller disagreement, hand pose residuals, object tracking residuals, and
+  bimanual closure residuals are advisory in this DDS-free simulation flow. The
+  two-arm candidate still advances atomically; self-collision, invalid numerical
+  output, joint-limit failure, and source/session faults remain hard blockers.
+- The shared IK, virtual-object fusion, and object controller retain strict
+  defaults. Advisory behavior is opt-in for `igris-live-grasp-viser` only.
+- The Viser panel explicitly reports control owner, alignment progress, candidate
+  validity, IK quality, readiness, warnings, and hard reasons. Handle origins use
+  solid role colors; left is the darker shade, right the lighter shade, and each
+  origin is a child scene node that follows its handle.
+- Invalid ordering or a changed source session enters `FAULT_LOCKED` and requires
+  an explicit reset.
 - The Viser controls are an ideal kinematic source and ideal measured-object
   plant. They do not model camera noise, contact, force, transport, or actuator
   dynamics.
@@ -180,27 +193,30 @@ Focused tests cover:
 - DDS-free CLI help and Viser startup/diagnostics contracts;
 - grasp-lock capture, ordered object samples, atomic rejection, reconstructed
   object/closure metrics, and ideal object-motion profiles;
-- live hand-to-object approach, solved-FK readiness, zero-jump lock/unlock,
-  rigid two-controller X/Y/Z and roll/pitch/yaw profiles, closure disagreement,
-  unreachable-object rejection, and source order/session faults;
+- direct live hand ownership, advisory solved-FK readiness, 0.8-second contact
+  alignment, final-FK capture, zero-jump unlock, rigid two-controller X/Y/Z and
+  roll/pitch/yaw profiles, advisory closure/pose residuals, atomic hard rejection,
+  and source order/session faults;
 - LowState IMU conversion and guarded real-robot GUI contracts.
 
-The 2026-09-02 focused qualification passed in bounded fresh processes:
+The 2026-09-02 advisory live-grasp qualification passed in bounded fresh
+processes:
 
-- live domain/API contracts: `30 passed, 3 subtests passed`;
-- live real-solver profiles: `7 passed, 14 subtests passed`;
-- object pose: `9 passed, 7 subtests passed`;
-- object controller: `8 passed`;
-- existing object profiles: `4 passed, 59 subtests passed`;
-- waist assistance: `11 passed`;
-- Viser GUI contracts: `17 passed`.
+- grasp/readiness/alignment, public API, deterministic live session, strict and
+  advisory fusion, and atomic object-controller contracts:
+  `46 passed, 3 subtests passed`;
+- live real-PyRoki profiles: `7 passed, 14 subtests passed`;
+- focused socket-using live Viser contract: `1 passed, 16 deselected`.
 
-That is `69 passed, 83 subtests passed` for the non-GUI qualification plus
-`17 passed` for the socket-using GUI contracts. A single-process aggregate run
-was not used as evidence because accumulated JAX/PyRoki resources terminated the
-runner after 69% without an assertion report; the same suites passed in the
-bounded groups above. The full repository suite remains outside this feature
-qualification boundary.
+`git diff --check` and Python bytecode compilation also passed. The live Viser
+page was inspected with the new role colors and status panel; an untouched
+initial Lock visibly entered `GRASP_ALIGN` and reported the contact aligner as
+owner. Because that deliberately far-from-box start did not complete a physical
+grasp profile, the remaining near-box manual controller sweep and complete
+`OBJECT_TELEOP` visual sequence are still manual acceptance work, not claimed
+as finished here. A single-process aggregate run was not used as evidence
+because accumulated JAX/PyRoki resources again exited without a pytest summary.
+The full repository suite remains outside this feature qualification boundary.
 
 ## Next recommended design step
 

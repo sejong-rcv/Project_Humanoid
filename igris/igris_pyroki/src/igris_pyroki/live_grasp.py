@@ -190,12 +190,14 @@ class LiveGraspTeleopSession:
         self.contact = contact
         self.approach = approach
         self.virtual_object = virtual_object
+        self.virtual_object.advisory_closure = True
         self.max_source_age_s = source_age
         self.grasp_assist_enabled = False
         self.alignment = GraspAlignment()
         self.object_controller = ObjectCentricBimanualIK(
             ik,
             RigidBimanualGrasp(marker_object),
+            advisory_residuals=True,
         )
         self.mode = LiveGraspMode.HAND_TELEOP
         self._accepted_configuration: RobotConfiguration | None = None
@@ -592,7 +594,10 @@ class LiveGraspTeleopSession:
                 residuals=previous.palm_residuals,
                 operator_closure=operator_closure,
                 object_diagnostics=previous.object_diagnostics,
+                hard_reasons=reasons,
             ),
+            candidate_valid=False,
+            quality_ok=False,
         )
         self._last_result = result
         return result
@@ -632,6 +637,8 @@ class LiveGraspTeleopSession:
         if object_result.success:
             self._accepted_configuration = object_result.configuration
             self._last_desired_object = desired_object
+        warnings = tuple((*fusion.warnings, *object_result.warnings))
+        hard_reasons = tuple(object_result.reasons)
         result = LiveGraspResult(
             configuration=self._accepted_configuration,
             mode=self.mode,
@@ -645,7 +652,11 @@ class LiveGraspTeleopSession:
                 residuals=self._last_result.diagnostics.palm_residuals,
                 operator_closure=fusion.closure,
                 object_diagnostics=object_result.diagnostics,
+                warnings=warnings,
+                hard_reasons=hard_reasons,
             ),
+            candidate_valid=object_result.success,
+            quality_ok=not warnings and object_result.success,
         )
         self._last_result = result
         return result

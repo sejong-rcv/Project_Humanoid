@@ -89,6 +89,7 @@ class ObjectCentricIKResult:
     state: ObjectTeleopState
     reasons: tuple[str, ...]
     diagnostics: ObjectCentricDiagnostics
+    warnings: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if not isinstance(self.configuration, RobotConfiguration):
@@ -107,6 +108,10 @@ class ObjectCentricIKResult:
         if any(not reason for reason in reasons):
             raise ValueError("reasons must be non-empty strings")
         object.__setattr__(self, "reasons", reasons)
+        warnings = tuple(str(reason) for reason in self.warnings)
+        if any(not reason for reason in warnings):
+            raise ValueError("warnings must be non-empty strings")
+        object.__setattr__(self, "warnings", warnings)
         if not isinstance(self.diagnostics, ObjectCentricDiagnostics):
             raise ValueError("diagnostics must be ObjectCentricDiagnostics")
 
@@ -125,7 +130,13 @@ def _pose_error(actual: Pose, expected: Pose) -> ObjectTrackingError:
 class ObjectCentricBimanualIK:
     """Keep a rigid grasp session while accepting both hand solves atomically."""
 
-    def __init__(self, ik, grasp: RigidBimanualGrasp) -> None:
+    def __init__(
+        self,
+        ik,
+        grasp: RigidBimanualGrasp,
+        *,
+        advisory_residuals: bool = False,
+    ) -> None:
         if not isinstance(grasp, RigidBimanualGrasp):
             raise ValueError("grasp must be a RigidBimanualGrasp")
         for name in ("forward", "solve", "config"):
@@ -133,6 +144,9 @@ class ObjectCentricBimanualIK:
                 raise ValueError(f"ik must provide {name}")
         self.ik = ik
         self.grasp = grasp
+        if type(advisory_residuals) is not bool:
+            raise ValueError("advisory_residuals must be bool")
+        self.advisory_residuals = advisory_residuals
         self._accepted_configuration: RobotConfiguration | None = None
         self._accepted_count = 0
         self._rejected_count = 0
@@ -287,7 +301,30 @@ class ObjectCentricBimanualIK:
             or closure_error.orientation_rad > orientation_limit
         ):
             reasons.append("bimanual_closure_residual")
-        success = attempt.success and not reasons
+        warnings: tuple[str, ...] = ()
+        hard_reasons = reasons
+        if self.advisory_residuals:
+            advisory_reason_names = {
+                "hand_position_residual",
+                "hand_orientation_residual",
+                "object_tracking_residual",
+                "bimanual_closure_residual",
+            }
+            warnings = tuple(
+                reason for reason in reasons if reason in advisory_reason_names
+            )
+            hard_reasons = [
+                reason for reason in reasons if reason not in advisory_reason_names
+            ]
+            if (
+                not attempt.success or not attempt.collision_free
+            ) and not hard_reasons:
+                hard_reasons.append("solver_invalid")
+        success = (
+            (attempt.success and not reasons)
+            if not self.advisory_residuals
+            else (attempt.collision_free and not hard_reasons)
+        )
         if success:
             self._accepted_configuration = attempt.configuration
             self._accepted_count += 1
@@ -307,8 +344,13 @@ class ObjectCentricBimanualIK:
             candidate_configuration=attempt.configuration,
             success=success,
             state=self.grasp.state,
-            reasons=() if success else ("OBJECT_IK_BLOCKED", *tuple(reasons)),
+            reasons=(
+                ()
+                if success
+                else ("OBJECT_IK_BLOCKED", *tuple(hard_reasons))
+            ),
             diagnostics=diagnostics,
+            warnings=warnings,
         )
 
     def unlock(self) -> None:

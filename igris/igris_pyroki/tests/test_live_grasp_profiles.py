@@ -9,7 +9,12 @@ import numpy as np
 from igris_pyroki._rigid import compose_pose, relative_pose
 from igris_pyroki.geometry import HandPoses, Pose, UpperBodyPoses
 from igris_pyroki.grasp_approach import GraspApproachController
-from igris_pyroki.live_grasp import LiveGraspInput, LiveGraspMode, LiveGraspTeleopSession
+from igris_pyroki.live_grasp import (
+    LiveGraspInput,
+    LiveGraspMode,
+    LiveGraspResult,
+    LiveGraspTeleopSession,
+)
 from igris_pyroki.object_pose import ObjectPoseSample
 from igris_pyroki.palm_contact import PalmContactConfig, PalmContactModel
 from igris_pyroki.vr_object_fusion import VirtualObjectFusion, VrControllerSample
@@ -104,7 +109,7 @@ def next_input(
     session_id: str | None = None,
 ) -> LiveGraspInput:
     resolved_sequence = previous.vr.sequence + 1 if sequence is None else sequence
-    timestamp = 1.0 + resolved_sequence * 0.01
+    timestamp = previous.vr.source_timestamp_s + 0.01
     return LiveGraspInput(
         replace(
             previous.vr,
@@ -125,6 +130,30 @@ def next_input(
             sequence=resolved_sequence,
         ),
     )
+
+
+def finish_alignment(
+    session: LiveGraspTeleopSession,
+    start: LiveGraspInput,
+) -> tuple[LiveGraspResult, LiveGraspInput]:
+    timestamp = start.vr.source_timestamp_s + 0.8
+    aligned = LiveGraspInput(
+        replace(
+            start.vr,
+            source_timestamp_s=timestamp,
+            received_at_s=timestamp + 0.001,
+            sequence=start.vr.sequence + 1,
+        ),
+        replace(
+            start.measured_object,
+            source_timestamp_s=timestamp,
+            received_at_s=timestamp + 0.001,
+            sequence=start.measured_object.sequence + 1,
+        ),
+    )
+    result = session.update(aligned)
+    assert result.mode is LiveGraspMode.OBJECT_TELEOP
+    return result, aligned
 
 
 def rigid_controller_motion(
@@ -158,9 +187,10 @@ class LiveGraspRealSolverProfilesTest(unittest.TestCase):
     def test_real_solver_lock_and_unlock_are_continuous(self) -> None:
         session, ready_input, _ = make_real_ready_session(self.ik)
         ready = session.update(ready_input)
-        self.assertIs(ready.mode, LiveGraspMode.GRASP_READY)
-        locked = session.lock()
-        np.testing.assert_array_equal(locked.q_sdk, ready.q_sdk)
+        self.assertIs(ready.mode, LiveGraspMode.HAND_TELEOP)
+        aligning = session.lock()
+        np.testing.assert_array_equal(aligning.q_sdk, ready.q_sdk)
+        locked, _ = finish_alignment(session, ready_input)
         unlocked = session.unlock()
         np.testing.assert_array_equal(unlocked.q_sdk, locked.q_sdk)
 
@@ -169,11 +199,12 @@ class LiveGraspRealSolverProfilesTest(unittest.TestCase):
             with self.subTest(translation=translation, rotation=rotation_vector):
                 session, ready_input, _ = make_real_ready_session(self.ik)
                 ready = session.update(ready_input)
-                self.assertIs(ready.mode, LiveGraspMode.GRASP_READY)
+                self.assertIs(ready.mode, LiveGraspMode.HAND_TELEOP)
                 session.lock()
+                _, locked_input = finish_alignment(session, ready_input)
                 result = session.update(
                     rigid_controller_motion(
-                        session, ready_input, translation, rotation_vector
+                        session, locked_input, translation, rotation_vector
                     )
                 )
                 self.assertTrue(result.success, result.diagnostics.command_reasons)
@@ -185,72 +216,58 @@ class LiveGraspRealSolverProfilesTest(unittest.TestCase):
                     session.ik.config.max_hand_position_error_m,
                 )
 
-    def test_operator_position_disagreement_retains_complete_command(self) -> None:
+    def test_operator_position_disagreement_is_advisory(self) -> None:
         session, ready_input, _ = make_real_ready_session(self.ik)
         session.update(ready_input)
-        locked = session.lock()
-        rejected = session.update(
+        session.lock()
+        _, locked_input = finish_alignment(session, ready_input)
+        warned = session.update(
             next_input(
-                ready_input,
-                left=ready_input.vr.poses.left.translated([0.04, 0.0, 0.0]),
-                right=ready_input.vr.poses.right.translated([-0.04, 0.0, 0.0]),
+                locked_input,
+                left=locked_input.vr.poses.left.translated([0.04, 0.0, 0.0]),
+                right=locked_input.vr.poses.right.translated([-0.04, 0.0, 0.0]),
             )
         )
-        self.assertFalse(rejected.success)
-        self.assertIs(rejected.mode, LiveGraspMode.OBJECT_TELEOP)
-        self.assertEqual(
-            rejected.diagnostics.command_reasons, ("operator_closure_position",)
-        )
-        np.testing.assert_array_equal(rejected.q_sdk, locked.q_sdk)
-        np.testing.assert_array_equal(
-            rejected.desired_object.position, locked.desired_object.position
-        )
+        self.assertTrue(warned.success, warned.diagnostics.hard_reasons)
+        self.assertIs(warned.mode, LiveGraspMode.OBJECT_TELEOP)
+        self.assertIn("operator_closure_position", warned.diagnostics.warnings)
+        self.assertEqual(warned.diagnostics.hard_reasons, ())
 
-    def test_operator_orientation_disagreement_retains_complete_command(self) -> None:
+    def test_operator_orientation_disagreement_is_advisory(self) -> None:
         session, ready_input, _ = make_real_ready_session(self.ik)
         session.update(ready_input)
-        locked = session.lock()
+        session.lock()
+        _, locked_input = finish_alignment(session, ready_input)
         left = compose_pose(
-            ready_input.vr.poses.left,
+            locked_input.vr.poses.left,
             axis_angle_pose((0.0, 0.0, 0.0), (math.radians(20.0), 0.0, 0.0)),
         )
-        rejected = session.update(next_input(ready_input, left=left))
-        self.assertFalse(rejected.success)
-        self.assertEqual(
-            rejected.diagnostics.command_reasons,
-            ("operator_closure_orientation",),
-        )
-        np.testing.assert_array_equal(rejected.q_sdk, locked.q_sdk)
+        warned = session.update(next_input(locked_input, left=left))
+        self.assertTrue(warned.success, warned.diagnostics.hard_reasons)
+        self.assertIn("operator_closure_orientation", warned.diagnostics.warnings)
+        self.assertEqual(warned.diagnostics.hard_reasons, ())
 
-    def test_unreachable_rigid_object_motion_is_atomic(self) -> None:
+    def test_large_rigid_object_motion_reports_quality_separately(self) -> None:
         session, ready_input, _ = make_real_ready_session(self.ik)
         session.update(ready_input)
-        locked = session.lock()
-        rejected = session.update(
-            rigid_controller_motion(session, ready_input, (1.0, 0.0, 0.0), (0, 0, 0))
+        session.lock()
+        locked, locked_input = finish_alignment(session, ready_input)
+        result = session.update(
+            rigid_controller_motion(session, locked_input, (1.0, 0.0, 0.0), (0, 0, 0))
         )
-        self.assertFalse(rejected.success)
-        self.assertEqual(
-            rejected.diagnostics.command_reasons,
-            (
-                "OBJECT_IK_BLOCKED",
-                "hand_position_residual",
-                "hand_orientation_residual",
-                "object_tracking_residual",
-                "bimanual_closure_residual",
-            ),
-        )
-        np.testing.assert_array_equal(rejected.q_sdk, locked.q_sdk)
-        np.testing.assert_array_equal(
-            rejected.desired_object.position, locked.desired_object.position
-        )
+        if result.success:
+            self.assertFalse(result.quality_ok)
+            self.assertTrue(result.diagnostics.warnings)
+        else:
+            self.assertTrue(result.diagnostics.hard_reasons)
+            np.testing.assert_array_equal(result.q_sdk, locked.q_sdk)
 
     def test_out_of_order_and_changed_session_fault_lock_atomically(self) -> None:
         for case in ("order", "session"):
             with self.subTest(case=case):
                 session, ready_input, _ = make_real_ready_session(self.ik)
                 session.update(ready_input)
-                locked = session.lock()
+                aligning = session.lock()
                 if case == "order":
                     bad = next_input(ready_input, sequence=2)
                     expected = "vr_sequence_not_progressing"
@@ -261,18 +278,21 @@ class LiveGraspRealSolverProfilesTest(unittest.TestCase):
                 self.assertFalse(rejected.success)
                 self.assertIs(rejected.mode, LiveGraspMode.FAULT_LOCKED)
                 self.assertEqual(rejected.diagnostics.command_reasons, (expected,))
-                np.testing.assert_array_equal(rejected.q_sdk, locked.q_sdk)
+                np.testing.assert_array_equal(rejected.q_sdk, aligning.q_sdk)
 
     def test_unlock_then_relock_uses_new_session_identity_without_jump(self) -> None:
         session, ready_input, _ = make_real_ready_session(self.ik)
         session.update(ready_input)
-        first_lock = session.lock()
+        session.lock()
+        first_lock, first_input = finish_alignment(session, ready_input)
         first_identity = session.virtual_object.record.session_id
         unlocked = session.unlock()
         np.testing.assert_array_equal(unlocked.q_sdk, first_lock.q_sdk)
-        ready_again = session.update(next_input(ready_input))
-        self.assertIs(ready_again.mode, LiveGraspMode.GRASP_READY)
-        second_lock = session.lock()
+        ready_again_input = next_input(first_input)
+        ready_again = session.update(ready_again_input)
+        self.assertIs(ready_again.mode, LiveGraspMode.HAND_TELEOP)
+        session.lock()
+        second_lock, _ = finish_alignment(session, ready_again_input)
         self.assertGreater(session.virtual_object.record.session_id, first_identity)
         np.testing.assert_array_equal(second_lock.q_sdk, ready_again.q_sdk)
 
