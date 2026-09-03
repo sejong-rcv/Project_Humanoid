@@ -96,12 +96,21 @@ namespace PassthroughCameraSamples.StartScene
                 return;
             }
 
-            var hovering = IsHoveringReturnButton(_leftController) ||
-                           IsHoveringReturnButton(_rightController);
+            var leftHovering = IsHoveringReturnButton(_leftController);
+            var rightHovering = IsHoveringReturnButton(_rightController);
+            var hovering = leftHovering || rightHovering;
             if (!hovering)
             {
                 _returnHoverStartedAt = -1f;
                 SetReturnButtonVisual(false, 0f);
+                return;
+            }
+
+            var clicked = leftHovering && OVRInput.GetDown(OVRInput.RawButton.LIndexTrigger) ||
+                          rightHovering && OVRInput.GetDown(OVRInput.RawButton.RIndexTrigger);
+            if (clicked)
+            {
+                LoadStartScene();
                 return;
             }
 

@@ -24,11 +24,7 @@ namespace PassthroughCameraSamples.HmdIgrisTrajectory
         private const float EeAxisLengthMeters = 0.14f;
 
         [SerializeField] private TextAsset m_jointTrajectoryAsset;
-        // Computed once from igris_c home qpos + URDF with the head target 0.30 m below the HMD.
-        [SerializeField] private Vector3 m_hmdToPelvisPositionMeters =
-            new(0f, -0.722989992f, 0.050084599f);
-        [SerializeField] private Quaternion m_hmdToPelvisRotationXyzw =
-            new(0.002999996f, 0f, 0f, 0.999995500f);
+        [SerializeField] private float m_headWorldDownOffsetMeters = 0.30f;
         [SerializeField] private string m_umiCalibrationDirectoryName = "UMICalibrationCaptures";
         [SerializeField] private string m_zmqBindAddress = "tcp://*:5557";
         [SerializeField] private float m_zmqPublishRateHz = 30f;
@@ -41,7 +37,6 @@ namespace PassthroughCameraSamples.HmdIgrisTrajectory
         private Transform m_robotBase;
         private Transform m_robotPelvis;
         private Transform m_robotHead;
-        private PoseValue m_hmdToPelvis;
         private PoseValue m_rootToPelvis;
         private PoseValue m_zmqRobotBasePose;
         private bool m_ready;
@@ -51,6 +46,9 @@ namespace PassthroughCameraSamples.HmdIgrisTrajectory
         private Collider m_playButtonCollider;
         private Renderer m_playButtonRenderer;
         private TextMesh m_playButtonText;
+        private Collider m_updatePelvisButtonCollider;
+        private Renderer m_updatePelvisButtonRenderer;
+        private TextMesh m_updatePelvisButtonText;
         private TextMesh m_statusText;
         private Camera m_robotPreviewCamera;
         private RenderTexture m_robotPreviewTexture;
@@ -68,6 +66,8 @@ namespace PassthroughCameraSamples.HmdIgrisTrajectory
         private TextMesh m_pelvisLabel;
         private float m_hoverStartedAt = -1f;
         private bool m_hoverConsumed;
+        private float m_updatePelvisHoverStartedAt = -1f;
+        private bool m_updatePelvisHoverConsumed;
         private float m_nextStatusUpdate;
 
         private IEnumerator Start()
@@ -136,12 +136,8 @@ namespace PassthroughCameraSamples.HmdIgrisTrajectory
                 yield break;
             }
 
-            m_hmdToPelvis = new PoseValue(
-                m_hmdToPelvisPositionMeters,
-                m_hmdToPelvisRotationXyzw);
             m_rootToPelvis = RelativePose(m_robotRoot, m_robotPelvis);
-            FollowHmd();
-            m_zmqRobotBasePose = new PoseValue(m_robotBase.position, m_robotBase.rotation);
+            PlaceRobotFromCurrentHmdPose();
             CreateRobotPreview();
             UpdateRobotPreviewCamera();
 
@@ -166,13 +162,15 @@ namespace PassthroughCameraSamples.HmdIgrisTrajectory
             m_ready = true;
             Debug.Log(
                 $"HmdIgrisTrajectory ready: {fkStatus}, " +
-                $"HMD->pelvis={FormatPose(m_hmdToPelvis)}, {publisherStatus}");
+                $"head target=HMD world -Y {m_headWorldDownOffsetMeters:F3} m, " +
+                $"robot base fixed, {publisherStatus}");
             UpdateStatusText();
         }
 
         private void Update()
         {
             UpdateHover();
+            UpdatePelvisPlacementHover();
             m_trajectoryPlayer?.Update();
         }
 
@@ -183,7 +181,6 @@ namespace PassthroughCameraSamples.HmdIgrisTrajectory
                 return;
             }
 
-            FollowHmd();
             UpdateRobotPreviewCamera();
             var robotHeadPose = new PoseValue(m_robotHead.position, m_robotHead.rotation);
             var visualization = ControllerPoseVisualization.Empty;
@@ -218,12 +215,17 @@ namespace PassthroughCameraSamples.HmdIgrisTrajectory
             m_trackingSpace = GameObject.Find("TrackingSpace")?.transform ?? m_leftController?.parent;
         }
 
-        private void FollowHmd()
+        private void PlaceRobotFromCurrentHmdPose()
         {
-            var worldHmd = new PoseValue(m_head.position, m_head.rotation);
-            var worldPelvis = PoseValue.Compose(worldHmd, m_hmdToPelvis);
+            var worldPelvisRotation = Quaternion.Euler(0f, m_head.eulerAngles.y, 0f);
+            var pelvisToHead = RelativePose(m_robotPelvis, m_robotHead);
+            var worldHeadTarget = m_head.position + Vector3.down * m_headWorldDownOffsetMeters;
+            var worldPelvis = new PoseValue(
+                worldHeadTarget - worldPelvisRotation * pelvisToHead.position,
+                worldPelvisRotation);
             var worldRoot = PoseValue.Compose(worldPelvis, PoseValue.Inverse(m_rootToPelvis));
             m_robotRoot.SetPositionAndRotation(worldRoot.position, worldRoot.rotation);
+            m_zmqRobotBasePose = new PoseValue(m_robotBase.position, m_robotBase.rotation);
         }
 
         private void CreateHeadLockedUi()
@@ -246,6 +248,24 @@ namespace PassthroughCameraSamples.HmdIgrisTrajectory
             m_playButtonText.fontSize = 42;
             m_playButtonText.color = Color.white;
 
+            var updatePelvisButton = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            updatePelvisButton.name = "UpdateIgrisPelvisButton";
+            updatePelvisButton.transform.SetParent(m_head, false);
+            updatePelvisButton.transform.localPosition = new Vector3(0.30f, 0.02f, 0.80f);
+            updatePelvisButton.transform.localScale = new Vector3(0.22f, 0.065f, 0.012f);
+            m_updatePelvisButtonCollider = updatePelvisButton.GetComponent<Collider>();
+            m_updatePelvisButtonRenderer = updatePelvisButton.GetComponent<Renderer>();
+
+            var updatePelvisLabel = new GameObject("UpdateIgrisPelvisLabel");
+            updatePelvisLabel.transform.SetParent(m_head, false);
+            updatePelvisLabel.transform.localPosition = new Vector3(0.30f, 0.02f, 0.786f);
+            updatePelvisLabel.transform.localScale = Vector3.one * 0.0035f;
+            m_updatePelvisButtonText = updatePelvisLabel.AddComponent<TextMesh>();
+            m_updatePelvisButtonText.anchor = TextAnchor.MiddleCenter;
+            m_updatePelvisButtonText.alignment = TextAlignment.Center;
+            m_updatePelvisButtonText.fontSize = 42;
+            m_updatePelvisButtonText.color = Color.white;
+
             var status = new GameObject("HmdIgrisTrajectoryStatus");
             status.transform.SetParent(m_head, false);
             status.transform.localPosition = new Vector3(-0.36f, 0.23f, 0.80f);
@@ -256,6 +276,7 @@ namespace PassthroughCameraSamples.HmdIgrisTrajectory
             m_statusText.fontSize = 36;
             m_statusText.color = Color.white;
             SetButtonVisual(false, 0f);
+            SetUpdatePelvisButtonVisual(false, 0f);
         }
 
         private void CreateRobotPreview()
@@ -524,12 +545,23 @@ namespace PassthroughCameraSamples.HmdIgrisTrajectory
                 return;
             }
 
-            var hovering = IsHovering(m_leftController) || IsHovering(m_rightController);
+            var leftHovering = IsHovering(m_leftController, m_playButtonCollider);
+            var rightHovering = IsHovering(m_rightController, m_playButtonCollider);
+            var hovering = leftHovering || rightHovering;
             if (!hovering)
             {
                 m_hoverStartedAt = -1f;
                 m_hoverConsumed = false;
                 SetButtonVisual(false, 0f);
+                return;
+            }
+
+            var clicked = leftHovering && OVRInput.GetDown(OVRInput.RawButton.LIndexTrigger) ||
+                          rightHovering && OVRInput.GetDown(OVRInput.RawButton.RIndexTrigger);
+            if (!m_hoverConsumed && clicked)
+            {
+                m_hoverConsumed = true;
+                m_trajectoryPlayer?.Play();
                 return;
             }
 
@@ -547,11 +579,60 @@ namespace PassthroughCameraSamples.HmdIgrisTrajectory
             }
         }
 
-        private bool IsHovering(Transform controller)
+        private void UpdatePelvisPlacementHover()
+        {
+            if (m_updatePelvisButtonCollider == null || !m_ready)
+            {
+                return;
+            }
+
+            var leftHovering = IsHovering(m_leftController, m_updatePelvisButtonCollider);
+            var rightHovering = IsHovering(m_rightController, m_updatePelvisButtonCollider);
+            var hovering = leftHovering || rightHovering;
+            if (!hovering)
+            {
+                m_updatePelvisHoverStartedAt = -1f;
+                m_updatePelvisHoverConsumed = false;
+                SetUpdatePelvisButtonVisual(false, 0f);
+                return;
+            }
+
+            var clicked = leftHovering && OVRInput.GetDown(OVRInput.RawButton.LIndexTrigger) ||
+                          rightHovering && OVRInput.GetDown(OVRInput.RawButton.RIndexTrigger);
+            if (!m_updatePelvisHoverConsumed && clicked)
+            {
+                UpdatePelvisPlacement();
+                return;
+            }
+
+            if (m_updatePelvisHoverStartedAt < 0f)
+            {
+                m_updatePelvisHoverStartedAt = Time.unscaledTime;
+            }
+
+            var elapsed = Time.unscaledTime - m_updatePelvisHoverStartedAt;
+            SetUpdatePelvisButtonVisual(true, elapsed);
+            if (!m_updatePelvisHoverConsumed && elapsed >= HoverSeconds)
+            {
+                UpdatePelvisPlacement();
+            }
+        }
+
+        private void UpdatePelvisPlacement()
+        {
+            m_updatePelvisHoverConsumed = true;
+            PlaceRobotFromCurrentHmdPose();
+            UpdateRobotPreviewCamera();
+            Debug.Log(
+                $"HmdIgrisTrajectory: pelvis updated from current HMD; " +
+                $"robot base={FormatPose(m_zmqRobotBasePose)}");
+        }
+
+        private static bool IsHovering(Transform controller, Collider target)
         {
             return controller != null &&
                    Physics.Raycast(controller.position, controller.forward, out var hit, RayDistanceMeters) &&
-                   hit.collider == m_playButtonCollider;
+                   hit.collider == target;
         }
 
         private void SetButtonVisual(bool hovering, float elapsed)
@@ -571,6 +652,23 @@ namespace PassthroughCameraSamples.HmdIgrisTrajectory
             }
         }
 
+        private void SetUpdatePelvisButtonVisual(bool hovering, float elapsed)
+        {
+            if (m_updatePelvisButtonRenderer != null)
+            {
+                m_updatePelvisButtonRenderer.material.color = hovering
+                    ? Color.cyan
+                    : new Color(0.10f, 0.18f, 0.26f);
+            }
+
+            if (m_updatePelvisButtonText != null)
+            {
+                m_updatePelvisButtonText.text = hovering
+                    ? $"Update pelvis\n{Mathf.Min(elapsed, HoverSeconds):F1}/3.0"
+                    : "Update pelvis";
+            }
+        }
+
         private void UpdateStatusText()
         {
             var publisher = m_publisher == null
@@ -578,7 +676,7 @@ namespace PassthroughCameraSamples.HmdIgrisTrajectory
                 : $"ZMQ: {(m_publisher.IsReady ? "sending" : "off")} seq={m_publisher.Sequence}";
             var error = string.IsNullOrEmpty(m_publisher?.LastError) ? "" : $"\n{m_publisher.LastError}";
             SetStatus(
-                $"IGRIS-C HMD follow: {(m_ready ? "on" : "loading")}\n" +
+                $"IGRIS-C fixed placement: {(m_ready ? "on" : "loading")}\n" +
                 $"{publisher}\n" +
                 $"{m_trajectoryPlayer?.Status ?? "trajectory: loading"}" +
                 error,

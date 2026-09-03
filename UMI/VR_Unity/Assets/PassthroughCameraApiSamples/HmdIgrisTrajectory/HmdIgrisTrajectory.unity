@@ -86756,8 +86756,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   m_jointTrajectoryAsset: {fileID: 0}
-  m_hmdToPelvisPositionMeters: {x: 0, y: -0.72299, z: 0.0500846}
-  m_hmdToPelvisRotationXyzw: {x: 0.002999996, y: 0, z: 0, w: 0.9999955}
+  m_headWorldDownOffsetMeters: 0.3
   m_umiCalibrationDirectoryName: UMICalibrationCaptures
   m_zmqBindAddress: tcp://*:5557
   m_zmqPublishRateHz: 30
