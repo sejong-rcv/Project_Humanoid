@@ -1,7 +1,7 @@
 # igris-pyroki
 
 IGRIS-C RCV 모델의 독립적인 PyRoki 양팔 IK 라이브러리다. URDF, 108개 STL,
-31축 기본 자세를 wheel에 포함하며 `igris_mit_sim`이나 IGRIS DDS SDK를 import하지
+31축 기본 자세를 패키지에 포함하며 `igris_mit_sim`이나 IGRIS DDS SDK를 import하지
 않는다.
 
 고정-waist 양팔 solver와 torso·양손 3-pose 상지 solver를 함께 제공한다. 입력과
@@ -13,14 +13,8 @@ IGRIS-C RCV 모델의 독립적인 PyRoki 양팔 IK 라이브러리다. URDF, 10
 python -m pip install -e .
 ```
 
-MuJoCo 모델 builder도 사용하려면:
-
-```bash
-python -m pip install -e '.[sim]'
-```
-
 PyRoki는 현재 검증된 Git commit으로 고정되어 있다. 이 upstream package가 Viser를
-의존성으로 제공하지만, 단순 `import igris_pyroki`는 PyRoki/Viser/MuJoCo를 즉시
+의존성으로 제공하지만, 단순 `import igris_pyroki`는 PyRoki/Viser를 즉시
 import하지 않는다.
 
 ## 절대 pose IK
@@ -122,47 +116,6 @@ waist·양팔은 마지막 정상값을 유지한다. 하지와 neck은 현재 �
 필요할 때 `RealtimeUpperBodySolverConfig(waist_max_iterations=...,`
 `arm_max_iterations=...)`로 조절할 수 있다.
 
-## GMR trajectory 재생
-
-GMR pickle에서 `fps`, `root_pos`, `root_rot`, `dof_pos`를 검증해 읽는다. pickle은
-로드 중 코드를 실행할 수 있으므로 신뢰할 수 있는 자체 생성 파일에만 사용해야 한다.
-
-각 GMR frame을 동일 URDF로 FK하여 pelvis 기준 torso·양손 pose를 만들고,
-`UpperBodyIK`로 waist와 양팔을 다시 푼다. 하지와 neck은 해당 GMR frame을 그대로
-통과시킨다.
-
-```python
-from igris_pyroki import GmrTrajectory, GmrUpperBodyReplay, UpperBodyIK
-
-trajectory = GmrTrajectory.load_pickle("igris_teleop_0068.pkl")
-ik = UpperBodyIK()
-replay = GmrUpperBodyReplay(ik, trajectory)
-result = replay.solve_frame(0)
-```
-
-Viser에서는 기록된 world root pose에 GMR reference와 IK reconstructed robot을
-겹쳐 표시한다. 현재 CPU 측정에서 전체 1,397프레임 precompute는 약 66초이며,
-완료 후에는 기록된 30 Hz로 재생한다.
-
-```bash
-igris-gmr-viser /home/tjkim/Downloads/igris_teleop_0068.pkl
-```
-
-MuJoCo에서는 balance controller가 없으므로 pelvis를 고정하고, 30 Hz frame 사이를
-보간한 position-PD로 GMR 하지와 IK 상지를 추종한다.
-
-```bash
-igris-gmr-mujoco /home/tjkim/Downloads/igris_teleop_0068.pkl
-```
-
-## Standalone Viser ghost
-
-DDS 없이 transform controls와 IK ghost만 실행한다.
-
-```bash
-python examples/viser_bimanual.py
-```
-
 ## RCV 양손 마찰 클램프 grasp lock
 
 `igris-live-grasp-viser`는 DDS·LowCmd 없이 양손을 박스 양쪽에 정렬하고,
@@ -243,71 +196,6 @@ clamp-ready joint pose와 실제 접촉 중심을 측정하면
 이 명령은 robot transport, DDS subscriber/publisher, LowCmd streamer를 생성하지 않는다.
 현재 검증 범위는 RCV URDF를 사용한 PyRoki kinematic simulation과 Viser
 시각화이며, 실제 접촉·마찰·토크·gripper closure를 검증한 것은 아니다.
-
-## VR 실시간성 benchmark
-
-실제 Pico/DDS/LowCmd를 연결하기 전에 GMR PKL을 기본 90 Hz tracker stream처럼
-wall-clock 재생할 수 있다. torso와 양 wrist pose는 위치 선형 보간과 quaternion
-SLERP를 사용한다. IK는 별도 worker에서 실행되며 mailbox에는 가장 최신 입력 하나만
-남기므로, solver가 입력보다 느려도 오래된 frame이 누적되지 않는다.
-
-```bash
-igris-vr-realtime-benchmark \
-  /home/tjkim/Downloads/igris_teleop_0068.pkl \
-  --solver realtime \
-  --tracker-hz 90 \
-  --ik-deadline-ms 16.67 \
-  --json-output benchmarks/igris_teleop_0068_realtime_90hz.json
-```
-
-노이즈와 통신 이상을 재현하는 옵션도 제공한다.
-
-```bash
-igris-vr-realtime-benchmark motion.pkl \
-  --dropout-probability 0.02 \
-  --jitter-ms 3 \
-  --position-noise-mm 2 \
-  --orientation-noise-deg 1 \
-  --random-seed 7
-```
-
-주요 결과는 solve/sample-age p50·p95·p99·max, source/mailbox drop,
-deadline miss, IK failure와 최대 pose residual이다. `dropped_samples`는 결함이
-아니라 latency 누적을 막기 위해 의도적으로 폐기된 stale 입력 수다. Phase 1은
-read-only benchmark이며 DDS, LowCmd, MuJoCo PD 또는 actuator command를 전혀
-사용하지 않는다. metric percentile 원본은 최근 10,000개 scalar sample로 제한되어
-장시간 실행에서도 메모리가 무한 증가하지 않는다.
-
-`--solver realtime`이 기본값이며, 비교가 필요하면 `--solver quality`로 기존
-17축 동시 solver를 선택할 수 있다. `igris_teleop_0068.pkl` 전체 4,191개 90 Hz
-sample을 이 CPU에서 실행한 Phase 2 결과는 solve p50/p95/p99/max
-11.37/13.50/14.58/17.20 ms, IK 실패 0회, 16.67 ms deadline miss 2회였다. 최대
-손 position residual은 1.416 mm였다. 원본 측정 JSON은
-`benchmarks/igris_teleop_0068_realtime_staged_90hz.json`에 있다.
-
-### Realtime Viser overlay
-
-같은 90 Hz replay에서 원본 GMR robot과 latest-only IK 결과를 겹쳐 보려면
-`--viser`를 사용한다. 회색 반투명 robot은 GMR reference, 파란색 robot은
-realtime IK ghost이며 torso와 양 wrist target frame, residual, solve time,
-sample age, failure와 sequence gap을 함께 표시한다. 두 robot은 보간된 동일 GMR
-root pose 아래 배치된다.
-
-```bash
-igris-vr-realtime-benchmark \
-  /home/tjkim/Downloads/igris_teleop_0068.pkl \
-  --solver realtime \
-  --tracker-hz 90 \
-  --ik-deadline-ms 16.67 \
-  --viser \
-  --port 8080
-```
-
-Viser URL은 터미널에 출력되며 로컬 기본 브라우저도 연다. Viser mesh 갱신은 IK
-worker와 분리된 30 Hz latest-only renderer에서 수행되어 시각화 frame이 쌓이지
-않는다. 다만 같은 프로세스의 CPU를 추가로 사용하므로 `--viser` 실행에서 출력되는
-latency는 성능 자격 수치로 사용하지 않는다. 성능 측정은 반드시 `--viser` 없이
-실행한다.
 
 ## VIVE neutral-delta read-only preview
 
@@ -626,15 +514,6 @@ velocity limit으로 제한한다. GUI heartbeat가 끊기면 native command tim
 
 각 Execute는 기본 `./igris_experiments` 아래에 JSON metadata와 31축 command/measured
 NPZ trace를 원자적으로 기록한다. 경로는 `--experiment-log-dir`로 바꿀 수 있다.
-
-## Optional MuJoCo model
-
-```python
-from igris_pyroki.sim import load_fixed_hand_model
-
-bundle = load_fixed_hand_model()
-print(bundle.model.nq, bundle.model.nv, bundle.model.nu)  # 31 31 31
-```
 
 ## 현재 제외 범위
 
