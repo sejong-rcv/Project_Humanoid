@@ -1,6 +1,6 @@
 # IGRIS PyRoki Current Progress
 
-Snapshot date: 2026-09-02
+Snapshot date: 2026-09-03
 Development branch: `feat/igris-palm-facing`
 
 ## Current implemented path
@@ -125,9 +125,9 @@ independent ideal VR controllers
 - The shared IK, virtual-object fusion, and object controller retain strict
   defaults. Advisory behavior is opt-in for `igris-live-grasp-viser` only.
 - The Viser panel explicitly reports control owner, alignment progress, candidate
-  validity, IK quality, readiness, warnings, and hard reasons. Handle origins use
-  solid role colors; left is the darker shade, right the lighter shade, and each
-  origin is a child scene node that follows its handle.
+  validity, IK quality, readiness, warnings, and hard reasons. Decorative pose
+  frames and child origin markers were removed after visual review because their
+  spheres and axis cylinders obscured the robot and manipulation handles.
 - Invalid ordering or a changed source session enters `FAULT_LOCKED` and requires
   an explicit reset.
 - The Viser controls are an ideal kinematic source and ideal measured-object
@@ -209,7 +209,8 @@ processes:
 - focused socket-using live Viser contract: `1 passed, 16 deselected`.
 
 `git diff --check` and Python bytecode compilation also passed. The live Viser
-page was inspected with the new role colors and status panel; an untouched
+page was inspected with the simplified handle layout and status panel; an
+untouched
 initial Lock visibly entered `GRASP_ALIGN` and reported the contact aligner as
 owner. Because that deliberately far-from-box start did not complete a physical
 grasp profile, the remaining near-box manual controller sweep and complete

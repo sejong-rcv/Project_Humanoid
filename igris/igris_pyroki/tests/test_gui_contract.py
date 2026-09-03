@@ -420,18 +420,6 @@ class GuiContractTest(unittest.TestCase):
                 viewer.right_controller,
                 viewer.marker,
                 viewer.box,
-                viewer.measured_object_frame,
-                viewer.desired_object_frame,
-                viewer.left_grasp_site,
-                viewer.right_grasp_site,
-                viewer.left_raw_palm,
-                viewer.right_raw_palm,
-                viewer.left_assisted_palm,
-                viewer.right_assisted_palm,
-                viewer.left_solved_palm,
-                viewer.right_solved_palm,
-                viewer.left_virtual_object,
-                viewer.right_virtual_object,
             )
             self.assertTrue(
                 all(handle.name.startswith("/igris/") for handle in scene_handles),
@@ -444,28 +432,35 @@ class GuiContractTest(unittest.TestCase):
             self.assertEqual(viewer.alignment_status.value, "idle")
             self.assertEqual(viewer.candidate_status.value, "valid")
             self.assertEqual(viewer.hard_reasons.value, "none")
-            self.assertTrue(viewer.show_grasp_guides.value)
+            auxiliary_names = (
+                "measured_object_frame",
+                "desired_object_frame",
+                "left_grasp_site",
+                "right_grasp_site",
+                "left_raw_palm",
+                "right_raw_palm",
+                "left_assisted_palm",
+                "right_assisted_palm",
+                "left_solved_palm",
+                "right_solved_palm",
+                "left_virtual_object",
+                "right_virtual_object",
+            )
+            self.assertEqual(
+                [name for name in auxiliary_names if hasattr(viewer, name)],
+                [],
+            )
+            self.assertFalse(hasattr(viewer, "role_origins"))
+            self.assertFalse(hasattr(viewer, "show_grasp_guides"))
             self.assertFalse(hasattr(viewer, "grasp_assist_checkbox"))
             left_before = np.asarray(viewer.left_controller.position).copy()
             right_before = np.asarray(viewer.right_controller.position).copy()
-            viewer.show_grasp_guides.value = False
             viewer.update_once()
             np.testing.assert_array_equal(
                 viewer.left_controller.position, left_before
             )
             np.testing.assert_array_equal(
                 viewer.right_controller.position, right_before
-            )
-            for role, origin in viewer.role_origins.items():
-                self.assertTrue(origin.name.endswith("/origin_marker"), role)
-                self.assertNotEqual(tuple(origin.origin_color), (255, 255, 0), role)
-            self.assertLess(
-                sum(viewer.role_origins["controller_left"].origin_color),
-                sum(viewer.role_origins["controller_right"].origin_color),
-            )
-            self.assertLess(
-                sum(viewer.role_origins["contact_left"].origin_color),
-                sum(viewer.role_origins["contact_right"].origin_color),
             )
             aligning = viewer.lock()
             self.assertIs(aligning.mode, LiveGraspMode.GRASP_ALIGN)

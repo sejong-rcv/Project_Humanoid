@@ -19,20 +19,10 @@ from igris_pyroki.live_grasp import (
     LiveGraspTeleopSession,
 )
 from igris_pyroki.object_pose import ObjectPoseSample
-from igris_pyroki.realtime.transforms import compose_pose, inverse_pose, relative_pose
+from igris_pyroki.realtime.transforms import compose_pose, inverse_pose
 from igris_pyroki.solver import load_pyroki_urdf
 from igris_pyroki.upper_body import UpperBodyIK
 from igris_pyroki.vr_object_fusion import VrControllerSample
-
-
-ROLE_COLORS = {
-    "controller": {"left": (20, 70, 210), "right": (100, 190, 255)},
-    "contact": {"left": (190, 30, 45), "right": (255, 115, 125)},
-    "raw": {"left": (95, 35, 180), "right": (195, 140, 255)},
-    "solved": {"left": (0, 120, 70), "right": (90, 225, 160)},
-    "object": {"measured": (0, 145, 155), "desired": (255, 115, 20)},
-    "chest": (105, 115, 130),
-}
 
 
 class ViserLiveGraspSource:
@@ -107,7 +97,7 @@ class ViserLiveGraspSource:
 class LiveGraspTeleopViewer:
     """Show ideal controller approach, grasp lock, and object teleoperation."""
 
-    _HAND_COLOR = ROLE_COLORS["object"]["measured"]
+    _HAND_COLOR = (0, 145, 155)
     _APPROACH_COLOR = (90, 135, 210)
     _READY_COLOR = (40, 175, 95)
     _BLOCKED_COLOR = (220, 70, 70)
@@ -185,88 +175,9 @@ class LiveGraspTeleopViewer:
         self.box = self.server.scene.add_box(
             "/igris/object/measured_box",
             dimensions=self.box_dimensions_m,
-            color=ROLE_COLORS["object"]["measured"],
+            color=self._HAND_COLOR,
             opacity=0.45,
         )
-        self.measured_object_frame = self.server.scene.add_frame(
-            "/igris/object/measured_frame", axes_length=0.10
-        )
-        self.desired_object_frame = self.server.scene.add_frame(
-            "/igris/object/desired_frame", axes_length=0.12, visible=False
-        )
-        self.left_grasp_site = self.server.scene.add_frame(
-            "/igris/object/grasp_site_left", axes_length=0.07
-        )
-        self.right_grasp_site = self.server.scene.add_frame(
-            "/igris/object/grasp_site_right", axes_length=0.07
-        )
-        self.left_raw_palm = self.server.scene.add_frame(
-            "/igris/targets/raw_palm_left", axes_length=0.06, visible=False
-        )
-        self.right_raw_palm = self.server.scene.add_frame(
-            "/igris/targets/raw_palm_right", axes_length=0.06, visible=False
-        )
-        self.left_assisted_palm = self.server.scene.add_frame(
-            "/igris/targets/assisted_palm_left", axes_length=0.07, visible=False
-        )
-        self.right_assisted_palm = self.server.scene.add_frame(
-            "/igris/targets/assisted_palm_right", axes_length=0.07, visible=False
-        )
-        self.left_solved_palm = self.server.scene.add_frame(
-            "/igris/solved/palm_left", axes_length=0.08
-        )
-        self.right_solved_palm = self.server.scene.add_frame(
-            "/igris/solved/palm_right", axes_length=0.08
-        )
-        self.left_virtual_object = self.server.scene.add_frame(
-            "/igris/operator/object_from_left", axes_length=0.07, visible=False
-        )
-        self.right_virtual_object = self.server.scene.add_frame(
-            "/igris/operator/object_from_right", axes_length=0.07, visible=False
-        )
-
-        self.role_origins = {
-            "chest": self._add_role_origin(self.chest, ROLE_COLORS["chest"]),
-            "controller_left": self._add_role_origin(
-                self.left_controller, ROLE_COLORS["controller"]["left"]
-            ),
-            "controller_right": self._add_role_origin(
-                self.right_controller, ROLE_COLORS["controller"]["right"]
-            ),
-            "object_measured": self._add_role_origin(
-                self.marker, ROLE_COLORS["object"]["measured"]
-            ),
-            "object_measured_frame": self._add_role_origin(
-                self.measured_object_frame, ROLE_COLORS["object"]["measured"]
-            ),
-            "object_desired": self._add_role_origin(
-                self.desired_object_frame, ROLE_COLORS["object"]["desired"]
-            ),
-            "contact_left": self._add_role_origin(
-                self.left_grasp_site, ROLE_COLORS["contact"]["left"]
-            ),
-            "contact_right": self._add_role_origin(
-                self.right_grasp_site, ROLE_COLORS["contact"]["right"]
-            ),
-            "raw_left": self._add_role_origin(
-                self.left_raw_palm, ROLE_COLORS["raw"]["left"]
-            ),
-            "raw_right": self._add_role_origin(
-                self.right_raw_palm, ROLE_COLORS["raw"]["right"]
-            ),
-            "align_left": self._add_role_origin(
-                self.left_assisted_palm, ROLE_COLORS["contact"]["left"]
-            ),
-            "align_right": self._add_role_origin(
-                self.right_assisted_palm, ROLE_COLORS["contact"]["right"]
-            ),
-            "solved_left": self._add_role_origin(
-                self.left_solved_palm, ROLE_COLORS["solved"]["left"]
-            ),
-            "solved_right": self._add_role_origin(
-                self.right_solved_palm, ROLE_COLORS["solved"]["right"]
-            ),
-        }
 
         self.mode = self.server.gui.add_text(
             "Mode", LiveGraspMode.HAND_TELEOP.value, disabled=True
@@ -306,9 +217,6 @@ class LiveGraspTeleopViewer:
         )
         self.object_errors = self.server.gui.add_text(
             "Object errors", "not locked", disabled=True
-        )
-        self.show_grasp_guides = self.server.gui.add_checkbox(
-            "Show grasp guides", True
         )
         self.place_box_button = self.server.gui.add_button(
             "Reset box 35 cm from torso"
@@ -358,26 +266,10 @@ class LiveGraspTeleopViewer:
         def _reset(_event) -> None:
             self.reset_fault()
 
-        @self.show_grasp_guides.on_update
-        def _show_guides(_event) -> None:
-            self._set_grasp_guide_visibility(bool(self.show_grasp_guides.value))
-
     @staticmethod
     def _set_pose(handle, value: Pose) -> None:
         handle.position = value.position
         handle.wxyz = value.wxyz
-
-    def _add_role_origin(self, parent, color):
-        return self.server.scene.add_frame(
-            f"{parent.name}/origin_marker",
-            show_axes=False,
-            origin_radius=0.012,
-            origin_color=color,
-        )
-
-    def _set_grasp_guide_visibility(self, visible: bool) -> None:
-        self.left_grasp_site.visible = visible
-        self.right_grasp_site.visible = visible
 
     def _set_controller_poses(self, wrists: HandPoses) -> None:
         self._set_pose(self.left_controller, wrists.left)
@@ -427,57 +319,6 @@ class LiveGraspTeleopViewer:
     def _redraw_static_object(self) -> None:
         value = self.measured_object
         self._set_pose(self.box, value)
-        self._set_pose(self.measured_object_frame, value)
-        grasp_sites = self.session.contact.grasp_palms(value)
-        self._set_pose(self.left_grasp_site, grasp_sites.left)
-        self._set_pose(self.right_grasp_site, grasp_sites.right)
-
-    def _redraw_targets(self, result: LiveGraspResult) -> None:
-        for handles, wrists in (
-            (
-                (self.left_raw_palm, self.right_raw_palm),
-                result.raw_wrist_targets,
-            ),
-            (
-                (self.left_assisted_palm, self.right_assisted_palm),
-                result.assisted_wrist_targets,
-            ),
-        ):
-            visible = wrists is not None
-            handles[0].visible = visible
-            handles[1].visible = visible
-            if wrists is not None:
-                palms = self.session.contact.palms_from_wrists(wrists)
-                self._set_pose(handles[0], palms.left)
-                self._set_pose(handles[1], palms.right)
-        solved = self.session.contact.palms_from_wrists(
-            self.session.ik.forward(result.configuration)
-        )
-        self._set_pose(self.left_solved_palm, solved.left)
-        self._set_pose(self.right_solved_palm, solved.right)
-
-    def _redraw_virtual_objects(self) -> None:
-        record = self.session.virtual_object.record
-        visible = record is not None
-        self.left_virtual_object.visible = visible
-        self.right_virtual_object.visible = visible
-        if record is None:
-            return
-        chest = Pose(self.chest.position, self.chest.wxyz)
-        controllers = HandPoses(
-            relative_pose(chest, Pose(self.left_controller.position, self.left_controller.wxyz)),
-            relative_pose(chest, Pose(self.right_controller.position, self.right_controller.wxyz)),
-        )
-        left = compose_pose(
-            controllers.left,
-            inverse_pose(record.virtual_object_controllers.left),
-        )
-        right = compose_pose(
-            controllers.right,
-            inverse_pose(record.virtual_object_controllers.right),
-        )
-        self._set_pose(self.left_virtual_object, left)
-        self._set_pose(self.right_virtual_object, right)
 
     def _redraw_diagnostics(self, result: LiveGraspResult) -> None:
         diagnostics = result.diagnostics
@@ -551,11 +392,6 @@ class LiveGraspTeleopViewer:
 
     def _redraw(self, result: LiveGraspResult) -> None:
         self._redraw_static_object()
-        self._redraw_targets(result)
-        self._redraw_virtual_objects()
-        self.desired_object_frame.visible = result.desired_object is not None
-        if result.desired_object is not None:
-            self._set_pose(self.desired_object_frame, result.desired_object)
         self._redraw_diagnostics(result)
         self.grasp_lock_button.disabled = not self.session.can_lock
         self.unlock_button.disabled = result.mode not in {
