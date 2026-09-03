@@ -16,9 +16,14 @@ from igris_pyroki.live_grasp import (
     LiveGraspTeleopSession,
 )
 from igris_pyroki.object_pose import ObjectPoseSample
-from igris_pyroki.palm_contact import PalmContactConfig, PalmContactModel
+from igris_pyroki.palm_contact import (
+    PalmContactConfig,
+    PalmContactModel,
+    rcv_friction_clamp_frames,
+)
 from igris_pyroki.vr_object_fusion import VirtualObjectFusion, VrControllerSample
 from igris_pyroki.waist_assist import WaistAssistedBimanualIK
+from igris_pyroki.upper_body import UpperBodyIK
 
 
 IDENTITY = Pose([0.0, 0.0, 0.0], [1.0, 0.0, 0.0, 0.0])
@@ -98,6 +103,62 @@ def make_real_ready_session(ik: WaistAssistedBimanualIK | None = None):
         replace(measured, source_timestamp_s=1.01, received_at_s=1.011, sequence=2),
     )
     return session, ready_input, q0
+
+
+def make_viewer_default_session():
+    ik = WaistAssistedBimanualIK()
+    q0 = ik.default_configuration()
+    ik.reset(q0)
+    upper = UpperBodyIK.forward(ik, q0)
+    wrists = ik.forward(q0)
+    world_object = compose_pose(
+        upper.torso,
+        Pose([0.35, 0.0, 0.0], [1.0, 0.0, 0.0, 0.0]),
+    )
+    contact = PalmContactModel(
+        PalmContactConfig.for_igris_rcv_box(
+            (0.30, 0.20, 0.15),
+            wrist_palms=rcv_friction_clamp_frames(
+                ik.robot,
+                ik.to_pyroki(q0),
+            ).poses,
+        )
+    )
+    session = LiveGraspTeleopSession(
+        ik,
+        contact,
+        GraspApproachController(contact),
+        VirtualObjectFusion(),
+    )
+    vr = VrControllerSample(
+        UpperBodyPoses(upper.torso, wrists.left, wrists.right),
+        source_timestamp_s=1.0,
+        received_at_s=1.001,
+        sequence=1,
+        valid=True,
+        session_id="viewer-vr",
+    )
+    measured = ObjectPoseSample(
+        marker=world_object,
+        source_timestamp_s=1.0,
+        received_at_s=1.001,
+        sequence=1,
+        valid=True,
+        source="viewer-object",
+    )
+    initial = LiveGraspInput(vr, measured)
+    session.initialize(initial, q0)
+    ready = LiveGraspInput(
+        replace(vr, source_timestamp_s=1.01, received_at_s=1.011, sequence=2),
+        replace(
+            measured,
+            source_timestamp_s=1.01,
+            received_at_s=1.011,
+            sequence=2,
+        ),
+    )
+    session.update(ready)
+    return session, ready
 
 
 def next_input(
@@ -193,6 +254,37 @@ class LiveGraspRealSolverProfilesTest(unittest.TestCase):
         locked, _ = finish_alignment(session, ready_input)
         unlocked = session.unlock()
         np.testing.assert_array_equal(unlocked.q_sdk, locked.q_sdk)
+
+    def test_viewer_default_box_alignment_reaches_object_mode_without_collision(self) -> None:
+        session, current = make_viewer_default_session()
+
+        started = session.lock()
+
+        self.assertIs(started.mode, LiveGraspMode.GRASP_ALIGN)
+        for step in range(1, 11):
+            timestamp = 1.01 + 0.08 * step
+            current = LiveGraspInput(
+                replace(
+                    current.vr,
+                    source_timestamp_s=timestamp,
+                    received_at_s=timestamp + 0.001,
+                    sequence=2 + step,
+                ),
+                replace(
+                    current.measured_object,
+                    source_timestamp_s=timestamp,
+                    received_at_s=timestamp + 0.001,
+                    sequence=2 + step,
+                ),
+            )
+            result = session.update(current)
+            self.assertNotIn(
+                "self_collision",
+                result.diagnostics.hard_reasons,
+                f"alignment failed at step {step}",
+            )
+
+        self.assertIs(result.mode, LiveGraspMode.OBJECT_TELEOP)
 
     def test_rigid_controller_profiles_preserve_object_grasp(self) -> None:
         for translation, rotation_vector in LIVE_GRASP_PROFILES:

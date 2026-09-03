@@ -101,6 +101,8 @@ class LiveGraspTeleopViewer:
     _APPROACH_COLOR = (90, 135, 210)
     _READY_COLOR = (40, 175, 95)
     _BLOCKED_COLOR = (220, 70, 70)
+    _LEFT_CONTACT_COLOR = (190, 30, 45)
+    _RIGHT_CONTACT_COLOR = (255, 115, 125)
 
     def __init__(
         self,
@@ -170,13 +172,34 @@ class LiveGraspTeleopViewer:
             "/igris/operator/controller_right", scale=0.10
         )
         self.marker = self.server.scene.add_transform_controls(
-            "/igris/object/measured_marker", scale=0.10
+            "/igris/object/measured_marker", scale=0.04
+        )
+        self.desired_object_handle = self.server.scene.add_transform_controls(
+            "/igris/object/desired_6d",
+            scale=0.08,
+            visible=False,
         )
         self.box = self.server.scene.add_box(
             "/igris/object/measured_box",
             dimensions=self.box_dimensions_m,
             color=self._HAND_COLOR,
             opacity=0.45,
+        )
+        self.left_contact_point = self.server.scene.add_frame(
+            "/igris/object/contact_left",
+            show_axes=True,
+            axes_length=0.045,
+            axes_radius=0.0025,
+            origin_radius=0.008,
+            origin_color=self._LEFT_CONTACT_COLOR,
+        )
+        self.right_contact_point = self.server.scene.add_frame(
+            "/igris/object/contact_right",
+            show_axes=True,
+            axes_length=0.045,
+            axes_radius=0.0025,
+            origin_radius=0.008,
+            origin_color=self._RIGHT_CONTACT_COLOR,
         )
 
         self.mode = self.server.gui.add_text(
@@ -227,6 +250,9 @@ class LiveGraspTeleopViewer:
         self.grasp_lock_button = self.server.gui.add_button(
             "Grasp lock", disabled=True
         )
+        self.recover_hand_control_button = self.server.gui.add_button(
+            "Recover hand control", disabled=True
+        )
         self.unlock_button = self.server.gui.add_button("Unlock", disabled=True)
         self.reset_fault_button = self.server.gui.add_button(
             "Reset fault", disabled=True
@@ -257,6 +283,10 @@ class LiveGraspTeleopViewer:
         @self.grasp_lock_button.on_click
         def _lock(_event) -> None:
             self.lock()
+
+        @self.recover_hand_control_button.on_click
+        def _recover_hand_control(_event) -> None:
+            self.recover_hand_control()
 
         @self.unlock_button.on_click
         def _unlock(_event) -> None:
@@ -316,9 +346,12 @@ class LiveGraspTeleopViewer:
             self.session.contact.wrists_from_palms(palms)
         )
 
-    def _redraw_static_object(self) -> None:
-        value = self.measured_object
+    def _redraw_static_object(self, value: Pose | None = None) -> None:
+        value = self.measured_object if value is None else value
         self._set_pose(self.box, value)
+        contacts = self.session.contact.grasp_palms(value)
+        self._set_pose(self.left_contact_point, contacts.left)
+        self._set_pose(self.right_contact_point, contacts.right)
 
     def _redraw_diagnostics(self, result: LiveGraspResult) -> None:
         diagnostics = result.diagnostics
@@ -326,7 +359,7 @@ class LiveGraspTeleopViewer:
         owners = {
             LiveGraspMode.HAND_TELEOP: "left+right controllers",
             LiveGraspMode.GRASP_ALIGN: "contact aligner",
-            LiveGraspMode.OBJECT_TELEOP: "fused object",
+            LiveGraspMode.OBJECT_TELEOP: "desired object 6D handle",
             LiveGraspMode.FAULT_LOCKED: "none",
         }
         self.control_owner.value = owners[result.mode]
@@ -391,9 +424,25 @@ class LiveGraspTeleopViewer:
             )
 
     def _redraw(self, result: LiveGraspResult) -> None:
-        self._redraw_static_object()
+        object_owned = result.mode is LiveGraspMode.OBJECT_TELEOP
+        displayed_object = (
+            result.desired_object
+            if object_owned and result.desired_object is not None
+            else self.measured_object
+        )
+        self._redraw_static_object(displayed_object)
+        if object_owned and result.desired_object is not None:
+            self._set_pose(self.desired_object_handle, result.desired_object)
+        self.desired_object_handle.visible = object_owned
+        controllers_owned = result.mode is LiveGraspMode.HAND_TELEOP
+        self.left_controller.visible = controllers_owned
+        self.right_controller.visible = controllers_owned
         self._redraw_diagnostics(result)
         self.grasp_lock_button.disabled = not self.session.can_lock
+        self.recover_hand_control_button.disabled = not (
+            result.mode is LiveGraspMode.HAND_TELEOP
+            and not result.candidate_valid
+        )
         self.unlock_button.disabled = result.mode not in {
             LiveGraspMode.GRASP_ALIGN,
             LiveGraspMode.OBJECT_TELEOP,
@@ -415,15 +464,18 @@ class LiveGraspTeleopViewer:
             self.box.color = self._HAND_COLOR
 
     def update_once(self) -> LiveGraspResult:
-        result = self.session.update(self.source.sample())
+        value = self.source.sample()
+        if self.session.mode is LiveGraspMode.OBJECT_TELEOP:
+            desired_object = Pose(
+                self.desired_object_handle.position,
+                self.desired_object_handle.wxyz,
+            )
+            result = self.session.update_object_target(value, desired_object)
+        else:
+            result = self.session.update(value)
         if result.success:
             self.ghost_configuration = result.configuration
             self.ghost.update_cfg(self.session.ik.to_pyroki(result.configuration))
-            if (
-                result.mode is LiveGraspMode.OBJECT_TELEOP
-                and result.desired_object is not None
-            ):
-                self._set_measured_object(result.desired_object)
         self._redraw(result)
         return result
 
@@ -433,7 +485,21 @@ class LiveGraspTeleopViewer:
         return result
 
     def unlock(self) -> LiveGraspResult:
-        result = self.session.unlock()
+        wrists = self.session.ik.forward(self.ghost_configuration)
+        self._set_controller_poses(wrists)
+        result = self.session.unlock(self.source.sample())
+        self._redraw(result)
+        return result
+
+    def recover_hand_control(self) -> LiveGraspResult:
+        wrists = self.session.ik.forward(self.ghost_configuration)
+        self._set_controller_poses(wrists)
+        result = self.session.recover_hand_control(self.source.sample())
+        if result.success:
+            self.ghost_configuration = result.configuration
+            self.ghost.update_cfg(
+                self.session.ik.to_pyroki(result.configuration)
+            )
         self._redraw(result)
         return result
 

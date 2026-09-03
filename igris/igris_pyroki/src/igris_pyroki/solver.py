@@ -83,10 +83,11 @@ def _collision_model(urdf: yourdfpy.URDF) -> pk.collision.RobotCollision:
         "torso": {"centers": [[0.0, 0.0, 0.14]], "radii": [0.16]},
         "l_upper_arm": {"centers": [[0.0, 0.0, -0.10]], "radii": [0.055]},
         "l_forearm": {"centers": [[0.0, 0.0, -0.12]], "radii": [0.05]},
-        "l_hand_root": {"centers": [[0.07, 0.0, 0.0]], "radii": [0.055]},
+        # RCV-hand +X is the palm normal; the fingers extend along +Z.
+        "l_hand_root": {"centers": [[0.0, 0.0, 0.055]], "radii": [0.055]},
         "r_upper_arm": {"centers": [[0.0, 0.0, -0.10]], "radii": [0.055]},
         "r_forearm": {"centers": [[0.0, 0.0, -0.12]], "radii": [0.05]},
-        "r_hand_root": {"centers": [[0.07, 0.0, 0.0]], "radii": [0.055]},
+        "r_hand_root": {"centers": [[0.0, 0.0, 0.055]], "radii": [0.055]},
     }
     ignored = (
         ("torso", "l_upper_arm"),

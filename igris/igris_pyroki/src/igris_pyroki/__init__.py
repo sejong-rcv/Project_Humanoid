@@ -38,9 +38,13 @@ if TYPE_CHECKING:
     )
     from igris_pyroki.palm_contact import (
         BimanualPalmResiduals,
+        FrictionClampFrame,
         PalmContactConfig,
         PalmContactModel,
         PalmResidual,
+        RcvFrictionClampFrames,
+        friction_clamp_frame_from_landmarks,
+        rcv_friction_clamp_frames,
     )
     from igris_pyroki.vr_object_fusion import (
         OperatorClosureError,
@@ -82,6 +86,7 @@ __all__ = [
     "BimanualPalmResiduals",
     "BimanualIK",
     "FixedWaistWorkspace",
+    "FrictionClampFrame",
     "GraspApproachConfig",
     "GraspApproachController",
     "GraspApproachResult",
@@ -123,6 +128,7 @@ __all__ = [
     "RealtimeUpperBodySolverConfig",
     "RealtimeBimanualIK",
     "RealtimeBimanualSolverConfig",
+    "RcvFrictionClampFrames",
     "UpperBodyIKResult",
     "UpperBodyPoses",
     "UpperBodySolverConfig",
@@ -135,6 +141,8 @@ __all__ = [
     "VirtualObjectFusionResult",
     "VirtualObjectLock",
     "VrControllerSample",
+    "friction_clamp_frame_from_landmarks",
+    "rcv_friction_clamp_frames",
 ]
 
 
@@ -157,22 +165,36 @@ def __getattr__(name: str) -> Any:
         }[name]
     if name in {
         "BimanualPalmResiduals",
+        "FrictionClampFrame",
         "PalmContactConfig",
         "PalmContactModel",
         "PalmResidual",
+        "RcvFrictionClampFrames",
+        "friction_clamp_frame_from_landmarks",
+        "rcv_friction_clamp_frames",
     }:
         from igris_pyroki.palm_contact import (
             BimanualPalmResiduals,
+            FrictionClampFrame,
             PalmContactConfig,
             PalmContactModel,
             PalmResidual,
+            RcvFrictionClampFrames,
+            friction_clamp_frame_from_landmarks,
+            rcv_friction_clamp_frames,
         )
 
         return {
             "BimanualPalmResiduals": BimanualPalmResiduals,
+            "FrictionClampFrame": FrictionClampFrame,
             "PalmContactConfig": PalmContactConfig,
             "PalmContactModel": PalmContactModel,
             "PalmResidual": PalmResidual,
+            "RcvFrictionClampFrames": RcvFrictionClampFrames,
+            "friction_clamp_frame_from_landmarks": (
+                friction_clamp_frame_from_landmarks
+            ),
+            "rcv_friction_clamp_frames": rcv_friction_clamp_frames,
         }[name]
     if name in {
         "GraspApproachConfig",

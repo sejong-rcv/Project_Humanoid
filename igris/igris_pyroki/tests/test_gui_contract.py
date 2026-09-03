@@ -420,6 +420,8 @@ class GuiContractTest(unittest.TestCase):
                 viewer.right_controller,
                 viewer.marker,
                 viewer.box,
+                viewer.left_contact_point,
+                viewer.right_contact_point,
             )
             self.assertTrue(
                 all(handle.name.startswith("/igris/") for handle in scene_handles),
@@ -432,6 +434,11 @@ class GuiContractTest(unittest.TestCase):
             self.assertEqual(viewer.alignment_status.value, "idle")
             self.assertEqual(viewer.candidate_status.value, "valid")
             self.assertEqual(viewer.hard_reasons.value, "none")
+            self.assertTrue(viewer.recover_hand_control_button.disabled)
+            self.assertAlmostEqual(viewer.marker.scale, 0.04)
+            self.assertFalse(viewer.desired_object_handle.visible)
+            self.assertTrue(viewer.left_contact_point.show_axes)
+            self.assertTrue(viewer.right_contact_point.show_axes)
             auxiliary_names = (
                 "measured_object_frame",
                 "desired_object_frame",
@@ -453,6 +460,36 @@ class GuiContractTest(unittest.TestCase):
             self.assertFalse(hasattr(viewer, "role_origins"))
             self.assertFalse(hasattr(viewer, "show_grasp_guides"))
             self.assertFalse(hasattr(viewer, "grasp_assist_checkbox"))
+            contact_palms = session.contact.grasp_palms(viewer.measured_object)
+            np.testing.assert_allclose(
+                viewer.left_contact_point.position,
+                contact_palms.left.position,
+            )
+            np.testing.assert_allclose(
+                viewer.right_contact_point.position,
+                contact_palms.right.position,
+            )
+            viewer.left_controller.position = np.asarray(
+                viewer.left_controller.position
+            ) + [2.0, 0.0, 0.0]
+            blocked = session._reject_alignment_preflight("self_collision")
+            viewer._redraw(blocked)
+            self.assertFalse(blocked.candidate_valid)
+            self.assertFalse(viewer.recover_hand_control_button.disabled)
+
+            recovered = viewer.recover_hand_control()
+            self.assertTrue(recovered.candidate_valid)
+            self.assertTrue(viewer.recover_hand_control_button.disabled)
+            self.assertEqual(viewer.control_owner.value, "left+right controllers")
+            recovered_wrists = ik.forward(recovered.configuration)
+            np.testing.assert_allclose(
+                viewer.left_controller.position,
+                recovered_wrists.left.position,
+            )
+            np.testing.assert_allclose(
+                viewer.right_controller.position,
+                recovered_wrists.right.position,
+            )
             left_before = np.asarray(viewer.left_controller.position).copy()
             right_before = np.asarray(viewer.right_controller.position).copy()
             viewer.update_once()
@@ -467,7 +504,48 @@ class GuiContractTest(unittest.TestCase):
             self.assertTrue(viewer.place_box_button.disabled)
             self.assertTrue(viewer.place_controllers_button.disabled)
             self.assertFalse(viewer.unlock_button.disabled)
+            alignment_started = session._latest_input.vr.source_timestamp_s
+            viewer.source.clock = lambda: alignment_started + 0.81
+            locked = viewer.update_once()
+            self.assertIs(locked.mode, LiveGraspMode.OBJECT_TELEOP)
+            self.assertTrue(viewer.desired_object_handle.visible)
+            self.assertFalse(viewer.left_controller.visible)
+            self.assertFalse(viewer.right_controller.visible)
+            self.assertEqual(viewer.control_owner.value, "desired object 6D handle")
+
+            measured_before = viewer.measured_object
+            viewer.desired_object_handle.position = np.asarray(
+                viewer.desired_object_handle.position
+            ) + [0.01, 0.0, 0.0]
+            viewer.source.clock = lambda: alignment_started + 0.82
+            moved = viewer.update_once()
+            self.assertTrue(moved.success, moved.diagnostics.hard_reasons)
+            assert moved.desired_object is not None
+            np.testing.assert_allclose(
+                moved.desired_object.position,
+                viewer.desired_object_handle.position,
+            )
+            np.testing.assert_allclose(
+                viewer.measured_object.position,
+                measured_before.position,
+            )
+            np.testing.assert_allclose(
+                viewer.box.position,
+                moved.desired_object.position,
+            )
+            moved_contacts = session.contact.grasp_palms(moved.desired_object)
+            np.testing.assert_allclose(
+                viewer.left_contact_point.position,
+                moved_contacts.left.position,
+            )
+            np.testing.assert_allclose(
+                viewer.right_contact_point.position,
+                moved_contacts.right.position,
+            )
             viewer.unlock()
+            self.assertFalse(viewer.desired_object_handle.visible)
+            self.assertTrue(viewer.left_controller.visible)
+            self.assertTrue(viewer.right_controller.visible)
         finally:
             viewer.close()
         self.assertNotIn("cyclonedds", sys.modules)

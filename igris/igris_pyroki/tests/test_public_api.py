@@ -23,6 +23,7 @@ class PublicApiTest(unittest.TestCase):
             "BimanualPalmResiduals",
             "BimanualIK",
             "FixedWaistWorkspace",
+            "FrictionClampFrame",
             "GraspApproachConfig",
             "GraspApproachController",
             "GraspApproachResult",
@@ -63,6 +64,7 @@ class PublicApiTest(unittest.TestCase):
             "RealtimeUpperBodySolverConfig",
             "RealtimeBimanualIK",
             "RealtimeBimanualSolverConfig",
+            "RcvFrictionClampFrames",
             "UpperBodyIK",
             "UpperBodyIKResult",
             "UpperBodyPoses",
@@ -76,6 +78,8 @@ class PublicApiTest(unittest.TestCase):
             "VirtualObjectFusionResult",
             "VirtualObjectLock",
             "VrControllerSample",
+            "friction_clamp_frame_from_landmarks",
+            "rcv_friction_clamp_frames",
         }
         self.assertEqual(set(igris_pyroki.__all__), expected)
         environment = os.environ.copy()

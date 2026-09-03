@@ -109,6 +109,7 @@ def _solve_realtime_stage_jax(
     target_wxyz: jax.Array,
     target_position: jax.Array,
     target_link_indices: jax.Array,
+    initial_pose: jax.Array,
     rest_pose: jax.Array,
     rest_weights: jax.Array,
     joint_mask: jax.Array,
@@ -152,7 +153,7 @@ def _solve_realtime_stage_jax(
         jaxls.LeastSquaresProblem(costs=costs, variables=[joint_var])
         .analyze()
         .solve(
-            initial_vals=jaxls.VarValues.make([joint_var.with_value(rest_pose)]),
+            initial_vals=jaxls.VarValues.make([joint_var.with_value(initial_pose)]),
             verbose=False,
             linear_solver="dense_cholesky",
             trust_region=jaxls.TrustRegionConfig(lambda_initial=10.0),
@@ -395,6 +396,7 @@ class RealtimeUpperBodyIK(UpperBodyIK):
                 jnp.asarray(targets.torso.position[None]),
                 jnp.asarray(self._target_indices[:1]),
                 jnp.asarray(waist_rest),
+                jnp.asarray(waist_rest),
                 jnp.asarray(self._waist_rest_weights),
                 jnp.asarray(self._waist_mask),
                 self.config,
@@ -417,6 +419,7 @@ class RealtimeUpperBodyIK(UpperBodyIK):
                 jnp.asarray(np.stack([pose.wxyz for pose in hands])),
                 jnp.asarray(np.stack([pose.position for pose in hands])),
                 jnp.asarray(self._target_indices[1:]),
+                jnp.asarray(arm_rest),
                 jnp.asarray(arm_rest),
                 jnp.asarray(self._arm_rest_weights),
                 jnp.asarray(self._arm_mask),

@@ -42,6 +42,7 @@ def live_grasp_viser() -> None:
         LiveGraspTeleopSession,
         PalmContactConfig,
         PalmContactModel,
+        rcv_friction_clamp_frames,
         VirtualObjectFusion,
         WaistAssistedBimanualIK,
     )
@@ -53,7 +54,16 @@ def live_grasp_viser() -> None:
     ik.warmup(q0)
 
     dimensions = tuple(args.box_dimensions_m)
-    contact = PalmContactModel(PalmContactConfig.for_box(dimensions))
+    clamp_frames = rcv_friction_clamp_frames(
+        ik.robot,
+        ik.to_pyroki(q0),
+    )
+    contact = PalmContactModel(
+        PalmContactConfig.for_igris_rcv_box(
+            dimensions,
+            wrist_palms=clamp_frames.poses,
+        )
+    )
     session = LiveGraspTeleopSession(
         ik,
         contact,

@@ -40,6 +40,7 @@ class DeterministicWaistIK:
         self.seeds: list[RobotConfiguration] = []
         self.next_reasons: tuple[str, ...] = ()
         self.next_collision_free = True
+        self.fail_on_solve_call: int | None = None
 
     @staticmethod
     def _key(configuration: RobotConfiguration) -> bytes:
@@ -47,6 +48,9 @@ class DeterministicWaistIK:
 
     def default_configuration(self) -> RobotConfiguration:
         return self._default
+
+    def reset(self, configuration: RobotConfiguration) -> None:
+        self.forward(configuration)
 
     def forward(self, configuration: RobotConfiguration) -> HandPoses:
         return self._hands[self._key(configuration)]
@@ -90,11 +94,14 @@ class DeterministicWaistIK:
                 np.linalg.norm(targets.left.position - targets.right.position)
             ),
         )
+        injected_collision = self.solve_calls == self.fail_on_solve_call
+        reasons = ("self_collision",) if injected_collision else self.next_reasons
+        collision_free = False if injected_collision else self.next_collision_free
         return WaistAssistIKResult(
             configuration=candidate,
-            success=not self.next_reasons,
-            collision_free=self.next_collision_free,
-            reasons=self.next_reasons,
+            success=not reasons,
+            collision_free=collision_free,
+            reasons=reasons,
             diagnostics=diagnostics,
         )
 
@@ -248,13 +255,16 @@ class LiveGraspSessionTest(unittest.TestCase):
         )
         self.assertIs(midpoint.mode, LiveGraspMode.GRASP_ALIGN)
         self.assertAlmostEqual(midpoint.alignment_progress, 0.5)
-        contact_wrists = self.contact.wrists_from_palms(self.nominal)
-        start_wrists = self.ik.forward(ready.configuration)
-        expected_left = 0.5 * (
-            start_wrists.left.position + contact_wrists.left.position
+        pregrasp_wrists = self.contact.wrists_from_palms(
+            self.contact.pregrasp_palms(
+                IDENTITY,
+                standoff_m=self.session.alignment.config.pregrasp_standoff_m,
+            )
         )
         assert self.ik.last_targets is not None
-        np.testing.assert_allclose(self.ik.last_targets.left.position, expected_left)
+        np.testing.assert_allclose(
+            self.ik.last_targets.left.position, pregrasp_wrists.left.position
+        )
 
         finished = self._finish_alignment(sequence=4, timestamp=1.82)
         self.assertEqual(finished.alignment_progress, 1.0)
@@ -276,6 +286,57 @@ class LiveGraspSessionTest(unittest.TestCase):
         self.assertIn("grasp_alignment_failed:self_collision", cancelled.diagnostics.hard_reasons)
         self.assertIsNone(self.session.virtual_object.record)
         self.assertIsNone(self.session.object_controller.grasp.record)
+
+    def test_lock_preflight_rejects_collision_before_alignment_and_latches_reason(self) -> None:
+        ready_input = make_input(self.nominal, 2)
+        ready = self.session.update(ready_input)
+        self.ik.fail_on_solve_call = self.ik.solve_calls + 4
+
+        rejected = self.session.lock()
+
+        self.assertIs(rejected.mode, LiveGraspMode.HAND_TELEOP)
+        self.assertFalse(rejected.success)
+        self.assertEqual(
+            rejected.diagnostics.hard_reasons,
+            ("grasp_alignment_preflight_failed:self_collision",),
+        )
+        np.testing.assert_array_equal(rejected.q_sdk, ready.q_sdk)
+        self.assertFalse(self.session.alignment.active)
+
+        retained = self.session.update(make_input(self.nominal, 3))
+        self.assertTrue(retained.candidate_valid)
+        self.assertIn(
+            "grasp_alignment_preflight_failed:self_collision",
+            retained.diagnostics.warnings,
+        )
+
+    def test_recover_hand_control_recenters_after_rejected_candidate(self) -> None:
+        ready_input = make_input(self.nominal, 2)
+        ready = self.session.update(ready_input)
+        self.ik.fail_on_solve_call = self.ik.solve_calls + 4
+        rejected = self.session.lock()
+        self.assertFalse(rejected.candidate_valid)
+
+        recovered = self.session.recover_hand_control(
+            make_input(self.nominal, 3)
+        )
+
+        self.assertIs(recovered.mode, LiveGraspMode.HAND_TELEOP)
+        self.assertTrue(recovered.success)
+        self.assertTrue(recovered.candidate_valid)
+        self.assertEqual(recovered.diagnostics.hard_reasons, ())
+        self.assertNotIn(
+            "grasp_alignment_preflight_failed:self_collision",
+            recovered.diagnostics.warnings,
+        )
+        np.testing.assert_array_equal(recovered.q_sdk, ready.q_sdk)
+        self.assertTrue(self.session.can_lock)
+
+    def test_recover_hand_control_requires_a_blocked_hand_candidate(self) -> None:
+        self.session.update(make_input(self.nominal, 2))
+
+        with self.assertRaisesRegex(LiveGraspFault, "hand_control_not_blocked"):
+            self.session.recover_hand_control(make_input(self.nominal, 3))
 
     def test_operator_disagreement_is_advisory_in_object_mode(self) -> None:
         self.session.update(make_input(self.nominal, 2))
@@ -310,6 +371,35 @@ class LiveGraspSessionTest(unittest.TestCase):
         self.assertEqual(warned.diagnostics.hard_reasons, ())
         self.assertFalse(warned.quality_ok)
 
+    def test_direct_object_target_owns_both_hands_after_lock(self) -> None:
+        self.session.update(make_input(self.nominal, 2))
+        self.session.lock()
+        locked = self._finish_alignment()
+        desired = IDENTITY.translated([0.04, -0.02, 0.03])
+
+        result = self.session.update_object_target(
+            make_input(self.nominal, 4, timestamp=1.83),
+            desired,
+        )
+
+        self.assertTrue(result.success, result.diagnostics.hard_reasons)
+        self.assertIs(result.mode, LiveGraspMode.OBJECT_TELEOP)
+        assert result.desired_object is not None
+        np.testing.assert_allclose(result.desired_object.position, desired.position)
+        self.assertGreater(
+            np.linalg.norm(result.q_sdk - locked.q_sdk),
+            0.0,
+        )
+
+    def test_direct_object_target_requires_object_ownership(self) -> None:
+        self.session.update(make_input(self.nominal, 2))
+
+        with self.assertRaisesRegex(LiveGraspFault, "object_not_locked"):
+            self.session.update_object_target(
+                make_input(self.nominal, 3),
+                IDENTITY,
+            )
+
     def test_unlock_recenters_independent_hands_without_jump(self) -> None:
         self.session.update(make_input(self.nominal, 2))
         self.session.lock()
@@ -320,6 +410,25 @@ class LiveGraspSessionTest(unittest.TestCase):
         first = self.session.update(make_input(self.nominal, 4, timestamp=1.83))
         np.testing.assert_array_equal(first.configuration.q_sdk, locked.q_sdk)
         self.assertIs(first.mode, LiveGraspMode.HAND_TELEOP)
+
+    def test_unlock_recenters_on_explicit_current_controller_poses(self) -> None:
+        self.session.update(make_input(self.nominal, 2))
+        self.session.lock()
+        self._finish_alignment()
+        moved = self.session.update_object_target(
+            make_input(self.nominal, 4, timestamp=1.83),
+            IDENTITY.translated([0.03, 0.0, 0.0]),
+        )
+        current_wrists = self.ik.forward(moved.configuration)
+        release_input = make_input(current_wrists, 5, timestamp=1.84)
+
+        unlocked = self.session.unlock(release_input)
+        first = self.session.update(
+            make_input(current_wrists, 6, timestamp=1.85)
+        )
+
+        np.testing.assert_array_equal(unlocked.q_sdk, moved.q_sdk)
+        np.testing.assert_array_equal(first.q_sdk, moved.q_sdk)
 
     def test_unlock_during_alignment_cancels_pending_lock(self) -> None:
         self.session.update(make_input(self.nominal, 2))

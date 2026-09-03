@@ -142,6 +142,8 @@ class LiveGraspResult:
 class LiveGraspTeleopSession:
     """Switch atomically between independent hands and one rigid object."""
 
+    _ALIGNMENT_PREFLIGHT_STEPS = 10
+
     _ADVISORY_IK_REASONS = {
         "hand_position_residual",
         "hand_orientation_residual",
@@ -170,7 +172,7 @@ class LiveGraspTeleopSession:
         ),
         max_source_age_s: float = 0.15,
     ) -> None:
-        for name in ("forward", "solve", "config"):
+        for name in ("forward", "solve", "reset", "config"):
             if not hasattr(ik, name):
                 raise ValueError(f"ik must provide {name}")
         if not isinstance(contact, PalmContactModel):
@@ -212,6 +214,7 @@ class LiveGraspTeleopSession:
         self._robot_object_at_lock: Pose | None = None
         self._last_desired_object: Pose | None = None
         self._object_command_sequence = 0
+        self._alignment_failure_reason: str | None = None
 
     @classmethod
     def _classify_ik_reasons(
@@ -354,6 +357,7 @@ class LiveGraspTeleopSession:
         self.object_controller.unlock()
         self.virtual_object.unlock()
         self.alignment.clear()
+        self._alignment_failure_reason = None
         self._accepted_configuration = configuration
         self._consume_source(value)
         self._recenter(value, configuration)
@@ -431,6 +435,8 @@ class LiveGraspTeleopSession:
             palm_facing_weight=0.0,
         )
         warnings, hard_reasons = self._classify_ik_reasons(tuple(attempt.reasons))
+        if self._alignment_failure_reason is not None:
+            warnings = tuple((*warnings, self._alignment_failure_reason))
         candidate_valid = attempt.collision_free and not hard_reasons
         if candidate_valid:
             self._accepted_configuration = attempt.configuration
@@ -491,6 +497,7 @@ class LiveGraspTeleopSession:
             reasons=(reason,),
         )
         hard_reason = f"grasp_alignment_failed:{reason}"
+        self._alignment_failure_reason = hard_reason
         result = LiveGraspResult(
             configuration=configuration,
             mode=self.mode,
@@ -503,6 +510,73 @@ class LiveGraspTeleopSession:
                 reasons=(hard_reason,),
                 residuals=eligibility.residuals,
                 grasp_readiness=eligibility.readiness,
+                hard_reasons=(hard_reason,),
+            ),
+            candidate_valid=False,
+            quality_ok=False,
+        )
+        self._last_result = result
+        return result
+
+    def _preflight_alignment(
+        self,
+        configuration: RobotConfiguration,
+        start_wrists: HandPoses,
+        pregrasp_wrists: HandPoses,
+        contact_wrists: HandPoses,
+    ) -> str | None:
+        """Return the first hard IK reason along the pending alignment path."""
+        preview = GraspAlignment(self.alignment.config)
+        preview.start(
+            0.0,
+            start_wrists,
+            contact_wrists,
+            pregrasp_wrists=pregrasp_wrists,
+        )
+        candidate = configuration
+        try:
+            for step in range(1, self._ALIGNMENT_PREFLIGHT_STEPS + 1):
+                timestamp = (
+                    self.alignment.config.duration_s
+                    * step
+                    / self._ALIGNMENT_PREFLIGHT_STEPS
+                )
+                sample = preview.sample(timestamp)
+                attempt = self.ik.solve(
+                    candidate,
+                    sample.targets,
+                    palm_facing_weight=0.0,
+                )
+                _, hard_reasons = self._classify_ik_reasons(
+                    tuple(attempt.reasons)
+                )
+                if not attempt.collision_free or hard_reasons:
+                    return hard_reasons[0] if hard_reasons else "solver_invalid"
+                candidate = attempt.configuration
+            return None
+        finally:
+            self.ik.reset(configuration)
+
+    def _reject_alignment_preflight(self, reason: str) -> LiveGraspResult:
+        configuration = self._require_initialized()
+        assert self._last_result is not None
+        self.alignment.clear()
+        self.mode = LiveGraspMode.HAND_TELEOP
+        hard_reason = f"grasp_alignment_preflight_failed:{reason}"
+        self._alignment_failure_reason = hard_reason
+        previous = self._last_result.diagnostics
+        result = LiveGraspResult(
+            configuration=configuration,
+            mode=self.mode,
+            success=False,
+            desired_object=None,
+            raw_wrist_targets=self.ik.forward(configuration),
+            assisted_wrist_targets=self.ik.forward(configuration),
+            diagnostics=self._diagnostics(
+                blockers=previous.lock_blockers,
+                reasons=(hard_reason,),
+                residuals=previous.palm_residuals,
+                grasp_readiness=previous.grasp_readiness,
                 hard_reasons=(hard_reason,),
             ),
             candidate_valid=False,
@@ -614,6 +688,23 @@ class LiveGraspTeleopSession:
                 operator_closure=fusion.closure,
             )
         desired_object = compose_pose(self._robot_object_at_lock, fusion.delta)
+        return self._solve_object_target(
+            value,
+            desired_object,
+            source=f"vr-fused:{value.vr.session_id}",
+            warnings=fusion.warnings,
+            operator_closure=fusion.closure,
+        )
+
+    def _solve_object_target(
+        self,
+        value: LiveGraspInput,
+        desired_object: Pose,
+        *,
+        source: str,
+        warnings: tuple[str, ...] = (),
+        operator_closure: OperatorClosureError | None = None,
+    ) -> LiveGraspResult:
         desired_marker = compose_pose(
             desired_object,
             inverse_pose(self.object_controller.grasp.marker_object),
@@ -625,7 +716,7 @@ class LiveGraspTeleopSession:
             received_at_s=value.vr.received_at_s,
             sequence=self._object_command_sequence,
             valid=True,
-            source=f"vr-fused:{value.vr.session_id}",
+            source=source,
         )
         record = self.object_controller.grasp.record
         if record is None:
@@ -637,7 +728,7 @@ class LiveGraspTeleopSession:
         if object_result.success:
             self._accepted_configuration = object_result.configuration
             self._last_desired_object = desired_object
-        warnings = tuple((*fusion.warnings, *object_result.warnings))
+        combined_warnings = tuple((*warnings, *object_result.warnings))
         hard_reasons = tuple(object_result.reasons)
         result = LiveGraspResult(
             configuration=self._accepted_configuration,
@@ -650,16 +741,44 @@ class LiveGraspTeleopSession:
                 blockers=(),
                 reasons=tuple(object_result.reasons),
                 residuals=self._last_result.diagnostics.palm_residuals,
-                operator_closure=fusion.closure,
+                operator_closure=operator_closure,
                 object_diagnostics=object_result.diagnostics,
-                warnings=warnings,
+                warnings=combined_warnings,
                 hard_reasons=hard_reasons,
             ),
             candidate_valid=object_result.success,
-            quality_ok=not warnings and object_result.success,
+            quality_ok=not combined_warnings and object_result.success,
         )
         self._last_result = result
         return result
+
+    def update_object_target(
+        self,
+        value: LiveGraspInput,
+        desired_object: Pose,
+    ) -> LiveGraspResult:
+        """Drive a locked grasp from one explicit world-frame object pose."""
+        if not isinstance(value, LiveGraspInput):
+            raise ValueError("value must be a LiveGraspInput")
+        if not isinstance(desired_object, Pose):
+            raise ValueError("desired_object must be a Pose")
+        self._require_initialized()
+        if self.mode is not LiveGraspMode.OBJECT_TELEOP:
+            raise LiveGraspFault(
+                "fault_locked"
+                if self.mode is LiveGraspMode.FAULT_LOCKED
+                else "object_not_locked"
+            )
+        reason = self._ordered_source_reason(value)
+        if reason is not None:
+            self._latest_input = value
+            return self._fault_result(reason)
+        self._consume_source(value)
+        return self._solve_object_target(
+            value,
+            desired_object,
+            source=f"object-handle:{value.vr.session_id}",
+        )
 
     def update(self, value: LiveGraspInput) -> LiveGraspResult:
         if not isinstance(value, LiveGraspInput):
@@ -694,10 +813,26 @@ class LiveGraspTeleopSession:
         contact_wrists = self.contact.wrists_from_palms(
             self.contact.grasp_palms(world_object)
         )
+        pregrasp_wrists = self.contact.wrists_from_palms(
+            self.contact.pregrasp_palms(
+                world_object,
+                standoff_m=self.alignment.config.pregrasp_standoff_m,
+            )
+        )
+        preflight_reason = self._preflight_alignment(
+            configuration,
+            start_wrists,
+            pregrasp_wrists,
+            contact_wrists,
+        )
+        if preflight_reason is not None:
+            return self._reject_alignment_preflight(preflight_reason)
+        self._alignment_failure_reason = None
         self.alignment.start(
             self._latest_input.vr.source_timestamp_s,
             start_wrists,
             contact_wrists,
+            pregrasp_wrists=pregrasp_wrists,
         )
         self.mode = LiveGraspMode.GRASP_ALIGN
         assert self._last_result is not None
@@ -722,7 +857,7 @@ class LiveGraspTeleopSession:
         self._last_result = result
         return result
 
-    def unlock(self) -> LiveGraspResult:
+    def unlock(self, value: LiveGraspInput | None = None) -> LiveGraspResult:
         configuration = self._require_initialized()
         if self.mode not in {
             LiveGraspMode.GRASP_ALIGN,
@@ -733,11 +868,20 @@ class LiveGraspTeleopSession:
                 if self.mode is LiveGraspMode.FAULT_LOCKED
                 else "object_not_locked"
             )
+        if value is not None:
+            if not isinstance(value, LiveGraspInput):
+                raise ValueError("value must be a LiveGraspInput or None")
+            reason = self._ordered_source_reason(value)
+            if reason is not None:
+                self._latest_input = value
+                return self._fault_result(reason)
+            self._consume_source(value)
         assert self._latest_input is not None
         if self.mode is LiveGraspMode.OBJECT_TELEOP:
             self.object_controller.unlock()
             self.virtual_object.unlock()
         self.alignment.clear()
+        self._alignment_failure_reason = None
         self._recenter(self._latest_input, configuration)
         self._robot_object_at_lock = None
         self._last_desired_object = None
@@ -771,6 +915,55 @@ class LiveGraspTeleopSession:
         self._last_result = result
         return result
 
+    def recover_hand_control(self, value: LiveGraspInput) -> LiveGraspResult:
+        """Recenter controller ownership on the last accepted hand posture."""
+        if not isinstance(value, LiveGraspInput):
+            raise ValueError("value must be a LiveGraspInput")
+        configuration = self._require_initialized()
+        assert self._last_result is not None
+        if (
+            self.mode is not LiveGraspMode.HAND_TELEOP
+            or self._last_result.candidate_valid
+        ):
+            raise LiveGraspFault("hand_control_not_blocked")
+        reason = self._ordered_source_reason(value)
+        if reason is not None:
+            self._latest_input = value
+            return self._fault_result(reason)
+
+        self.alignment.clear()
+        self._alignment_failure_reason = None
+        self.ik.reset(configuration)
+        self._consume_source(value)
+        self._recenter(value, configuration)
+        world_object = self._measured_object_pose(value.measured_object)
+        wrists = self.ik.forward(configuration)
+        eligibility = self._eligibility(
+            configuration,
+            world_object,
+            candidate_valid=True,
+            collision_free=True,
+            reasons=(),
+        )
+        result = LiveGraspResult(
+            configuration=configuration,
+            mode=LiveGraspMode.HAND_TELEOP,
+            success=True,
+            desired_object=None,
+            raw_wrist_targets=wrists,
+            assisted_wrist_targets=wrists,
+            diagnostics=self._diagnostics(
+                blockers=eligibility.blockers,
+                reasons=(),
+                residuals=eligibility.residuals,
+                grasp_readiness=eligibility.readiness,
+            ),
+            candidate_valid=True,
+            quality_ok=True,
+        )
+        self._last_result = result
+        return result
+
     def reset_fault(self) -> LiveGraspResult:
         configuration = self._require_initialized()
         if self.mode is not LiveGraspMode.FAULT_LOCKED:
@@ -782,6 +975,7 @@ class LiveGraspTeleopSession:
         self.object_controller.unlock()
         self.virtual_object.unlock()
         self.alignment.clear()
+        self._alignment_failure_reason = None
         self._consume_source(self._latest_input)
         self._recenter(self._latest_input, configuration)
         self._robot_object_at_lock = None

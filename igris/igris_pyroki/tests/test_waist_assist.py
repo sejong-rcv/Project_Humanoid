@@ -76,12 +76,19 @@ class WaistAssistPolicyTest(unittest.TestCase):
     def test_pitch_assistance_uses_smooth_reach_band(self) -> None:
         config_type = getattr(igris_pyroki, "WaistAssistConfig", None)
         self.assertIsNotNone(config_type, "WaistAssistConfig must be publicly exported")
-        config = config_type()
+        config = config_type(enable_waist_pitch=True)
 
         self.assertEqual(config.pitch_assistance(0.75), 0.0)
         self.assertAlmostEqual(config.pitch_assistance(0.825), 0.5, places=12)
         self.assertEqual(config.pitch_assistance(0.90), 1.0)
         self.assertEqual(config.pitch_assistance(1.20), 1.0)
+
+    def test_pitch_assistance_is_disabled_by_default(self) -> None:
+        config = igris_pyroki.WaistAssistConfig()
+
+        self.assertFalse(config.enable_waist_pitch)
+        self.assertEqual(config.shoulder_roll_rest_weight, 10.0)
+        self.assertEqual(config.pitch_assistance(1.20), 0.0)
 
 
 class WaistAssistedBimanualIKTest(unittest.TestCase):
@@ -90,8 +97,57 @@ class WaistAssistedBimanualIKTest(unittest.TestCase):
         self.assertIsNotNone(
             solver_type, "WaistAssistedBimanualIK must be publicly exported"
         )
-        self.ik = solver_type()
+        self.ik = solver_type(
+            igris_pyroki.WaistAssistConfig(enable_waist_pitch=True)
+        )
         self.q0 = self.ik.default_configuration()
+
+    def test_arm_prior_keeps_warm_start_but_biases_shoulder_roll_to_home(self) -> None:
+        config = igris_pyroki.WaistAssistConfig(
+            shoulder_roll_rest_weight=0.60,
+        )
+        ik = igris_pyroki.WaistAssistedBimanualIK(config)
+        q_seed = ik.mapping.sdk_to_pyroki(ik.default_configuration().q_sdk)
+        last = q_seed.copy()
+        shoulder_roll = ik.mapping.sdk_to_pyroki_indices[[16, 23]]
+        elbow_pitch = ik.mapping.sdk_to_pyroki_indices[[18, 25]]
+        last[shoulder_roll] += [-0.20, 0.20]
+        last[elbow_pitch] -= 0.10
+        ik._last_q = last
+
+        initial, rest, weights = ik._arm_solve_priors(q_seed)
+
+        np.testing.assert_array_equal(initial[shoulder_roll], last[shoulder_roll])
+        np.testing.assert_array_equal(rest[shoulder_roll], q_seed[shoulder_roll])
+        np.testing.assert_array_equal(rest[elbow_pitch], last[elbow_pitch])
+        np.testing.assert_array_equal(weights[shoulder_roll], [0.60, 0.60])
+
+    def test_disabled_pitch_keeps_seed_pitch_for_long_reach(self) -> None:
+        ik = igris_pyroki.WaistAssistedBimanualIK(
+            igris_pyroki.WaistAssistConfig(enable_waist_pitch=False)
+        )
+        q0 = ik.default_configuration()
+        hands = ik.forward(q0)
+        workspace = ik.workspace
+
+        def at_ratio(side: str, pose: Pose, ratio: float) -> Pose:
+            shoulder = workspace.sides[side].shoulder_xyz_m
+            direction = pose.position - shoulder
+            direction /= np.linalg.norm(direction)
+            return Pose(
+                shoulder + direction * workspace.sides[side].max_radius_m * ratio,
+                pose.wxyz,
+            )
+
+        targets = HandPoses(
+            left=at_ratio("left", hands.left, 0.90),
+            right=at_ratio("right", hands.right, 0.90),
+        )
+
+        result = ik.solve(q0, targets)
+
+        self.assertEqual(result.diagnostics.pitch_assistance, 0.0)
+        self.assertEqual(result.q_sdk[2], q0.q_sdk[2])
 
     def test_small_common_turn_recruits_yaw_without_roll(self) -> None:
         q_reference = self.q0.q_sdk.copy()

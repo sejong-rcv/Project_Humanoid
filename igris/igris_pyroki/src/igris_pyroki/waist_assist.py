@@ -169,10 +169,15 @@ class WaistAssistConfig(RealtimeUpperBodySolverConfig):
     pitch_rest_weight_locked: jdc.Static[float] = 1000.0
     pitch_rest_weight_active: jdc.Static[float] = 0.05
     palm_facing_min_separation_m: jdc.Static[float] = 0.12
+    shoulder_roll_rest_weight: jdc.Static[float] = 10.0
+    enable_waist_pitch: jdc.Static[bool] = False
     arm_max_iterations: jdc.Static[int] = 8
 
     def pitch_assistance(self, reach_ratio: float) -> float:
         """Return a smooth pitch blend in ``[0, 1]`` for a reach ratio."""
+
+        if not self.enable_waist_pitch:
+            return 0.0
 
         span = self.pitch_activation_full - self.pitch_activation_start
         if span <= 0.0:
@@ -202,6 +207,28 @@ class WaistAssistedBimanualIK(UpperBodyIK):
         self._arm_mask[self._arm_pyroki] = 1.0
         self._arm_rest_weights = np.full(joint_count, config.fixed_joint_weight)
         self._arm_rest_weights[self._arm_pyroki] = config.arm_rest_weight
+        self._shoulder_roll_pyroki = self.mapping.sdk_to_pyroki_indices[
+            np.asarray([16, 23], dtype=np.int32)
+        ]
+        self._arm_rest_weights[self._shoulder_roll_pyroki] = (
+            config.shoulder_roll_rest_weight
+        )
+        self._neutral_q = self.mapping.sdk_to_pyroki(
+            self.default_configuration().q_sdk
+        )
+
+    def _arm_solve_priors(
+        self, q_seed: np.ndarray
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """Separate temporal warm-start from the soft shoulder posture prior."""
+
+        initial = np.asarray(q_seed, dtype=np.float64).copy()
+        initial[self._arm_pyroki] = self._last_q[self._arm_pyroki]
+        rest = initial.copy()
+        rest[self._shoulder_roll_pyroki] = self._neutral_q[
+            self._shoulder_roll_pyroki
+        ]
+        return initial, rest, self._arm_rest_weights.copy()
 
     def forward(
         self, q_sdk: RobotConfiguration | Sequence[float]
@@ -265,8 +292,7 @@ class WaistAssistedBimanualIK(UpperBodyIK):
         effective_targets = palm_targets.targets
         hands = (effective_targets.left, effective_targets.right)
 
-        arm_rest = q_seed.copy()
-        arm_rest[self._arm_pyroki] = self._last_q[self._arm_pyroki]
+        arm_initial, arm_rest, arm_weights = self._arm_solve_priors(q_seed)
         q_arms = np.asarray(
             _solve_realtime_stage_jax(
                 self.robot,
@@ -274,8 +300,9 @@ class WaistAssistedBimanualIK(UpperBodyIK):
                 jnp.asarray(np.stack([pose.wxyz for pose in hands])),
                 jnp.asarray(np.stack([pose.position for pose in hands])),
                 jnp.asarray(self._hand_target_indices),
+                jnp.asarray(arm_initial),
                 jnp.asarray(arm_rest),
-                jnp.asarray(self._arm_rest_weights),
+                jnp.asarray(arm_weights),
                 jnp.asarray(self._arm_mask),
                 self.config,
                 self.config.arm_max_iterations,
@@ -298,6 +325,9 @@ class WaistAssistedBimanualIK(UpperBodyIK):
             + self.config.pitch_rest_weight_active * pitch_assistance
         )
         assisted_rest = q_arms.copy()
+        assisted_rest[self._shoulder_roll_pyroki] = self._neutral_q[
+            self._shoulder_roll_pyroki
+        ]
         assisted_rest[self._yaw_pyroki] = self._yaw_reference(
             configuration, effective_targets
         )
@@ -309,6 +339,7 @@ class WaistAssistedBimanualIK(UpperBodyIK):
                 jnp.asarray(np.stack([pose.wxyz for pose in hands])),
                 jnp.asarray(np.stack([pose.position for pose in hands])),
                 jnp.asarray(self._hand_target_indices),
+                jnp.asarray(q_arms),
                 jnp.asarray(assisted_rest),
                 jnp.asarray(assisted_weights),
                 jnp.asarray(assisted_mask),
@@ -329,12 +360,16 @@ class WaistAssistedBimanualIK(UpperBodyIK):
 
         solved_body = q_solved[self.mapping.sdk_to_pyroki_indices]
         q_candidate = configuration.q_sdk.copy()
-        controlled_sdk = np.concatenate(([0, 2], ARM_SDK_INDICES))
+        controlled_sdk = np.concatenate(
+            (([0, 2] if self.config.enable_waist_pitch else [0]), ARM_SDK_INDICES)
+        )
         lower, upper = self.sdk_limits
         q_candidate[controlled_sdk] = np.clip(
             solved_body[controlled_sdk], lower[controlled_sdk], upper[controlled_sdk]
         )
         q_candidate[1] = configuration.q_sdk[1]
+        if not self.config.enable_waist_pitch:
+            q_candidate[2] = configuration.q_sdk[2]
         q_candidate[UPPER_BODY_FIXED_SDK_INDICES] = configuration.q_sdk[
             UPPER_BODY_FIXED_SDK_INDICES
         ]

@@ -14,12 +14,19 @@ from igris_pyroki._rigid import slerp_wxyz
 @dataclass(frozen=True)
 class GraspAlignmentConfig:
     duration_s: float = 0.8
+    pregrasp_standoff_m: float = 0.08
 
     def __post_init__(self) -> None:
         duration = float(self.duration_s)
         if not math.isfinite(duration) or duration <= 0.0:
             raise ValueError("duration_s must be finite and positive")
         object.__setattr__(self, "duration_s", duration)
+        standoff = float(self.pregrasp_standoff_m)
+        if not math.isfinite(standoff) or standoff < 0.0:
+            raise ValueError(
+                "pregrasp_standoff_m must be finite and non-negative"
+            )
+        object.__setattr__(self, "pregrasp_standoff_m", standoff)
 
 
 @dataclass(frozen=True)
@@ -51,6 +58,7 @@ class GraspAlignment:
         self.config = config
         self._started_at_s: float | None = None
         self._start: HandPoses | None = None
+        self._pregrasp: HandPoses | None = None
         self._contact: HandPoses | None = None
 
     @property
@@ -62,6 +70,8 @@ class GraspAlignment:
         started_at_s: float,
         start_wrists: HandPoses,
         contact_wrists: HandPoses,
+        *,
+        pregrasp_wrists: HandPoses | None = None,
     ) -> None:
         started = float(started_at_s)
         if not math.isfinite(started) or started < 0.0:
@@ -70,8 +80,13 @@ class GraspAlignment:
             raise ValueError("start_wrists must be a HandPoses value")
         if not isinstance(contact_wrists, HandPoses):
             raise ValueError("contact_wrists must be a HandPoses value")
+        if pregrasp_wrists is not None and not isinstance(
+            pregrasp_wrists, HandPoses
+        ):
+            raise ValueError("pregrasp_wrists must be a HandPoses value or None")
         self._started_at_s = started
         self._start = start_wrists
+        self._pregrasp = pregrasp_wrists
         self._contact = contact_wrists
 
     @staticmethod
@@ -95,13 +110,31 @@ class GraspAlignment:
             )
         )
         progress = raw * raw * raw * (10.0 + raw * (-15.0 + 6.0 * raw))
+        segment_start = self._start
+        segment_contact = self._contact
+        segment_progress = progress
+        if self._pregrasp is not None:
+            if raw <= 0.5:
+                segment_contact = self._pregrasp
+                phase = 2.0 * raw
+            else:
+                segment_start = self._pregrasp
+                phase = 2.0 * raw - 1.0
+            segment_progress = phase * phase * phase * (
+                10.0 + phase * (-15.0 + 6.0 * phase)
+            )
         targets = HandPoses(
-            self._interpolate(self._start.left, self._contact.left, progress),
-            self._interpolate(self._start.right, self._contact.right, progress),
+            self._interpolate(
+                segment_start.left, segment_contact.left, segment_progress
+            ),
+            self._interpolate(
+                segment_start.right, segment_contact.right, segment_progress
+            ),
         )
         return GraspAlignmentSample(targets, progress, raw >= 1.0)
 
     def clear(self) -> None:
         self._started_at_s = None
         self._start = None
+        self._pregrasp = None
         self._contact = None
