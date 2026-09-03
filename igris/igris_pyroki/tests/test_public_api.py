@@ -20,13 +20,42 @@ class PublicApiTest(unittest.TestCase):
         import igris_pyroki
 
         expected = {
+            "BimanualPalmResiduals",
             "BimanualIK",
             "FixedWaistWorkspace",
+            "FrictionClampFrame",
+            "GraspApproachConfig",
+            "GraspApproachController",
+            "GraspApproachResult",
+            "GraspAlignment",
+            "GraspAlignmentConfig",
+            "GraspAlignmentSample",
+            "GraspEligibility",
+            "GraspReadiness",
             "HandPoses",
             "IKResult",
+            "GraspLockRecord",
+            "LiveGraspDiagnostics",
+            "LiveGraspFault",
+            "LiveGraspInput",
+            "LiveGraspMode",
+            "LiveGraspResult",
+            "LiveGraspTeleopSession",
+            "OperatorClosureError",
+            "PalmContactConfig",
+            "PalmContactModel",
+            "PalmResidual",
             "Pose",
             "PoseDelta",
+            "ObjectCentricBimanualIK",
+            "ObjectCentricDiagnostics",
+            "ObjectCentricIKResult",
+            "ObjectPoseSample",
+            "ObjectTeleopFault",
+            "ObjectTeleopState",
+            "ObjectTrackingError",
             "RobotConfiguration",
+            "RigidBimanualGrasp",
             "SolverConfig",
             "GmrTrajectory",
             "GmrUpperBodyReplay",
@@ -35,6 +64,7 @@ class PublicApiTest(unittest.TestCase):
             "RealtimeUpperBodySolverConfig",
             "RealtimeBimanualIK",
             "RealtimeBimanualSolverConfig",
+            "RcvFrictionClampFrames",
             "UpperBodyIK",
             "UpperBodyIKResult",
             "UpperBodyPoses",
@@ -43,6 +73,13 @@ class PublicApiTest(unittest.TestCase):
             "WaistAssistDiagnostics",
             "WaistAssistIKResult",
             "WaistAssistedBimanualIK",
+            "VirtualObjectFusion",
+            "VirtualObjectFusionConfig",
+            "VirtualObjectFusionResult",
+            "VirtualObjectLock",
+            "VrControllerSample",
+            "friction_clamp_frame_from_landmarks",
+            "rcv_friction_clamp_frames",
         }
         self.assertEqual(set(igris_pyroki.__all__), expected)
         environment = os.environ.copy()
@@ -53,6 +90,38 @@ class PublicApiTest(unittest.TestCase):
             "assert 'viser' not in sys.modules"
         )
         subprocess.run([sys.executable, "-c", code], check=True, env=environment)
+
+    def test_live_grasp_root_exports_do_not_import_viewer_or_dds(self) -> None:
+        environment = os.environ.copy()
+        environment["PYTHONPATH"] = "src"
+        code = (
+            "import sys; "
+            "from igris_pyroki import (LiveGraspTeleopSession, "
+            "VirtualObjectFusion, PalmContactModel); "
+            "assert LiveGraspTeleopSession; assert VirtualObjectFusion; "
+            "assert PalmContactModel; "
+            "assert 'viser' not in sys.modules; "
+            "assert 'cyclonedds' not in sys.modules"
+        )
+        subprocess.run([sys.executable, "-c", code], check=True, env=environment)
+
+    def test_live_grasp_cli_help_is_transport_free(self) -> None:
+        environment = os.environ.copy()
+        environment["PYTHONPATH"] = "src"
+        code = "from igris_pyroki.cli import live_grasp_viser; live_grasp_viser()"
+        completed = subprocess.run(
+            [sys.executable, "-c", code, "--help"],
+            check=False,
+            capture_output=True,
+            text=True,
+            env=environment,
+        )
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertIn("--port", completed.stdout)
+        self.assertIn("--no-browser", completed.stdout)
+        self.assertIn("--box-dimensions-m", completed.stdout)
+        self.assertIn("DDS-free", completed.stdout)
+        self.assertNotIn("cyclonedds", completed.stderr.lower())
 
     def test_robot_trajectory_api_is_sdk_and_viser_independent(self) -> None:
         environment = os.environ.copy()

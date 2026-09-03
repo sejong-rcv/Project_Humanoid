@@ -163,6 +163,87 @@ DDS 없이 transform controls와 IK ghost만 실행한다.
 python examples/viser_bimanual.py
 ```
 
+## RCV 양손 마찰 클램프 grasp lock
+
+`igris-live-grasp-viser`는 DDS·LowCmd 없이 양손을 박스 양쪽에 정렬하고,
+grasp lock 이후 하나의 rigid object로 조작하는 object-centric IK를 검증하는
+핵심 시뮬레이션이다. 왼손·오른손의 상태는 항상 하나의 양손 candidate로
+판정하며 self-collision, joint limit 등의 hard failure에서 한쪽만 적용하지
+않는다.
+
+### 실행
+
+```bash
+igris-live-grasp-viser \
+  --port 8090 \
+  --box-dimensions-m 0.30 0.20 0.15
+```
+
+브라우저를 자동으로 열지 않으려면 `--no-browser`를 추가한다. 터미널에
+출력된 Viser URL에 접속하면 된다. 박스 크기는 object frame의
+`X Y Z` 순서이며 기본값은 `0.30 0.20 0.15 m`이다.
+
+### RCV contact frame
+
+양손은 별도 finger closure 없이 물체의 양쪽을 누르는 마찰 클램프로
+정의한다. 각 손의 contact frame은 RCV URDF의 실제 link와 joint axis에서
+계산한다.
+
+- contact origin: 비엄지 MCP/palm link `1-6`과 DIP link `1-4` 원점의 중점
+- local `+Z`: `1-6 -> 1-4` 손가락 진행축
+- DIP hinge axis: PyRoki URDF의 왼손·오른손 DIP joint angular twist
+- local `+X`: 손가락 진행축과 DIP hinge axis로 구성한 안쪽 palm normal
+- thumb `1-1`/`1-3`: 현재 contact frame 계산에 사용하지 않음
+
+현재 시뮬레이션 hand neutral은 나머지 hand joint를 0 rad에 두고,
+제조사에서 엄지 DIP로 부르는 양쪽 엄지 관절을 `-48 deg`로 편 자세다.
+URDF 상 현재 캘리브레이션을 적용한 joint name은
+`l/r_hand_dof_joint_cmc`이다. 실제 gripper의
+clamp-ready joint pose와 실제 접촉 중심을 측정하면
+동일 `rcv_friction_clamp_frames(robot, q)` 경계에 해당 `q`를 넣어 다시
+캘리브레이션한다.
+
+### 조작 순서와 제어권
+
+1. `HAND_TELEOP`: 진한 왼손 handle과 연한 오른손 handle을 움직여 양손을
+   박스 근처로 가져간다. readiness와 pose residual은 advisory며 handle
+   제어권을 빼앗지 않는다.
+2. 필요하면 `Reset box 35 cm from torso`로 박스를 torso `+X` 0.35 m에
+   배치한다. `Place controllers at grasp sites`는 양 controller를 현재 nominal
+   contact frame에 배치하는 시뮬레이션 보조 기능이며 필수 단계는 아니다.
+3. `Grasp lock`을 누르면 전체 0.8초 동안 `current -> pregrasp -> contact`를
+   수행한다. pregrasp는 각 contact의 바깥쪽 normal로 0.08 m 떨어진
+   자세이며, 각 구간은 minimum-jerk position interpolation과 quaternion SLERP를
+   사용한다.
+4. 실제 이동 전에 경로를 10개 sample로 preflight한다. 전 구간의 양손 IK가
+   hard gate를 통과할 때만 `GRASP_ALIGN`으로 전환한다.
+5. contact에 도달하면 `OBJECT_TELEOP`으로 전환되고 양손 handle 대신 박스의
+   `desired object 6D` handle이 제어권을 갖는다. 박스와 양손은 lock 시점의
+   rigid transform을 유지하며 같이 움직인다.
+6. `Unlock`을 누르면 현재 로봇 자세에서 controller reference를 다시 잡고
+   `HAND_TELEOP`으로 복귀한다.
+
+모드별 제어권은 `HAND_TELEOP=left+right controllers`,
+`GRASP_ALIGN=contact aligner`, `OBJECT_TELEOP=desired object 6D handle`,
+`FAULT_LOCKED=none`이다. waist roll/pitch는 묶고 waist yaw만 조금의 손 이동부터
+보조하며, shoulder roll은 Home 자세 쪽 soft bias를 유지한다.
+
+### 실패와 복구
+
+- preflight 또는 정렬 중 self-collision·joint limit·solver invalid가 발생하면
+  양손 candidate 전체를 거부하고 박스 lock을 캡처하지 않는다.
+- preflight 실패는 `HAND_TELEOP`에 남는다. `Recover hand control`을 누르면
+  마지막 정상 로봇 자세에서 controller reference를 재설정하므로 사용자가
+  다른 접근 자세를 다시 시도할 수 있다.
+- source/session 변경 같은 hard source fault는 `FAULT_LOCKED`로 전환한다. 원인을
+  제거한 뒤 `Reset fault`로 새 reference를 캡처한다.
+- orientation/position residual과 operator closure 불일치는 현재 가능성 검토를
+  위한 advisory다. 단, collision·joint limit·invalid solution은 계속 hard gate다.
+
+이 명령은 robot transport, DDS subscriber/publisher, LowCmd streamer를 생성하지 않는다.
+현재 검증 범위는 RCV URDF를 사용한 PyRoki kinematic simulation과 Viser
+시각화이며, 실제 접촉·마찰·토크·gripper closure를 검증한 것은 아니다.
+
 ## VR 실시간성 benchmark
 
 실제 Pico/DDS/LowCmd를 연결하기 전에 GMR PKL을 기본 90 Hz tracker stream처럼

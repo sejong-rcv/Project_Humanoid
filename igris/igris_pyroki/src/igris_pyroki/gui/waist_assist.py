@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import math
 import socket
+import time
 from typing import Sequence
 
 from igris_pyroki.configuration import RobotConfiguration
@@ -22,12 +24,15 @@ class WaistAssistedIKViewer:
         q_sdk: RobotConfiguration | Sequence[float],
         *,
         port: int = 8080,
+        palm_ramp_s: float = 0.50,
     ) -> None:
         import viser
         from viser.extras import ViserUrdf
 
         if not isinstance(ik, WaistAssistedBimanualIK):
             raise ValueError("ik must be a WaistAssistedBimanualIK")
+        if not math.isfinite(float(palm_ramp_s)) or palm_ramp_s <= 0.0:
+            raise ValueError("palm_ramp_s must be finite and positive")
         self.ik = ik
         self.configuration = (
             q_sdk
@@ -74,6 +79,20 @@ class WaistAssistedIKViewer:
         self.right.position, self.right.wxyz = hands.right.position, hands.right.wxyz
         self._add_workspace_visuals()
 
+        self.palm_facing = self.server.gui.add_checkbox(
+            "Palm-facing", initial_value=True
+        )
+        self.palm_max_weight = self.server.gui.add_slider(
+            "Palm-facing weight",
+            min=0.0,
+            max=1.0,
+            step=0.05,
+            initial_value=1.0,
+        )
+        self.palm_facing_weight = 1.0
+        self._palm_goal_weight = 1.0
+        self._palm_ramp_s = float(palm_ramp_s)
+        self._last_tick_s = time.monotonic()
         self.status = self.server.gui.add_text("IK", "ready", disabled=True)
         self.diagnostics = self.server.gui.add_text(
             "Diagnostics", "not solved", disabled=True
@@ -88,6 +107,15 @@ class WaistAssistedIKViewer:
         def _right_update(_event) -> None:
             self.solve_once()
 
+        @self.palm_facing.on_update
+        def _palm_toggle(_event) -> None:
+            self.set_palm_facing(bool(self.palm_facing.value))
+
+        @self.palm_max_weight.on_update
+        def _palm_weight(_event) -> None:
+            if self.palm_facing.value:
+                self._palm_goal_weight = float(self.palm_max_weight.value)
+
         @reset.on_click
         def _reset(_event) -> None:
             current = self.ik.forward(self.configuration)
@@ -95,6 +123,40 @@ class WaistAssistedIKViewer:
             self.right.position, self.right.wxyz = current.right.position, current.right.wxyz
             self.ik.reset(self.configuration)
             self.solve_once()
+
+        # Palm-facing is the normal bimanual mode. Solve once during startup so
+        # the first rendered ghost already satisfies the relation.
+        self.solve_once()
+
+    def set_palm_facing(self, enabled: bool) -> None:
+        """Set the ramp goal without bypassing the solver's soft constraint."""
+
+        if type(enabled) is not bool:
+            raise ValueError("enabled must be bool")
+        self._palm_goal_weight = (
+            float(self.palm_max_weight.value) if enabled else 0.0
+        )
+        self._last_tick_s = time.monotonic()
+
+    def tick(self, *, dt_s: float | None = None) -> bool:
+        """Advance the palm-facing ramp and resolve only when weight changes."""
+
+        if dt_s is None:
+            now = time.monotonic()
+            elapsed = now - self._last_tick_s
+            self._last_tick_s = now
+        else:
+            elapsed = float(dt_s)
+            if not math.isfinite(elapsed) or elapsed < 0.0:
+                raise ValueError("dt_s must be finite and non-negative")
+            self._last_tick_s = time.monotonic()
+        difference = self._palm_goal_weight - self.palm_facing_weight
+        if abs(difference) < 1e-12 or elapsed == 0.0:
+            return False
+        step = elapsed / self._palm_ramp_s
+        self.palm_facing_weight += math.copysign(min(abs(difference), step), difference)
+        self.solve_once()
+        return True
 
     def _add_workspace_visuals(self) -> None:
         colors = {"left": (60, 170, 255), "right": (255, 150, 60)}
@@ -114,7 +176,11 @@ class WaistAssistedIKViewer:
             right=Pose(self.right.position, self.right.wxyz),
         )
         workspace = self.ik.workspace.check(targets.left, targets.right)
-        result = self.ik.solve(self.configuration, targets)
+        result = self.ik.solve(
+            self.configuration,
+            targets,
+            palm_facing_weight=self.palm_facing_weight,
+        )
         self.status.value = "SOLVED" if result.success else "IK_BLOCKED"
         reasons = result.reasons
         workspace_status = (
@@ -130,6 +196,10 @@ class WaistAssistedIKViewer:
             + f" | pitch assist={diagnostics.pitch_assistance:.3f}"
             + f" | waist yaw={diagnostics.waist_yaw_rad:.4f} rad"
             + f" | waist pitch={diagnostics.waist_pitch_rad:.4f} rad"
+            + f" | palm weight={diagnostics.palm_facing_weight:.3f}"
+            + f" | palm normal angle={diagnostics.palm_angle_error_rad:.4f} rad"
+            + f" | finger alignment={diagnostics.finger_alignment_error_rad:.4f} rad"
+            + f" | hand separation={diagnostics.hand_separation_m:.4f} m"
             + f" | position={diagnostics.max_position_error_m:.4f} m"
             + f" | orientation={diagnostics.max_orientation_error_rad:.4f} rad"
             + f" | solve={diagnostics.solve_time_s * 1000.0:.1f} ms"

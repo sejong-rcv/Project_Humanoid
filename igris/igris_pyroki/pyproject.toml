@@ -26,6 +26,8 @@ igris-real-preflight = "igris_pyroki.cli:real_robot_preflight"
 igris-vr-virtual-bridge = "igris_pyroki.cli:vr_virtual_bridge"
 igris-vr-neutral-viser = "igris_pyroki.cli:vr_neutral_viser"
 igris-waist-assisted-viser = "igris_pyroki.cli:waist_assisted_viser"
+igris-object-teleop-viser = "igris_pyroki.cli:object_teleop_viser"
+igris-live-grasp-viser = "igris_pyroki.cli:live_grasp_viser"
 
 [project.optional-dependencies]
 sim = ["mujoco>=3,<4"]
