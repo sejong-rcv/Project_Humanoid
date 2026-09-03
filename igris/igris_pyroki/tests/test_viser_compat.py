@@ -16,6 +16,19 @@ class _LegacyViserUrdf:
 
 
 class ViserCompatibilityTest(unittest.TestCase):
+    def test_resolve_viser_port_rejects_out_of_range_values(self) -> None:
+        from igris_pyroki.gui._viser_compat import resolve_viser_port
+
+        for value in (-1, 65536):
+            with self.subTest(value=value):
+                with self.assertRaisesRegex(ValueError, "port"):
+                    resolve_viser_port(value)
+
+    def test_resolve_viser_port_preserves_explicit_port(self) -> None:
+        from igris_pyroki.gui._viser_compat import resolve_viser_port
+
+        self.assertEqual(resolve_viser_port(8090), 8090)
+
     def test_rgba_is_split_into_legacy_rgb_and_mesh_opacity(self) -> None:
         from igris_pyroki.gui._viser_compat import viser_urdf_with_rgba
 

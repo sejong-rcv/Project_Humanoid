@@ -11,8 +11,10 @@ import numpy as np
 from igris_pyroki.configuration import RobotConfiguration
 from igris_pyroki.constants import ARM_SDK_INDICES, FIXED_SDK_INDICES
 from igris_pyroki.geometry import Pose
-from igris_pyroki.gui._viser_compat import viser_urdf_with_rgba
-from igris_pyroki.gui.gmr_replay import _port
+from igris_pyroki.gui._viser_compat import (
+    resolve_viser_port,
+    viser_urdf_with_rgba,
+)
 from igris_pyroki.result import IKResult
 from igris_pyroki.robot import (
     BimanualMotionController,
@@ -64,7 +66,7 @@ class RealRobotViewer:
         self.plan_position_residual_m = float(plan_position_residual_m)
         self.plan_orientation_residual_rad = float(plan_orientation_residual_rad)
         self.workspace = FixedWaistWorkspace.igris_default()
-        self.port = _port(port)
+        self.port = resolve_viser_port(port)
         self.url = f"http://localhost:{self.port}"
         self.close_requested = False
         self._closed = False

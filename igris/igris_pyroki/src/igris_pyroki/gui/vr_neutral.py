@@ -5,8 +5,10 @@ from __future__ import annotations
 from typing import Any
 
 from igris_pyroki.configuration import RobotConfiguration
-from igris_pyroki.gui._viser_compat import viser_urdf_with_rgba
-from igris_pyroki.gui.gmr_replay import _port
+from igris_pyroki.gui._viser_compat import (
+    resolve_viser_port,
+    viser_urdf_with_rgba,
+)
 from igris_pyroki.realtime.teleop import VRTeleopState
 from igris_pyroki.realtime.tracker_packet import TrackerRole
 from igris_pyroki.solver import BimanualIK, load_pyroki_urdf
@@ -50,7 +52,7 @@ class VRNeutralViewer:
                 raise ValueError(f"session must provide {name}()")
         self.ik = ik
         self.session = session
-        self.port = _port(port)
+        self.port = resolve_viser_port(port)
         self.url = f"http://localhost:{self.port}"
         self.close_requested = False
         self._closed = False
