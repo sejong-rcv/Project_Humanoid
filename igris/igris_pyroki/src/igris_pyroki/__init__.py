@@ -54,7 +54,7 @@ if TYPE_CHECKING:
         VirtualObjectLock,
         VrControllerSample,
     )
-    from igris_pyroki.gmr import GmrTrajectory, GmrUpperBodyReplay
+    from igris_pyroki.gmr import GmrTrajectory
     from igris_pyroki.solver import (
         BimanualIK,
         RealtimeBimanualIK,
@@ -121,7 +121,6 @@ __all__ = [
     "RigidBimanualGrasp",
     "SolverConfig",
     "GmrTrajectory",
-    "GmrUpperBodyReplay",
     "UpperBodyDiagnostics",
     "UpperBodyIK",
     "RealtimeUpperBodyIK",
@@ -357,11 +356,8 @@ def __getattr__(name: str) -> Any:
             "UpperBodyIK": UpperBodyIK,
             "UpperBodySolverConfig": UpperBodySolverConfig,
         }[name]
-    if name in {"GmrTrajectory", "GmrUpperBodyReplay"}:
-        from igris_pyroki.gmr import GmrTrajectory, GmrUpperBodyReplay
+    if name == "GmrTrajectory":
+        from igris_pyroki.gmr import GmrTrajectory
 
-        return {
-            "GmrTrajectory": GmrTrajectory,
-            "GmrUpperBodyReplay": GmrUpperBodyReplay,
-        }[name]
+        return GmrTrajectory
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

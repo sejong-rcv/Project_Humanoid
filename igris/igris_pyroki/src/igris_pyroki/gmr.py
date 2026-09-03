@@ -1,4 +1,4 @@
-"""Validated GMR trajectory loading and three-pose upper-body replay."""
+"""Validated GMR trajectory loading for the virtual tracker bridge."""
 
 from __future__ import annotations
 
@@ -6,16 +6,12 @@ from dataclasses import dataclass
 import math
 from pathlib import Path
 import pickle
-from collections.abc import Callable
 from typing import Mapping
 
 import numpy as np
 
 from igris_pyroki.configuration import RobotConfiguration
-from igris_pyroki.constants import UPPER_BODY_SDK_INDICES
-from igris_pyroki.geometry import Pose, UpperBodyPoses
-from igris_pyroki.result import UpperBodyIKResult
-from igris_pyroki.upper_body import UpperBodyIK
+from igris_pyroki.geometry import Pose
 
 
 def _array(value: object, shape_tail: tuple[int, ...], label: str) -> np.ndarray:
@@ -104,49 +100,3 @@ class GmrTrajectory:
     def root_pose(self, frame: int) -> Pose:
         index = self._index(frame)
         return Pose(self.root_pos[index], self.root_rot[index])
-
-
-class GmrUpperBodyReplay:
-    """Reconstruct GMR upper-body motion through the live three-pose API."""
-
-    def __init__(self, ik: UpperBodyIK, trajectory: GmrTrajectory) -> None:
-        if not isinstance(ik, UpperBodyIK):
-            raise ValueError("ik must be an UpperBodyIK")
-        if not isinstance(trajectory, GmrTrajectory):
-            raise ValueError("trajectory must be a GmrTrajectory")
-        self.ik = ik
-        self.trajectory = trajectory
-        self._last_configuration = ik.default_configuration()
-
-    def reset(self) -> None:
-        self._last_configuration = self.ik.default_configuration()
-        self.ik.reset()
-
-    def targets(self, frame: int) -> UpperBodyPoses:
-        return self.ik.forward(self.trajectory.configuration(frame))
-
-    def seed(self, frame: int) -> RobotConfiguration:
-        reference = self.trajectory.configuration(frame).q_sdk.copy()
-        reference[UPPER_BODY_SDK_INDICES] = self._last_configuration.q_sdk[
-            UPPER_BODY_SDK_INDICES
-        ]
-        return RobotConfiguration.from_sdk(reference)
-
-    def solve_frame(self, frame: int) -> UpperBodyIKResult:
-        result = self.ik.solve(self.seed(frame), self.targets(frame))
-        if result.success:
-            self._last_configuration = result.configuration
-        return result
-
-    def solve_all(
-        self,
-        progress: Callable[[int, int], None] | None = None,
-    ) -> tuple[UpperBodyIKResult, ...]:
-        """Precompute all IK frames for deterministic recorded-rate playback."""
-        self.reset()
-        results: list[UpperBodyIKResult] = []
-        for frame in range(self.trajectory.frame_count):
-            results.append(self.solve_frame(frame))
-            if progress is not None:
-                progress(frame + 1, self.trajectory.frame_count)
-        return tuple(results)

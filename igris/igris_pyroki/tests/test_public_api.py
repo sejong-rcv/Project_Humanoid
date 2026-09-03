@@ -58,7 +58,6 @@ class PublicApiTest(unittest.TestCase):
             "RigidBimanualGrasp",
             "SolverConfig",
             "GmrTrajectory",
-            "GmrUpperBodyReplay",
             "UpperBodyDiagnostics",
             "RealtimeUpperBodyIK",
             "RealtimeUpperBodySolverConfig",

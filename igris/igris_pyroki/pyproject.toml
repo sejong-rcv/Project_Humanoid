@@ -15,25 +15,17 @@ dependencies = [
 ]
 
 [project.scripts]
-igris-gmr-viser = "igris_pyroki.cli:gmr_viser"
-igris-gmr-mujoco = "igris_pyroki.cli:gmr_mujoco"
-igris-gmr-video = "igris_pyroki.cli:gmr_video"
-igris-gmr-comparison-video = "igris_pyroki.cli:gmr_comparison_video"
-igris-gmr-reference-video = "igris_pyroki.cli:gmr_reference_video"
-igris-vr-realtime-benchmark = "igris_pyroki.cli:vr_realtime_benchmark"
 igris-real-viser = "igris_pyroki.cli:real_robot_viser"
 igris-real-preflight = "igris_pyroki.cli:real_robot_preflight"
 igris-vr-virtual-bridge = "igris_pyroki.cli:vr_virtual_bridge"
 igris-vr-neutral-viser = "igris_pyroki.cli:vr_neutral_viser"
-igris-waist-assisted-viser = "igris_pyroki.cli:waist_assisted_viser"
-igris-object-teleop-viser = "igris_pyroki.cli:object_teleop_viser"
 igris-live-grasp-viser = "igris_pyroki.cli:live_grasp_viser"
 
 [project.optional-dependencies]
 sim = ["mujoco>=3,<4"]
 robot = ["viser>=1.1.0,<2"]
 vr = ["viser>=1.1.0,<2", "pyzmq>=26,<28"]
-dev = ["build>=1.2", "pytest>=8"]
+dev = ["pytest>=8"]
 
 [tool.setuptools]
 package-dir = {"" = "src"}
