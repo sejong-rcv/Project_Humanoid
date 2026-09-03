@@ -24,7 +24,7 @@ namespace PassthroughCameraSamples.HmdIgrisTrajectory
         private const float EeAxisLengthMeters = 0.14f;
 
         [SerializeField] private TextAsset m_jointTrajectoryAsset;
-        [SerializeField] private float m_headWorldDownOffsetMeters = 0.30f;
+        [SerializeField] private float m_pelvisWorldHeightMeters = 0.86f;
         [SerializeField] private string m_umiCalibrationDirectoryName = "UMICalibrationCaptures";
         [SerializeField] private string m_zmqBindAddress = "tcp://*:5557";
         [SerializeField] private float m_zmqPublishRateHz = 30f;
@@ -162,7 +162,7 @@ namespace PassthroughCameraSamples.HmdIgrisTrajectory
             m_ready = true;
             Debug.Log(
                 $"HmdIgrisTrajectory ready: {fkStatus}, " +
-                $"head target=HMD world -Y {m_headWorldDownOffsetMeters:F3} m, " +
+                $"pelvis world Y={m_pelvisWorldHeightMeters:F3} m, " +
                 $"robot base fixed, {publisherStatus}");
             UpdateStatusText();
         }
@@ -219,10 +219,9 @@ namespace PassthroughCameraSamples.HmdIgrisTrajectory
         {
             var worldPelvisRotation = Quaternion.Euler(0f, m_head.eulerAngles.y, 0f);
             var pelvisToHead = RelativePose(m_robotPelvis, m_robotHead);
-            var worldHeadTarget = m_head.position + Vector3.down * m_headWorldDownOffsetMeters;
-            var worldPelvis = new PoseValue(
-                worldHeadTarget - worldPelvisRotation * pelvisToHead.position,
-                worldPelvisRotation);
+            var worldPelvisPosition = m_head.position - worldPelvisRotation * pelvisToHead.position;
+            worldPelvisPosition.y = m_pelvisWorldHeightMeters;
+            var worldPelvis = new PoseValue(worldPelvisPosition, worldPelvisRotation);
             var worldRoot = PoseValue.Compose(worldPelvis, PoseValue.Inverse(m_rootToPelvis));
             m_robotRoot.SetPositionAndRotation(worldRoot.position, worldRoot.rotation);
             m_zmqRobotBasePose = new PoseValue(m_robotBase.position, m_robotBase.rotation);

@@ -86756,7 +86756,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   m_jointTrajectoryAsset: {fileID: 0}
-  m_headWorldDownOffsetMeters: 0.3
+  m_pelvisWorldHeightMeters: 0.86
   m_umiCalibrationDirectoryName: UMICalibrationCaptures
   m_zmqBindAddress: tcp://*:5557
   m_zmqPublishRateHz: 30
