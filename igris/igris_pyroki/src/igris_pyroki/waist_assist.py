@@ -15,7 +15,7 @@ from igris_pyroki.configuration import RobotConfiguration
 from igris_pyroki.constants import ARM_SDK_INDICES, UPPER_BODY_FIXED_SDK_INDICES
 from igris_pyroki.geometry import HandPoses, Pose
 from igris_pyroki.result import WaistAssistDiagnostics, WaistAssistIKResult
-from igris_pyroki.realtime.source import slerp_wxyz
+from igris_pyroki._rigid import slerp_wxyz
 from igris_pyroki.realtime.transforms import quaternion_multiply, rotate_vector
 from igris_pyroki.upper_body import (
     RealtimeUpperBodySolverConfig,

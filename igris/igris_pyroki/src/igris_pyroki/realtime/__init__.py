@@ -1,15 +1,9 @@
-"""Read-only realtime tracker replay and asynchronous IK utilities."""
+"""Realtime tracker, neutral mapping, and asynchronous IK utilities."""
 
-from igris_pyroki.realtime.source import GmrTrackerSource, slerp_wxyz
 from igris_pyroki.realtime.types import TrackerSample
 from igris_pyroki.realtime.mailbox import LatestSampleMailbox
 from igris_pyroki.realtime.metrics import RealtimeMetricsSnapshot
 from igris_pyroki.realtime.session import RealtimeIKSession
-from igris_pyroki.realtime.benchmark import (
-    BenchmarkConfig,
-    impair_sample,
-    run_gmr_realtime_benchmark,
-)
 from igris_pyroki.realtime.tracker_packet import (
     TrackedPose,
     TrackerPacket,
@@ -51,11 +45,9 @@ from igris_pyroki.realtime.teleop import (
 from igris_pyroki.realtime.teleop_log import VRTeleopPaths, VRTeleopRecorder
 
 __all__ = [
-    "GmrTrackerSource",
     "GeneratedTarget",
     "FixedWaistUpperBodyAdapter",
     "SDK_GUI_HOME_Q",
-    "BenchmarkConfig",
     "LatestSampleMailbox",
     "MountConfiguration",
     "NeutralMapResult",
@@ -84,8 +76,5 @@ __all__ = [
     "decode_tracker_packet",
     "encode_tracker_packet",
     "inverse_pose",
-    "impair_sample",
-    "run_gmr_realtime_benchmark",
     "relative_pose",
-    "slerp_wxyz",
 ]

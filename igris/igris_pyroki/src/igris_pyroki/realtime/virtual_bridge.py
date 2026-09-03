@@ -11,7 +11,7 @@ from typing import Callable, Protocol
 from igris_pyroki.configuration import RobotConfiguration
 from igris_pyroki.geometry import Pose, UpperBodyPoses
 from igris_pyroki.gmr import GmrTrajectory
-from igris_pyroki.realtime.source import slerp_wxyz
+from igris_pyroki._rigid import slerp_wxyz
 from igris_pyroki.realtime.tracker_packet import (
     TrackedPose,
     TrackerPacket,

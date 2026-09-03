@@ -22,7 +22,6 @@ igris-vr-neutral-viser = "igris_pyroki.cli:vr_neutral_viser"
 igris-live-grasp-viser = "igris_pyroki.cli:live_grasp_viser"
 
 [project.optional-dependencies]
-sim = ["mujoco>=3,<4"]
 robot = ["viser>=1.1.0,<2"]
 vr = ["viser>=1.1.0,<2", "pyzmq>=26,<28"]
 dev = ["pytest>=8"]
