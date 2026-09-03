@@ -45,7 +45,7 @@ def _receive() -> TrackerReceive:
             role,
             role.value,
             True,
-            BimanualIKViewerTest.ik.forward_upper_body(
+            VRNeutralViewerTest.ik.forward_upper_body(
                 RobotConfiguration.from_sdk(SDK_GUI_HOME_Q)
             ).torso,
         )
@@ -96,7 +96,7 @@ class FakeSession:
         self.close_count += 1
 
 
-class BimanualIKViewerTest(unittest.TestCase):
+class VRNeutralViewerTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.ik = BimanualIK()
