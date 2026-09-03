@@ -27,15 +27,15 @@ HAND_JOINT_NAMES = (
     "r_hand_dof_joint_mcp",
     "r_hand_dof_joint_dip",
 )
-# The manufacturer calls this thumb actuator the thumb DIP.  The supplied
-# RCV URDF names it ``*_hand_dof_joint_mcp_thumb`` (indices 1 and 5 here).
+# Calibrated fully extended thumb pose.  In the supplied RCV URDF this
+# actuator is ``*_hand_dof_joint_cmc`` (indices 0 and 4 here).
 DEFAULT_HAND_Q = (
-    0.0,
     math.radians(-48.0),
     0.0,
     0.0,
     0.0,
     math.radians(-48.0),
+    0.0,
     0.0,
     0.0,
 )

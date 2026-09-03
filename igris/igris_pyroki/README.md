@@ -195,9 +195,10 @@ igris-live-grasp-viser \
 - local `+X`: 손가락 진행축과 DIP hinge axis로 구성한 안쪽 palm normal
 - thumb `1-1`/`1-3`: 현재 contact frame 계산에 사용하지 않음
 
-현재 시뮬레이션 hand neutral은 비엄지 관절과 CMC를 0 rad에 두고,
+현재 시뮬레이션 hand neutral은 나머지 hand joint를 0 rad에 두고,
 제조사에서 엄지 DIP로 부르는 양쪽 엄지 관절을 `-48 deg`로 편 자세다.
-URDF 상 해당 joint name은 `l/r_hand_dof_joint_mcp_thumb`이다. 실제 gripper의
+URDF 상 현재 캘리브레이션을 적용한 joint name은
+`l/r_hand_dof_joint_cmc`이다. 실제 gripper의
 clamp-ready joint pose와 실제 접촉 중심을 측정하면
 동일 `rcv_friction_clamp_frames(robot, q)` 경계에 해당 `q`를 넣어 다시
 캘리브레이션한다.

@@ -20,10 +20,10 @@ class JointMapTest(unittest.TestCase):
         np.testing.assert_allclose(
             q_pyroki[mapping.hand_to_pyroki_indices], default_hand
         )
-        self.assertAlmostEqual(default_hand[1], np.deg2rad(-48.0))
-        self.assertAlmostEqual(default_hand[5], np.deg2rad(-48.0))
+        self.assertAlmostEqual(default_hand[0], np.deg2rad(-48.0))
+        self.assertAlmostEqual(default_hand[4], np.deg2rad(-48.0))
         np.testing.assert_array_equal(
-            default_hand[[0, 2, 3, 4, 6, 7]], np.zeros(6)
+            default_hand[[1, 2, 3, 5, 6, 7]], np.zeros(6)
         )
 
     def test_round_trip_changes_only_arms_with_reordered_pyroki_names(self) -> None:
