@@ -1,0 +1,732 @@
+# igris-ik
+
+> 폴더 이름은 `igris_curobo`(cuRobo 백엔드), 파이썬 패키지·CLI 이름은 `igris_ik` 다. 원본 PyRoki 패키지 `igris/igris_pyroki` 는 그대로 두고 여기서 독립적으로 발전시킨다.
+
+
+IGRIS-C RCV 모델의 독립적인 상지 IK 라이브러리다. 백엔드는 cuRobo(GPU)이며 URDF,
+108개 STL, 31축 기본 자세, cuRobo robot YAML을 wheel에 포함한다. `igris_mit_sim`이나
+IGRIS DDS SDK를 import하지 않는다.
+
+한 번의 solve로 **3 keypoint — torso(HMD, 방향만) + 양 손목 6D pose**를 동시에 만족하도록
+waist 3축과 양팔 14축을 푼다(활성 17축). 세 번째 keypoint 는 허리 바로 위의 `torso` 링크이고
+HMD 는 그 방향 센서다. 사람 몸통 길이가 로봇과 달라 **위치는 목표에 넣지 않는다**(가중치 0).
+입력과 출력은 항상 SDK 순서의 전신 31축이고, 하지 12축과 neck 2축은 cuRobo 모델에서
+lock되어 입력 값이 그대로 통과한다. `neck_mode="ik"`(+`third_keypoint="head"`)로 만들면
+neck 2축도 함께 풀어 19축이 된다("세 번째 keypoint" 참조).
+
+이 패키지는 `igris_pyroki`에서 개명되었다. PyRoki(JAX) 백엔드를 쓰던 마지막
+버전은 git 태그 `igris-pyroki-final`에 있다.
+
+## 설치
+
+cuRobo와 torch는 공용 venv에 소스 빌드로 설치되어 있고 PyPI 버전과 호환되지 않는다.
+그 venv 안에서 의존성 해석 없이 설치한다.
+
+```bash
+cd ~/workspace/curobo && source .venv/bin/activate
+uv pip install -e /path/to/igris/igris_curobo --no-deps
+```
+
+`--no-deps`가 필요한 이유는 두 가지다. 이 패키지의 런타임 의존성(numpy, pyyaml,
+yourdfpy, pyzmq)은 이미 그 venv에 있고, 해석을 켜면 pip가 CUDA 빌드 torch 위에 PyPI wheel을
+덮어써 cuRobo를 망가뜨린다. cuRobo/torch는 이 패키지의 `dependencies`에 넣지 않는다.
+
+선택 extras는 venv에 이미 있는 것만 쓰면 된다.
+
+- `sim` — MuJoCo 재생·영상 (`mujoco>=3,<4`)
+- `viz` — Viser 뷰어 (`viser`, `trimesh`)
+- `dev` — `build`, `pytest`
+
+GPU가 필수다. `UpperBodyIK()` 생성은 cuRobo solver 2개를 빌드하므로 수 초가 걸린다.
+단순 `import igris_ik`는 torch/cuRobo/Viser/MuJoCo를 import하지 않는다.
+
+## 사용
+
+`Pose`는 pelvis/base frame 기준 위치(m)와 `wxyz` quaternion이다. `UpperBodyTargets`는
+왼손·오른손 pose와 세 번째 keypoint(`torso` 또는 `head`)를 묶는다. `torso` 를 주지 않으면
+`head` 의 **방향**을 목 lock 회전만큼 되돌려 torso 목표로 쓴다(목이 잠겨 있어 두 frame 은
+고정 회전만큼만 다르다).
+
+```python
+from igris_ik import IKConfig, UpperBodyIK, UpperBodyTargets
+
+ik = UpperBodyIK(IKConfig())
+q_sdk = ik.default_configuration()
+ik.warmup(q_sdk)                      # CUDA graph compile + rest target 고정
+
+targets = ik.forward(q_sdk)           # 현재 자세의 손·머리·torso pose
+result = ik.solve(
+    q_sdk,
+    UpperBodyTargets(
+        left=targets.left.translated([0.0, 0.02, 0.0]),
+        right=targets.right,
+        torso=targets.torso,          # 방향만 목표. head=targets.head 로 줘도 된다
+    ),
+)
+
+command = result.q_sdk                # shape=(31,), 항상 사용 가능한 최선의 해
+print(result.success, result.reasons, result.diagnostics.solve_time_s)
+```
+
+`solve()`는 첫 호출과 `recovery_after_frames`회 연속 실패 뒤에는 다seed global solver를,
+그 외에는 직전 해에서 warm start하는 local solver를 쓴다. local solve는
+`control_dt_s`와 `velocity_limit_rad_s`로 프레임당 관절 변화량이 제한되므로 목표가
+멀면 여러 프레임에 걸쳐 따라간다. `reset()`은 warm start를 버리고 다음 solve를 global로
+되돌린다.
+
+### warmup은 선택이 아니다
+
+cuRobo는 rest(retract) cost의 목표 버퍼를 첫 `solve_pose` 때 0으로 할당하고, 그 버퍼가
+생기기 전에는 패키지 기본 자세를 꽂아 넣을 수 없다. 그래서 각 solver의 **첫 solve
+한 번은 0 rad를 향하는 rest cost로 실행**된다. `warmup(q_sdk)`이 global/local 양쪽에서
+그 한 번씩을 대신 소비하므로, 실시간 loop나 재생 시작 전에 반드시 호출한다.
+`RealtimeIKSession.start()`와 `GmrUpperBodyReplay(...)` 생성자는 내부에서 warmup을 호출하므로,
+실시간 세션·벤치마크·GMR 재생·영상 경로에서는 따로 부르지 않아도 된다.
+
+### 실패의 의미
+
+`solve()`는 예외를 던지지도, 직전 해로 얼어붙지도 않는다. **언제나 찾은 최선의 관절
+구성을 돌려준다.** `success`와 `reasons`는 진단이다.
+
+| reason | 뜻 |
+| --- | --- |
+| `hand_position_residual` | 손 위치 오차 > `max_hand_position_error_m` (기본 8 mm) |
+| `hand_orientation_residual` | 손 자세 오차 > `max_hand_orientation_error_rad` (기본 0.08 rad) |
+| `head_orientation_residual` | 머리 방향 오차 > `max_head_orientation_error_rad` (기본 0.087 rad) |
+| `self_collision` | cuRobo 자기충돌 검사 실패 (`collision_free=False`) |
+
+`IKDiagnostics`는 `solve_time_s`, 좌우 위치·자세 오차, `head_orientation_error_rad`,
+그리고 이번 프레임이 global solver였는지(`used_global`)를 담는다. torso 오차 항목과
+충돌 거리 값은 없다. 충돌은 `collision_free`/`reasons`로만 보고한다.
+
+호출 측은 실패를 명령 차단이 아니라 품질 신호로 다뤄야 한다. 실시간 세션도 매 샘플
+명령을 내보내고 실패는 지표로만 센다.
+
+### 경고: global 복구 프레임의 관절 점프 (알려진 한계)
+
+`diagnostics.used_global=True` 인 프레임 — 첫 solve, `reset()` 직후, 그리고
+`recovery_after_frames` 회 연속 실패 뒤의 복구 — 은 직전 해에서 warm start 하지 않고 속도
+정규화도 받지 않는다(global solver 는 `optimization_dt=None`, `lbfgs_ik.yml` 의 정규화 항 0).
+따라서 그 한 프레임의 `|Δq|` 에는 **상한이 없다**. 아래 측정 결과의 튜닝 전 실행에서 실제로
+프레임당 최대 0.672 rad 가 나왔다(같은 실행 p95 는 0.062 rad).
+
+실기를 구동하는 호출 측은 이 프레임을 그대로 명령으로 내보내면 안 된다. `used_global` 을
+보고 ramp/slew limit 를 걸거나, `recovery_after_frames=0` 으로 스트림 중 복구를 끄고
+`reset()` 을 부른 시점에만 global 이 돌게 해야 한다. 후속 작업은 global 복구에도 속도 제한을
+넣는 것이다.
+
+### waist 정책
+
+waist는 기본적으로 IK가 함께 푼다(`waist_mode="ik"`). 가동역은 **SDK(URDF) 한계에서 2°
+마진**만 뺀 값으로 URDF를 패치한다(2026-09-03 변경).
+
+| 관절 | 기본 한계 | URDF 한계 |
+| --- | --- | --- |
+| `waist_yaw` | ±88° | ±90° |
+| `waist_pitch` | −48° … +14.5° | −50° … +16.5° |
+| `waist_roll` | ±16° | ±18° |
+
+옛 기본값(yaw ±45°, pitch −20…+10°, roll ±8°)은 목이 고정된 기본 모드에서 너무 좁았다.
+몸통 yaw 1.0 rad 입력에서 허리가 0.77 rad에 포화해 손 오차 6.8 mm·팔 비틀림 0.475 rad가
+남았고, ±88°에서는 허리 0.99 rad·팔 0.085 rad가 된다. sim WALK_LOW에서 허리 yaw ±1.0 rad
+스윕은 균형·추종 모두 정상이었다(팔 든 채 z 0.866→0.863).
+
+`null_space_weight`가 몸통 회전을 waist yaw로 보내는 배분을 결정한다(yaw 0.1로 가장
+무르고, pitch/roll은 기본 `neck_mode="fixed"`에서 0.2, `"ik"`에서 1.0이다). waist를 아예
+움직이지 않으려면 `IKConfig(waist_mode="fixed")`로 만든다. 이때 waist 3축은 cuRobo
+모델에서 lock되어 입력 값이 비트 단위로 보존되고, 활성 관절은 팔 14축(neck까지 풀면
+16축)이 된다.
+
+### 세 번째 keypoint
+
+`third_keypoint`가 HMD 방향을 어느 링크에 걸지 정하고, `neck_mode`가 목을 풀지 정한다.
+
+| `third_keypoint` / `neck_mode` | 활성 관절 | 방향 목표 | 진단 `head_orientation_error_rad` |
+| --- | --- | --- | --- |
+| `"torso"` / `"fixed"` (기본) | 17 = waist 3 + 팔 14 | `torso` 방향 전체, roll 포함 (`torso_axes_weight` `(0,0,0,1,1,1)`, head 는 0) | 두 **torso** frame 사이 전체 각도 |
+| `"head"` / `"fixed"` | 17 | `head` 방향 전체, roll 포함 `(0,0,0,1,1,1)` | 두 머리 frame 사이 전체 각도 |
+| `"head"` / `"ik"` | 19 = + neck 2 | `head` yaw/pitch만 `(0,0,0,0,1,1)` | 두 frame 전방(+x) 축 사이 각도 |
+
+`third_keypoint="torso"`는 `neck_mode="fixed"`에서만 쓸 수 있다(`ValueError`). 목이 풀리면
+머리가 몸통과 따로 돌아 HMD 방향 하나가 둘을 대신할 수 없기 때문이다. 진단 필드 이름은
+`head_orientation_error_rad` 그대로지만 기본 모드에서 재는 대상은 **torso** 다.
+
+기본 `neck_mode="fixed"`는 `neck_yaw`/`neck_pitch`를 패키지 기본자세 값으로 lock한다.
+하지와 똑같이 입력 `q_sdk`의 neck 2축이 비트 단위로 통과한다. 목이 고정되면 head 링크가
+torso에 강체로 붙으므로 **HMD 회전 = torso 회전 = waist 3축**이고, `targets.torso` 없이
+`targets.head`만 줘도 된다 — 목 lock 회전(기본자세 목 각도, 실측 1.42°)을 되돌려 torso 목표로
+바꾸므로 `forward()` 의 head 를 그대로 넣으면 같은 자세의 torso 로 정확히 되돌아온다. 위치 3축은 목표에서 빠지고 roll을 포함한 방향 전체를 추종하며, 이
+모드에서는 waist pitch/roll의 null-space 기본 가중치도 1.0 → 0.2로 낮춰 목표와의 다툼에서
+생기는 잔차를 줄인다.
+
+부호는 URDF 축을 따른다. `waist_yaw`는 −z, `waist_roll`은 −x, `waist_pitch`는 −y축
+회전이므로, 머리 목표를 pelvis z로 +30° 돌리면 `waist_yaw`가 −30°(측정 −28.5°) 쪽으로,
+앞으로 숙이면 `waist_pitch`가 음수 쪽으로 간다. 상한은 위 waist 한계 그대로여서 앞으로
+48°(`waist_pitch` −48°)나 좌우 16°(`waist_roll`)를 넘기면 포화하고
+`head_orientation_residual`이 뜬다. 30° 머리 yaw에서 남는 ~2° 방향 잔차는 `waist_yaw`
+null-space(0.1)가 기본 자세 쪽으로 되당기는 몫이다.
+
+**알려진 한계 — 큰 허리 회전에서의 손 편차.** 손 목표는 pelvis frame 기준이므로 허리가
+돌면 팔이 반대로 감아야 하고, 팔이 기본 자세에서 멀어질수록 팔 null-space(rest) 항이
+손을 끌어당기는 정상상태 편차가 커진다. 손을 pelvis frame에 고정한 채 머리만 돌려
+측정하면 yaw 15°에서 최대 5.8 mm, 25°에서 11 mm, 30°에서 15 mm로 8 mm 문턱을 넘긴다.
+문턱을 넘으면 매 프레임 실패 → `recovery_after_frames`회 뒤 global 복구 →
+위 "global 복구 프레임의 관절 점프"(측정 0.5 rad)로 이어진다. 손이 몸통과 함께 도는
+실제 텔레옵/재생 입력에서는 팔이 rest 근처에 머무르므로 이 편차가 나타나지 않는다
+(아래 벤치마크 실패 0건). 여유가 필요하면 `neck_mode="ik"`로 되돌리거나 손 목표를
+torso frame 기준으로 만들어 넘기면 된다.
+
+`neck_mode="ik"`(+`third_keypoint="head"`)는 기존 동작이다. 머리는 **방향만, 그중에서도
+yaw/pitch만** 추종한다.
+`head_axes_weight`가 `(0, 0, 0, 0, 1, 1)`이라 위치 3축과 x축 roll은 목표에서 제외되고,
+머리를 x축으로 굴린 목표는 해를 바꾸지 않는다. 진단의 `head_orientation_error_rad`도
+두 머리 frame의 전방(+x) 축 사이 각도이므로 roll에 반응하지 않는다.
+
+`torso_yaw`는 `third_keypoint="head"` 전용 선택 힌트다. 주면 torso frame의 yaw를 그 값으로
+요구하고, 주지 않으면 seed 자세의 현재 torso pose를 그대로 목표로 쓴다. 기본
+`torso_yaw_weight`는 0이므로 힌트를 켜려면 config에서 가중치를 올려야 한다.
+`third_keypoint="torso"`에서는 torso 목표가 `targets.torso`(또는 `targets.head` 방향)이므로
+이 힌트는 **무시된다**.
+
+## 31축 configuration
+
+`RobotConfiguration`은 waist 3, 왼다리 6, 오른다리 6, 왼팔 7, 오른팔 7, neck 2의
+순서다. 이름 기반 입력도 지원한다. 이름 누락·추가, 잘못된 shape, NaN/Inf는
+`ValueError`다.
+
+```python
+result.q_sdk        # (31,) 전신 명령
+result.left_arm_q   # (7,)
+result.right_arm_q  # (7,)
+```
+
+## 워크스페이스 사전 검사
+
+`FixedWaistWorkspace.igris_default()`는 waist를 고정했을 때의 보수적 도달 영역이다.
+어깨 중심 구각(0.14 m … 0.52 m)과 pelvis frame 축 경계의 교집합으로, 최대 반경은
+측정한 어깨→`hand_root` 체인 길이 약 0.514 m에 여유를 더한 값이다. IK를 부르기 전에
+명백히 도달 불가한 목표를 걸러낼 때 쓴다.
+
+## GMR trajectory 재생
+
+GMR pickle에서 `fps`, `root_pos`, `root_rot`, `dof_pos`를 검증해 읽는다. pickle은
+로드 중 코드를 실행할 수 있으므로 신뢰할 수 있는 자체 생성 파일에만 사용해야 한다.
+
+각 GMR frame을 동일 URDF로 FK하여 pelvis 기준 양손·머리 pose를 만들고, `UpperBodyIK`로
+waist·양팔·neck을 다시 푼다. 하지는 해당 GMR frame을 그대로 통과시킨다.
+
+```python
+from igris_ik import GmrTrajectory, GmrUpperBodyReplay, UpperBodyIK
+
+trajectory = GmrTrajectory.load_pickle("igris_teleop_0068.pkl")
+ik = UpperBodyIK()
+replay = GmrUpperBodyReplay(ik, trajectory)   # 생성자가 warmup 을 대신 호출한다
+result = replay.solve_frame(0)
+```
+
+Viser에서는 기록된 world root pose에 GMR reference와 IK 재구성 robot을 겹쳐 표시한다.
+
+```bash
+igris-gmr-viser /path/to/igris_teleop_0068.pkl
+```
+
+MuJoCo에서는 balance controller가 없으므로 pelvis를 고정하고, 30 Hz frame 사이를
+보간한 position-PD로 GMR 하지와 IK 상지를 추종한다.
+
+```bash
+igris-gmr-mujoco /path/to/igris_teleop_0068.pkl
+```
+
+## Standalone Viser ghost
+
+DDS 없이 양손·머리 transform control과 IK ghost만 실행한다.
+
+```bash
+python examples/viser_bimanual.py
+```
+
+## VR 실시간성 benchmark
+
+실제 Pico/DDS/LowCmd를 연결하기 전에 GMR PKL을 기본 90 Hz tracker stream처럼
+wall-clock 재생할 수 있다. 양손·머리 pose는 위치 선형 보간과 quaternion SLERP를
+사용한다. IK는 별도 worker에서 실행되며 mailbox에는 가장 최신 입력 하나만 남으므로,
+solver가 입력보다 느려도 오래된 frame이 누적되지 않는다.
+
+```bash
+igris-vr-realtime-benchmark \
+  /path/to/igris_teleop_0068.pkl \
+  --tracker-hz 90 \
+  --ik-deadline-ms 16.67 \
+  --json-output benchmarks/igris_teleop_0068_90hz.json
+```
+
+노이즈와 통신 이상을 재현하는 옵션도 제공한다.
+
+```bash
+igris-vr-realtime-benchmark motion.pkl \
+  --dropout-probability 0.02 \
+  --jitter-ms 3 \
+  --position-noise-mm 2 \
+  --orientation-noise-deg 1 \
+  --random-seed 7
+```
+
+주요 결과는 solve/sample-age p50·p95·p99·max, source/mailbox drop, deadline miss,
+IK failure와 최대 잔차다. `dropped_samples`는 결함이 아니라 latency 누적을 막기 위해
+의도적으로 폐기된 stale 입력 수다. `--viser`를 주면 같은 replay를 GMR reference와
+latest-only IK ghost로 겹쳐 볼 수 있지만, 같은 프로세스의 CPU를 추가로 쓰므로 성능
+측정은 반드시 `--viser` 없이 실행한다.
+
+## HMD ZMQ 스트림 추종
+
+Quest HMD 앱이 컨트롤러 두 개의 pose 를 ZMQ PUB 로 발행하면(`tcp://*:5557` bind, 30 Hz,
+single-frame UTF-8 JSON), PC 가 구독해서 그대로 상체 IK 로 추종한다.
+
+```json
+{"seq": 1, "t_capture": 1788330000.123456, "t_capture_monotonic_ns": 123456789012345,
+ "ee_frame": "robot_base",
+ "left":  {"pos": [0.35,  0.22, 0.78], "quat": [0, 0, 0, 1]},
+ "right": {"pos": [0.35, -0.22, 0.78], "quat": [0, 0, 0, 1]},
+ "head":  {"pos": [0.0,   0.0,  0.82], "quat": [0, 0, 0, 1]}}
+```
+
+`pos` 는 robot_base(골반) 좌표계 미터, `quat` 는 **xyzw**(내부 `Pose` 는 wxyz 라 파서가
+순서를 바꾼다). `seq` 는 1부터 증가하고, 감소하거나 중복된 메시지는 버리고
+`dropped_out_of_order` 로 센다. 깨졌거나 스키마에 맞지 않는 프레임도 그 tick 만 건너뛰고
+`dropped_malformed` 로 세며 세션은 계속된다(소켓 오류만 예외로 올라온다).
+`left`/`right`/`head` 는 모두 골반(root base) 기준이다. `head`(HMD 포즈)와 `gripper`
+(파싱만 하고 무시)는 선택 필드이고, `head` 는 예전 이름 `hmd` 로도 받는다(둘 다 있으면
+`head` 우선). `ee_frame` 이 `robot_base` 가 아니면 `ValueError` 다.
+
+```bash
+# 터미널 1: HMD 대신 GMR 녹화를 같은 스키마로 발행
+igris-vr-zmq-fake-publisher /path/to/box_pickup.pkl --hz 30 --loop
+
+# 터미널 2: 구독 + IK 추종 (실기에서는 endpoint 를 tcp://<HMD Wi-Fi IP>:5557 로)
+igris-vr-zmq-track tcp://127.0.0.1:5557 --control-hz 30 --duration-s 20 --viser
+```
+
+- `--hand-mapping json|swap`: HMD 앱은 좌우가 교차되어 나올 수 있다. `json` 은 JSON `left`
+  를 로봇 왼손으로, `swap` 은 오른손으로 보낸다. 가짜 퍼블리셔의 `--hand-mapping swap` 과
+  구독기의 `--hand-mapping swap` 을 함께 쓰면 원래대로 돌아온다.
+- `--tcp-offset X Y Z QW QX QY QZ`: 컨트롤러 UMI TCP 에서 `hand_root` 로의 고정 변환.
+  `T_hand_root = T_tcp · offset` 으로 합성한다(기본값 없음 = 항등).
+- 소켓은 `zmq.CONFLATE=1` 이다. 뒤쪽 IK worker 가 이미 최신 하나만 처리하므로, 수신 큐를
+  두면 순간적인 정체가 지연 누적으로 바뀌기만 한다. 정체는 지연 대신 seq 건너뜀으로 나온다.
+- `head` 필드가 오면 **방향만** 쓰고 위치는 고정값을 유지한다. 기본 `--keypoint torso`
+  에서는 그 방향이 `targets.torso`(위치는 기본자세 FK 의 torso 위치)로도 들어가고, 솔버가
+  읽는 것은 이쪽이다. 필드가 아예 없으면 타깃을 기본자세 FK 값으로 **고정**하는데, 이는
+  허리가 중립에 머물고 팔만 추종한다는 뜻이다.
+- `--keypoint head|torso`(기본 `torso`)로 세 번째 keypoint 를 고른다. `--keypoint torso` 는
+  `--neck-mode fixed` 와만 쓸 수 있다(인자 검증에서 거절).
+- `latency_estimate_s` 는 `t_capture`(HMD wall clock)와 로컬 수신 시각의 차이다. 두 기기의
+  시계가 동기돼 있을 때만 의미가 있는 진단값이다.
+- `reference` 는 항상 패키지 기본자세다(스트림에 관절 상태가 없고, 다리·목은 통과만 하면
+  된다). 웜스타트는 솔버 내부에서 유지한다.
+- `--viser` 는 IK ghost 와 좌/우/머리 타깃 프레임, 잔차·solve 시간을 띄운다. GMR reference
+  로봇은 비교할 녹화가 없으므로 표시하지 않는다.
+
+## 로봇 모니터 (실기/sim 상태 동기화 + IK ghost + 양팔 명령)
+
+viser 에서 **측정 자세(불투명)** 와 **IK ghost(반투명 파랑)** 를 겹쳐 보며, 손 타깃을 조금씩 옮겼을 때
+로봇이 어떻게 따라오는지 관찰·기록하는 도구다. 명령은 명시적 토글 뒤 **양팔 14축만** 나가고,
+나머지 17축은 `Arm` 순간의 측정 자세로 홀드한다(`--command-waist` 면 허리 3축도 함께 나간다). 설계는
+`igris/docs/superpowers/specs/2026-09-02-igris-robot-monitor-design.md`.
+
+```
+ 로봇 .183 / igris-sim 컨테이너          DDS 가 되는 환경              cuRobo venv (DDS 없음)
+┌──────────────────────┐           ┌────────────────────┐        ┌─────────────────────────┐
+│ igris_c 컨트롤러     │ lowstate  │ dds_zmq_bridge.py  │ PUB    │ igris-robot-monitor     │
+│  lowstate 400 Hz     ├──DDS─────►│  decimate → JSON   ├─5560──►│  viser 8083             │
+│  lowcmd 수신 50 Hz   │           │  --ns / --cmd-types│ 100 Hz │  측정 로봇 + IK ghost   │
+│                      │◄─DDS──────┤  워치독 200 ms     │◄─5561──┤  양팔 14축 명령 + CSV   │
+└──────────────────────┘ lowcmd    └────────────────────┘ SUB    └─────────────────────────┘
+                         50 Hz       (기본 --cmd-types ros)       50 Hz
+```
+
+브리지는 **DDS 가 되는 환경**에서, 모니터는 **cuRobo venv**(DDS 없음)에서 돈다. 둘을 잇는 것은 ZMQ JSON
+한 프레임이고, 계약은 스펙 §2 에 있다(31축 SDK 순서, `q/dq/tau/mode` + IMU `imu_quat/imu_gyro/imu_acc` 상태
+· `q/dq/kp/kd/kinematic_modes` 명령).
+
+| 상태 프레임 필드 | 내용 |
+|---|---|
+| `q/dq/tau` | 31축 SDK 순서 관절 위치·속도·추정 토크 |
+| `mode`, `t_robot` | robotstate 이름 · 로봇 헤더 시계(없으면 `null`) |
+| `imu_quat` `[4]` | `LowState.imu_state.quaternion` 그대로 — **wxyz**, IMU 사이트의 세계 자세 |
+| `imu_gyro` `[3]`, `imu_acc` `[3]` | 자이로/가속도계 원값(정지 시 가속도 ≈ (−9.8, 0, 0), IMU x 축이 아래) |
+
+IMU 사이트는 base_link(pelvis)에 `quat=(0.7071068, 0, 0.7071068, 0)`(y +90°)로 달려 있어
+`R_base = R(q_imu)·R_y(−π/2)`, 투영 중력 `g_P = R_baseᵀ·(0,0,−1)` 이다(출처: 벤더
+`igris_c_gmt_public/src/modules/state_handler.cpp:22-43`, sim 에서 base_odom 과 대조해 오차 0.01).
+`imu_state.rpy` 는 sim 에서 쓰레기값이라 **전달하지 않는다**. 구버전 브리지에는 이 세 필드가 없고,
+그때 `RobotState.imu_quat` 은 `None` 이다(모니터는 중력 정렬을 끈다).
+
+### 브리지 — sim
+
+```bash
+cd igris/sim_local
+./start_dds_bridge.sh            # docker exec igris-sim, ns=igris_c_001, --cmd-types ros (기본)
+tail -f logs/dds_bridge.log      # lowstate ... Hz  pub ... Hz  lowcmd ... Hz  cmd age ... loop_errors 0
+docker exec igris-sim pkill -f "dds_zmq_bridg[e]"   # 종료
+```
+
+**설계 주기는 상태 PUB 100 Hz(`--state-hz`), lowcmd 50 Hz(`--cmd-hz`)** 다. decimate 가 위상 누적
+(`last += period`)이라 1 ms 루프에서도 주기가 밀리지 않는다 — 옛 `= now` 방식은 매 사이클 1 ms 씩
+늦게 시작해 100 Hz 가 ~91 Hz(실측 94)로 떨어졌다. **실측값은 언제나 `sim_local/logs/dds_bridge.log`
+의 5 초 요약 줄**을 본다(`lowstate / pub / lowcmd / cmd age / malformed / loop_errors`).
+
+컨테이너 IP 는 보통 `172.17.0.2` 이고, 런처가 마지막 줄에 모니터 접속 명령을 그대로 찍어 준다.
+`cyclonedds==11.0.1` / `pyzmq` 는 멱등 설치되므로 컨테이너를 다시 만들어도 된다.
+
+**브리지의 명령 게이트** — 신뢰하는 LAN 에 **동시 발행자 1개(모니터)** 를 전제로 한, 사고 프레임에
+대한 바닥이다(접근 제어가 아니다. 필요하면 `--bind-host` 로 바인드를 좁히거나 방화벽으로 막는다).
+아래 중 하나라도 걸리면 그 프레임은 `malformed` 로 세고 **버려지며, 마지막으로 수용된 명령을 대체하지
+않는다**(= 점프 게이트의 기준은 항상 로봇이 실제로 받은 명령):
+
+- 비유한값(NaN/Inf), 음수 게인, 0/1 이 아닌 `kinematic_modes`
+- **게인 상한**: 축별 `kp/kd` 가 벤더 홀드값(`sim_local/params_sonic_vendor.yaml`) ×1.5 초과.
+  벤더값이 0 인 목 2축은 손목과 같은 45.0/4.5 까지 허용. 모니터 슬라이더 상한이 정확히 이 값이다.
+- **점프 게이트**: 마지막 수용 명령 대비 어느 한 축이라도 `--max-step-rad`(기본 0.3 rad) 초과.
+  기준은 **살아 있는 스트림의** 마지막 수용 명령이다 — 첫 명령, 그리고 **워치독 창(200 ms)을 넘는
+  침묵 뒤의 첫 명령은 면제된다**. 모니터의 `Arm` 은 측정 자세를 슬루 없이 한 번에 홀드 목표로 잡으므로,
+  `Disarm` → 조작자 `mode home` → `Arm` 의 재무장 프레임은 홈−무장 거리만큼 튄다. 이 면제가 없으면 그
+  프레임이 거부되고, 거부된 프레임은 기준이 되지 않으므로 **이후 모든 프레임이 조용히 거부되는 동안
+  워치독이 `mode home` 이전 자세를 50 Hz 로 계속 재발행한다.** 면제 덕에 브리지를 재기동하지 않고
+  재무장할 수 있다.
+
+거부된 프레임은 5 초 요약 줄에 `cmd rejected: <사유>` 로 한 번 찍힌다(누계는 `malformed`).
+
+루프 본문은 `try/except` 로 감싸 한 번의 take/publish 실패가 세션을 끝내지 않는다 — 5 초 요약의
+`loop_errors` 로 센다(Ctrl-C·SIGTERM 은 그대로 종료).
+
+**`--cmd-types ros` 가 기본인 이유**: 2026-09-02 sim 실측에서 네이티브 cyclonedds 타입(hand-rolled
+`simlocal`, IDL `generated`)은 둘 다 컨트롤러 리더의 `DDS_TYPE_CONSISTENCY_ENFORCEMENT`(policy id 24)에
+걸려 `LowCmd: 0.000000 Hz` 였고, `igris_c_sdk/msg/LowCmd` 를 쓰는 ROS 경로만 `LowCmd: 50.000000 Hz` 로
+수용됐다. 상태 수신은 세 경로 모두 400 Hz 로 정상이다(막히는 건 명령 쪽뿐).
+
+### 브리지 — 실기
+
+명령이 ROS 경로라서 브리지는 **rclpy + 빌드된 `igris_c_sdk` ROS 패키지가 있는 환경**에서 띄운다 —
+`igris/igris_c_pixi_env`(pixi ROS 2 env, `igris_c_sdk_public/ros2` 빌드 완료, 타입 해시가 로봇과 일치).
+lerobot venv 에는 rclpy 가 없으므로 그쪽에서는 돌지 않는다.
+
+```bash
+# pixi ROS 2 env 안에서
+python igris/igris_curobo/tools/dds_zmq_bridge.py --ns igris_c_IG17 \
+  --cyclonedds-uri file:///.../cyclonedds.xml     # igris_c_pixi_env/cyclonedds.xml
+```
+
+**첫 명령 전에 리더 매칭을 먼저 확인한다**(스펙 §6):
+
+```bash
+ros2 topic info -v /igris_c_IG17/rt/lowcmd     # 컨트롤러 쪽 Subscription 이 잡히는지
+```
+
+구독자가 0 이거나 QoS 가 incompatible 이면 그대로 두고 원인을 먼저 잡는다. 브리지는 명령을 한 번도
+받지 않은 동안에는 아무것도 발행하지 않으므로, 이 확인 단계에서 로봇으로 나가는 명령은 없다.
+
+### 모니터
+
+```bash
+cd ~/workspace/curobo && source .venv/bin/activate
+igris-robot-monitor --state tcp://172.17.0.2:5560 --cmd tcp://172.17.0.2:5561 \
+  --port 8083 --neck-mode fixed --keypoint torso --slew 1.0 --log-dir ~/igris_monitor_logs \
+  --command-waist            # 선택: 허리 3축도 명령한다
+  # --no-gravity-align       # 선택: 기즈모를 pelvis 프레임 그대로 읽는다(IMU 도입 이전 동작)
+```
+
+- **프레임 규약 — 기즈모는 중력 정렬 프레임 `G`, IK 는 pelvis 프레임 `P`.** walker(WALK_LOW)는 부하에
+  따라 pelvis 를 기울이는데(sim 실측 pitch −1..+6°, roll ±1.7°), 사람이 주는 타깃은 중력 기준이다.
+  그래서 세 기즈모는 `G`(원점 = pelvis 원점, z = 중력 반대, yaw = pelvis 의 yaw)에서 읽고, **솔브
+  직전에** 측정 IMU 로 만든 tilt 회전 `R_PG`(= (0,0,1) 을 `−g_P` 로 보내는 최소 회전)로 `P` 로 돌려
+  IK 에 넣는다(`p_P = R_PG p_G`, `R_P = R_PG R_G`). FK 결과는 반대로 `G` 로 돌려 기즈모에 놓는다.
+  구현은 `src/igris_ik/realtime/gravity.py`, IMU 규약과 출처는 위 상태 프레임 표.
+  viser 에서 바닥 그리드와 기즈모가 `G`, 로봇·ghost 는 `/igris/pelvis` 프레임(`R_GP`) 아래라 실제로
+  기운 만큼 기울어 보인다. 패널 `Pelvis tilt` 가 `pitch/roll` 을 보여 준다.
+  `imu_quat` 이 없으면(구버전 브리지) 항등 변환 + `Last action` 에 `no IMU: gravity align off` 1회.
+  `--no-gravity-align` 은 이 변환을 끄고 기즈모를 `P` 로 읽는다(기울기 표시는 그대로 나온다).
+
+- `--command-waist`: IK 해의 허리 3축(`Waist_Yaw/Roll/Pitch`)을 팔과 같은 슬루 한계로 함께 명령한다.
+  게인은 벤더 홀드값 그대로(660.63/34.67, 230.58/12.10, 121.51/6.08, 슬라이더 대상 아님)이고,
+  추종 오차 게이트에도 허리 3축이 포함된다. 기본은 꺼짐(허리는 `Arm` 스냅샷 홀드).
+  **허리를 IK에 열어 둔 채 명령하지 않으면 ghost 와 실기가 어긋난다(실측 0.22 rad).**
+
+- 세 번째 기즈모는 기본(`--keypoint torso`)에서 **torso 기즈모**다. 잡기 쉽도록 torso 링크 원점
+  +0.30 m(가슴 높이)에 그려지지만 **방향만** 타깃이고, 위치는 무시한 뒤 solve 결과의 torso
+  위치로 되돌려 붙인다. `--keypoint head` 면 예전처럼 head 기즈모다.
+- 버튼: `Sync IK to robot`(타깃 3개를 측정 자세 FK 로 리셋) / `Arm` / `Follow IK` / `STOP` / `Disarm`,
+  체크박스 `Record`(CSV), 슬라이더 `slew_rad_s`(0.1~3.0)와 그룹별 kp/kd(어깨·팔꿈치·손목, 상한 벤더 ×1.5).
+- 패널: 제어 모드/트립, 로봇 모드·상태 Hz·지연·송신 수, 팔 14축 (IK−측정) 오차 max/mean, 손 잔차 mm, 게인·슬루,
+  마지막 액션(거절 사유), `--command-waist` 일 때 허리 (IK−측정) 오차. 헤드리스에서는 같은 이름의 공개 메서드(`arm()`, `follow()`, `stop()`, `disarm()`,
+  `sync_ik_to_robot()`, `set_hand_targets(left, right, third)`, `set_recording()`, `snapshot()`)를
+  그대로 부르면 된다(`set_hand_targets` 의 세 번째 인자는 예전 키워드 `head=` 로도 받는다).
+- CSV: `<log-dir>/<YYYYmmdd_HHMMSS>.csv`, 163열(`t_wall, seq, mode, trip, ik_q_15..28, cmd_q_15..28,
+  q_0..30, dq_0..30, tau_0..30, kp_15..28, kd_15..28, ik_q_0..2, cmd_q_0..2, imu_qw..imu_qz`),
+  명령 주기(50 Hz)로 기록. 허리 6열과 IMU 4열은 **끝에** 붙어 있어 기존 열 순서는 그대로다.
+  `--command-waist` 가 아니면 `ik_q_0..2` 는 `nan`, `cmd_q_0..2` 는 홀드값이고, IMU 가 없으면
+  `imu_q*` 4열이 `nan` 이다(측정 프레임을 나중에 `G` 로 되돌릴 수 있게 남긴다).
+- 패널의 `state Hz` 는 **로봇 lowstate 의 seq 증가율**(sim 400 Hz)이다. ZMQ PUB 자체의 속도(≈95 Hz)는
+  브리지 로그의 `pub` 값을 본다.
+
+### 안전 규칙
+
+1. **이 도구는 컨트롤러 모드를 바꾸지 않는다.** `mode lowwalk/home/hold` 는 항상 조작자가 기존 ctl 로 준다.
+2. **순서는 `Arm` → 그 다음에 조작자가 `mode lowwalk`.** `Arm` 이 먼저 흘러야 WALK_LOW 전환 순간에 명령 공백이
+   없다(컨트롤러는 lowcmd 가 ~0.5 s 끊기면 JOINT_HOLD 로 트립한다).
+3. **`Arm` 은 그 순간의 측정 자세를 31축 홀드 스냅샷으로 잡는다.** 팔 14축은 슬라이더 게인, 나머지 17축은
+   벤더 홀드 게인. HIGH 모드에서 눌러도 로봇은 움직이지 않는다(컨트롤러가 lowcmd 를 세기만 한다).
+4. **`STOP` 은 팔 목표를 "마지막 명령값" 에서 동결한다**(측정값이 아니다 — 되튐 방지). 송신은 계속되므로
+   로봇은 그 자세를 잡고 있는다.
+5. **`Disarm` 은 송신만 멈춘다.** 브리지 워치독이 마지막 명령을 계속 50 Hz 로 재발행하므로 로봇은 홀드를
+   유지한다(실측: `cmd age 55.19s STALE ... lowcmd 49 Hz`). 완전 해제는 조작자가 `mode home`.
+6. **게이트(FOLLOWING → 홀드로 강등, 사유는 패널 `trip`)**: 상태 수신 끊김 > 0.3 s(`state_timeout`),
+   팔 14축(`--command-waist` 면 허리 3축 포함) \|q_cmd − q_meas\| 최대 > 0.5 rad(`tracking_error`), IK `collision_free=False`(`ik_collision`),
+   IK 손 잔차 > 5 cm 가 30 프레임 연속(`ik_residual`), 제어 루프 예외(`loop_error`).
+7. **`Arm` 은 상태 수신이 0.3 s 이내일 때만 수락한다.** 낡은 프레임으로 무장하면 로봇이 이미 떠난 자세를
+   홀드 목표로 잡게 되므로, 거절하고 패널 `Last action` 에 `state stale: age ... s` 를 띄운다(DISARMED 유지).
+   측정 자세가 관절 한계를 0.05 rad 넘게 벗어나도 거절한다 — 클램프하면 지금 위치에서 튀는 명령이 된다.
+8. **동시에 모니터 하나만 브리지에 연결한다.** 명령 소켓은 인증이 없고 ZMQ SUB 는 모든 발행자를 섞어
+   받으므로, 모니터 둘이면 서로 다른 의도가 한 PD 루프에 번갈아 들어간다. 브리지 게이트는 *사고* 프레임에
+   대한 바닥이지 접근 제어가 아니다. 붙기 전에 다른 모니터가 떠 있지 않은지 확인한다.
+9. **모드는 `mode lowwalk`(`LOW_LEVEL_WALKMODE_ON`, robotstate `ROBOT_STATE_WALK_LOW`)다. `mode low` 가 아니다.**
+   이 도구의 홀드는 정적 관절 홀드라 균형을 잡지 못한다. `mode low`(`LOW_LEVEL_JOINT_CONTROL`, 순수 PD)는
+   바닥에 선 로봇을 2 s 안에 주저앉히고, `mode lowwalk` 는 컨트롤러 내부 기립 정책이 다리를 잡은 채 외부
+   lowcmd 를 팔에 통과시킨다 — 아래 두 실측 참조. `mode walk`(`WALKMODE_ON`)는 또 다른 모드다.
+
+### 실기 사전 점검 체크리스트
+
+한 단계라도 어긋나면 **다음 단계로 넘어가지 말고 원인을 먼저 잡는다.** 1~3 은 로봇으로 나가는 명령이
+전혀 없는 구간이다(브리지는 첫 명령을 받기 전까지 아무것도 발행하지 않는다).
+
+1. **로봇 거치/균형 확인.** 겐트리·스탠드에 매달았거나 `mode lowwalk` 의 내부 기립 정책이 실기에서도
+   다리를 잡는지 먼저 확인한다(sim 실측만 있음). 이 도구의 홀드는 정적 관절 홀드라 균형을 잡지 못한다
+   (아래 sim 실측: `mode low` 에서 주저앉음).
+2. **pixi ROS 2 env 에서 브리지 기동** → `ros2 topic info -v /igris_c_IG17/rt/lowcmd` 로 컨트롤러
+   Subscription 이 잡히는지(리더 매칭) 확인. 구독자 0 이거나 QoS incompatible 이면 여기서 멈춘다.
+3. **브리지 상태 수신 확인.** 로그 요약에 `lowstate ... Hz  pub ... Hz  malformed 0  loop_errors 0`,
+   `cmd age never` — 상태는 들어오는데 명령은 아직 없는 상태여야 한다.
+4. **모니터 `Sync` → `Arm`(홀드).** `Arm` 은 상태 나이 0.3 s 이내에서만 수락된다. 패널이 `ARMED`,
+   `sent` 가 올라가고 컨트롤러 로그에 `LowCmd: 50 Hz` 가 보이는지 확인.
+5. **조작자가 `mode lowwalk`.** 순서를 뒤집지 않는다 — `Arm` 이 먼저 흘러야 전환 순간에 명령 공백이 없다.
+6. **`Follow IK`, 슬루 0.5 rad/s, 손 타깃은 ±3 cm 씩.** 한 번에 한 손만, 트립(`trip`) 없이 수렴하는지
+   보고 다음 이동으로 넘어간다.
+7. **끝낼 때 `STOP` → 조작자 `mode home`.** `STOP` 은 마지막 명령값에서 동결(송신 계속), 완전 해제는
+   `mode home` 이다. 브리지 종료는 그 다음.
+
+### 첫 실기 권장값
+
+- `--slew 0.5`(rad/s), 손 타깃은 **±3 cm 씩**. 전신 IK 라 한 손만 옮겨도 반대 팔의 null-space 해가 따라
+  바뀐다(sim 실측: 왼손 5 cm 에 오른팔 0.0576 rad).
+- 게인은 벤더값에서 시작(어깨·팔꿈치 kp 121.51 / kd 6.078, 손목 30 / 3). 슬라이더 상한은 벤더 ×1.5 이고
+  변경은 0.5 s 램프다.
+- 큰 점프를 주면 warm-start local solve 가 실패해 글로벌 재시도(≈12 ms)로 넘어간다. 그래도 실패하면
+  `ik_collision` 으로 홀드에 떨어지는 것이 설계 동작이다 — 도달 불가 영역으로 gizmo 를 끌지 말 것.
+
+### sim 종단 실측 (2026-09-02, `igris-sim` / `igris_c_001`)
+
+브리지(컨테이너) + 모니터(호스트 8083, 슬루 1.0, 벤더 게인) 헤드리스 실행.
+
+| 단계 | 실측 | 판정 |
+|---|---|---|
+| 브리지 | `lowstate 401 Hz  pub 94 Hz  malformed 0` (pub 은 위상 누적 수정 전 값, 현재 설계 100 Hz) | OK |
+| 상태 수신 | `age 13.6 ms`, robot_mode `ROBOT_STATE_HIGH_MOTION_STANDBY`, IK 손 잔차 0.33 mm | OK |
+| `Arm`(HIGH 모드) | 6 s / 명령 300건, `sim.log [HIGH_LEVEL_MODE] LowCmd: 50.000000 Hz`, base z 0.8839 불변 | OK |
+| `mode low` 후 10 s | z = 0.7094, 0.0484, 0.0484, 0.0483 ×7 (**zmin 0.0483**) | **FAIL** |
+| `Follow IK` + 왼손 x +5 cm | IK success·collision_free, 손 잔차 3.76 mm, IK 단계 왼팔 0.1554 rad | OK |
+| 명령 수렴(왼팔 명령 → IK 해 0.01 rad 이내) | **0.145 s** (슬루 예측 0.1441 rad ÷ 1.0 rad/s = 0.144 s) | OK |
+| 정상상태 \|명령 − 측정\| (팔 14축) | **max 0.0128 rad (0.73°) / mean 0.0022 rad**, 이동 중 최대 지연 0.1056 rad | OK |
+| 게이트 | `last_trip=None`, `loop_error=None` (트립 없음) | OK |
+| `STOP` | 2.6 s 동안 명령 열 변화 **0.000000 rad**(130행), 모드 ARMED / trip `manual` | OK |
+| `mode home` → `Disarm` | `[HIGH_LEVEL_MODE]` 복귀, DISARMED, CSV 2179행 = 50.0 Hz × 43.6 s | OK |
+
+**`mode low` 에서 넘어진 것은 모니터·브리지·게인 문제가 아니다.** 컨트롤러는 우리 목표를 그대로 받았고
+(`SlowStartModule ... maxQDelta 0.011 rad, errorJoints: []`, `LowCmd: 50 Hz`), 같은 결과가 이미
+`igris/sim_local/logs/spike_hold.json` 에 기록돼 있다(`command_path_ok=true, hold_standing=false,
+z_min=0.0459`, note: *open-loop joint hold does not balance the humanoid*). `sim_local/bringup.sh` 도
+`mode low` 를 "정책에 인계" 로 정의한다 — LOW 모드에는 HIGH 모드의 `GravityCompensationModule` 이 없어서
+벤더 게인(무릎 kp 118.4, 발목 93.4/77.6)으로는 중력 부하를 지탱하지 못하고 다리가 주저앉는다.
+게인을 벤더값 밖으로 올리는 것은 검증이 아니라 튜닝이므로 하지 않았다.
+
+따라서 위 추종 수치(수렴·정상상태 오차)는 **넘어진 뒤 바닥에서 다시 `Arm` → `Sync IK to robot` 으로
+정지 상태를 만든 뒤** 잰 값이다. 좌팔 정상상태 오차(0.0128 rad)가 우팔(0.0026 rad)의 5배인 것은 접촉
+하중일 가능성이 크다. 수렴 시간은 슬루 한계에만 걸리므로 자세와 무관하다. **서 있는 자세의 추종 수치는
+균형 정책이 다리를 잡아 주는 구성에서 다시 재야 한다.** 절차 원본과 전체 수치는
+`.superpowers/sdd/2026-09-02-igris-robot-monitor/task-5-report.md`.
+
+### sim 실측 2 (2026-09-03) — 답은 `mode lowwalk`
+
+SDK 의 `LOW_LEVEL_WALKMODE_ON`(#6, `ctl.sh mode lowwalk` 로 추가)은 컨트롤러 **내부 기립 정책**이 다리를
+잡으면서 외부 `rt/lowcmd` 를 통과시킨다. 서 있는 로봇(HIGH_MOTION_STANDBY)에서 브리지만 띄운 채 실측:
+
+| 단계 | 실측 | 판정 |
+|---|---|---|
+| `mode lowwalk`, 외부 명령 없음 9 s | robotstate `ROBOT_STATE_WALK_LOW`, 왼쪽 hip pitch −0.38 rad 안정, base z **0.869** | OK |
+| 브리지로 31축 벤더 홀드 3 s | 팔 오차 0.001 rad, 왼쪽 hip pitch −0.38 → −0.33(다리 홀드와 내부 정책의 약한 간섭), z 0.861 | OK |
+| l_shoulder_pitch −0.4 rad 램프(0.4 rad/s) | 램프 중 오차 **0.044 rad**, 1 s 뒤 정상상태 **0.001 rad** | OK |
+| 원위치 램프 후 | 오차 0.001 rad, z 0.859, 모드 유지 | OK |
+
+즉 팔은 우리 명령을 그대로 따르고 로봇은 서 있다. 남은 관찰 항목은 다리 17축 홀드 명령이 내부 정책과
+섞이는 방식(hip pitch 0.05 rad 이동, z −1 cm) — 실기 전에 다리 게인 0 으로 보내는 변형을 비교할 가치가 있다.
+
+**주의 — WALK_LOW 는 정지 상태에서 서서히 가라앉는다(2026-09-03 추가 실측).** 외부 명령이 전혀 없어도
+z 가 0.859 → 0.856 → 0.852 → 0.844 → 0.836 → 0.823(9 s 간격, 가속) 로 내려가고, 10 분 방치하면 넘어진다
+(z 0.33, 1.3 m 이동). 우리 홀드 명령 탓이 아니라 sim 의 내부 보행 정책 자체다. 그래서 절차는
+`Arm → mode lowwalk → (2 s) → Follow` 로 전환 직후 ~30 s 안에 끝내고, 끝나면 `mode home` 또는
+`SKIP_LOW=1 ./bringup.sh` 로 복구한다.
+
+### sim 실측 3 (2026-09-03) — 양팔 앞으로 나란히 → 복귀 (영상 `sim_local/videos/armsfwd3_viser_sim.mp4`)
+
+`IKConfig(neck_mode="fixed", waist_mode="fixed")`, 타깃 = shoulder pitch −1.45 rad·팔꿈치 −0.1 rad 의 FK 손 포즈를
+관절공간 보간(smoothstep)한 원호, 3 s 올림 / 2 s 홀드 / 3 s 복귀 / 2 s 홀드, 슬루 1.0 rad/s, 벤더 게인.
+
+| 구간 | IK 실패 | 손 오차 max | 충돌 | IK − 측정 max | 측정 shoulder / elbow | z |
+|---|---|---|---|---|---|---|
+| 올림 3 s | 0 / 57 | 7.6 mm | 0 | 0.101 rad | −1.25 / −0.41 | 0.854 |
+| 앞 홀드 2 s | 0 / 38 | 7.9 mm | 0 | 0.046 rad | −1.29 / −0.36 | 0.852 |
+| 복귀 3 s | 0 / 57 | 7.5 mm | 0 | 0.032 rad | +0.16 / −0.26 | 0.850 |
+| 홈 홀드 2 s | 0 / 38 | 3.3 mm | 0 | 0.013 rad | +0.10 / −0.17 | 0.845 |
+
+- **허리를 IK 에 열어 두면 안 된다(팔만 명령할 때).** `waist_mode="ik"` 로 같은 궤적을 주면 IK 가 허리 pitch 로
+  손을 맞추고 로봇은 허리를 안 따라가서 ghost 와 실기가 어긋난다(실측 2 회차: IK−측정 0.22 rad). 팔 14축만
+  명령하는 이 도구에서는 `waist_mode="fixed"` 가 맞다(CLI 옵션은 아직 없음 — 후속).
+- 완전 신전 타깃(shoulder −1.5)은 손 오차 8 mm 경계에 걸려 팔꿈치가 −0.36 rad 굽은 해로 수렴한다. 도달 한계
+  안쪽(−1.45)으로 줘도 같은 경향이라 "나란히" 는 팔꿈치가 약간 굽은 모양이 된다.
+- viser 헤드리스 녹화(playwright chromium)는 GPU WebGL 플래그 `--use-gl=angle --use-angle=gl-egl
+  --ignore-gpu-blocklist` 가 필요하다. 기본(SwiftShader)은 수 초씩 밀려 패널·자세가 실제와 어긋난 영상이 나온다.
+
+## Optional MuJoCo model
+
+```python
+from igris_ik.sim import load_fixed_hand_model
+
+bundle = load_fixed_hand_model()
+print(bundle.model.nq, bundle.model.nv, bundle.model.nu)  # 31 31 31
+```
+
+## cuRobo 모델 재생성
+
+패키지의 cuRobo robot YAML(`src/igris_ik/data/curobo/igris_c_rcv_hand_pelvis.yml`,
+34개 링크 200개 구)은 도구로 재생성한다. GPU가 필요하고 cuRobo venv 안에서 돌린다.
+
+```bash
+python tools/build_curobo_model.py \
+  --output src/igris_ik/data/curobo/igris_c_rcv_hand_pelvis.yml
+```
+
+`--sphere-density`(기본 0.08)는 250개 구 예산 안에 들어가는 최대값이다. 0.10이면
+251개로 넘친다. 자기충돌 pruning이 GPU 메모리를 넘기면 `--batch-size`를 줄인다.
+
+## cuRobo 고정 커밋과 로컬 패치
+
+백엔드는 `~/workspace/curobo` 의 커밋 `8726021`("fix robot world collision checking and
+update api for warp 1.13")에 고정되어 있고, 그 위에 로컬 패치 2건이 적용되어 있다.
+
+1. `curobo/_src/robot/parser/parser_urdf.py` — URDF `<mesh scale>`을 `CuroboMesh`에
+   전달한다. 원본 파서는 scale을 버리므로 0.01 스케일로 참조된 몸체 collision 메시가
+   100배로 읽혀 충돌 구가 전부 틀어진다.
+2. `curobo/examples/getting_started/build_robot_model.py` — `compute_collision_matrix`에
+   `--batch-size`를 노출한다. 구가 많은 로봇에서 pruning이 GPU OOM으로 죽는 것을 막는다.
+
+`tools/build_curobo_model.py`는 1번 패치 유무와 무관하게 동작하도록 빌드 전에 메시를
+미리 스케일한 임시 URDF 트리를 만들지만, 런타임 파서는 여전히 이 패치가 필요하다.
+
+## 현재 제외 범위
+
+- 환경 장애물 회피 — `IKConfig.scene_model` 훅만 열어 두었고 장면을 채우지 않는다.
+  자기충돌만 검사한다.
+- 팔↔몸통 접촉의 상단 — `torso`↔`{l,r}_shoulder_bracket`, `torso`↔`{l,r}_upper_arm`,
+  `pelvis`↔`{l,r}_hip_bracket` 쌍은 모델의 `self_collision_ignore` 에 수동으로 들어가 있다.
+  bracket 링크가 `--sphere-density 0.08` 에서 2 mm 짜리 퇴화 구로 피팅되어 모든 자세에서
+  부모 몸체와 겹치기 때문이다. 그래서 **팔이 몸통에 닿는 것은 forearm/wrist/hand 수준에서만
+  검출된다.** 어깨 bracket 이나 upper arm 이 몸통을 파고드는 자세는 자기충돌로 잡히지 않는다
+  (hip 쌍은 다리가 lock 되어 있어 무의미하다). 후속 작업은 bracket·팔 링크를 고정 seed 로
+  더 높은 밀도에서 다시 피팅하고 이 수동 ignore 를 제거하는 것이다.
+- MPC / trajectory optimization — 프레임 단위 IK만 제공한다.
+- 사람→로봇 캘리브레이션 — Quest/Pico tracker 좌표 정합은 상위 계층 몫이다.
+  실시간 연결은 공개 `UpperBodyTargets` 입력 경계를 그대로 재사용한다.
+- 병렬링크 가동역 — URDF의 직렬 관절 한계만 쓴다. 실기 병렬링크의 결합 가동역은
+  모델링하지 않았다.
+- gripper actuation, 자유 pelvis 보행·균형 제어, DDS/LowCmd 및 real robot command.
+
+## 측정 결과
+
+`igris/sim_local/box_pickup.pkl`(1,397 frame, 30 fps, 31축 `dof_pos`)을 90 Hz tracker
+stream 으로 wall-clock 재생한 결과다. pkl 은 git 추적 대상이 아니므로 경로로만 참조한다.
+
+```bash
+igris-vr-realtime-benchmark \
+  /home/rcv/workspace/Project_Humanoid/igris/sim_local/box_pickup.pkl \
+  --tracker-hz 90 --ik-deadline-ms 16.67 --json-output benchmarks/box_pickup_90hz.json
+```
+
+| 항목 | 값 |
+| --- | --- |
+| GPU | NVIDIA GeForce RTX 4090 (driver 580.95.05) |
+| cuRobo | 커밋 `8726021` + 로컬 패치 2건 |
+| 충돌 구 | 200개 / 34 링크 |
+| `local_num_iters` | 100 |
+| `rest_weight` | 5.0 |
+| `null_space_weight["arm"]` | 0.08 |
+
+튜닝 전(`arm` 0.15) 값을 비교로 남기고, 세 번째 열은 리뷰 반영(solver 락, torso FK 생략,
+rest pin 재고정)을 끝낸 뒤 같은 명령으로 다시 잰 `neck_mode="ik"` 값이다. 마지막 열은
+기본값이 된 `neck_mode="fixed"`를 같은 명령으로 잰 값(2회 실행 중 2회차)이다.
+
+| 지표 | 튜닝 전 (arm 0.15, neck ik) | 튜닝 후 (arm 0.08, neck ik) | neck ik (리뷰 반영 후) | **neck fixed (기본)** |
+| --- | --- | --- | --- | --- |
+| sample scheduled/produced/consumed/published | 4191 / 4191 / 4190 / 4190 | 4191 / 4191 / 4190 / 4190 | 4191 / 4191 / 4191 / 4191 | 4191 / 4191 / 4191 / 4191 |
+| solve ms p50 / p95 / p99 / max | 8.400 / 11.801 / 12.840 / 19.390 | 8.854 / 9.527 / 10.279 / 16.671 | 8.591 / 9.221 / 9.776 / 15.954 | **8.212 / 9.140 / 9.857 / 14.998** |
+| sample age ms p50 / p95 | 8.774 / 12.298 | 9.202 / 9.927 | 8.914 / 9.577 | **8.579 / 9.556** |
+| deadline miss (16.67 ms) | 3 / 4190 | 1 / 4190 | 0 / 4191 | **0 / 4191** |
+| IK failure | 1438 / 4190 (34.3%) | 65 / 4190 (1.6%) | 63 / 4191 (1.5%) | **0 / 4191 (0.0%)** |
+| 최대 손 위치 잔차 | 16.73 mm | 8.61 mm | 7.57 mm | **7.83 mm** |
+| 최대 머리 방향 잔차 | 0.1003 rad | 0.0594 rad | 0.0559 rad | **0.0700 rad** |
+| dropped samples (mailbox) / source dropout | 1 / 0 | 1 / 0 | 0 / 0 | **0 / 0** |
+
+neck fixed 열의 1회차는 p50/p95/p99/max 8.029 / 8.293 / 8.959 / 13.227 ms, 실패 0건으로
+2회차와 같은 그림이었다. 목을 잠그면 GMR 녹화의 머리 움직임이 허리로 옮겨가고 머리 목표에
+roll까지 들어오므로 **최대 머리 방향 잔차는 0.0559 → 0.0700 rad로 커지지만**(문턱 0.087은
+그대로 통과) 활성 DoF가 19 → 17로 줄면서 solve 는 오히려 조금 빨라졌고, neck ik 에서 남아
+있던 자기충돌 실패 63건이 0건이 되었다. 이 클립의 손 목표는 몸통과 함께 움직이므로 위
+"큰 허리 회전에서의 손 편차"는 나타나지 않는다(최대 손 잔차 7.83 mm).
+
+락은 tracker thread 의 FK 와 IK worker 의 solve 를 직렬화하지만, 이 replay 에서 지표를
+악화시키지 않았다(p95 9.53 → 9.22 ms). 같은 파동에서 `torso_yaw` 힌트가 없고 가중치가 0일 때
+프레임당 torso FK 한 번을 생략한 것이 상쇄분이다.
+
+JSON 스냅샷에는 실패 사유 분해가 없다(미기록). 아래는 `neck_mode="ik"`의 같은 설정에
+`on_processed` 콜백만 걸어 따로 잰 실행의 분해다.
+
+| 구분 | arm 0.15 (n=4191) | arm 0.08 (n=4191) |
+| --- | --- | --- |
+| 성공 | 2745 | 4128 |
+| `hand_position_residual` (단독) | 1301 | 0 |
+| `hand_position_residual` + `self_collision` | 82 | 0 |
+| `self_collision` 단독 | 61 | 63 |
+| `head_orientation_residual` | 2 | 0 |
+| 손 위치 잔차 median / p95 / max | 5.31 / 13.00 / 17.01 mm | 4.37 / 6.88 / 7.57 mm |
+| local / global solve 비중 | 3910 / 281 (6.7% global) | 4190 / 1 (0.0% global) |
+| 프레임당 max \|Δq\| p95 / max | 0.062 / 0.672 rad | 0.007 / 0.016 rad |
+
+튜닝 전 실패 34%는 자기충돌이 아니라 8 mm 문턱을 살짝 넘는 손 위치 잔차였고, 빠른
+구간이 아니라 느린 구간에 몰렸다(참조 모션 속도 하위 사분위 실패율 48.6% vs 상위
+사분위 22.1%). 즉 추종 지연이 아니라 **팔 null-space(rest) 항이 정상상태에서 손을
+패키지 기본 자세 쪽으로 끌어당기는 편차**였다. `null_space_weight["arm"]` 을 0.15 →
+0.08 로 낮추자 손 위치 잔차 실패가 0이 되고(남은 63건은 전부 자기충돌), 잔차 최대값이
+17.0 mm → 7.6 mm 로, 프레임당 최대 관절 점프가 0.67 rad → 0.016 rad 로 줄었다. 실패가
+줄면서 global 복구 solve 도 6.7% → 0.0% 로 사라졌고, 그 무리가 만들던 전체 p95 12 ms
+꼬리도 함께 없어져 p95 는 9.5 ms 가 되었다(local solve p95 는 두 설정 모두 9~9.7 ms).
+더 낮은 값은 `tests/test_ik_solver.py` 가 막는다. 0.05 는 머리만 돌리는 목표에서 waist
+yaw 가 5.06°까지 끌려오고(문턱 5°), 0.02 는 연속성이 0.17 rad/step(문턱 0.15), 0.0 은
+도달 불가 목표에서 팔이 목표를 벗어나며 프레임당 1.0 rad 점프가 나온다. 0.08 은 세
+문턱 모두 여유가 있다(waist bleed 1.88°, 연속성 0.107 rad/step, neck 배분 38.3°).
+
+`local_num_iters` 는 100 을 유지했다. 60 으로 낮추면 local solve p95 는 9.8 → 7.1 ms 로
+내려가지만 튜닝 전 기준 전체 p95 는 11.8 → 12.1 ms 로 오히려 나빠졌다. 전체 p95 를
+결정하던 것은 반복 수가 아니라 global 복구 solve 비중이었고, 그건 위 잔차 편차를
+없애는 쪽으로 해결됐다.
+
+rest 목표는 solver 마다 첫 solve 직후 한 번 고정되므로 `warmup()` 은 필수다(위
+"warmup은 선택이 아니다" 참조). local solve 의 속도 제한은 hard clamp 가 아니라
+`cur ± v_max·dt` 로 좁힌 cspace 위치 bound 에 걸리는 soft penalty(가중치 1e4)이므로,
+목표가 멀면 그 한계를 조금 넘겨서라도 계속 목표 쪽으로 움직인다.

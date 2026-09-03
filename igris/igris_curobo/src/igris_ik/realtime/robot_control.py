@@ -1,0 +1,276 @@
+"""Two-arm command state machine: hold snapshot, slewed IK follow, gain ramps, safety gates.
+
+GUI-free core of ``igris-robot-monitor`` (design spec section 3). The tool never touches the
+robot's control mode; every safety action lands in the same place -- ``ARMED(hold)`` with the
+arm targets frozen at the **last commanded** values, so a trip cannot snap the arms back to
+wherever the measurement happens to be.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+import math
+
+import numpy as np
+
+from igris_ik.constants import ARM_SDK_INDICES, UPPER_BODY_SDK_INDICES, WAIST_SDK_INDICES
+from igris_ik.realtime.robot_io import (
+    JOINT_COUNT,
+    KINEMATIC_MODE_COUNT,
+    RobotCommand,
+    RobotState,
+)
+
+VENDOR_HOLD_KP = np.asarray([
+    121.51457, 660.634418, 230.579719,
+    118.435253, 122.136354, 121.51457, 118.435253, 93.373568, 77.634366,
+    118.435253, 122.136354, 121.51457, 118.435253, 93.373568, 77.634366,
+    121.51457, 121.51457, 121.51457, 121.51457, 30.0, 30.0, 30.0,
+    121.51457, 121.51457, 121.51457, 121.51457, 30.0, 30.0, 30.0,
+    0.0, 0.0,
+])
+VENDOR_HOLD_KD = np.asarray([
+    6.077864, 34.67, 12.1,
+    15.079645, 10.367256, 6.077864, 15.079645, 14.863025, 12.355893,
+    15.079645, 10.367256, 6.077864, 15.079645, 14.863025, 12.355893,
+    6.077864, 6.077864, 6.077864, 6.077864, 3.0, 3.0, 3.0,
+    6.077864, 6.077864, 6.077864, 6.077864, 3.0, 3.0, 3.0,
+    0.0, 0.0,
+])
+VENDOR_HOLD_KP.setflags(write=False)
+VENDOR_HOLD_KD.setflags(write=False)
+
+ARM_GROUPS = {"shoulder": [15, 16, 17, 22, 23, 24], "elbow": [18, 25], "wrist": [19, 20, 21, 26, 27, 28]}
+ARM_GAIN_INIT = {"shoulder": (121.51457, 6.077864), "elbow": (121.51457, 6.077864), "wrist": (30.0, 3.0)}
+ARM_GAIN_MAX = {group: (kp * 1.5, kd * 1.5) for group, (kp, kd) in ARM_GAIN_INIT.items()}
+
+MODES = ("DISARMED", "ARMED", "FOLLOWING")
+ARM_LIMIT_TOLERANCE_RAD = 0.05  # how far outside its limits a measured pose may be and still arm
+
+
+def _finite(value, label: str) -> float:
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(f"{label} must be a finite number") from exc
+    if not math.isfinite(number):
+        raise ValueError(f"{label} must be a finite number")
+    return number
+
+
+def _vector(values, size: int, label: str) -> np.ndarray:
+    try:
+        result = np.array(values, dtype=np.float64, copy=True)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(f"{label} must contain {size} finite values") from exc
+    if result.shape != (size,) or not np.isfinite(result).all():
+        raise ValueError(f"{label} must contain {size} finite values")
+    return result
+
+
+@dataclass(frozen=True)
+class ControlConfig:
+    """Owned, read-only tuning of the arm command loop."""
+
+    cmd_hz: float = 50.0
+    slew_rad_s: float = 1.0
+    gain_ramp_s: float = 0.5
+    state_timeout_s: float = 0.3
+    max_track_error_rad: float = 0.5
+    ik_residual_gate_m: float = 0.05
+    ik_residual_gate_frames: int = 30
+    # The IK solves the waist too, so holding it at the Arm snapshot while the arms follow makes
+    # the ghost and the robot disagree by whatever the waist solved to (0.22 rad measured).
+    # Off by default: commanding the waist moves the torso, which is a bigger step than arms-only.
+    command_waist: bool = False
+
+    def __post_init__(self) -> None:
+        for name in ("cmd_hz", "gain_ramp_s", "state_timeout_s", "max_track_error_rad", "ik_residual_gate_m"):
+            value = _finite(getattr(self, name), name)
+            if value <= 0.0:
+                raise ValueError(f"{name} must be finite and positive")
+            object.__setattr__(self, name, value)
+        slew = _finite(self.slew_rad_s, "slew_rad_s")
+        if slew < 0.0:
+            raise ValueError("slew_rad_s must be non-negative")
+        object.__setattr__(self, "slew_rad_s", slew)
+        frames = self.ik_residual_gate_frames
+        if isinstance(frames, bool) or not isinstance(frames, (int, np.integer)) or frames <= 0:
+            raise ValueError("ik_residual_gate_frames must be a positive integer")
+        object.__setattr__(self, "ik_residual_gate_frames", int(frames))
+        object.__setattr__(self, "command_waist", bool(self.command_waist))
+
+
+class ArmController:
+    """``DISARMED`` -> ``ARMED`` (31-axis hold) -> ``FOLLOWING`` (14 slewed arm axes).
+
+    With ``ControlConfig.command_waist`` the three waist axes join the followed set, on the same
+    slew limit and inside the same tracking-error gate.
+    """
+
+    def __init__(self, config: ControlConfig, joint_lower, joint_upper) -> None:
+        if not isinstance(config, ControlConfig):
+            raise ValueError("config must be a ControlConfig")
+        lower = _vector(joint_lower, JOINT_COUNT, "joint_lower")
+        upper = _vector(joint_upper, JOINT_COUNT, "joint_upper")
+        if (upper < lower).any():
+            raise ValueError("joint_upper must be at least joint_lower on every axis")
+        lower.setflags(write=False)
+        upper.setflags(write=False)
+        self.config = config
+        self.joint_lower = lower
+        self.joint_upper = upper
+        self.mode = "DISARMED"
+        self.last_trip: str | None = None
+        self.slew_rad_s = config.slew_rad_s
+        self._tracked = UPPER_BODY_SDK_INDICES if config.command_waist else ARM_SDK_INDICES
+        self._q_cmd = np.zeros(JOINT_COUNT)
+        self._gain = {group: np.asarray(value, dtype=np.float64) for group, value in ARM_GAIN_INIT.items()}
+        self._gain_target = dict(self._gain)
+        self._gain_ramp: dict[str, tuple[np.ndarray, float | None]] = {}
+        self._residual_frames = 0
+        self._last_tick_s: float | None = None
+        self._seq = 0
+
+    @property
+    def q_cmd(self) -> np.ndarray:
+        return self._q_cmd.copy()
+
+    def arm(self, state: RobotState) -> None:
+        """Snapshot the measured pose as the 31-axis hold target.
+
+        A measurement that sits outside the joint limits is refused rather than clamped: the
+        clamp would command a step away from where the robot actually is, and more than a few
+        hundredths of a radian of it means the limits and the robot disagree (wrong URDF, wrong
+        joint order, a mis-zeroed axis) -- not something to hold a pose against.
+        """
+        if not isinstance(state, RobotState):
+            raise ValueError("state must be a RobotState")
+        measured = np.asarray(state.q, dtype=np.float64)
+        clipped = np.clip(measured, self.joint_lower, self.joint_upper)
+        excess = float(np.abs(clipped - measured).max())
+        if excess > ARM_LIMIT_TOLERANCE_RAD:
+            raise ValueError(f"measured pose outside joint limits by {excess:.4f} rad")
+        self._q_cmd = clipped
+        self.mode = "ARMED"
+        self.last_trip = None
+        self._residual_frames = 0
+
+    def disarm(self) -> None:
+        self.mode = "DISARMED"
+        self._residual_frames = 0
+
+    def follow(self) -> None:
+        if self.mode == "DISARMED":
+            raise ValueError("follow() requires an armed controller")
+        self.mode = "FOLLOWING"
+        self.last_trip = None
+        self._residual_frames = 0
+
+    def stop(self, reason: str = "manual") -> None:
+        """Freeze the arm targets where they were last commanded and keep holding."""
+        if self.mode != "DISARMED":
+            self.mode = "ARMED"
+        self.last_trip = str(reason)
+        self._residual_frames = 0
+
+    def set_gains(self, group: str, kp: float, kd: float) -> None:
+        if group not in ARM_GAIN_INIT:
+            raise ValueError(f"group must be one of {sorted(ARM_GAIN_INIT)}")
+        target = np.asarray([_finite(kp, "kp"), _finite(kd, "kd")])
+        if (target < 0.0).any():
+            raise ValueError("kp and kd must be non-negative")
+        self._gain_target[group] = np.minimum(target, ARM_GAIN_MAX[group])
+        self._gain_ramp[group] = (self._gain[group].copy(), None)
+
+    def set_slew(self, rad_s: float) -> None:
+        slew = _finite(rad_s, "rad_s")
+        if slew < 0.0:
+            raise ValueError("rad_s must be non-negative")
+        self.slew_rad_s = slew
+
+    def tick(
+        self,
+        now: float,
+        state: RobotState | None = None,
+        ik_q_arm: np.ndarray | None = None,
+        ik_ok: bool = True,
+        ik_hand_error_m: float = 0.0,
+        ik_q_waist: np.ndarray | None = None,
+    ) -> RobotCommand | None:
+        """Advance one command period; ``None`` while ``DISARMED``."""
+        if self.mode == "DISARMED":
+            return None
+        moment = _finite(now, "now")
+        if state is not None and not isinstance(state, RobotState):
+            raise ValueError("state must be a RobotState or None")
+        if self.mode == "FOLLOWING":
+            self._check_gates(moment, state, bool(ik_ok), _finite(ik_hand_error_m, "ik_hand_error_m"))
+        if self.mode == "FOLLOWING":
+            step = self.slew_rad_s * self._tick_dt(moment)
+            if ik_q_arm is not None:
+                self._slew(ARM_SDK_INDICES, ik_q_arm, "ik_q_arm", step)
+            if self.config.command_waist and ik_q_waist is not None:
+                self._slew(WAIST_SDK_INDICES, ik_q_waist, "ik_q_waist", step)
+        self._advance_gains(moment)
+        self._last_tick_s = moment
+        self._seq += 1
+        kp, kd = self._gain_vectors()
+        return RobotCommand(
+            seq=self._seq,
+            t_wall=moment,
+            q=self._q_cmd,
+            dq=np.zeros(JOINT_COUNT),
+            kp=kp,
+            kd=kd,
+            kinematic_modes=np.ones(KINEMATIC_MODE_COUNT, dtype=np.int64),
+        )
+
+    def _check_gates(self, now: float, state: RobotState | None, ik_ok: bool, hand_error_m: float) -> None:
+        if state is None or now - state.t_wall > self.config.state_timeout_s:
+            self.stop("state_timeout")
+            return
+        if np.abs(self._q_cmd[self._tracked] - state.q[self._tracked]).max() > self.config.max_track_error_rad:
+            self.stop("tracking_error")
+            return
+        if not ik_ok:
+            self.stop("ik_collision")
+            return
+        if hand_error_m > self.config.ik_residual_gate_m:
+            self._residual_frames += 1
+            if self._residual_frames >= self.config.ik_residual_gate_frames:
+                self.stop("ik_residual")
+            return
+        self._residual_frames = 0
+
+    def _slew(self, indices, values, label: str, step: float) -> None:
+        target = _vector(values, len(indices), label)
+        current = self._q_cmd[indices]
+        self._q_cmd[indices] = current + np.clip(target - current, -step, step)
+        np.clip(self._q_cmd, self.joint_lower, self.joint_upper, out=self._q_cmd)
+
+    def _tick_dt(self, now: float) -> float:
+        period = 1.0 / self.config.cmd_hz
+        if self._last_tick_s is None or now <= self._last_tick_s:
+            return period
+        # A stalled caller must not cash in its whole absence as one slew step. Two command
+        # periods, not state_timeout_s: at 50 Hz the old cap let a 0.3 s stall spend 0.3 rad in
+        # a single unslewed step, which is exactly the jump the slew limit exists to prevent.
+        return min(now - self._last_tick_s, 2.0 * period)
+
+    def _advance_gains(self, now: float) -> None:
+        for group, (start, started_at) in list(self._gain_ramp.items()):
+            if started_at is None:
+                started_at = now
+                self._gain_ramp[group] = (start, started_at)
+            alpha = min(1.0, max(0.0, (now - started_at) / self.config.gain_ramp_s))
+            self._gain[group] = start + (self._gain_target[group] - start) * alpha
+            if alpha >= 1.0:
+                del self._gain_ramp[group]
+
+    def _gain_vectors(self) -> tuple[np.ndarray, np.ndarray]:
+        kp = np.array(VENDOR_HOLD_KP, dtype=np.float64)
+        kd = np.array(VENDOR_HOLD_KD, dtype=np.float64)
+        for group, indices in ARM_GROUPS.items():
+            kp[indices], kd[indices] = self._gain[group]
+        return kp, kd

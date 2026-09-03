@@ -1,0 +1,126 @@
+from __future__ import annotations
+
+import math
+import tempfile
+import unittest
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+torch = pytest.importorskip("torch")
+if not torch.cuda.is_available():
+    pytest.skip("CUDA required", allow_module_level=True)
+
+from igris_ik.assets import load_default_pose
+from igris_ik.ik_config import IKConfig
+from igris_ik.model import RobotModel, build_robot_dict, write_patched_urdf
+
+# validated in the PyRoki era (tests/test_solver.py); cuRobo FK must agree
+LEFT_HAND_DEFAULT = np.array([-0.01957256905734539, 0.23334521055221558, -0.17067229747772217])
+RIGHT_HAND_DEFAULT = np.array([-0.005710345692932606, -0.23402786254882812, -0.17060139775276184])
+LEFT_HAND_WXYZ = np.array([0.07597768714358809, -0.6992075132736404, 0.7105586213205414, -0.021040202115343354])
+
+
+class PatchedUrdfTest(unittest.TestCase):
+    def test_waist_limits_and_velocities_written(self) -> None:
+        cfg = IKConfig()
+        with tempfile.TemporaryDirectory() as tmp:
+            path = write_patched_urdf(cfg, Path(tmp) / "patched.urdf")
+            root = ET.parse(path).getroot()
+            joints = {j.get("name"): j.find("limit") for j in root.findall("joint") if j.find("limit") is not None}
+            self.assertAlmostEqual(float(joints["waist_pitch"].get("lower")), math.radians(-48.0), places=6)
+            self.assertAlmostEqual(float(joints["waist_pitch"].get("upper")), math.radians(14.5), places=6)
+            self.assertAlmostEqual(float(joints["waist_yaw"].get("upper")), math.radians(88.0), places=6)
+            self.assertAlmostEqual(float(joints["l_elbow_pitch"].get("velocity")), 4.0)
+            self.assertAlmostEqual(float(joints["waist_roll"].get("velocity")), 1.5)
+            self.assertAlmostEqual(float(joints["neck_yaw"].get("velocity")), 3.0)
+            # untouched
+            self.assertAlmostEqual(float(joints["l_elbow_pitch"].get("lower")), -2.0943951, places=5)
+
+
+class RobotDictTest(unittest.TestCase):
+    def test_paths_and_locks(self) -> None:
+        cfg = IKConfig(neck_mode="ik", third_keypoint="head")
+        with tempfile.TemporaryDirectory() as tmp:
+            urdf = write_patched_urdf(cfg, Path(tmp) / "p.urdf")
+            d = build_robot_dict(cfg, urdf)["kinematics"]
+            self.assertEqual(d["urdf_path"], str(urdf.resolve()))
+            self.assertTrue(Path(d["asset_root_path"], "igris_c_description", "package.xml").exists())
+            self.assertNotIn("waist_yaw", d["lock_joints"])
+            self.assertNotIn("neck_yaw", d["lock_joints"])
+            self.assertEqual(len(d["lock_joints"]), 12)   # legs only; finger joints are pruned by cuRobo (tool frames end at hand_root)
+            self.assertEqual(set(d["self_collision_buffer"].values()), {0.005})
+            fixed = build_robot_dict(IKConfig(waist_mode="fixed", neck_mode="ik", third_keypoint="head"), urdf)["kinematics"]
+            self.assertEqual(len(fixed["lock_joints"]), 15)
+            self.assertAlmostEqual(fixed["lock_joints"]["waist_pitch"], -0.010685, places=6)
+            # the default: legs + the two neck joints, pinned at the package default pose
+            neck_fixed = build_robot_dict(IKConfig(), urdf)["kinematics"]["lock_joints"]
+            self.assertEqual(len(neck_fixed), 14)
+            self.assertAlmostEqual(neck_fixed["neck_pitch"], 0.024597, places=6)
+            self.assertEqual(len(build_robot_dict(IKConfig(waist_mode="fixed"), urdf)["kinematics"]["lock_joints"]), 17)
+
+
+class RobotModelTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.model = RobotModel(IKConfig(neck_mode="ik", third_keypoint="head"))
+
+    def test_active_joints_are_upper_body_19(self) -> None:
+        names = set(self.model.active_joint_names)
+        self.assertEqual(len(names), 19)
+        self.assertIn("waist_yaw", names)
+        self.assertIn("neck_pitch", names)
+        self.assertNotIn("l_knee_pitch", names)
+        self.assertNotIn("l_hand_dof_joint_dip", names)
+
+    def test_default_joint_position_is_the_package_default_pose(self) -> None:
+        # The builder wrote a generic retract posture (l_shoulder_roll 1.4835 rad) whose leg
+        # values also disagreed with lock_joints by up to 1.02 rad; build_robot_dict replaces it
+        # with the package default pose in cspace.joint_names order.
+        expected = np.array(
+            [load_default_pose().to_dict()[name] for name in self.model.active_joint_names]
+        )
+        actual = self.model._kinematics.default_joint_position.detach().cpu().numpy()
+        np.testing.assert_allclose(actual, expected, atol=1e-6)
+
+    def test_fk_matches_pyroki_reference(self) -> None:
+        default = load_default_pose().to_dict()
+        q = np.array([default[name] for name in self.model.active_joint_names])
+        poses = self.model.forward(q)
+        np.testing.assert_allclose(poses["l_hand_root"][0], LEFT_HAND_DEFAULT, atol=1e-4)
+        np.testing.assert_allclose(poses["r_hand_root"][0], RIGHT_HAND_DEFAULT, atol=1e-4)
+        wxyz = poses["l_hand_root"][1]
+        self.assertGreater(abs(float(np.dot(wxyz, LEFT_HAND_WXYZ))), 0.9999)
+        self.assertIn("head", poses)
+        self.assertIn("torso", poses)
+
+    def test_joint_limits_reflect_config(self) -> None:
+        lower, upper = self.model.joint_limits()
+        i = self.model.active_joint_names.index("waist_pitch")
+        self.assertAlmostEqual(float(lower[i]), math.radians(-48.0), places=5)
+        self.assertAlmostEqual(float(upper[i]), math.radians(14.5), places=5)
+
+    def test_ik_solver_factory_applies_flags_and_joint_order(self) -> None:
+        solver = self.model.make_ik_solver(
+            num_seeds=8,
+            optimizer_configs=["ik/particle_ik.yml", "ik/lbfgs_ik.yml"],
+            optimization_dt=None,
+            override_optimizer_num_iters={"lbfgs": 60},
+            velocity_regularization_weight=None,
+            use_lm_seed=False,
+            exit_early=False,
+        )
+        # the solver reads these off its config, not off itself
+        self.assertIs(solver.config.use_lm_seed, False)
+        self.assertIs(solver.config.exit_early, False)
+        self.assertEqual(tuple(solver.joint_names), self.model.active_joint_names)
+
+    def test_fixed_waist_model_has_16_active_joints(self) -> None:
+        model = RobotModel(IKConfig(waist_mode="fixed", neck_mode="ik", third_keypoint="head"))
+        self.assertEqual(len(model.active_joint_names), 16)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,52 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "igris-ik"
+version = "0.4.0"
+description = "cuRobo-backed upper-body inverse kinematics for the IGRIS-C humanoid"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+  "numpy>=2.0",
+  "pyyaml>=6",
+  "pyzmq>=25",
+  "yourdfpy>=0.0.60",
+]
+# cuRobo (torch/CUDA) is installed from source in the shared venv; see README.
+
+[project.scripts]
+igris-gmr-viser = "igris_ik.cli:gmr_viser"
+igris-gmr-mujoco = "igris_ik.cli:gmr_mujoco"
+igris-gmr-video = "igris_ik.cli:gmr_video"
+igris-gmr-comparison-video = "igris_ik.cli:gmr_comparison_video"
+igris-gmr-reference-video = "igris_ik.cli:gmr_reference_video"
+igris-vr-realtime-benchmark = "igris_ik.cli:vr_realtime_benchmark"
+igris-vr-zmq-track = "igris_ik.cli:vr_zmq_track"
+igris-vr-zmq-fake-publisher = "igris_ik.cli:vr_zmq_fake_publisher"
+igris-fake-robot = "igris_ik.cli:fake_robot"
+igris-robot-monitor = "igris_ik.cli:robot_monitor"
+
+[project.optional-dependencies]
+sim = ["mujoco>=3,<4"]
+viz = ["viser>=1.0", "trimesh"]
+dev = ["build>=1.2", "pytest>=8"]
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+include-package-data = true
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+igris_ik = [
+  "py.typed",
+  "data/**/*.json",
+  "data/**/*.xml",
+  "data/**/*.urdf",
+  "data/**/*.yml",
+  "data/**/*.stl",
+  "data/**/*.md",
+]
