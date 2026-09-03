@@ -128,12 +128,11 @@ class LowCmdPublisherROS:
     let igris_c_bridge forward ROS -> native. Interface mirrors LowCmdPublisher.send exactly.
     """
 
-    def __init__(self, node):
+    def __init__(self, node, topic: str = TOPIC):
         from rclpy.qos import qos_profile_sensor_data
         from igris_c_sdk.msg import LowCmd as RosLowCmd
         self._RosLowCmd = RosLowCmd
-        self._pub = node.create_publisher(RosLowCmd, "igris_c_001/rt/lowcmd",
-                                          qos_profile_sensor_data)
+        self._pub = node.create_publisher(RosLowCmd, topic, qos_profile_sensor_data)
         self._seq = 0
 
     def send(self, q31, dq31, kp31, kd31, kinematic_modes: "KinematicMode" = PJS):

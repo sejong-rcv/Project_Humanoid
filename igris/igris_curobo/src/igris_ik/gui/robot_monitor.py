@@ -1,0 +1,678 @@
+"""Viser monitor: measured robot over IK ghost, two-arm command toggle, CSV logging.
+
+Design spec sections 2 (layout) and 3 (safety). Three threads share one monitor:
+
+* the **control thread** (``control.cmd_hz``, 50 Hz) receives state, ticks
+  :class:`~igris_ik.realtime.robot_control.ArmController`, publishes the command and writes
+  the CSV row -- it never touches viser directly, only hands a value to the render worker;
+* the **viser threadpool** runs the button/slider/gizmo callbacks, which is where IK solves
+  happen (``UpperBodyIK`` serialises on its own re-entrant lock) and where the result is
+  cached for the control thread;
+* the **render worker** (``_LatestRenderWorker``, 30 Hz) drops stale frames instead of
+  queueing them, so a slow browser cannot back up the control loop.
+
+One monitor lock guards the controller, the cached IK result and the log file. Every holder
+does array arithmetic or a buffered write -- an IK solve and viser round trips stay outside.
+
+Frames: the three gizmos live in the **gravity-aligned frame** ``G`` (origin at the pelvis,
+z opposite gravity), and every solve turns them into the pelvis frame ``P`` the IK works in
+with the measured pelvis tilt -- see :mod:`igris_ik.realtime.gravity`. ``gravity_align=False``
+(CLI ``--no-gravity-align``) makes the two frames one again, which is the pre-IMU behaviour.
+"""
+
+from __future__ import annotations
+
+import csv
+from datetime import datetime
+from pathlib import Path
+import threading
+import time
+
+import numpy as np
+
+from igris_ik.assets import load_visual_urdf, urdf_configuration, validate_urdf
+from igris_ik.configuration import RobotConfiguration
+from igris_ik.constants import ARM_SDK_INDICES, URDF_JOINT_NAMES, WAIST_SDK_INDICES
+from igris_ik.geometry import Pose, UpperBodyTargets, conjugate_wxyz
+from igris_ik.gui._viser_compat import viser_urdf_with_rgba
+from igris_ik.gui.gmr_replay import _port
+from igris_ik.gui.realtime_benchmark import _LatestRenderWorker
+from igris_ik.ik import UpperBodyIK
+from igris_ik.realtime.gravity import (
+    pelvis_tilt_deg,
+    targets_gravity_to_pelvis,
+    targets_pelvis_to_gravity,
+    tilt_quaternion,
+)
+from igris_ik.realtime.robot_control import (
+    ARM_GAIN_INIT,
+    ARM_GAIN_MAX,
+    ARM_GROUPS,
+    ArmController,
+    ControlConfig,
+)
+from igris_ik.realtime.robot_io import JOINT_COUNT, RobotCommandPublisher, RobotStateSubscriber
+from igris_ik.result import SolveResult
+
+CSV_HEADER = tuple(
+    ["t_wall", "seq", "mode", "trip"]
+    + [f"ik_q_{index}" for index in ARM_SDK_INDICES]
+    + [f"cmd_q_{index}" for index in ARM_SDK_INDICES]
+    + [f"q_{index}" for index in range(JOINT_COUNT)]
+    + [f"dq_{index}" for index in range(JOINT_COUNT)]
+    + [f"tau_{index}" for index in range(JOINT_COUNT)]
+    + [f"kp_{index}" for index in ARM_SDK_INDICES]
+    + [f"kd_{index}" for index in ARM_SDK_INDICES]
+    # appended, so a reader written against the arms-only layout keeps working
+    + [f"ik_q_{index}" for index in WAIST_SDK_INDICES]
+    + [f"cmd_q_{index}" for index in WAIST_SDK_INDICES]
+    + ["imu_qw", "imu_qx", "imu_qy", "imu_qz"]
+)
+
+
+# The torso gizmo rides this far above the torso link origin, in the pelvis frame: chest
+# height, where it is easy to grab. Only its orientation is a target.
+TORSO_GIZMO_OFFSET_M = (0.0, 0.0, 0.30)
+
+
+def _floats(values) -> list[str]:
+    return [f"{value:.6f}" for value in np.asarray(values, dtype=np.float64).ravel()]
+
+
+def csv_row(
+    t_wall: float,
+    state,
+    mode: str,
+    trip: str | None,
+    ik_q_arm,
+    q_cmd,
+    kp,
+    kd,
+    ik_q_waist=None,
+) -> list[str]:
+    """One log line in :data:`CSV_HEADER` order; ``ik_q_arm``/``ik_q_waist`` ``None`` log ``nan``.
+
+    ``seq`` is the *measured* frame's sequence number, so a row can be joined back to the
+    robot's own stream; ``q_cmd``, ``kp`` and ``kd`` are the full 31-axis command vectors and
+    are sliced down to the 14 arm axes here. The four ``imu_q*`` columns are the measured IMU
+    quaternion (``nan`` when the publisher sends none), so a row can be replayed in ``G``.
+    """
+    command = np.asarray(q_cmd, dtype=np.float64)
+    gain_p = np.asarray(kp, dtype=np.float64)
+    gain_d = np.asarray(kd, dtype=np.float64)
+    return (
+        [f"{float(t_wall):.6f}", str(int(state.seq)), str(mode), "" if trip is None else str(trip)]
+        + (["nan"] * len(ARM_SDK_INDICES) if ik_q_arm is None else _floats(ik_q_arm))
+        + _floats(command[ARM_SDK_INDICES])
+        + _floats(state.q)
+        + _floats(state.dq)
+        + _floats(state.tau)
+        + _floats(gain_p[ARM_SDK_INDICES])
+        + _floats(gain_d[ARM_SDK_INDICES])
+        + (["nan"] * len(WAIST_SDK_INDICES) if ik_q_waist is None else _floats(ik_q_waist))
+        + _floats(command[WAIST_SDK_INDICES])
+        + (["nan"] * 4 if state.imu_quat is None else _floats(state.imu_quat))
+    )
+
+
+def _sdk_joint_limits() -> tuple[np.ndarray, np.ndarray]:
+    """31-axis URDF limits in SDK order -- the whole-body clamp ``ArmController`` asks for.
+
+    The IK model only knows its active joints, and the controller clamps all 31 (the held
+    legs included), so the URDF is the simplest source that covers the full command vector.
+    """
+    limits = validate_urdf().joint_limits
+    bounds = np.asarray([limits[name] for name in URDF_JOINT_NAMES], dtype=np.float64)
+    return bounds[:, 0].copy(), bounds[:, 1].copy()
+
+
+class RobotMonitor:
+    """Overlay the measured pose and the IK ghost, and command the 14 arm axes.
+
+    With ``ControlConfig.command_waist`` the IK's waist solution is commanded too, instead of
+    being solved, drawn on the ghost and then held at the Arm snapshot on the robot.
+
+    With ``gravity_align`` (the default) the gizmos are read as poses in the gravity-aligned
+    frame ``G`` and turned into the pelvis frame ``P`` with the measured IMU tilt before every
+    solve; without an ``imu_quat`` in the stream the two frames stay identical.
+
+    The GUI buttons call the same public methods a headless caller does: :meth:`arm`,
+    :meth:`follow`, :meth:`stop`, :meth:`disarm`, :meth:`sync_ik_to_robot`,
+    :meth:`set_hand_targets` and :meth:`set_recording`.
+    """
+
+    def __init__(
+        self,
+        ik: UpperBodyIK,
+        state_endpoint: str,
+        cmd_endpoint: str,
+        *,
+        port: int = 8083,
+        control: ControlConfig = ControlConfig(),
+        log_dir: Path | str = Path("~/igris_monitor_logs"),
+        gravity_align: bool = True,
+    ) -> None:
+        import viser
+        from viser.extras import ViserUrdf
+
+        if not isinstance(ik, UpperBodyIK):
+            raise ValueError("ik must be an UpperBodyIK")
+        if not isinstance(control, ControlConfig):
+            raise ValueError("control must be a ControlConfig")
+        self.ik = ik
+        self.control = control
+        self.gravity_align = bool(gravity_align)
+        self._third_keypoint = ik.config.third_keypoint   # "torso" (default) or "head"
+        self.log_dir = Path(log_dir).expanduser()
+        self.csv_path: Path | None = None
+        self.port = _port(port)
+        self.url = f"http://localhost:{self.port}"
+        self.controller = ArmController(control, *_sdk_joint_limits())
+        self.subscriber = RobotStateSubscriber(state_endpoint, recv_timeout_ms=20)
+        self.publisher = RobotCommandPublisher(cmd_endpoint)
+
+        self._default = ik.default_configuration()
+        self._lock = threading.Lock()
+        self._ik_arm_q: np.ndarray | None = None
+        self._ik_waist_q: np.ndarray | None = None
+        self._ik_ok = True
+        self._ik_error_m = 0.0
+        self._ik_configuration = self._default
+        self._gains = {group: value for group, value in ARM_GAIN_INIT.items()}
+        self._state_hz: float | None = None
+        self._loop_error: str | None = None
+        self._state_at_s: float | None = None
+        self._state_seq: int | None = None
+        self._no_imu_warned = False
+        self._file = None
+        self._writer = None
+        self._stop_event = threading.Event()
+        self._thread: threading.Thread | None = None
+
+        self.server = viser.ViserServer(port=self.port)
+        self.server.scene.add_grid("/ground", width=3.0, height=3.0)
+        # /igris is the gravity-aligned frame G (the ground grid is G too), and the gizmos
+        # below are its children. The meshes hang off /igris/pelvis instead, which carries the
+        # measured tilt R_GP, so the robot leans against the grid the way it really does while
+        # the targets stay upright.
+        self.server.scene.add_frame("/igris", position=(0.0, 0.0, 0.89064), show_axes=False)
+        self.pelvis = self.server.scene.add_frame("/igris/pelvis", show_axes=False)
+        self.urdf = load_visual_urdf(load_meshes=True)
+        self.measured = ViserUrdf(
+            self.server, self.urdf, root_node_name="/igris/pelvis/measured"
+        )
+        self.ghost = viser_urdf_with_rgba(
+            ViserUrdf,
+            self.server,
+            self.urdf,
+            root_node_name="/igris/pelvis/ghost",
+            rgba=(80, 190, 255, 0.35),
+        )
+        q_urdf = urdf_configuration(self.urdf, self._default)
+        self.measured.update_cfg(q_urdf)
+        self.ghost.update_cfg(q_urdf)
+        self.left = self.server.scene.add_transform_controls("/igris/target_left", scale=0.12)
+        self.right = self.server.scene.add_transform_controls("/igris/target_right", scale=0.12)
+        # The third keypoint: the torso gizmo by default, the head gizmo with third_keypoint="head".
+        self.third = self.server.scene.add_transform_controls(
+            f"/igris/target_{self._third_keypoint}", scale=0.12
+        )
+        self._apply_targets(ik.forward(self._default))
+        self._add_panel()
+        self._renderer = _LatestRenderWorker(self._render, max_hz=30.0)
+
+    # ---------------------------------------------------------------- GUI construction
+
+    def _add_panel(self) -> None:
+        gui = self.server.gui
+        self.status = gui.add_text("Control", "DISARMED", disabled=True)
+        self.stream = gui.add_text("Stream", "waiting", disabled=True)
+        self.error = gui.add_text("Arm error", "no IK result", disabled=True)
+        self.gain_text = gui.add_text("Gains", "vendor hold", disabled=True)
+        self.tilt_text = gui.add_text("Pelvis tilt", "no IMU", disabled=True)
+        # the render worker rewrites the fields above 30 times a second, so a refused
+        # action needs a line of its own to stay readable
+        self.action = gui.add_text("Last action", "idle", disabled=True)
+        if self.ik.config.neck_mode == "fixed":
+            name = "torso" if self._third_keypoint == "torso" else "head"
+            gui.add_text(
+                f"{name.capitalize()} target",
+                f"neck locked: the {name} gizmo turns the waist -- commanded"
+                if self.control.command_waist
+                else f"neck locked: the {name} gizmo turns the waist -- display-only here;"
+                " the robot's waist stays at the Arm snapshot",
+                disabled=True,
+            )
+        sync = gui.add_button("Sync IK to robot")
+        arm = gui.add_button("Arm")
+        self._follow_button = gui.add_button("Follow IK", disabled=True)
+        halt = gui.add_button("STOP")
+        disarm = gui.add_button("Disarm")
+        self.record = gui.add_checkbox("Record", False)
+        initial_slew = min(3.0, max(0.1, float(self.control.slew_rad_s)))
+        self.slew = gui.add_slider("slew_rad_s", 0.1, 3.0, 0.05, initial_slew)
+        self._gain_sliders = {}
+        for group, (kp, kd) in ARM_GAIN_INIT.items():
+            kp_max, kd_max = ARM_GAIN_MAX[group]
+            self._gain_sliders[group] = (
+                gui.add_slider(f"{group} kp", 0.0, kp_max, kp_max / 200.0, kp),
+                gui.add_slider(f"{group} kd", 0.0, kd_max, kd_max / 200.0, kd),
+            )
+
+        sync.on_click(lambda _event: self._guard("sync", self.sync_ik_to_robot))
+        arm.on_click(lambda _event: self._guard("arm", self.arm))
+        self._follow_button.on_click(lambda _event: self._guard("follow", self.follow))
+        halt.on_click(lambda _event: self._guard("stop", self.stop))
+        disarm.on_click(lambda _event: self._guard("disarm", self.disarm))
+        self.record.on_update(
+            lambda _event: self._guard("record", lambda: self.set_recording(self.record.value))
+        )
+        self.slew.on_update(lambda _event: self.controller.set_slew(self.slew.value))
+        for group, (kp_slider, kd_slider) in self._gain_sliders.items():
+            kp_slider.on_update(lambda _event, name=group: self._apply_gains(name))
+            kd_slider.on_update(lambda _event, name=group: self._apply_gains(name))
+        for control in (self.left, self.right, self.third):
+            control.on_update(lambda _event: self._guard("solve", self._solve))
+
+    def _guard(self, name: str, action) -> None:
+        """Run a GUI action; a refusal belongs in the panel, not in viser's threadpool."""
+        try:
+            action()
+        except Exception as exc:  # noqa: BLE001 - the panel is the operator's error channel
+            self.action.value = f"{name}: {type(exc).__name__}: {exc}"
+        else:
+            self.action.value = f"{name}: ok"
+
+    def _apply_gains(self, group: str) -> None:
+        kp_slider, kd_slider = self._gain_sliders[group]
+        with self._lock:
+            self.controller.set_gains(group, kp_slider.value, kd_slider.value)
+
+    def _chest(self, torso: Pose) -> Pose:
+        """Where the torso gizmo is drawn: the torso link turned into a grabbable chest frame."""
+        return torso.translated(TORSO_GIZMO_OFFSET_M)
+
+    def _apply_targets(self, targets: UpperBodyTargets) -> None:
+        """Put pelvis-frame targets (FK output) on the gizmos, which live in ``G``."""
+        q_imu = self._align_quat()
+        if q_imu is not None:
+            targets = targets_pelvis_to_gravity(targets, q_imu)
+        for control, pose in (
+            (self.left, targets.left),
+            (self.right, targets.right),
+            (
+                self.third,
+                targets.head if self._third_keypoint == "head" else self._chest(targets.torso),
+            ),
+        ):
+            control.position, control.wxyz = pose.position, pose.wxyz
+
+    # ---------------------------------------------------------------------- public API
+
+    def start(self, *, wait_for_state_s: float = 1.0) -> None:
+        """Start the control thread and sync the targets to the first measured pose."""
+        if self._thread is None:
+            self._thread = threading.Thread(
+                target=self._control_loop, name="igris-robot-monitor", daemon=True
+            )
+            self._thread.start()
+        deadline = time.monotonic() + float(wait_for_state_s)
+        while self.subscriber.last_state is None and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.sync_ik_to_robot()
+
+    def arm(self) -> None:
+        """Snapshot the measured pose as the 31-axis hold target and start commanding.
+
+        Refuses a stale snapshot: ``last_state`` is the *newest* frame, not a fresh one, so a
+        dead stream would otherwise arm against a pose the robot left seconds ago -- and the
+        controller's own ``state_timeout`` gate only runs in FOLLOWING, too late to help.
+        """
+        state = self._fresh_state()
+        with self._lock:
+            self.controller.arm(state)
+        self._follow_button.disabled = False
+
+    def follow(self) -> None:
+        """Slew the 14 arm axes towards the cached IK solution."""
+        with self._lock:
+            self.controller.follow()
+
+    def stop(self) -> None:
+        """Freeze the arm targets at the last commanded values and keep holding."""
+        with self._lock:
+            self.controller.stop("manual")
+
+    def disarm(self) -> None:
+        """Stop sending; the bridge keeps republishing the last command."""
+        with self._lock:
+            self.controller.disarm()
+        self._follow_button.disabled = True
+
+    def sync_ik_to_robot(self) -> SolveResult:
+        """Reset the three transform controls to the measured pose FK and re-solve."""
+        self._apply_targets(self.ik.forward(self._seed()))
+        return self._solve()
+
+    def set_hand_targets(
+        self,
+        left: Pose | None,
+        right: Pose | None,
+        third: Pose | None = None,
+        *,
+        head: Pose | None = None,
+    ) -> SolveResult:
+        """Move the transform controls (``None`` keeps one where it is) and re-solve.
+
+        The poses are gravity-aligned (``G``), like the gizmos themselves.
+
+        ``third`` is the third keypoint: a torso pose by default (only its orientation is a
+        goal -- the gizmo snaps back to the solved chest position) or a head pose with
+        ``third_keypoint="head"``. The older keyword ``head=`` still names the same control.
+        """
+        if third is None:
+            third = head
+        for control, pose in ((self.left, left), (self.right, right), (self.third, third)):
+            if pose is None:
+                continue
+            if not isinstance(pose, Pose):
+                raise ValueError("targets must be Pose values or None")
+            control.position, control.wxyz = pose.position, pose.wxyz
+        return self._solve()
+
+    def set_recording(self, enabled: bool) -> None:
+        """Open or close ``<log_dir>/<YYYYmmdd_HHMMSS>.csv``; the control thread writes rows.
+
+        Only the writer swap is taken under the control lock -- ``mkdir``/``open``/``close`` are
+        filesystem round trips, and the 50 Hz loop must not wait on a slow disk to send.
+        """
+        if bool(enabled) == (self._writer is not None):
+            return
+        if not enabled:
+            with self._lock:
+                file, self._writer, self._file = self._file, None, None
+            if file is not None:
+                file.close()
+            self.record.value = False
+            return
+        self.log_dir.mkdir(parents=True, exist_ok=True)
+        path = self.log_dir / f"{datetime.now().strftime('%Y%m%d_%H%M%S')}.csv"
+        file = path.open("w", newline="", encoding="utf-8")
+        writer = csv.writer(file)
+        writer.writerow(CSV_HEADER)
+        with self._lock:
+            self.csv_path, self._file, self._writer = path, file, writer
+        self.record.value = True
+
+    def snapshot(self) -> dict:
+        """Panel state: rates, controller mode, arm error, gains, logging."""
+        with self._lock:
+            return self._snapshot_locked()
+
+    def close(self) -> None:
+        """Stop the threads and release the sockets; the controller is left as it is.
+
+        Deliberately no :meth:`disarm`: the bridge keeps republishing the last command, so a
+        closing monitor leaves the robot holding rather than dropping into a JOINT_HOLD trip.
+        """
+        self._stop_event.set()
+        if self._thread is not None:
+            self._thread.join(timeout=2.0)
+            self._thread = None
+        self.set_recording(False)
+        try:
+            self._renderer.close()
+        finally:
+            self.server.stop()
+            self.subscriber.close()
+            self.publisher.close()
+
+    # ------------------------------------------------------------------------ internals
+
+    def _fresh_state(self):
+        """The last state if it arrived within ``state_timeout_s``, else raise.
+
+        The only place a measurement becomes a *command*; the display paths (``_seed``,
+        ``snapshot``) stay tolerant of a gap and show the age instead.
+        """
+        age_s = self.subscriber.age_s()
+        state = self.subscriber.last_state
+        if state is None or age_s > self.control.state_timeout_s:
+            raise RuntimeError(
+                f"state stale: age {age_s:.3f} s > state_timeout_s {self.control.state_timeout_s:.3f} s"
+            )
+        return state
+
+    def _seed(self) -> RobotConfiguration:
+        state = self.subscriber.last_state
+        return self._default if state is None else RobotConfiguration.from_sdk(state.q)
+
+    def _imu_quat(self):
+        """The newest usable IMU quaternion, or ``None``.
+
+        ``None`` covers an older bridge that sends no IMU block and an uninitialised IMU that
+        publishes zeros -- the gravity math would divide by that norm, and every reader of the
+        tilt goes through here.
+        """
+        state = self.subscriber.last_state
+        quaternion = None if state is None else state.imu_quat
+        if quaternion is None or float(np.linalg.norm(quaternion)) < 1e-9:
+            return None
+        return quaternion
+
+    def _pelvis_wxyz(self):
+        """``R_GP`` as wxyz for the ``/igris/pelvis`` frame: how the robot really leans.
+
+        The inverse of the tilt the targets are turned by, since the meshes are drawn from
+        pelvis-frame FK and the frame has to carry them back into ``G``.
+        """
+        quaternion = self._align_quat()
+        if quaternion is None:
+            return (1.0, 0.0, 0.0, 0.0)
+        return conjugate_wxyz(tilt_quaternion(quaternion))
+
+    def _align_quat(self):
+        """The quaternion the G <-> P transforms use, or ``None`` when there is no alignment."""
+        return self._imu_quat() if self.gravity_align else None
+
+    def _solve(self) -> SolveResult:
+        """Solve for the current control poses and cache the result for the control thread."""
+        third = Pose(self.third.position, self.third.wxyz)
+        head_target = third if self._third_keypoint == "head" else None
+        targets = UpperBodyTargets(
+            left=Pose(self.left.position, self.left.wxyz),
+            right=Pose(self.right.position, self.right.wxyz),
+            head=head_target,
+            torso=None if head_target is not None else third,
+        )
+        q_imu = self._align_quat()
+        if q_imu is not None:
+            targets = targets_gravity_to_pelvis(targets, q_imu)
+        elif self.gravity_align and not self._no_imu_warned:
+            # the panel, not the control thread: a viser write belongs on this thread
+            self._no_imu_warned = True
+            self.action.value = "no IMU: gravity align off"
+        seed = self._seed()
+        result = self.ik.solve(seed, targets)
+        if not result.success:
+            # A warm-started local solve absorbs a drag, not a jump: one step from a target
+            # moved several cm away lands short and flags self-collision, which would trip
+            # the arms to hold. Pay ~12 ms for the global solver rather than command a
+            # half-converged pose.
+            self.ik.reset()
+            result = self.ik.solve(seed, targets)
+        if self._third_keypoint == "torso":
+            # The torso position is never a goal, so the gizmo is put back on the solved
+            # chest instead of being left wherever a drag pulled it -- in G, like the gizmo.
+            solved = self.ik.forward(result.configuration)
+            if q_imu is not None:
+                solved = targets_pelvis_to_gravity(solved, q_imu)
+            self.third.position = self._chest(solved.torso).position
+        with self._lock:
+            self._ik_arm_q = result.q_sdk[ARM_SDK_INDICES].copy()
+            self._ik_waist_q = result.q_sdk[WAIST_SDK_INDICES].copy()
+            self._ik_ok = result.collision_free
+            self._ik_error_m = result.diagnostics.max_hand_position_error_m
+            self._ik_configuration = result.configuration
+        return result
+
+    def _control_loop(self) -> None:
+        period_s = 1.0 / self.control.cmd_hz
+        next_at = time.perf_counter()
+        while not self._stop_event.is_set():
+            try:
+                self._tick()
+            except Exception as exc:  # noqa: BLE001 - a dead loop must not look healthy
+                # A raise here (log write, publisher socket, a closed render worker) would
+                # otherwise leave the thread gone while the panel still reads FOLLOWING.
+                # Drop to hold, say why, and stop: the bridge keeps the last command.
+                with self._lock:
+                    self._loop_error = f"{type(exc).__name__}: {exc}"
+                    self.controller.stop("loop_error")
+                self.action.value = f"control loop stopped: {self._loop_error}"
+                return
+            next_at += period_s
+            delay = next_at - time.perf_counter()
+            if delay > 0.0:
+                self._stop_event.wait(delay)
+            elif delay < -period_s:
+                next_at = time.perf_counter()
+
+    def _tick(self) -> None:
+        self._observe(self.subscriber.receive())
+        # the freshest frame, not only a frame that arrived this period: CONFLATE means an
+        # empty receive is normal jitter, while real staleness is what the 0.3 s gate reads
+        state = self.subscriber.last_state
+        now = time.time()   # the gates compare against state.t_wall, the robot's wall clock
+        pelvis_wxyz = self._pelvis_wxyz()
+        with self._lock:
+            command = self.controller.tick(
+                now, state, self._ik_arm_q, self._ik_ok, self._ik_error_m, self._ik_waist_q
+            )
+            if command is not None:
+                self._gains = {
+                    group: (float(command.kp[indices[0]]), float(command.kd[indices[0]]))
+                    for group, indices in ARM_GROUPS.items()
+                }
+            if self._writer is not None and state is not None:
+                self._writer.writerow(
+                    csv_row(
+                        now,
+                        state,
+                        self.controller.mode,
+                        self.controller.last_trip,
+                        self._ik_arm_q,
+                        self.controller.q_cmd if command is None else command.q,
+                        np.zeros(JOINT_COUNT) if command is None else command.kp,
+                        np.zeros(JOINT_COUNT) if command is None else command.kd,
+                        self._ik_waist_q if self.control.command_waist else None,
+                    )
+                )
+            value = (
+                None if state is None else state.q,
+                self._ik_configuration,
+                self._snapshot_locked(),
+                pelvis_wxyz,
+            )
+        if command is not None:
+            self.publisher.send(command)
+        self._renderer.submit(value)
+
+    def _observe(self, state) -> None:
+        """Count the robot's own frames over a whole second, from its sequence numbers.
+
+        A plain count over a fixed window rather than a smoothed per-tick rate: the tick
+        sees two or three frames at a time, and averaging those ratios reads off by ten
+        percent either way depending on which end you smooth.
+        """
+        if state is None:
+            return
+        now = time.perf_counter()
+        if self._state_at_s is None:
+            self._state_at_s, self._state_seq = now, state.seq
+            return
+        elapsed = now - self._state_at_s
+        if elapsed >= 1.0:
+            self._state_hz = (state.seq - self._state_seq) / elapsed
+            self._state_at_s, self._state_seq = now, state.seq
+
+    def _snapshot_locked(self) -> dict:
+        state = self.subscriber.last_state
+        # the measured tilt is worth showing even with the alignment switched off
+        imu = self._imu_quat()
+        error = (
+            None
+            if state is None or self._ik_arm_q is None
+            else np.abs(self._ik_arm_q - np.asarray(state.q)[ARM_SDK_INDICES])
+        )
+        waist_error = (
+            None
+            if state is None or self._ik_waist_q is None or not self.control.command_waist
+            else float(np.abs(self._ik_waist_q - np.asarray(state.q)[WAIST_SDK_INDICES]).max())
+        )
+        return {
+            "mode": self.controller.mode,
+            "last_trip": self.controller.last_trip,
+            "robot_mode": None if state is None else state.mode,
+            "state_hz": self._state_hz,
+            "state_age_s": self.subscriber.age_s(),
+            "arm_error_max_rad": None if error is None else float(error.max()),
+            "arm_error_mean_rad": None if error is None else float(error.mean()),
+            "waist_error_max_rad": waist_error,
+            "ik_q_arm": None if self._ik_arm_q is None else self._ik_arm_q.tolist(),
+            "ik_hand_error_m": self._ik_error_m,
+            "ik_collision_free": self._ik_ok,
+            "q_cmd_arm": self.controller.q_cmd[ARM_SDK_INDICES].tolist(),
+            "slew_rad_s": self.controller.slew_rad_s,
+            "gains": dict(self._gains),
+            "gravity_align": self.gravity_align,
+            "pelvis_tilt_deg": None if imu is None else pelvis_tilt_deg(imu),
+            "recording": self._writer is not None,
+            "csv_path": None if self.csv_path is None else str(self.csv_path),
+            "commands_sent": self.publisher.sent_messages,
+            "loop_error": self._loop_error,
+            "url": self.url,
+        }
+
+    def _render(self, value) -> None:
+        q_measured, configuration, snapshot, pelvis_wxyz = value
+        self.pelvis.wxyz = pelvis_wxyz
+        if q_measured is not None:
+            self.measured.update_cfg(
+                urdf_configuration(self.urdf, RobotConfiguration.from_sdk(q_measured))
+            )
+        self.ghost.update_cfg(urdf_configuration(self.urdf, configuration))
+        self.status.value = f"{snapshot['mode']} | trip={snapshot['last_trip'] or 'none'}"
+        hz = snapshot["state_hz"]
+        age_s = snapshot["state_age_s"]
+        self.stream.value = (
+            f"robot={snapshot['robot_mode']}"
+            f" | {'--' if hz is None else f'{hz:.1f}'} Hz"
+            f" | age={'inf' if not np.isfinite(age_s) else f'{age_s * 1000.0:.0f} ms'}"
+            f" | sent={snapshot['commands_sent']}"
+        )
+        maximum, mean = snapshot["arm_error_max_rad"], snapshot["arm_error_mean_rad"]
+        self.error.value = (
+            "no IK result"
+            if maximum is None
+            else (
+                f"max={maximum:.4f} rad ({np.degrees(maximum):.2f} deg)"
+                f" | mean={mean:.4f} rad ({np.degrees(mean):.2f} deg)"
+                f" | hand={snapshot['ik_hand_error_m'] * 1000.0:.1f} mm"
+                + (
+                    ""
+                    if snapshot["waist_error_max_rad"] is None
+                    else f" | waist={snapshot['waist_error_max_rad']:.4f} rad"
+                )
+            )
+        )
+        tilt = snapshot["pelvis_tilt_deg"]
+        self.tilt_text.value = (
+            "no IMU"
+            if tilt is None
+            else f"pitch {tilt[0]:.1f}° roll {tilt[1]:.1f}°"
+            + ("" if snapshot["gravity_align"] else " | align off")
+        )
+        self.gain_text.value = " | ".join(
+            f"{group} {kp:.1f}/{kd:.2f}" for group, (kp, kd) in snapshot["gains"].items()
+        ) + f" | slew={snapshot['slew_rad_s']:.2f} rad/s"

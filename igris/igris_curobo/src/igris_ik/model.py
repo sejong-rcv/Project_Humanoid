@@ -1,0 +1,187 @@
+"""cuRobo robot model for IGRIS-C: YAML/URDF patching, kinematics, solver factory."""
+
+from __future__ import annotations
+
+import copy
+from importlib.resources import files
+import math
+from pathlib import Path
+import tempfile
+import xml.etree.ElementTree as ET
+
+import numpy as np
+import yaml
+
+from igris_ik.assets import load_default_pose
+from igris_ik.ik_config import WAIST_JOINTS, IKConfig
+
+ARM_JOINT_PREFIXES = ("l_shoulder", "l_elbow", "l_wrist", "r_shoulder", "r_elbow", "r_wrist")
+NECK_JOINTS = ("neck_yaw", "neck_pitch")
+
+
+def data_root() -> Path:
+    return Path(str(files("igris_ik") / "data"))
+
+
+def source_urdf() -> Path:
+    return data_root() / "igris_c_description" / "urdf" / "igris_c_rcv_hand_pelvis.urdf"
+
+
+def model_yaml() -> Path:
+    return data_root() / "curobo" / "igris_c_rcv_hand_pelvis.yml"
+
+
+def _joint_group(name: str) -> str | None:
+    if name in WAIST_JOINTS:
+        return "waist"
+    if name.startswith(ARM_JOINT_PREFIXES):
+        return "arm"
+    if name in NECK_JOINTS:
+        return "neck"
+    return None
+
+
+def write_patched_urdf(config: IKConfig, out_path: Path) -> Path:
+    """Copy the packaged URDF with waist limits and upper-body velocity limits from config."""
+    tree = ET.parse(source_urdf())
+    for joint in tree.getroot().findall("joint"):
+        name = joint.get("name")
+        limit = joint.find("limit")
+        if limit is None:
+            continue
+        if name in config.waist_limits_deg:
+            lower, upper = config.waist_limits_deg[name]
+            limit.set("lower", repr(math.radians(lower)))
+            limit.set("upper", repr(math.radians(upper)))
+        group = _joint_group(name)
+        if group is not None:
+            limit.set("velocity", repr(float(config.velocity_limit_rad_s[group])))
+    out_path = Path(out_path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    tree.write(out_path, encoding="utf-8", xml_declaration=True)
+    return out_path
+
+
+def _null_space_weights(config: IKConfig, cspace: dict) -> list[float]:
+    """Per-joint regularization weights over the YAML cspace joint order.
+
+    cuRobo validates this list against ``cspace.default_joint_position`` (all 31 axes) and
+    reindexes it to the active joints itself, so locked leg joints keep their packaged value.
+    """
+    weights = [float(value) for value in cspace["null_space_weight"]]
+    for index, name in enumerate(cspace["joint_names"]):
+        if name in WAIST_JOINTS:
+            weights[index] = float(config.null_space_weight[name])
+            continue
+        group = _joint_group(name)
+        if group is not None:
+            weights[index] = float(config.null_space_weight[group])
+    return weights
+
+
+def build_robot_dict(config: IKConfig, urdf_path: Path) -> dict:
+    """Load the packaged cuRobo model and resolve the runtime paths and config-driven fields."""
+    with model_yaml().open("r", encoding="utf-8") as stream:
+        doc = yaml.safe_load(stream)
+    k = doc["kinematics"]
+    k["urdf_path"] = str(Path(urdf_path).resolve())
+    k["asset_root_path"] = str(data_root())
+    k["self_collision_buffer"] = {
+        name: float(config.self_collision_buffer_m) for name in k["collision_link_names"]
+    }
+    k["cspace"]["null_space_weight"] = _null_space_weights(config, k["cspace"])
+    default = load_default_pose().to_dict()
+    # The builder wrote a generic retract posture, not the IGRIS-C default pose: arms folded
+    # (l_shoulder_roll 1.4835 rad vs 0.1131) and legs up to 1.02 rad away from the very
+    # lock_joints values that freeze them (l_hip_roll 1.0123 vs -0.0109). cuRobo reads this as
+    # the robot's default/retract state, so replace it with the package pose in cspace order.
+    k["cspace"]["default_joint_position"] = [
+        float(default[name]) for name in k["cspace"]["joint_names"]
+    ]
+    lock = dict(k.get("lock_joints") or {})
+    if config.waist_mode == "fixed":
+        for name in WAIST_JOINTS:
+            lock[name] = float(default[name])
+    if config.neck_mode == "fixed":
+        # Same deal as the legs: locked here means the SDK input value passes through untouched.
+        for name in NECK_JOINTS:
+            lock[name] = float(default[name])
+    k["lock_joints"] = lock
+    return doc
+
+
+class RobotModel:
+    """Owns the patched URDF, the cuRobo robot dict, and a kinematics instance for FK."""
+
+    def __init__(self, config: IKConfig) -> None:
+        from curobo.kinematics import Kinematics, KinematicsCfg
+        from curobo.types import DeviceCfg
+
+        self.config = config
+        self._tmpdir = tempfile.TemporaryDirectory(prefix="igris_ik_")
+        self.urdf_path = write_patched_urdf(
+            config, Path(self._tmpdir.name) / "igris_c_rcv_hand_pelvis_ik.urdf"
+        )
+        self.robot_dict = build_robot_dict(config, self.urdf_path)
+        self.device_cfg = DeviceCfg(device=config.device)
+        self._kinematics = Kinematics(
+            KinematicsCfg.from_robot_yaml_file(
+                copy.deepcopy(self.robot_dict), device_cfg=self.device_cfg
+            )
+        )
+        self.active_joint_names: tuple[str, ...] = tuple(self._kinematics.joint_names)
+        self.tool_frames: tuple[str, ...] = tuple(self._kinematics.tool_frames)
+        self.locked_joint_values: dict[str, float] = dict(self.robot_dict["kinematics"]["lock_joints"])
+        limits = self._kinematics.get_joint_limits()
+        self._lower = limits.position[0].detach().cpu().numpy().astype(np.float64)
+        self._upper = limits.position[1].detach().cpu().numpy().astype(np.float64)
+
+    def joint_limits(self) -> tuple[np.ndarray, np.ndarray]:
+        return self._lower.copy(), self._upper.copy()
+
+    def forward(self, q_active: np.ndarray) -> dict[str, tuple[np.ndarray, np.ndarray]]:
+        import torch
+
+        q = torch.as_tensor(
+            np.asarray(q_active, dtype=np.float32).reshape(1, -1), device=self.device_cfg.device
+        )
+        pose = self._kinematics.get_link_poses(q, list(self.tool_frames))
+        position = pose.position[0].detach().cpu().numpy().astype(np.float64)
+        quaternion = pose.quaternion[0].detach().cpu().numpy().astype(np.float64)
+        return {
+            name: (position[i].copy(), quaternion[i].copy())
+            for i, name in enumerate(self.tool_frames)
+        }
+
+    def make_ik_solver(
+        self,
+        *,
+        num_seeds: int,
+        optimizer_configs: list,
+        optimization_dt: float | None,
+        override_optimizer_num_iters: dict,
+        velocity_regularization_weight: float | None,
+        use_lm_seed: bool,
+        exit_early: bool,
+    ):
+        from curobo.inverse_kinematics import InverseKinematics, InverseKinematicsCfg
+
+        cfg = InverseKinematicsCfg.create(
+            robot=copy.deepcopy(self.robot_dict),
+            optimizer_configs=optimizer_configs,
+            num_seeds=num_seeds,
+            self_collision_check=self.config.self_collision_check,
+            scene_model=self.config.scene_model,
+            optimization_dt=optimization_dt,
+            override_optimizer_num_iters=override_optimizer_num_iters,
+            device_cfg=self.device_cfg,
+            load_collision_spheres=True,  # never False: leg links would be pruned and leg lock_joints fail
+            velocity_regularization_weight=velocity_regularization_weight,
+            success_requires_convergence=False,
+        )
+        # IKSolverCfg.create() does not take these two; the solver reads them off cfg
+        # (use_lm_seed gates the LM seed solver built in InverseKinematics.__init__),
+        # so they must be set on cfg before construction.
+        cfg.use_lm_seed = use_lm_seed
+        cfg.exit_early = exit_early
+        return InverseKinematics(cfg)

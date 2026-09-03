@@ -1,0 +1,35 @@
+from __future__ import annotations
+
+import unittest
+
+
+class _Mesh:
+    opacity = None
+
+
+class _LegacyViserUrdf:
+    def __init__(self, target, urdf, *, root_node_name, mesh_color_override):
+        if len(mesh_color_override) != 3:
+            raise AssertionError("legacy Viser requires RGB")
+        self.color = mesh_color_override
+        self._meshes = [_Mesh(), _Mesh()]
+
+
+class ViserCompatibilityTest(unittest.TestCase):
+    def test_rgba_is_split_into_legacy_rgb_and_mesh_opacity(self) -> None:
+        from igris_ik.gui._viser_compat import viser_urdf_with_rgba
+
+        value = viser_urdf_with_rgba(
+            _LegacyViserUrdf,
+            object(),
+            object(),
+            root_node_name="/robot",
+            rgba=(210, 210, 210, 0.32),
+        )
+
+        self.assertEqual(value.color, (210, 210, 210))
+        self.assertEqual([mesh.opacity for mesh in value._meshes], [0.32, 0.32])
+
+
+if __name__ == "__main__":
+    unittest.main()
