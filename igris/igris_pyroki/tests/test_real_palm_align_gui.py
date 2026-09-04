@@ -6,6 +6,7 @@ import unittest
 import numpy as np
 
 from igris_pyroki._rigid import rotate_vector
+from igris_pyroki.geometry import HandPoses, Pose
 from igris_pyroki.palm_contact import (
     PalmContactConfig,
     PalmContactModel,
@@ -65,16 +66,22 @@ class RealPalmAlignmentViewerTest(unittest.TestCase):
         )
         try:
             viewer.tick()
+            target_palms = self.contact.palms_from_wrists(
+                HandPoses(
+                    Pose(viewer.target_left.position, viewer.target_left.wxyz),
+                    Pose(viewer.target_right.position, viewer.target_right.wxyz),
+                )
+            )
             left_edge = rotate_vector(
-                viewer.target_left.wxyz, [0.0, 1.0, 0.0]
+                target_palms.left.wxyz, [0.0, 1.0, 0.0]
             )
             right_edge = rotate_vector(
-                viewer.target_right.wxyz, [0.0, -1.0, 0.0]
+                target_palms.right.wxyz, [0.0, -1.0, 0.0]
             )
             self.assertAlmostEqual(float(left_edge @ [0.0, 0.0, 1.0]), 0.0)
             self.assertAlmostEqual(float(right_edge @ [0.0, 0.0, 1.0]), 0.0)
-            left_x = rotate_vector(viewer.target_left.wxyz, [1.0, 0.0, 0.0])
-            right_x = rotate_vector(viewer.target_right.wxyz, [1.0, 0.0, 0.0])
+            left_x = rotate_vector(target_palms.left.wxyz, [1.0, 0.0, 0.0])
+            right_x = rotate_vector(target_palms.right.wxyz, [1.0, 0.0, 0.0])
             np.testing.assert_allclose(left_x, -right_x, atol=1.0e-8)
             self.assertIn("read-only", viewer.mode.value)
             self.assertFalse(hasattr(viewer, "activate"))
@@ -99,17 +106,22 @@ class RealPalmAlignmentViewerTest(unittest.TestCase):
             np.testing.assert_allclose(
                 viewer.wrist_seed_right.position, seed_wrists.right.position
             )
-            solved_wrists = self.ik.forward(viewer.last_result.configuration)
-            solved_contacts = self.contact.palms_from_wrists(solved_wrists)
             np.testing.assert_allclose(
-                viewer.solved_left.position, solved_contacts.left.position
+                viewer.target_left.position, seed_wrists.left.position
             )
             np.testing.assert_allclose(
-                viewer.solved_right.position, solved_contacts.right.position
+                viewer.target_right.position, seed_wrists.right.position
+            )
+            solved_wrists = self.ik.forward(viewer.last_result.configuration)
+            np.testing.assert_allclose(
+                viewer.solved_left.position, solved_wrists.left.position
+            )
+            np.testing.assert_allclose(
+                viewer.solved_right.position, solved_wrists.right.position
             )
             self.assertIn("wrist delta max=", viewer.diagnostics.value)
-            self.assertIn("Wrist seed", viewer.frame_legend.value)
-            self.assertIn("Solved contact", viewer.frame_legend.value)
+            self.assertIn("HAND ROOT", viewer.frame_legend.value)
+            self.assertNotIn("contact", viewer.frame_legend.value.lower())
         finally:
             viewer.close()
         self.assertEqual(monitor.close_count, 1)

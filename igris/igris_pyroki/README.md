@@ -350,15 +350,16 @@ orientation-only IK를 계산한다. Waist, shoulder, 하지와 neck은 현재 L
 - 왼손/오른손 contact frame `+X`: 수평면에서 반대편 손을 향하는 방향
 - contact frame `+Y`: `+Z × +X`
 
-solid robot은 실제 LowState, amber ghost는 wrist-only IK 결과다. 화면의 frame은
-다음 네 종류이며 왼쪽은 진한색, 오른쪽은 같은 계열의 연한색으로 표시한다.
+solid robot은 실제 LowState, amber ghost는 wrist-only IK 결과다. 화면의 모든 frame
+원점은 각 손의 `HAND ROOT (0, 0, 0)`이며, contact 중점에는 marker를 표시하지 않는다.
+RCV contact 기하학은 손바닥/손날 목표 orientation을 HAND ROOT orientation으로
+변환하는 내부 계산에만 사용한다. 왼쪽은 진한색, 오른쪽은 같은 계열의 연한색이다.
 
-- 파랑 `Wrist seed`: elbow를 `-60 deg`로 둔 뒤의 `hand_root` 관절 원점
-- 초록 `Current contact`: seed 자세에서 계산한 `Palm(1-6)`과 비엄지 `DIP(1-4)`의 중점
-- 자홍 `Target contact`: 위치는 current contact 그대로이고 orientation만 정렬한 목표
-- 주황 `Solved contact`: IK 결과를 다시 FK한 실제 도달 contact frame
+- 파랑 `Seed`: elbow를 `-60 deg`로 둔 현재 HAND ROOT pose
+- 자홍 `Target`: seed와 같은 HAND ROOT 위치에 표시한 목표 HAND ROOT orientation
+- 주황 `Solved`: IK 결과를 다시 FK한 실제 도달 HAND ROOT pose
 
-따라서 자홍과 주황 frame의 차이가 최종 orientation 잔차이며, GUI의
+따라서 자홍과 주황 frame의 orientation 차이가 최종 잔차이며, GUI의
 `wrist delta max`는 seed에서 IK 결과까지 6개 wrist 관절 중 가장 크게 변한 각도다.
 Orientation 잔차가 허용치를 넘더라도 amber ghost에는 관절 한계 안의 best-effort 해를
 표시하고 `reasons=`, wrist 변화량 및 잔차를 진단에 남긴다. IMU가 없거나 양손 중심의

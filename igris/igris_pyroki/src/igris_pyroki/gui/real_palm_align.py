@@ -22,8 +22,6 @@ _ELBOW_PREVIEW_RAD = -math.pi / 3.0
 _FRAME_COLORS = {
     "wrist_seed_left": (20, 70, 180),
     "wrist_seed_right": (90, 200, 255),
-    "current_left": (0, 120, 70),
-    "current_right": (90, 240, 180),
     "target_left": (150, 0, 190),
     "target_right": (255, 120, 220),
     "solved_left": (220, 80, 0),
@@ -83,8 +81,6 @@ class RealPalmAlignmentViewer:
 
         self.wrist_seed_left = self._add_role_frame("wrist_seed_left")
         self.wrist_seed_right = self._add_role_frame("wrist_seed_right")
-        self.current_left = self._add_role_frame("current_left")
-        self.current_right = self._add_role_frame("current_right")
         self.target_left = self._add_role_frame("target_left")
         self.target_right = self._add_role_frame("target_right")
         self.solved_left = self._add_role_frame("solved_left")
@@ -95,8 +91,8 @@ class RealPalmAlignmentViewer:
         self.frame_legend = self.server.gui.add_text(
             "Frames",
             (
-                "Wrist seed: blue | Current contact: green | "
-                "Target contact: magenta | Solved contact: orange | "
+                "HAND ROOT (0,0,0) | Seed: blue | Target: magenta | "
+                "Solved: orange | "
                 "left=dark, right=light"
             ),
             disabled=True,
@@ -157,21 +153,19 @@ class RealPalmAlignmentViewer:
             self.imu_status.value = "valid"
             self.diagnostics.value = f"reasons=alignment_invalid | {exc}"
             return
-        self._set_frame(self.current_left, palms.left)
-        self._set_frame(self.current_right, palms.right)
-        self._set_frame(self.target_left, targets.left)
-        self._set_frame(self.target_right, targets.right)
-
         target_wrists = self.contact.wrists_from_palms(targets)
+        self.target_left.position = wrists.left.position
+        self.target_left.wxyz = target_wrists.left.wxyz
+        self.target_right.position = wrists.right.position
+        self.target_right.wxyz = target_wrists.right.wxyz
         result = self.ik.solve(
             preview, target_wrists.left, target_wrists.right
         )
         self.last_result = result
         self.ghost.update_cfg(self.ik.to_pyroki(result.configuration))
         solved_wrists = self.ik.forward(result.configuration)
-        solved_palms = self.contact.palms_from_wrists(solved_wrists)
-        self._set_frame(self.solved_left, solved_palms.left)
-        self._set_frame(self.solved_right, solved_palms.right)
+        self._set_frame(self.solved_left, solved_wrists.left)
+        self._set_frame(self.solved_right, solved_wrists.right)
         wrist_delta_deg = math.degrees(
             float(
                 np.max(
