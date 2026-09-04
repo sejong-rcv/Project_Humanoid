@@ -129,13 +129,15 @@ def run_vr_teleop_sim(
             # frame set_hand_targets reads, so the targets go straight through.
             started = time.monotonic()
             next_status = started + status_every_s
-            last_frame_at = started
+            last_frame_at = window_started = started
+            window_frames = 0
             holding = False
             while duration_s is None or time.monotonic() - started < duration_s:
                 sample = subscriber.receive(_reference(monitor, ik))
                 now = time.monotonic()
                 if sample is not None:
                     frames += 1
+                    window_frames += 1
                     sequence = sample.sequence
                     last_frame_at = now
                     if holding:
@@ -159,10 +161,20 @@ def run_vr_teleop_sim(
                 if trip is not None and (not trips or trips[-1] != trip):
                     trips.append(trip)
                 if now >= next_status:
+                    # the rate over the last interval, not since the start: a hold has to read
+                    # 0 Hz while it lasts and the stream's real rate right after it resumes
                     print(
-                        _status_line(snapshot, frames, sequence, now - started, list(residuals_mm)),
+                        _status_line(
+                            snapshot,
+                            frames,
+                            sequence,
+                            window_frames / max(1e-9, now - window_started),
+                            list(residuals_mm),
+                            subscriber.stream_resets,
+                        ),
                         flush=True,
                     )
+                    window_frames, window_started = 0, now
                     next_status = now + status_every_s
         except KeyboardInterrupt:
             interrupted = True
@@ -179,6 +191,7 @@ def run_vr_teleop_sim(
             "receive_timeouts": timeouts,
             "dropped_malformed": 0 if subscriber is None else subscriber.dropped_malformed,
             "dropped_out_of_order": 0 if subscriber is None else subscriber.dropped_out_of_order,
+            "stream_resets": 0 if subscriber is None else subscriber.stream_resets,
             "hand_error_mm_p50": _percentile(list(residuals_mm), 50.0),
             "hand_error_mm_p95": _percentile(list(residuals_mm), 95.0),
             "holds": holds,
@@ -192,7 +205,7 @@ def run_vr_teleop_sim(
         print(
             f"VR frames {frames} in {elapsed:.1f} s ({summary['receive_hz']:.1f} Hz)"
             f" | timeouts={timeouts} bad={summary['dropped_malformed']}"
-            f" old={summary['dropped_out_of_order']}\n"
+            f" old={summary['dropped_out_of_order']} resets={summary['stream_resets']}\n"
             f"hand error mm p50/p95: {summary['hand_error_mm_p50']:.1f}/"
             f"{summary['hand_error_mm_p95']:.1f} | holds/resumes={holds}/{resumes}"
             f" | trips={','.join(trips) or 'none'}\n"
@@ -270,12 +283,14 @@ def _report_calibration(sample, monitor, ik: UpperBodyIK) -> None:
         )
 
 
-def _status_line(snapshot: dict, frames: int, sequence: int, elapsed_s: float, residuals_mm) -> str:
+def _status_line(
+    snapshot: dict, frames: int, sequence: int, hz: float, residuals_mm, resets: int
+) -> str:
     tilt = snapshot["pelvis_tilt_deg"]
     arm = snapshot["arm_error_max_rad"]
     waist = snapshot["waist_error_max_rad"]
     return (
-        f"vr={frames} ({frames / max(1e-9, elapsed_s):.1f} Hz) seq={sequence}"
+        f"vr={frames} ({hz:.1f} Hz) seq={sequence} resets={resets}"
         f" | hand={_percentile(residuals_mm, 50.0):.1f} mm"
         f" | collision_free={snapshot['ik_collision_free']}"
         f" | {snapshot['mode']}/trip={snapshot['last_trip'] or 'none'}"

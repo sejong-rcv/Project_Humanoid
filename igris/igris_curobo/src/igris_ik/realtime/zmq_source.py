@@ -29,6 +29,9 @@ from igris_ik.geometry import Pose, UpperBodyTargets, multiply_wxyz as _multiply
 from igris_ik.realtime.types import TrackerSample
 
 EE_FRAME = "robot_base"
+# How far a sequence number may fall back before it reads as a restarted publisher rather
+# than a stale frame. A Quest app relaunch starts over at 1; live reordering is a few frames.
+SEQUENCE_RESET_GAP = 30
 
 
 @dataclass(frozen=True)
@@ -166,9 +169,11 @@ class ZmqPoseSubscriber:
         self.received_messages = 0
         self.dropped_out_of_order = 0
         self.dropped_malformed = 0
+        self.stream_resets = 0
         self.latency_estimate_s: float | None = None
         self._last_sequence = -1
         self._first_capture_s: float | None = None
+        self._gap_since_accept = False
         self._closed = False
         self._context = zmq.Context()
         self._socket = self._context.socket(zmq.SUB)
@@ -192,6 +197,12 @@ class ZmqPoseSubscriber:
         The stream is a trust boundary: one corrupt or truncated frame is a reason to skip a
         tick and count it in ``dropped_malformed``, never to end a tracking session. Only a
         socket-level ``zmq.ZMQError`` propagates.
+
+        A sequence number that goes *backwards* is only stale inside a live stream. After a
+        receive timeout, or a fall of more than :data:`SEQUENCE_RESET_GAP`, it is a restarted
+        publisher (a relaunched headset app counts from 1 again): the baseline and the
+        ``motion_time_s`` origin are reset, the frame is accepted, and ``stream_resets``
+        counts it. Without that a restart would drop every frame forever.
         """
         import zmq
 
@@ -200,6 +211,7 @@ class ZmqPoseSubscriber:
         try:
             payload = self._socket.recv()
         except zmq.Again:
+            self._gap_since_accept = True
             return None
         received_at_s = time.monotonic()
         self.received_messages += 1
@@ -211,9 +223,16 @@ class ZmqPoseSubscriber:
         # Wall-clock difference: only meaningful while the HMD and this host share a clock.
         self.latency_estimate_s = time.time() - message.t_capture_s
         if message.seq <= self._last_sequence:
-            self.dropped_out_of_order += 1
-            return None
+            if not (
+                self._gap_since_accept
+                or message.seq < self._last_sequence - SEQUENCE_RESET_GAP
+            ):
+                self.dropped_out_of_order += 1
+                return None
+            self.stream_resets += 1
+            self._first_capture_s = None
         self._last_sequence = message.seq
+        self._gap_since_accept = False
         if self._first_capture_s is None:
             self._first_capture_s = message.t_capture_s
         return TrackerSample(

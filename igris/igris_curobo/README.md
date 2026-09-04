@@ -292,7 +292,10 @@ single-frame UTF-8 JSON), PC 가 구독해서 그대로 상체 IK 로 추종한�
 
 `pos` 는 robot_base(골반) 좌표계 미터, `quat` 는 **xyzw**(내부 `Pose` 는 wxyz 라 파서가
 순서를 바꾼다). `seq` 는 1부터 증가하고, 감소하거나 중복된 메시지는 버리고
-`dropped_out_of_order` 로 센다. 깨졌거나 스키마에 맞지 않는 프레임도 그 tick 만 건너뛰고
+`dropped_out_of_order` 로 센다. 단 **수신 타임아웃이 한 번이라도 있었거나 seq 가 30 보다 크게
+뒤로 떨어지면** 그 프레임은 낡은 게 아니라 **퍼블리셔 재시작**(앱을 다시 켜면 seq 가 1부터)으로
+보고 기준선과 `motion_time_s` 원점을 리셋한 뒤 받아들이며 `stream_resets` 로 센다 — 이게 없으면
+재시작 뒤 모든 프레임이 영원히 버려진다. 깨졌거나 스키마에 맞지 않는 프레임도 그 tick 만 건너뛰고
 `dropped_malformed` 로 세며 세션은 계속된다(소켓 오류만 예외로 올라온다).
 `left`/`right`/`head` 는 모두 골반(root base) 기준이다. `head`(HMD 포즈)와 `gripper`
 (파싱만 하고 무시)는 선택 필드이고, `head` 는 예전 이름 `hmd` 로도 받는다(둘 다 있으면
@@ -630,7 +633,8 @@ igris-vr-teleop-sim --address 192.168.99.29 --port 5557
 vr=46 (15.1 Hz) seq=107 | hand=2.3 mm | collision_free=True | FOLLOWING/trip=none | arm=0.005 waist=0.000 rad | tilt=0.0/-0.0° | robot=ROBOT_STATE_WALK_LOW sent=154
 ```
 
-`vr` 수신 프레임 수와 Hz, `seq` 마지막 시퀀스, `hand` IK 손 잔차 중앙값, `collision_free` IK 충돌 여부,
+`vr` 누적 수신 프레임 수와 **최근 구간(2 s) 수신 Hz**(홀드 중에는 0 Hz, 재개하면 스트림 Hz 그대로),
+`seq` 마지막 시퀀스, `resets` 퍼블리셔 재시작 감지 횟수, `hand` IK 손 잔차 중앙값, `collision_free` IK 충돌 여부,
 `FOLLOWING/trip` 제어 모드와 마지막 강등 사유, `arm`/`waist` 팔·허리 (IK−측정) 최대 오차, `tilt` pelvis
 pitch/roll, `robot`/`sent` 로봇 모드와 누적 송신 수. **수신 Hz 가 30 Hz 스트림보다 낮은 것이 정상이다** —
 루프가 프레임마다 IK 를 동기로 풀어서 solve 속도(≈15~30 Hz)로 걸러진다. 소켓이 CONFLATE 라 지연이
@@ -638,7 +642,7 @@ pitch/roll, `robot`/`sent` 로봇 모드와 누적 송신 수. **수신 Hz 가 3
 
 **끊김** — VR 프레임이 **1.0 s** 이상 안 오면 `stop()`(팔 목표를 마지막 명령값에서 동결, 송신은 계속)으로
 내려가고, 프레임이 다시 들어오면 `follow()` 로 복귀한다(둘 다 로그 한 줄). 요약의 `holds`/`resumes` 가
-그 횟수다.
+그 횟수다. **퍼블리셔를 껐다 켜서 seq 가 1 부터 다시 시작해도 그대로 재개한다**(요약 `stream_resets`).
 
 **종료** — Ctrl-C 하면 `stop()` → 요약(수신 프레임·드롭·손 잔차 p50/p95·트립 목록·지속 시간) → 소켓 정리.
 **Disarm 하지 않는다**: 브리지 워치독이 마지막 명령을 계속 재발행하므로 로봇은 그 자세를 홀드한다.

@@ -21,15 +21,14 @@ def _free_port() -> int:
 
 
 class _FakeVrStream:
-    """PUB one fixed pose frame in the HMD schema, optionally on/off in a duty cycle."""
+    """PUB one fixed pose frame in the HMD schema; a new instance restarts ``seq`` at 1."""
 
-    def __init__(self, endpoint: str, targets, hz: float = 30.0, duty_s: float | None = None):
+    def __init__(self, endpoint: str, targets, hz: float = 30.0):
         from igris_ik.realtime.zmq_fake_publisher import _entry
         from igris_ik.realtime.zmq_source import EE_FRAME
 
         self.endpoint = endpoint
         self.hz = hz
-        self.duty_s = duty_s
         self.sent = 0
         self._frame = {
             "ee_frame": EE_FRAME,
@@ -47,11 +46,6 @@ class _FakeVrStream:
         self._stop.set()
         self._thread.join(timeout=5.0)
 
-    def _sending(self, elapsed_s: float) -> bool:
-        # A self-timing gap: the caller cannot know when the run's loop starts (the solver
-        # build takes seconds), so the stream just alternates and the loop meets a gap.
-        return self.duty_s is None or (elapsed_s % (2.0 * self.duty_s)) < self.duty_s
-
     def _loop(self) -> None:
         import zmq
 
@@ -59,23 +53,21 @@ class _FakeVrStream:
         socket_ = context.socket(zmq.PUB)
         socket_.setsockopt(zmq.LINGER, 0)
         socket_.bind(self.endpoint)
-        started = time.monotonic()
         sequence = 0
         try:
             while not self._stop.is_set():
-                if self._sending(time.monotonic() - started):
-                    sequence += 1
-                    socket_.send_string(
-                        json.dumps(
-                            {
-                                "seq": sequence,
-                                "t_capture": time.time(),
-                                "t_capture_monotonic_ns": time.monotonic_ns(),
-                                **self._frame,
-                            }
-                        )
+                sequence += 1
+                socket_.send_string(
+                    json.dumps(
+                        {
+                            "seq": sequence,
+                            "t_capture": time.time(),
+                            "t_capture_monotonic_ns": time.monotonic_ns(),
+                            **self._frame,
+                        }
                     )
-                    self.sent += 1
+                )
+                self.sent += 1
                 self._stop.wait(1.0 / self.hz)
         finally:
             socket_.close(0)
@@ -91,8 +83,23 @@ class VrTeleopSimTest(unittest.TestCase):
         # only forward kinematics here -- the run builds and warms up its own solver
         cls.ik = UpperBodyIK(IKConfig(neck_mode="fixed", third_keypoint="torso"))
 
-    def _run(self, *, duty_s: float | None, duration_s: float) -> tuple[dict, np.ndarray, np.ndarray]:
-        """Start a fake robot and a fake VR stream, teleop for ``duration_s``, and report."""
+    def _await_motion(self, robot, before: np.ndarray) -> None:
+        """Wait until the arms actually move: the run is armed, following and consuming."""
+        deadline = time.monotonic() + 90.0
+        while time.monotonic() < deadline:
+            if np.abs(np.asarray(robot.snapshot().q)[ARM] - before[ARM]).max() > 1e-3:
+                return
+            time.sleep(0.05)
+        self.fail("the robot never moved: the teleop loop never reached FOLLOWING")
+
+    def _run(
+        self, *, duration_s: float, restart_gap_s: float | None = None
+    ) -> tuple[dict, np.ndarray, np.ndarray]:
+        """Start a fake robot and a fake VR stream, teleop for ``duration_s``, and report.
+
+        With ``restart_gap_s`` the publisher is killed once the arms are moving and a fresh
+        one binds the same port -- sequence numbers from 1 again, like a relaunched app.
+        """
         from igris_ik.configuration import RobotConfiguration
         from igris_ik.geometry import UpperBodyTargets
         from igris_ik.realtime.robot_io import FakeRobot
@@ -116,29 +123,49 @@ class VrTeleopSimTest(unittest.TestCase):
             head=measured.head,
             torso=measured.torso,
         )
-        stream = _FakeVrStream(f"tcp://127.0.0.1:{vr_port}", targets, duty_s=duty_s)
+        endpoint = f"tcp://127.0.0.1:{vr_port}"
+        stream = _FakeVrStream(endpoint, targets)
         stream.start()
         before = np.asarray(robot.snapshot().q).copy()
+        result: dict = {}
+
+        def _teleop() -> None:
+            try:
+                result["summary"] = run_vr_teleop_sim(
+                    address="127.0.0.1",
+                    port=vr_port,
+                    state_endpoint=f"tcp://127.0.0.1:{state_port}",
+                    cmd_endpoint=f"tcp://127.0.0.1:{cmd_port}",
+                    viser_port=_free_port(),
+                    auto_mode_switch=False,
+                    bridge_script=None,
+                    duration_s=duration_s,
+                    status_every_s=1.0,
+                )
+            except BaseException as exc:   # re-raised on the test thread below
+                result["error"] = exc
+
+        thread = threading.Thread(target=_teleop, name="teleop", daemon=True)
+        thread.start()
         try:
-            summary = run_vr_teleop_sim(
-                address="127.0.0.1",
-                port=vr_port,
-                state_endpoint=f"tcp://127.0.0.1:{state_port}",
-                cmd_endpoint=f"tcp://127.0.0.1:{cmd_port}",
-                viser_port=_free_port(),
-                auto_mode_switch=False,
-                bridge_script=None,
-                duration_s=duration_s,
-                status_every_s=1.0,
-            )
+            if restart_gap_s is not None:
+                self._await_motion(robot, before)
+                stream.stop()
+                time.sleep(restart_gap_s)
+                stream = _FakeVrStream(endpoint, targets)
+                stream.start()
+            thread.join(timeout=duration_s + 180.0)
         finally:
             stream.stop()
             after = np.asarray(robot.snapshot().q).copy()
             robot.stop()
-        return summary, before, after
+        self.assertFalse(thread.is_alive(), "run_vr_teleop_sim did not return")
+        if "error" in result:
+            raise result["error"]
+        return result["summary"], before, after
 
     def test_a_vr_stream_drives_the_arms_and_ends_in_hold(self) -> None:
-        summary, before, after = self._run(duty_s=None, duration_s=3.0)
+        summary, before, after = self._run(duration_s=3.0)
 
         self.assertGreaterEqual(summary["vr_frames"], 20, summary)
         self.assertTrue(summary["reached_following"], summary)
@@ -149,12 +176,17 @@ class VrTeleopSimTest(unittest.TestCase):
         # and the run leaves it holding, not disarmed: the bridge keeps republishing
         self.assertEqual(summary["mode"], "ARMED", summary)
         self.assertEqual(summary["holds"], 0, summary)
+        # ordinary receive timeouts at 30 Hz are not a restarted publisher
+        self.assertEqual(summary["stream_resets"], 0, summary)
 
-    def test_a_one_second_stream_gap_holds_and_the_next_frame_follows_again(self) -> None:
-        summary, _, _ = self._run(duty_s=1.4, duration_s=7.0)
+    def test_a_restarted_publisher_holds_then_follows_again(self) -> None:
+        summary, _, _ = self._run(duration_s=6.0, restart_gap_s=1.5)
 
-        self.assertGreaterEqual(summary["holds"], 1, summary)
-        self.assertGreaterEqual(summary["resumes"], 1, summary)
+        self.assertEqual((summary["holds"], summary["resumes"]), (1, 1), summary)
+        # the restarted stream counts from 1 again and is taken as a new stream, not as
+        # 127 out-of-order frames (which used to leave the run holding forever)
+        self.assertGreaterEqual(summary["stream_resets"], 1, summary)
+        self.assertEqual(summary["dropped_out_of_order"], 0, summary)
         self.assertIn("manual", summary["trips"], summary)
         self.assertTrue(summary["reached_following"], summary)
 

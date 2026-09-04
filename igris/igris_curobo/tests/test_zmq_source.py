@@ -277,6 +277,39 @@ class ZmqPoseSubscriberTest(unittest.TestCase):
         self.publisher.send_string(json.dumps(_message(21)))
         self.assertEqual(self._receive(subscriber).sequence, 21)
 
+    def test_a_restarted_publisher_resets_the_sequence_baseline(self) -> None:
+        subscriber = self._subscriber()
+        self._connect(subscriber)
+        base = _message()["t_capture"]
+
+        def settled(sequence: int, **overrides):
+            """Send, let it land, then receive: no timeout can slip in between."""
+            self.publisher.send_string(json.dumps(_message(sequence, **overrides)))
+            time.sleep(0.05)
+            return subscriber.receive(_reference())
+
+        for sequence in (2, 3, 4, 5):
+            self.assertEqual(settled(sequence).sequence, sequence)
+
+        # the publisher goes away for one receive and comes back counting from 1
+        self.assertIsNone(subscriber.receive(_reference()))
+        restarted = [
+            settled(sequence, t_capture=base + 0.25 * index)
+            for index, sequence in enumerate((1, 2, 3))
+        ]
+
+        self.assertEqual([sample.sequence for sample in restarted], [1, 2, 3])
+        self.assertEqual(restarted[0].motion_time_s, 0.0)   # the timeline restarts too
+        self.assertAlmostEqual(restarted[2].motion_time_s, 0.5, places=6)
+        self.assertEqual(subscriber.stream_resets, 1)
+        self.assertEqual(subscriber.dropped_out_of_order, 0)
+
+        # inside a live stream an old frame is still an old frame
+        self.assertEqual(settled(5).sequence, 5)
+        self.assertIsNone(settled(3))
+        self.assertEqual(subscriber.dropped_out_of_order, 1)
+        self.assertEqual(subscriber.stream_resets, 1)
+
     def test_motion_time_is_relative_to_the_first_capture(self) -> None:
         subscriber = self._subscriber()
         self._connect(subscriber)
