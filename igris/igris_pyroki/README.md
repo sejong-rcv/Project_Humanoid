@@ -350,12 +350,21 @@ orientation-only IK를 계산한다. Waist, shoulder, 하지와 neck은 현재 L
 - 왼손/오른손 contact frame `+X`: 수평면에서 반대편 손을 향하는 방향
 - contact frame `+Y`: `+Z × +X`
 
-solid robot은 실제 LowState, 현재 contact frame은 실제 손 자세, target frame은
-ground-parallel 자세, amber ghost는 wrist-only IK 결과다. Orientation 잔차가 허용치를
-넘더라도 amber ghost에는 관절 한계 안의 best-effort 해를 표시하고 `reasons=` 및 잔차를
-진단에 남긴다. IMU가 없거나 양손 중심의 수평 간격이 퇴화한 경우에만 이전 ghost를
-유지한다. 이 명령에는 Activate·Execute가 없으며 LowCmd publisher/streamer를 생성하지
-않는다. 즉 subscriber 두 개만 생성하며 LowCmd publisher는 생성하지 않는다.
+solid robot은 실제 LowState, amber ghost는 wrist-only IK 결과다. 화면의 frame은
+다음 네 종류이며 왼쪽은 진한색, 오른쪽은 같은 계열의 연한색으로 표시한다.
+
+- 파랑 `Wrist seed`: elbow를 `-60 deg`로 둔 뒤의 `hand_root` 관절 원점
+- 초록 `Current contact`: seed 자세에서 계산한 `Palm(1-6)`과 비엄지 `DIP(1-4)`의 중점
+- 자홍 `Target contact`: 위치는 current contact 그대로이고 orientation만 정렬한 목표
+- 주황 `Solved contact`: IK 결과를 다시 FK한 실제 도달 contact frame
+
+따라서 자홍과 주황 frame의 차이가 최종 orientation 잔차이며, GUI의
+`wrist delta max`는 seed에서 IK 결과까지 6개 wrist 관절 중 가장 크게 변한 각도다.
+Orientation 잔차가 허용치를 넘더라도 amber ghost에는 관절 한계 안의 best-effort 해를
+표시하고 `reasons=`, wrist 변화량 및 잔차를 진단에 남긴다. IMU가 없거나 양손 중심의
+수평 간격이 퇴화한 경우에만 이전 ghost를 유지한다. 이 명령에는 Activate·Execute가
+없으며 LowCmd publisher/streamer를 생성하지 않는다. 즉 subscriber 두 개만 생성하며
+LowCmd publisher는 생성하지 않는다.
 
 ```bash
 igris-real-palm-align-viser \

@@ -90,6 +90,26 @@ class RealPalmAlignmentViewerTest(unittest.TestCase):
                 [-math.pi / 3.0, -math.pi / 3.0],
                 atol=1.0e-12,
             )
+            seed_q = self.q0.q_sdk.copy()
+            seed_q[[18, 25]] = -math.pi / 3.0
+            seed_wrists = self.ik.forward(seed_q)
+            np.testing.assert_allclose(
+                viewer.wrist_seed_left.position, seed_wrists.left.position
+            )
+            np.testing.assert_allclose(
+                viewer.wrist_seed_right.position, seed_wrists.right.position
+            )
+            solved_wrists = self.ik.forward(viewer.last_result.configuration)
+            solved_contacts = self.contact.palms_from_wrists(solved_wrists)
+            np.testing.assert_allclose(
+                viewer.solved_left.position, solved_contacts.left.position
+            )
+            np.testing.assert_allclose(
+                viewer.solved_right.position, solved_contacts.right.position
+            )
+            self.assertIn("wrist delta max=", viewer.diagnostics.value)
+            self.assertIn("Wrist seed", viewer.frame_legend.value)
+            self.assertIn("Solved contact", viewer.frame_legend.value)
         finally:
             viewer.close()
         self.assertEqual(monitor.close_count, 1)

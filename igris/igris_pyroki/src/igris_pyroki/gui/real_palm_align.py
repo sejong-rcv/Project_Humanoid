@@ -5,7 +5,10 @@ from __future__ import annotations
 import math
 from typing import Any
 
+import numpy as np
+
 from igris_pyroki.configuration import RobotConfiguration
+from igris_pyroki.constants import WRIST_SDK_INDICES
 from igris_pyroki.gui._viser_compat import resolve_viser_port, viser_urdf_with_rgba
 from igris_pyroki.palm_alignment import ground_parallel_palm_targets
 from igris_pyroki.palm_contact import PalmContactModel
@@ -15,6 +18,17 @@ from igris_pyroki.wrist_orientation import WristOrientationIK
 
 _ELBOW_SDK_INDICES = (18, 25)
 _ELBOW_PREVIEW_RAD = -math.pi / 3.0
+
+_FRAME_COLORS = {
+    "wrist_seed_left": (20, 70, 180),
+    "wrist_seed_right": (90, 200, 255),
+    "current_left": (0, 120, 70),
+    "current_right": (90, 240, 180),
+    "target_left": (150, 0, 190),
+    "target_right": (255, 120, 220),
+    "solved_left": (220, 80, 0),
+    "solved_right": (255, 190, 80),
+}
 
 
 class RealPalmAlignmentViewer:
@@ -67,21 +81,25 @@ class RealPalmAlignmentViewer:
         self.actual.update_cfg(q_pyroki)
         self.ghost.update_cfg(q_pyroki)
 
-        frame_args = dict(axes_length=0.09, axes_radius=0.004, show_axes=True)
-        self.current_left = self.server.scene.add_frame(
-            "/igris/palms/current_left", **frame_args
-        )
-        self.current_right = self.server.scene.add_frame(
-            "/igris/palms/current_right", **frame_args
-        )
-        self.target_left = self.server.scene.add_frame(
-            "/igris/palms/target_left", **frame_args
-        )
-        self.target_right = self.server.scene.add_frame(
-            "/igris/palms/target_right", **frame_args
-        )
+        self.wrist_seed_left = self._add_role_frame("wrist_seed_left")
+        self.wrist_seed_right = self._add_role_frame("wrist_seed_right")
+        self.current_left = self._add_role_frame("current_left")
+        self.current_right = self._add_role_frame("current_right")
+        self.target_left = self._add_role_frame("target_left")
+        self.target_right = self._add_role_frame("target_right")
+        self.solved_left = self._add_role_frame("solved_left")
+        self.solved_right = self._add_role_frame("solved_right")
         self.mode = self.server.gui.add_text(
             "Mode", "read-only | no LowCmd publisher", disabled=True
+        )
+        self.frame_legend = self.server.gui.add_text(
+            "Frames",
+            (
+                "Wrist seed: blue | Current contact: green | "
+                "Target contact: magenta | Solved contact: orange | "
+                "left=dark, right=light"
+            ),
+            disabled=True,
         )
         self.imu_status = self.server.gui.add_text(
             "IMU", "waiting for LowState", disabled=True
@@ -99,6 +117,16 @@ class RealPalmAlignmentViewer:
     def _set_frame(handle: Any, pose) -> None:
         handle.position = pose.position
         handle.wxyz = pose.wxyz
+
+    def _add_role_frame(self, role: str) -> Any:
+        return self.server.scene.add_frame(
+            f"/igris/frames/{role}",
+            axes_length=0.075,
+            axes_radius=0.0035,
+            origin_radius=0.008,
+            origin_color=_FRAME_COLORS[role],
+            show_axes=True,
+        )
 
     def tick(self) -> None:
         state = self.monitor.latest_lowstate()
@@ -118,6 +146,8 @@ class RealPalmAlignmentViewer:
         preview_q[list(_ELBOW_SDK_INDICES)] = _ELBOW_PREVIEW_RAD
         preview = RobotConfiguration.from_sdk(preview_q)
         wrists = self.ik.forward(preview)
+        self._set_frame(self.wrist_seed_left, wrists.left)
+        self._set_frame(self.wrist_seed_right, wrists.right)
         palms = self.contact.palms_from_wrists(wrists)
         try:
             targets = ground_parallel_palm_targets(
@@ -138,6 +168,23 @@ class RealPalmAlignmentViewer:
         )
         self.last_result = result
         self.ghost.update_cfg(self.ik.to_pyroki(result.configuration))
+        solved_wrists = self.ik.forward(result.configuration)
+        solved_palms = self.contact.palms_from_wrists(solved_wrists)
+        self._set_frame(self.solved_left, solved_palms.left)
+        self._set_frame(self.solved_right, solved_palms.right)
+        wrist_delta_deg = math.degrees(
+            float(
+                np.max(
+                    np.abs(
+                        result.configuration.q_sdk[WRIST_SDK_INDICES]
+                        - preview.q_sdk[WRIST_SDK_INDICES]
+                    )
+                )
+            )
+        )
+        residual_deg = math.degrees(
+            result.diagnostics.max_orientation_error_rad
+        )
         imu_detail = ""
         if state.imu_rpy is not None:
             roll, pitch, yaw = (
@@ -149,14 +196,16 @@ class RealPalmAlignmentViewer:
             + imu_detail
         )
         if result.success:
-            self.diagnostics.value = "ready"
+            self.diagnostics.value = (
+                f"ready | wrist delta max={wrist_delta_deg:.1f} deg | "
+                f"ori={residual_deg:.3f} deg"
+            )
         else:
             reasons = ",".join(result.reasons) or "solver_invalid"
-            residual_deg = math.degrees(
-                result.diagnostics.max_orientation_error_rad
-            )
             self.diagnostics.value = (
-                f"best effort | reasons={reasons} | ori={residual_deg:.1f} deg"
+                f"best effort | reasons={reasons} | "
+                f"wrist delta max={wrist_delta_deg:.1f} deg | "
+                f"ori={residual_deg:.1f} deg"
             )
 
     def close(self) -> None:
