@@ -318,13 +318,15 @@ def vr_neutral_viser() -> None:
 
 
 def real_palm_align_viser() -> None:
-    """Run the read-only IMU ground-parallel wrist-only preview."""
+    """Run the read-only ground/facing/approach/rotation palm preview."""
 
     parser = argparse.ArgumentParser(
         description=(
             "read-only IGRIS-C LowState/IMU wrist-only IK preview with hand-root "
             "left -Y/right +Y along the ground normal and +X/+Z parallel "
-            "to the ground."
+            "to the ground, followed by inward-facing RCV palms."
+            " Includes slider-controlled symmetric approach and mirrored-Y "
+            "parallel palm rotation."
         ),
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
@@ -340,16 +342,31 @@ def real_palm_align_viser() -> None:
         default=(0.0, 90.0, 0.0),
     )
     parser.add_argument("--port", type=int, default=8080)
+    parser.add_argument(
+        "--minimum-palm-gap-m",
+        type=float,
+        default=0.10,
+        help="palm-center gap requested by the 100%% approach slider position",
+    )
     parser.add_argument("--no-browser", action="store_true")
     args = parser.parse_args()
     if not all(math.isfinite(value) for value in args.imu_mount_rpy_deg):
         parser.error("--imu-mount-rpy-deg values must be finite")
+    if (
+        not math.isfinite(args.minimum_palm_gap_m)
+        or args.minimum_palm_gap_m < 0.0
+    ):
+        parser.error("--minimum-palm-gap-m must be finite and non-negative")
 
     # Parse --help before importing JAX/PyRoki, Viser, or the native SDK.
     from igris_pyroki.gui import RealPalmAlignmentViewer
     from igris_pyroki.robot.sdk_transport import IgrisSdkTransport
     from igris_pyroki.robot.state_monitor import ReadOnlyRobotStateMonitor
-    from igris_pyroki.wrist_orientation import WristAxisAlignmentIK
+    from igris_pyroki.solver import BimanualIK
+    from igris_pyroki.wrist_orientation import (
+        WristAxisAlignmentIK,
+        WristOrientationIK,
+    )
 
     roll, pitch, yaw = (
         math.radians(value) / 2.0 for value in args.imu_mount_rpy_deg
@@ -364,10 +381,17 @@ def real_palm_align_viser() -> None:
         cr * cp * sy - sr * sp * cy,
     )
 
-    ik = WristAxisAlignmentIK()
-    q0 = ik.default_configuration()
-    print("Warming up wrist-only hand-root orientation IK...", flush=True)
-    ik.warmup(q0)
+    ground_ik = WristAxisAlignmentIK()
+    facing_ik = WristOrientationIK()
+    approach_ik = BimanualIK()
+    q0 = ground_ik.default_configuration()
+    print(
+        "Warming up wrist orientation and full-arm approach/rotation IK...",
+        flush=True,
+    )
+    ground_ik.warmup(q0)
+    facing_ik.warmup(q0)
+    approach_ik.warmup(q0)
     transport = IgrisSdkTransport(
         args.domain_id,
         args.namespace,
@@ -379,7 +403,14 @@ def real_palm_align_viser() -> None:
     viewer = None
     try:
         monitor.start()
-        viewer = RealPalmAlignmentViewer(ik, monitor, port=args.port)
+        viewer = RealPalmAlignmentViewer(
+            ground_ik,
+            facing_ik,
+            approach_ik,
+            monitor,
+            port=args.port,
+            minimum_palm_gap_m=args.minimum_palm_gap_m,
+        )
         print(f"Viser: {viewer.url}", flush=True)
         print(
             "Mode: read-only — passive LowCmd/LowState subscribers; "

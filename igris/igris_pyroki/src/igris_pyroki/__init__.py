@@ -28,6 +28,10 @@ if TYPE_CHECKING:
         GraspEligibility,
         GraspReadiness,
     )
+    from igris_pyroki.hand_ground_alignment import (
+        GroundAlignedWristSolution,
+        solve_ground_aligned_wrists,
+    )
     from igris_pyroki.live_grasp import (
         LiveGraspDiagnostics,
         LiveGraspFault,
@@ -45,6 +49,26 @@ if TYPE_CHECKING:
         RcvFrictionClampFrames,
         friction_clamp_frame_from_landmarks,
         rcv_friction_clamp_frames,
+    )
+    from igris_pyroki.palm_approach import (
+        PalmApproachSolution,
+        palm_approach_hand_root_targets,
+        palm_gap_m,
+        solve_minimum_motion_palm_approach,
+    )
+    from igris_pyroki.palm_facing import (
+        PalmFacingDiagnostics,
+        PalmFacingSolution,
+        palm_center_poses,
+        palm_facing_diagnostics,
+        palm_facing_hand_root_targets,
+        solve_facing_palms,
+        solve_ground_aligned_facing_palms,
+    )
+    from igris_pyroki.palm_twist import (
+        PalmTwistSolution,
+        palm_twist_hand_root_targets,
+        solve_parallel_palm_twist,
     )
     from igris_pyroki.vr_object_fusion import (
         OperatorClosureError,
@@ -68,6 +92,11 @@ if TYPE_CHECKING:
         UpperBodySolverConfig,
     )
     from igris_pyroki.waist_assist import WaistAssistConfig, WaistAssistedBimanualIK
+    from igris_pyroki.wrist_orientation import (
+        WristAxisAlignmentIK,
+        WristOrientationIK,
+        WristOrientationSolverConfig,
+    )
     from igris_pyroki.object_control import (
         ObjectCentricBimanualIK,
         ObjectCentricDiagnostics,
@@ -95,6 +124,7 @@ __all__ = [
     "GraspAlignmentSample",
     "GraspEligibility",
     "GraspReadiness",
+    "GroundAlignedWristSolution",
     "HandPoses",
     "GraspLockRecord",
     "IKResult",
@@ -107,6 +137,10 @@ __all__ = [
     "OperatorClosureError",
     "PalmContactConfig",
     "PalmContactModel",
+    "PalmApproachSolution",
+    "PalmFacingDiagnostics",
+    "PalmFacingSolution",
+    "PalmTwistSolution",
     "PalmResidual",
     "Pose",
     "PoseDelta",
@@ -140,12 +174,122 @@ __all__ = [
     "VirtualObjectFusionResult",
     "VirtualObjectLock",
     "VrControllerSample",
+    "WristAxisAlignmentIK",
+    "WristOrientationIK",
+    "WristOrientationSolverConfig",
     "friction_clamp_frame_from_landmarks",
+    "palm_center_poses",
+    "palm_approach_hand_root_targets",
+    "palm_gap_m",
+    "palm_facing_diagnostics",
+    "palm_facing_hand_root_targets",
+    "palm_twist_hand_root_targets",
     "rcv_friction_clamp_frames",
+    "solve_facing_palms",
+    "solve_ground_aligned_facing_palms",
+    "solve_ground_aligned_wrists",
+    "solve_minimum_motion_palm_approach",
+    "solve_parallel_palm_twist",
 ]
 
 
 def __getattr__(name: str) -> Any:
+    if name in {
+        "PalmTwistSolution",
+        "palm_twist_hand_root_targets",
+        "solve_parallel_palm_twist",
+    }:
+        from igris_pyroki.palm_twist import (
+            PalmTwistSolution,
+            palm_twist_hand_root_targets,
+            solve_parallel_palm_twist,
+        )
+
+        return {
+            "PalmTwistSolution": PalmTwistSolution,
+            "palm_twist_hand_root_targets": palm_twist_hand_root_targets,
+            "solve_parallel_palm_twist": solve_parallel_palm_twist,
+        }[name]
+    if name in {
+        "PalmApproachSolution",
+        "palm_approach_hand_root_targets",
+        "palm_gap_m",
+        "solve_minimum_motion_palm_approach",
+    }:
+        from igris_pyroki.palm_approach import (
+            PalmApproachSolution,
+            palm_approach_hand_root_targets,
+            palm_gap_m,
+            solve_minimum_motion_palm_approach,
+        )
+
+        return {
+            "PalmApproachSolution": PalmApproachSolution,
+            "palm_approach_hand_root_targets": palm_approach_hand_root_targets,
+            "palm_gap_m": palm_gap_m,
+            "solve_minimum_motion_palm_approach": (
+                solve_minimum_motion_palm_approach
+            ),
+        }[name]
+    if name in {
+        "PalmFacingDiagnostics",
+        "PalmFacingSolution",
+        "palm_center_poses",
+        "palm_facing_diagnostics",
+        "palm_facing_hand_root_targets",
+        "solve_facing_palms",
+        "solve_ground_aligned_facing_palms",
+    }:
+        from igris_pyroki.palm_facing import (
+            PalmFacingDiagnostics,
+            PalmFacingSolution,
+            palm_center_poses,
+            palm_facing_diagnostics,
+            palm_facing_hand_root_targets,
+            solve_facing_palms,
+            solve_ground_aligned_facing_palms,
+        )
+
+        return {
+            "PalmFacingDiagnostics": PalmFacingDiagnostics,
+            "PalmFacingSolution": PalmFacingSolution,
+            "palm_center_poses": palm_center_poses,
+            "palm_facing_diagnostics": palm_facing_diagnostics,
+            "palm_facing_hand_root_targets": palm_facing_hand_root_targets,
+            "solve_facing_palms": solve_facing_palms,
+            "solve_ground_aligned_facing_palms": (
+                solve_ground_aligned_facing_palms
+            ),
+        }[name]
+    if name in {
+        "GroundAlignedWristSolution",
+        "solve_ground_aligned_wrists",
+    }:
+        from igris_pyroki.hand_ground_alignment import (
+            GroundAlignedWristSolution,
+            solve_ground_aligned_wrists,
+        )
+
+        return {
+            "GroundAlignedWristSolution": GroundAlignedWristSolution,
+            "solve_ground_aligned_wrists": solve_ground_aligned_wrists,
+        }[name]
+    if name in {
+        "WristAxisAlignmentIK",
+        "WristOrientationIK",
+        "WristOrientationSolverConfig",
+    }:
+        from igris_pyroki.wrist_orientation import (
+            WristAxisAlignmentIK,
+            WristOrientationIK,
+            WristOrientationSolverConfig,
+        )
+
+        return {
+            "WristAxisAlignmentIK": WristAxisAlignmentIK,
+            "WristOrientationIK": WristOrientationIK,
+            "WristOrientationSolverConfig": WristOrientationSolverConfig,
+        }[name]
     if name in {
         "GraspAlignment",
         "GraspAlignmentConfig",

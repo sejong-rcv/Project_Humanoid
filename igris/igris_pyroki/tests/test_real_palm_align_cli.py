@@ -66,6 +66,7 @@ class RealPalmAlignCliTest(unittest.TestCase):
 
         self.assertEqual(exited.exception.code, 0)
         self.assertIn("read-only", output.getvalue())
+        self.assertIn("--minimum-palm-gap-m", output.getvalue())
         self.assertNotIn("igris_c_sdk", sys.modules)
 
     def test_runtime_remains_publisher_free(self) -> None:
@@ -74,7 +75,9 @@ class RealPalmAlignCliTest(unittest.TestCase):
         from igris_pyroki.robot import sdk_transport
 
         class Viewer(FakeViewer):
-            def __init__(self, ik, monitor, **kwargs) -> None:
+            def __init__(
+                self, ground_ik, facing_ik, approach_ik, monitor, **kwargs
+            ) -> None:
                 super().__init__()
                 self.monitor = monitor
 

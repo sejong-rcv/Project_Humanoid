@@ -32,6 +32,7 @@ class PublicApiTest(unittest.TestCase):
             "GraspAlignmentSample",
             "GraspEligibility",
             "GraspReadiness",
+            "GroundAlignedWristSolution",
             "HandPoses",
             "IKResult",
             "GraspLockRecord",
@@ -44,6 +45,10 @@ class PublicApiTest(unittest.TestCase):
             "OperatorClosureError",
             "PalmContactConfig",
             "PalmContactModel",
+            "PalmApproachSolution",
+            "PalmFacingDiagnostics",
+            "PalmFacingSolution",
+            "PalmTwistSolution",
             "PalmResidual",
             "Pose",
             "PoseDelta",
@@ -77,8 +82,22 @@ class PublicApiTest(unittest.TestCase):
             "VirtualObjectFusionResult",
             "VirtualObjectLock",
             "VrControllerSample",
+            "WristAxisAlignmentIK",
+            "WristOrientationIK",
+            "WristOrientationSolverConfig",
             "friction_clamp_frame_from_landmarks",
+            "palm_center_poses",
+            "palm_approach_hand_root_targets",
+            "palm_gap_m",
+            "palm_facing_diagnostics",
+            "palm_facing_hand_root_targets",
+            "palm_twist_hand_root_targets",
             "rcv_friction_clamp_frames",
+            "solve_facing_palms",
+            "solve_ground_aligned_facing_palms",
+            "solve_ground_aligned_wrists",
+            "solve_minimum_motion_palm_approach",
+            "solve_parallel_palm_twist",
         }
         self.assertEqual(set(igris_pyroki.__all__), expected)
         environment = os.environ.copy()
@@ -89,6 +108,43 @@ class PublicApiTest(unittest.TestCase):
             "assert 'viser' not in sys.modules"
         )
         subprocess.run([sys.executable, "-c", code], check=True, env=environment)
+
+    def test_ground_alignment_function_is_available_from_root(self) -> None:
+        from igris_pyroki import (
+            GroundAlignedWristSolution,
+            PalmApproachSolution,
+            PalmFacingSolution,
+            PalmTwistSolution,
+            WristAxisAlignmentIK,
+            WristOrientationIK,
+            WristOrientationSolverConfig,
+            palm_center_poses,
+            palm_approach_hand_root_targets,
+            palm_gap_m,
+            palm_twist_hand_root_targets,
+            solve_facing_palms,
+            solve_ground_aligned_facing_palms,
+            solve_ground_aligned_wrists,
+            solve_minimum_motion_palm_approach,
+            solve_parallel_palm_twist,
+        )
+
+        self.assertTrue(GroundAlignedWristSolution)
+        self.assertTrue(PalmApproachSolution)
+        self.assertTrue(PalmFacingSolution)
+        self.assertTrue(PalmTwistSolution)
+        self.assertTrue(WristAxisAlignmentIK)
+        self.assertTrue(WristOrientationIK)
+        self.assertTrue(WristOrientationSolverConfig)
+        self.assertTrue(palm_center_poses)
+        self.assertTrue(palm_approach_hand_root_targets)
+        self.assertTrue(palm_gap_m)
+        self.assertTrue(palm_twist_hand_root_targets)
+        self.assertTrue(solve_facing_palms)
+        self.assertTrue(solve_ground_aligned_facing_palms)
+        self.assertTrue(solve_ground_aligned_wrists)
+        self.assertTrue(solve_minimum_motion_palm_approach)
+        self.assertTrue(solve_parallel_palm_twist)
 
     def test_live_grasp_root_exports_do_not_import_viewer_or_dds(self) -> None:
         environment = os.environ.copy()
