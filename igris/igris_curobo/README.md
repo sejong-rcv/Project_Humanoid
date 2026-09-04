@@ -594,6 +594,70 @@ z 가 0.859 → 0.856 → 0.852 → 0.844 → 0.836 → 0.823(9 s 간격, 가속
 - viser 헤드리스 녹화(playwright chromium)는 GPU WebGL 플래그 `--use-gl=angle --use-angle=gl-egl
   --ignore-gpu-blocklist` 가 필요하다. 기본(SwiftShader)은 수 초씩 밀려 패널·자세가 실제와 어긋난 영상이 나온다.
 
+## VR 텔레옵 (sim) — `igris-vr-teleop-sim`
+
+Quest 앱이 발행하는 pose 스트림을 받아 sim_local 안의 IGRIS-C 가 그대로 따라 움직이게 하는 원커맨드다.
+위 두 도구(HMD ZMQ 추종 + 로봇 모니터)를 하나로 묶은 것이라 옵션은 스트림 주소 둘뿐이고, 나머지
+(엔드포인트, viser 포트, 슬루 1.0 rad/s, 허리 명령 on, 중력 정렬 on)는 sim_local 고정값이다.
+
+```bash
+cd ~/workspace/curobo && source .venv/bin/activate
+igris-vr-teleop-sim --address 192.168.99.29 --port 5557
+```
+
+**전제** — 순서대로 먼저 떠 있어야 한다.
+
+1. sim 스택: `igris/sim_local/up.sh` → `start_sim.sh` → `SKIP_LOW=1 ./bringup.sh`(기립).
+2. DDS↔ZMQ 브리지: `igris/sim_local/start_dds_bridge.sh`. 상태가 안 오면 이 명령이 한 번 대신 띄우고
+   5 s 더 기다린다(그래도 없으면 에러).
+3. Quest 앱이 `tcp://<Quest IP>:5557` 로 PUB 중. 스키마·프레임 규약은 "HMD ZMQ 스트림 추종" 절과
+   같다(pelvis 기준, 중력 정렬).
+
+**흐름** — 어긋나면 그 자리에서 사유를 띄우고 멈춘다.
+
+1. `UpperBodyIK(neck_mode="fixed", third_keypoint="torso")` 빌드 + warmup(≈5 s).
+2. 모니터 기동(viser `:8083` — 측정 로봇·IK ghost·타깃 기즈모), 상태 3 s 대기 → 없으면 브리지 → 5 s.
+3. 로봇 모드 확인: `HIGH_MOTION_STANDBY`(기립)와 `WALK_LOW` 만 통과. `JOINT_HOLD`/`LOW` 면 거절한다.
+4. VR 첫 프레임을 최대 10 s 기다린다. 첫 프레임의 손 타깃과 **측정 손 위치의 거리**를 찍는다
+   (캘리브레이션 감각용, 50 cm 넘으면 경고만 — 슬루 한계로 천천히 끌려간다).
+5. `sync_ik_to_robot()` → `arm()` → 기립 상태면 `ctl.sh mode lowwalk` 실행 후 `WALK_LOW` 를 5 s 기다림
+   → `follow()`.
+6. 루프: 프레임의 좌/우 손 + HMD 방향(= 허리 yaw/pitch/roll)을 타깃으로 넣고 IK 를 풀어 명령한다.
+
+**상태 줄** — 2 s 마다 한 줄.
+
+```
+vr=46 (15.1 Hz) seq=107 | hand=2.3 mm | collision_free=True | FOLLOWING/trip=none | arm=0.005 waist=0.000 rad | tilt=0.0/-0.0° | robot=ROBOT_STATE_WALK_LOW sent=154
+```
+
+`vr` 수신 프레임 수와 Hz, `seq` 마지막 시퀀스, `hand` IK 손 잔차 중앙값, `collision_free` IK 충돌 여부,
+`FOLLOWING/trip` 제어 모드와 마지막 강등 사유, `arm`/`waist` 팔·허리 (IK−측정) 최대 오차, `tilt` pelvis
+pitch/roll, `robot`/`sent` 로봇 모드와 누적 송신 수. **수신 Hz 가 30 Hz 스트림보다 낮은 것이 정상이다** —
+루프가 프레임마다 IK 를 동기로 풀어서 solve 속도(≈15~30 Hz)로 걸러진다. 소켓이 CONFLATE 라 지연이
+쌓이는 대신 seq 를 건너뛴다.
+
+**끊김** — VR 프레임이 **1.0 s** 이상 안 오면 `stop()`(팔 목표를 마지막 명령값에서 동결, 송신은 계속)으로
+내려가고, 프레임이 다시 들어오면 `follow()` 로 복귀한다(둘 다 로그 한 줄). 요약의 `holds`/`resumes` 가
+그 횟수다.
+
+**종료** — Ctrl-C 하면 `stop()` → 요약(수신 프레임·드롭·손 잔차 p50/p95·트립 목록·지속 시간) → 소켓 정리.
+**Disarm 하지 않는다**: 브리지 워치독이 마지막 명령을 계속 재발행하므로 로봇은 그 자세를 홀드한다.
+완전 복귀는 조작자가 `igris/sim_local/ctl.sh mode home`.
+
+**실기에서는 쓰지 말 것.** 이 명령은 `ctl.sh mode lowwalk` 를 스스로 실행한다 — 모니터의 안전 규칙 1
+(도구는 컨트롤러 모드를 바꾸지 않는다)을 일부러 어긴 sim 전용 편의다. 실기는 `igris-robot-monitor` 로
+붙고 모드는 조작자가 준다.
+
+헤드셋 없이 확인하려면 GMR 녹화를 같은 스키마로 흘려 넣는다(두 터미널, 둘 다 cuRobo venv):
+
+```bash
+# 터미널 1: 가짜 HMD (tcp://*:5557 bind, 허리를 움직이려면 --include-hmd)
+igris-vr-zmq-fake-publisher ~/workspace/Project_Humanoid/igris/sim_local/box_pickup.pkl --hz 30 --include-hmd --loop
+
+# 터미널 2
+igris-vr-teleop-sim --address 127.0.0.1 --port 5557
+```
+
 ## Optional MuJoCo model
 
 ```python

@@ -449,3 +449,23 @@ def robot_monitor() -> None:
     finally:
         # deliberately no disarm: the bridge keeps republishing the last command (spec 3)
         monitor.close()
+
+
+def vr_teleop_sim() -> None:
+    from igris_ik.realtime.vr_teleop_sim import run_vr_teleop_sim
+
+    parser = argparse.ArgumentParser(
+        description="Follow a VR ZMQ pose stream with the IGRIS-C in sim_local (sim only)",
+        epilog=(
+            "전제: sim 스택(up.sh → start_sim.sh → SKIP_LOW=1 bringup.sh 로 기립)과 "
+            "DDS↔ZMQ 브리지가 떠 있을 것. 브리지가 없으면 한 번 띄워 본다.\n"
+            "안전: 이 명령은 컨트롤러 모드를 자동으로 'mode lowwalk' 로 바꾸므로 sim 전용이다. "
+            "실기에서는 igris-robot-monitor 를 쓰고 모드는 조작자가 준다.\n"
+            "종료(Ctrl-C)하면 홀드로 내려놓고 나온다. 완전 복귀는 sim_local/ctl.sh mode home."
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    parser.add_argument("--address", required=True, help="VR 퍼블리셔 IP, 예: 192.168.99.29")
+    parser.add_argument("--port", required=True, type=int, help="VR 퍼블리셔 PUB 포트, 예: 5557")
+    args = parser.parse_args()
+    run_vr_teleop_sim(args.address, args.port)

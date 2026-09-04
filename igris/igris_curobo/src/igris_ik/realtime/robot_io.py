@@ -358,7 +358,8 @@ class FakeRobot:
     no gravity, and ``kd`` only rides along in the command.
 
     ``base_tilt_rpy_deg`` leans the (still perfectly rigid) base: it only changes the
-    published ``imu_quat``, which is what the monitor's gravity alignment reads.
+    published ``imu_quat``, which is what the monitor's gravity alignment reads. ``mode`` is
+    the robotstate string put in every frame, for callers that gate on it.
     """
 
     def __init__(
@@ -369,6 +370,7 @@ class FakeRobot:
         tau_s: float = 0.08,
         q0: Sequence[float] | None = None,
         base_tilt_rpy_deg: Sequence[float] = (0.0, 0.0, 0.0),
+        mode: str = "FAKE",
     ) -> None:
         import zmq
 
@@ -388,6 +390,7 @@ class FakeRobot:
         self._q_cmd: np.ndarray | None = None
         self._kp: np.ndarray | None = None
         self.imu_quat = imu_quaternion(base_tilt_rpy_deg)
+        self.mode = str(mode)
         self._state = RobotState(
             seq=0,
             t_wall=time.time(),
@@ -396,7 +399,7 @@ class FakeRobot:
             q=self._q,
             dq=np.zeros(JOINT_COUNT),
             tau=np.zeros(JOINT_COUNT),
-            mode="FAKE",
+            mode=self.mode,
             imu_quat=self.imu_quat,
         )
         self._lock = threading.Lock()
@@ -507,7 +510,7 @@ class FakeRobot:
                 q=q,
                 dq=(q - previous_q) / dt,
                 tau=tau,
-                mode="FAKE",
+                mode=self.mode,
                 imu_quat=self.imu_quat,
             )
             self._q = state.q

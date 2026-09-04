@@ -27,6 +27,7 @@ igris-vr-zmq-track = "igris_ik.cli:vr_zmq_track"
 igris-vr-zmq-fake-publisher = "igris_ik.cli:vr_zmq_fake_publisher"
 igris-fake-robot = "igris_ik.cli:fake_robot"
 igris-robot-monitor = "igris_ik.cli:robot_monitor"
+igris-vr-teleop-sim = "igris_ik.cli:vr_teleop_sim"
 
 [project.optional-dependencies]
 sim = ["mujoco>=3,<4"]
