@@ -1,0 +1,142 @@
+"""Read-only LowState/IMU palm-orientation preview in Viser."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from igris_pyroki.configuration import RobotConfiguration
+from igris_pyroki.gui._viser_compat import resolve_viser_port, viser_urdf_with_rgba
+from igris_pyroki.palm_alignment import gravity_aligned_palm_targets
+from igris_pyroki.palm_contact import PalmContactModel
+from igris_pyroki.solver import BimanualIK, load_pyroki_urdf
+
+
+class RealPalmAlignmentViewer:
+    """Show measured palms and gravity-aligned IK without command controls."""
+
+    def __init__(
+        self,
+        ik: BimanualIK,
+        contact: PalmContactModel,
+        monitor: Any,
+        *,
+        port: int = 8080,
+    ) -> None:
+        import viser
+        from viser.extras import ViserUrdf
+
+        if not isinstance(ik, BimanualIK):
+            raise ValueError("ik must be a BimanualIK")
+        if not isinstance(contact, PalmContactModel):
+            raise ValueError("contact must be a PalmContactModel")
+        if not hasattr(monitor, "latest_lowstate") or not hasattr(monitor, "close"):
+            raise ValueError("monitor must provide latest_lowstate and close")
+        self.ik = ik
+        self.contact = contact
+        self.monitor = monitor
+        self.close_requested = False
+        self._closed = False
+        self.port = resolve_viser_port(port)
+        self.url = f"http://localhost:{self.port}"
+
+        self.server = viser.ViserServer(port=self.port)
+        self.server.scene.add_grid("/ground", width=3.0, height=3.0)
+        self.root = self.server.scene.add_frame(
+            "/igris", position=(0.0, 0.0, 0.89064), show_axes=False
+        )
+        visual_urdf = load_pyroki_urdf(load_meshes=True)
+        self.actual = ViserUrdf(
+            self.server, visual_urdf, root_node_name="/igris/measured"
+        )
+        self.ghost = viser_urdf_with_rgba(
+            ViserUrdf,
+            self.server,
+            visual_urdf,
+            root_node_name="/igris/gravity_aligned_ik",
+            rgba=(255, 175, 45, 0.35),
+        )
+        q0 = self.ik.default_configuration()
+        q_pyroki = self.ik.to_pyroki(q0)
+        self.actual.update_cfg(q_pyroki)
+        self.ghost.update_cfg(q_pyroki)
+
+        frame_args = dict(axes_length=0.09, axes_radius=0.004, show_axes=True)
+        self.current_left = self.server.scene.add_frame(
+            "/igris/palms/current_left", **frame_args
+        )
+        self.current_right = self.server.scene.add_frame(
+            "/igris/palms/current_right", **frame_args
+        )
+        self.target_left = self.server.scene.add_frame(
+            "/igris/palms/target_left", **frame_args
+        )
+        self.target_right = self.server.scene.add_frame(
+            "/igris/palms/target_right", **frame_args
+        )
+        self.mode = self.server.gui.add_text(
+            "Mode", "read-only | no LowCmd publisher", disabled=True
+        )
+        self.imu_status = self.server.gui.add_text(
+            "IMU", "waiting for LowState", disabled=True
+        )
+        self.diagnostics = self.server.gui.add_text(
+            "IK", "waiting for LowState", disabled=True
+        )
+        self.close_button = self.server.gui.add_button("Close")
+
+        @self.close_button.on_click
+        def _close(_event) -> None:
+            self.close_requested = True
+
+    @staticmethod
+    def _set_frame(handle: Any, pose) -> None:
+        handle.position = pose.position
+        handle.wxyz = pose.wxyz
+
+    def tick(self) -> None:
+        state = self.monitor.latest_lowstate()
+        if state is None:
+            self.imu_status.value = "waiting for LowState"
+            self.diagnostics.value = "reasons=lowstate_unavailable"
+            return
+        configuration = RobotConfiguration.from_sdk(state.q_joint)
+        self.actual.update_cfg(self.ik.to_pyroki(configuration))
+        if state.imu_wxyz is None:
+            self.imu_status.value = "unavailable"
+            self.diagnostics.value = "reasons=imu_unavailable"
+            return
+
+        self.root.wxyz = state.imu_wxyz
+        wrists = self.ik.forward(configuration)
+        palms = self.contact.palms_from_wrists(wrists)
+        try:
+            targets = gravity_aligned_palm_targets(
+                palms, pelvis_wxyz=state.imu_wxyz
+            )
+        except ValueError as exc:
+            self.imu_status.value = "valid"
+            self.diagnostics.value = f"reasons=alignment_invalid | {exc}"
+            return
+        self._set_frame(self.current_left, palms.left)
+        self._set_frame(self.current_right, palms.right)
+        self._set_frame(self.target_left, targets.left)
+        self._set_frame(self.target_right, targets.right)
+
+        target_wrists = self.contact.wrists_from_palms(targets)
+        result = self.ik.solve(
+            configuration, target_wrists.left, target_wrists.right
+        )
+        self.imu_status.value = "valid | target +Z = world up"
+        if result.success:
+            self.ghost.update_cfg(self.ik.to_pyroki(result.configuration))
+            self.diagnostics.value = "ready"
+        else:
+            reasons = ",".join(result.reasons) or "solver_invalid"
+            self.diagnostics.value = f"reasons={reasons}"
+
+    def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        self.monitor.close()
+        self.server.stop()

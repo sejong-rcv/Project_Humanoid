@@ -9,6 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 EXPECTED_SCRIPTS = {
     "igris-live-grasp-viser",
     "igris-real-preflight",
+    "igris-real-palm-align-viser",
     "igris-real-viser",
     "igris-vr-neutral-viser",
     "igris-vr-virtual-bridge",

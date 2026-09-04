@@ -18,6 +18,7 @@ from igris_pyroki.robot.preflight import (
 )
 from igris_pyroki.robot.sdk_transport import IgrisSdkTransport
 from igris_pyroki.robot.session import RealRobotSession, RobotTransport
+from igris_pyroki.robot.state_monitor import ReadOnlyRobotStateMonitor
 from igris_pyroki.robot.trajectory import (
     BimanualPoseSample,
     BimanualPoseTrajectory,
@@ -69,6 +70,7 @@ __all__ = [
     "ProfileKind",
     "ProfileSpec",
     "RealRobotPreflight",
+    "ReadOnlyRobotStateMonitor",
     "IgrisSdkTransport",
     "RobotControlConfig",
     "RealRobotSession",

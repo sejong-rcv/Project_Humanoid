@@ -316,6 +316,106 @@ def vr_neutral_viser() -> None:
         else:
             session.close()
 
+
+def real_palm_align_viser() -> None:
+    """Run the read-only IMU gravity-aligned palm preview."""
+
+    parser = argparse.ArgumentParser(
+        description=(
+            "read-only IGRIS-C LowState/IMU Viser preview with palm +Z aligned "
+            "to world up and palm +X directed toward the opposite hand."
+        ),
+        formatter_class=argparse.ArgumentDefaultsHelpFormatter,
+    )
+    parser.add_argument("--domain-id", type=int, default=0)
+    parser.add_argument("--namespace", default="igris_c_IG17")
+    parser.add_argument("--lowcmd-topic", default="rt/lowcmd")
+    parser.add_argument("--lowstate-topic", default="rt/lowstate")
+    parser.add_argument(
+        "--imu-mount-rpy-deg",
+        type=float,
+        nargs=3,
+        metavar=("ROLL", "PITCH", "YAW"),
+        default=(0.0, 90.0, 0.0),
+    )
+    parser.add_argument("--port", type=int, default=8080)
+    parser.add_argument("--no-browser", action="store_true")
+    args = parser.parse_args()
+    if not all(math.isfinite(value) for value in args.imu_mount_rpy_deg):
+        parser.error("--imu-mount-rpy-deg values must be finite")
+
+    # Parse --help before importing JAX/PyRoki, Viser, or the native SDK.
+    from igris_pyroki import BimanualIK
+    from igris_pyroki.gui import RealPalmAlignmentViewer
+    from igris_pyroki.palm_contact import (
+        PalmContactConfig,
+        PalmContactModel,
+        rcv_friction_clamp_frames,
+    )
+    from igris_pyroki.robot.sdk_transport import IgrisSdkTransport
+    from igris_pyroki.robot.state_monitor import ReadOnlyRobotStateMonitor
+
+    roll, pitch, yaw = (
+        math.radians(value) / 2.0 for value in args.imu_mount_rpy_deg
+    )
+    cr, sr = math.cos(roll), math.sin(roll)
+    cp, sp = math.cos(pitch), math.sin(pitch)
+    cy, sy = math.cos(yaw), math.sin(yaw)
+    imu_mount_wxyz = (
+        cr * cp * cy + sr * sp * sy,
+        sr * cp * cy - cr * sp * sy,
+        cr * sp * cy + sr * cp * sy,
+        cr * cp * sy - sr * sp * cy,
+    )
+
+    ik = BimanualIK()
+    q0 = ik.default_configuration()
+    print("Warming up gravity-aligned palm IK...", flush=True)
+    ik.warmup(q0)
+    clamp_frames = rcv_friction_clamp_frames(
+        ik.robot, ik.to_pyroki(q0)
+    )
+    contact = PalmContactModel(
+        PalmContactConfig.for_igris_rcv_box(
+            (0.30, 0.20, 0.15), wrist_palms=clamp_frames.poses
+        )
+    )
+    transport = IgrisSdkTransport(
+        args.domain_id,
+        args.namespace,
+        lowcmd_topic=args.lowcmd_topic,
+        lowstate_topic=args.lowstate_topic,
+        imu_mount_wxyz=imu_mount_wxyz,
+    )
+    monitor = ReadOnlyRobotStateMonitor(transport)
+    viewer = None
+    try:
+        monitor.start()
+        viewer = RealPalmAlignmentViewer(
+            ik, contact, monitor, port=args.port
+        )
+        print(f"Viser: {viewer.url}", flush=True)
+        print(
+            "Mode: read-only — passive LowCmd/LowState subscribers; "
+            "no LowCmd publisher.",
+            flush=True,
+        )
+        if not args.no_browser:
+            import webbrowser
+
+            webbrowser.open(viewer.url)
+        while not viewer.close_requested:
+            started = time.monotonic()
+            viewer.tick()
+            time.sleep(max(0.0, 1.0 / 30.0 - (time.monotonic() - started)))
+    except KeyboardInterrupt:
+        pass
+    finally:
+        if viewer is not None:
+            viewer.close()
+        else:
+            monitor.close()
+
 def real_robot_preflight() -> None:
     """Observe robot DDS inputs without constructing any LowCmd publisher."""
 

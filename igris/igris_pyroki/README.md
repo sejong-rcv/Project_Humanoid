@@ -333,6 +333,37 @@ extension은 현재 Python 3.12 ABI이므로 일반 Python 3.13 환경과 혼용
   - 하지 RL controller, balance, 자유 pelvis 상태와 전신 arbiter를 통합한다.
   - 이 항목들은 fixed-waist 상지 VR command 검증 범위에 포함하지 않는다.
 
+## Real robot IMU palm-alignment preview
+
+`igris-real-palm-align-viser`는 실제 `LowState` 관절각과 내장
+`LowState.imu_state().quaternion()`만 자세 계산에 사용하는 read-only Viser다.
+기존 SDK transport 제약으로 LowCmd도 passive subscriber로 수신하지만 command에는
+사용하지 않는다. RCV 손의
+`Palm(1-6)`과 비엄지 `DIP(1-4)` 사이 중점을 그대로 유지하면서 다음 목표
+orientation으로 fixed-waist 양팔 IK를 계산한다.
+
+- contact frame `+Z`: IMU로 복원한 world-up 방향
+- 왼손/오른손 contact frame `+X`: 수평면에서 반대편 손을 향하는 방향
+- contact frame `+Y`: `+Z × +X`
+
+solid robot은 실제 LowState, 현재 contact frame은 실제 손 자세, target frame은
+gravity-aligned 자세, amber ghost는 IK 결과다. IMU가 없거나 양손 중심의 수평 간격이
+퇴화하거나 IK/self-collision 검사가 실패하면 `reasons=` 진단만 표시하고 이전 ghost를
+유지한다. 이 명령에는 Activate·Execute가 없으며 LowCmd publisher/streamer를 생성하지
+않는다. 즉 subscriber 두 개만 생성하며 LowCmd publisher는 생성하지 않는다.
+
+```bash
+igris-real-palm-align-viser \
+  --domain-id 0 \
+  --namespace igris_c_IG17 \
+  --imu-mount-rpy-deg 0 90 0 \
+  --port 8091
+```
+
+실행 환경과 `igris_c_sdk` Python ABI 조건은 아래 `Real robot Viser + CycloneDDS`
+절과 동일하다. 이 기능은 자세 가능성을 보는 preview이며 현실 로봇 명령 경로가
+아니다.
+
 ## Real robot Viser + CycloneDDS
 
 > **현실 로봇 검증 상태 (2026-08-30)**
