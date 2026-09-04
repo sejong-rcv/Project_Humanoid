@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import unittest
 
 import numpy as np
@@ -76,10 +77,15 @@ class RealPalmAlignmentViewerTest(unittest.TestCase):
             self.assertFalse(hasattr(viewer, "activate"))
             self.assertFalse(hasattr(viewer, "execute"))
             fixed = np.setdiff1d(
-                np.arange(31), [19, 20, 21, 26, 27, 28]
+                np.arange(31), [18, 19, 20, 21, 25, 26, 27, 28]
             )
             np.testing.assert_array_equal(
                 viewer.last_result.q_sdk[fixed], self.q0.q_sdk[fixed]
+            )
+            np.testing.assert_allclose(
+                viewer.last_result.q_sdk[[18, 25]],
+                [-math.pi / 3.0, -math.pi / 3.0],
+                atol=1.0e-12,
             )
         finally:
             viewer.close()

@@ -339,14 +339,15 @@ extension은 현재 Python 3.12 ABI이므로 일반 Python 3.13 환경과 혼용
 `LowState.imu_state().quaternion()`만 자세 계산에 사용하는 read-only Viser다.
 기존 SDK transport 제약으로 LowCmd도 passive subscriber로 수신하지만 command에는
 사용하지 않는다. RCV 손의 `Palm(1-6)`과 비엄지 `DIP(1-4)` 사이 중점을 기준으로
-다음 목표 orientation을 만들고, 양쪽 `wrist_yaw`, `wrist_roll`, `wrist_pitch` 6축만
-푸는 orientation-only IK를 계산한다. Waist, shoulder, elbow, 하지와 neck은 현재
-LowState 값을 정확히 유지한다. 손 중심 위치는 IK cost로 강제하지 않으므로 손목
-회전에 따른 작은 위치 변화는 허용한다.
+다음 목표 orientation을 만든다. Amber preview에서는 양쪽 `elbow_pitch`를 먼저
+`-60 deg`로 고정하고, `wrist_yaw`, `wrist_roll`, `wrist_pitch` 6축만 푸는
+orientation-only IK를 계산한다. Waist, shoulder, 하지와 neck은 현재 LowState 값을
+정확히 유지한다. 손 중심 위치는 IK cost로 강제하지 않으므로 elbow 및 손목 회전에
+따른 위치 변화는 허용한다.
 
-- contact frame `+Z`: `1-6 → 1-4` 손날/손가락 방향이며 지면과 평행
+- 왼손 contact frame `+Y` / 오른손 contact frame `-Y`: 엄지가 없는 손날 쪽이며 아래 방향
+- contact frame `+Z`: 손날의 길이/손가락 진행 방향이며 지면과 평행
 - 왼손/오른손 contact frame `+X`: 수평면에서 반대편 손을 향하는 방향
-- 양손 `+Z` 부호: 두 손이 같은 방향을 향하면서 현재 자세 대비 회전량이 작은 쪽
 - contact frame `+Y`: `+Z × +X`
 
 solid robot은 실제 LowState, 현재 contact frame은 실제 손 자세, target frame은

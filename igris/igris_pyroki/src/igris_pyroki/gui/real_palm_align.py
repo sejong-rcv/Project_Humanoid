@@ -13,6 +13,10 @@ from igris_pyroki.solver import load_pyroki_urdf
 from igris_pyroki.wrist_orientation import WristOrientationIK
 
 
+_ELBOW_SDK_INDICES = (18, 25)
+_ELBOW_PREVIEW_RAD = -math.pi / 3.0
+
+
 class RealPalmAlignmentViewer:
     """Show measured palms and ground-parallel wrist IK without commands."""
 
@@ -102,15 +106,18 @@ class RealPalmAlignmentViewer:
             self.imu_status.value = "waiting for LowState"
             self.diagnostics.value = "reasons=lowstate_unavailable"
             return
-        configuration = RobotConfiguration.from_sdk(state.q_joint)
-        self.actual.update_cfg(self.ik.to_pyroki(configuration))
+        measured = RobotConfiguration.from_sdk(state.q_joint)
+        self.actual.update_cfg(self.ik.to_pyroki(measured))
         if state.imu_wxyz is None:
             self.imu_status.value = "unavailable"
             self.diagnostics.value = "reasons=imu_unavailable"
             return
 
         self.root.wxyz = state.imu_wxyz
-        wrists = self.ik.forward(configuration)
+        preview_q = measured.q_sdk.copy()
+        preview_q[list(_ELBOW_SDK_INDICES)] = _ELBOW_PREVIEW_RAD
+        preview = RobotConfiguration.from_sdk(preview_q)
+        wrists = self.ik.forward(preview)
         palms = self.contact.palms_from_wrists(wrists)
         try:
             targets = ground_parallel_palm_targets(
@@ -127,7 +134,7 @@ class RealPalmAlignmentViewer:
 
         target_wrists = self.contact.wrists_from_palms(targets)
         result = self.ik.solve(
-            configuration, target_wrists.left, target_wrists.right
+            preview, target_wrists.left, target_wrists.right
         )
         self.last_result = result
         self.ghost.update_cfg(self.ik.to_pyroki(result.configuration))
@@ -138,7 +145,8 @@ class RealPalmAlignmentViewer:
             )
             imu_detail = f" | pelvis rpy=({roll:.1f}, {pitch:.1f}, {yaw:.1f}) deg"
         self.imu_status.value = (
-            "valid | palm +X inward | hand edge +Z level" + imu_detail
+            "valid | elbows=-60 deg | palm +X inward | thumbless edge down"
+            + imu_detail
         )
         if result.success:
             self.diagnostics.value = "ready"

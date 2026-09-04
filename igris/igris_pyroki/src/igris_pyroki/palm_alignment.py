@@ -62,10 +62,12 @@ def ground_parallel_palm_targets(
     *,
     pelvis_wxyz: Sequence[float],
 ) -> HandPoses:
-    """Keep palm centers while making +Z ground-parallel and +X face inward.
+    """Make palm +X face inward and the RCV thumbless edges point down.
 
     Inputs and outputs are expressed in the pelvis frame. ``pelvis_wxyz`` is
-    the LowState/IMU-derived world orientation of that pelvis frame.
+    the LowState/IMU-derived world orientation of that pelvis frame.  For the
+    mirrored RCV contact frames, left +Y and right -Y are the thumbless sides;
+    pointing them world-down leaves the shared +Z edge direction horizontal.
     """
 
     if not isinstance(palms, HandPoses):
@@ -80,12 +82,6 @@ def ground_parallel_palm_targets(
     left_x = horizontal / norm
     candidate_z = np.cross(up, left_x)
     candidate_z /= np.linalg.norm(candidate_z)
-    current_z_sum = (
-        rotate_vector(palms.left.wxyz, [0.0, 0.0, 1.0])
-        + rotate_vector(palms.right.wxyz, [0.0, 0.0, 1.0])
-    )
-    if float(candidate_z @ current_z_sum) < 0.0:
-        candidate_z = -candidate_z
 
     def target(position: np.ndarray, frame_x: np.ndarray) -> Pose:
         frame_y = np.cross(candidate_z, frame_x)

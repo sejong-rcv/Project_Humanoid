@@ -38,6 +38,41 @@ class PalmAlignmentTest(unittest.TestCase):
         right_z = rotate_vector(targets.right.wxyz, [0.0, 0.0, 1.0])
         np.testing.assert_allclose(left_z, right_z, atol=1.0e-12)
         self.assertAlmostEqual(float(left_z @ [0.0, 0.0, 1.0]), 0.0)
+        np.testing.assert_allclose(
+            rotate_vector(targets.left.wxyz, [0.0, 1.0, 0.0]),
+            [0.0, 0.0, -1.0],
+            atol=1.0e-12,
+        )
+        np.testing.assert_allclose(
+            rotate_vector(targets.right.wxyz, [0.0, -1.0, 0.0]),
+            [0.0, 0.0, -1.0],
+            atol=1.0e-12,
+        )
+
+    def test_thumbless_edges_point_down_even_when_current_finger_axis_is_opposite(self) -> None:
+        from igris_pyroki.palm_alignment import ground_parallel_palm_targets
+
+        half = math.sqrt(0.5)
+        current = [half, 0.0, -half, 0.0]
+        palms = HandPoses(
+            Pose([0.1, 0.2, 0.3], current),
+            Pose([0.1, -0.2, 0.3], current),
+        )
+
+        targets = ground_parallel_palm_targets(
+            palms, pelvis_wxyz=[1.0, 0.0, 0.0, 0.0]
+        )
+
+        np.testing.assert_allclose(
+            rotate_vector(targets.left.wxyz, [0.0, 1.0, 0.0]),
+            [0.0, 0.0, -1.0],
+            atol=1.0e-12,
+        )
+        np.testing.assert_allclose(
+            rotate_vector(targets.right.wxyz, [0.0, -1.0, 0.0]),
+            [0.0, 0.0, -1.0],
+            atol=1.0e-12,
+        )
 
     def test_target_z_is_ground_parallel_when_pelvis_is_tilted(self) -> None:
         from igris_pyroki.palm_alignment import ground_parallel_palm_targets
