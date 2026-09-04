@@ -62,12 +62,12 @@ def ground_parallel_palm_targets(
     *,
     pelvis_wxyz: Sequence[float],
 ) -> HandPoses:
-    """Make palm +X face inward and the RCV thumbless edges point down.
+    """Make palm +X face inward and the RCV thumbless axes ground-parallel.
 
     Inputs and outputs are expressed in the pelvis frame. ``pelvis_wxyz`` is
     the LowState/IMU-derived world orientation of that pelvis frame.  For the
-    mirrored RCV contact frames, left +Y and right -Y are the thumbless sides;
-    pointing them world-down leaves the shared +Z edge direction horizontal.
+    mirrored RCV contact frames, left +Y and right -Y point toward the
+    thumbless sides.  Their closest world-horizontal directions are selected.
     """
 
     if not isinstance(palms, HandPoses):
@@ -80,16 +80,25 @@ def ground_parallel_palm_targets(
     if norm < 1.0e-9:
         raise ValueError("palm centers must have non-zero horizontal separation")
     left_x = horizontal / norm
-    candidate_z = np.cross(up, left_x)
-    candidate_z /= np.linalg.norm(candidate_z)
-
-    def target(position: np.ndarray, frame_x: np.ndarray) -> Pose:
-        frame_y = np.cross(candidate_z, frame_x)
-        frame_y /= np.linalg.norm(frame_y)
-        rotation = np.column_stack((frame_x, frame_y, candidate_z))
-        return Pose(position, _quaternion_from_matrix(rotation))
+    def target(
+        current: Pose,
+        frame_x: np.ndarray,
+        thumbless_y_sign: float,
+    ) -> Pose:
+        edge = np.cross(up, frame_x)
+        edge /= np.linalg.norm(edge)
+        current_edge = rotate_vector(
+            current.wxyz, [0.0, thumbless_y_sign, 0.0]
+        )
+        if float(edge @ current_edge) < 0.0:
+            edge = -edge
+        frame_y = edge / thumbless_y_sign
+        frame_z = np.cross(frame_x, frame_y)
+        frame_z /= np.linalg.norm(frame_z)
+        rotation = np.column_stack((frame_x, frame_y, frame_z))
+        return Pose(current.position, _quaternion_from_matrix(rotation))
 
     return HandPoses(
-        target(palms.left.position, left_x),
-        target(palms.right.position, -left_x),
+        target(palms.left, left_x, 1.0),
+        target(palms.right, -left_x, -1.0),
     )

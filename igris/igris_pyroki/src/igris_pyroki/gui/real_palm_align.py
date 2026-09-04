@@ -145,7 +145,7 @@ class RealPalmAlignmentViewer:
             )
             imu_detail = f" | pelvis rpy=({roll:.1f}, {pitch:.1f}, {yaw:.1f}) deg"
         self.imu_status.value = (
-            "valid | elbows=-60 deg | palm +X inward | thumbless edge down"
+            "valid | elbows=-60 deg | palm +X inward | thumbless edge level"
             + imu_detail
         )
         if result.success:

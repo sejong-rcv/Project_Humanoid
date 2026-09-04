@@ -345,8 +345,8 @@ orientation-only IK를 계산한다. Waist, shoulder, 하지와 neck은 현재 L
 정확히 유지한다. 손 중심 위치는 IK cost로 강제하지 않으므로 elbow 및 손목 회전에
 따른 위치 변화는 허용한다.
 
-- 왼손 contact frame `+Y` / 오른손 contact frame `-Y`: 엄지가 없는 손날 쪽이며 아래 방향
-- contact frame `+Z`: 손날의 길이/손가락 진행 방향이며 지면과 평행
+- 왼손 contact frame `+Y` / 오른손 contact frame `-Y`: 엄지가 없는 손날 방향이며 지면과 평행
+- 목표 orientation: 위 손날 축의 두 수평 해 중 현재 손목 자세에서 가까운 방향
 - 왼손/오른손 contact frame `+X`: 수평면에서 반대편 손을 향하는 방향
 - contact frame `+Y`: `+Z × +X`
 
