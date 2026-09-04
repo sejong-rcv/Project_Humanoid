@@ -338,16 +338,19 @@ extension은 현재 Python 3.12 ABI이므로 일반 Python 3.13 환경과 혼용
 `igris-real-palm-align-viser`는 실제 `LowState` 관절각과 내장
 `LowState.imu_state().quaternion()`만 자세 계산에 사용하는 read-only Viser다.
 기존 SDK transport 제약으로 LowCmd도 passive subscriber로 수신하지만 command에는
-사용하지 않는다. RCV 손의
-`Palm(1-6)`과 비엄지 `DIP(1-4)` 사이 중점을 그대로 유지하면서 다음 목표
-orientation으로 fixed-waist 양팔 IK를 계산한다.
+사용하지 않는다. RCV 손의 `Palm(1-6)`과 비엄지 `DIP(1-4)` 사이 중점을 기준으로
+다음 목표 orientation을 만들고, 양쪽 `wrist_yaw`, `wrist_roll`, `wrist_pitch` 6축만
+푸는 orientation-only IK를 계산한다. Waist, shoulder, elbow, 하지와 neck은 현재
+LowState 값을 정확히 유지한다. 손 중심 위치는 IK cost로 강제하지 않으므로 손목
+회전에 따른 작은 위치 변화는 허용한다.
 
-- contact frame `+Z`: IMU로 복원한 world-up 방향
+- contact frame `+Z`: `1-6 → 1-4` 손날/손가락 방향이며 지면과 평행
 - 왼손/오른손 contact frame `+X`: 수평면에서 반대편 손을 향하는 방향
+- 양손 `+Z` 부호: 두 손이 같은 방향을 향하면서 현재 자세 대비 회전량이 작은 쪽
 - contact frame `+Y`: `+Z × +X`
 
 solid robot은 실제 LowState, 현재 contact frame은 실제 손 자세, target frame은
-gravity-aligned 자세, amber ghost는 IK 결과다. IMU가 없거나 양손 중심의 수평 간격이
+ground-parallel 자세, amber ghost는 wrist-only IK 결과다. IMU가 없거나 양손 중심의 수평 간격이
 퇴화하거나 IK/self-collision 검사가 실패하면 `reasons=` 진단만 표시하고 이전 ghost를
 유지한다. 이 명령에는 Activate·Execute가 없으며 LowCmd publisher/streamer를 생성하지
 않는다. 즉 subscriber 두 개만 생성하며 LowCmd publisher는 생성하지 않는다.
@@ -361,8 +364,8 @@ igris-real-palm-align-viser \
 ```
 
 실행 환경과 `igris_c_sdk` Python ABI 조건은 아래 `Real robot Viser + CycloneDDS`
-절과 동일하다. 이 기능은 자세 가능성을 보는 preview이며 현실 로봇 명령 경로가
-아니다.
+절과 동일하다. 이 기능은 wrist 6축만으로 자세가 가능한지 보는 preview이며 현실
+로봇 명령 경로가 아니다.
 
 ## Real robot Viser + CycloneDDS
 

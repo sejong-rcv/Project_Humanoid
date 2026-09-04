@@ -10,15 +10,15 @@ from igris_pyroki.geometry import HandPoses, Pose
 
 
 class PalmAlignmentTest(unittest.TestCase):
-    def test_targets_keep_centers_with_z_up_and_x_toward_opposite_hand(self) -> None:
-        from igris_pyroki.palm_alignment import gravity_aligned_palm_targets
+    def test_targets_keep_centers_with_z_level_and_x_toward_opposite_hand(self) -> None:
+        from igris_pyroki.palm_alignment import ground_parallel_palm_targets
 
         palms = HandPoses(
             Pose([0.1, 0.2, 0.3], [1.0, 0.0, 0.0, 0.0]),
             Pose([0.1, -0.2, 0.3], [1.0, 0.0, 0.0, 0.0]),
         )
 
-        targets = gravity_aligned_palm_targets(
+        targets = ground_parallel_palm_targets(
             palms, pelvis_wxyz=[1.0, 0.0, 0.0, 0.0]
         )
 
@@ -34,15 +34,13 @@ class PalmAlignmentTest(unittest.TestCase):
             [0.0, 1.0, 0.0],
             atol=1.0e-12,
         )
-        for target in (targets.left, targets.right):
-            np.testing.assert_allclose(
-                rotate_vector(target.wxyz, [0.0, 0.0, 1.0]),
-                [0.0, 0.0, 1.0],
-                atol=1.0e-12,
-            )
+        left_z = rotate_vector(targets.left.wxyz, [0.0, 0.0, 1.0])
+        right_z = rotate_vector(targets.right.wxyz, [0.0, 0.0, 1.0])
+        np.testing.assert_allclose(left_z, right_z, atol=1.0e-12)
+        self.assertAlmostEqual(float(left_z @ [0.0, 0.0, 1.0]), 0.0)
 
-    def test_target_z_is_world_up_when_pelvis_is_tilted(self) -> None:
-        from igris_pyroki.palm_alignment import gravity_aligned_palm_targets
+    def test_target_z_is_ground_parallel_when_pelvis_is_tilted(self) -> None:
+        from igris_pyroki.palm_alignment import ground_parallel_palm_targets
 
         half = math.sqrt(0.5)
         pelvis_wxyz = np.array([half, 0.0, half, 0.0])
@@ -51,25 +49,22 @@ class PalmAlignmentTest(unittest.TestCase):
             Pose([0.0, -0.2, 0.0], [1.0, 0.0, 0.0, 0.0]),
         )
 
-        targets = gravity_aligned_palm_targets(palms, pelvis_wxyz=pelvis_wxyz)
+        targets = ground_parallel_palm_targets(palms, pelvis_wxyz=pelvis_wxyz)
 
         for target in (targets.left, targets.right):
             local_z = rotate_vector(target.wxyz, [0.0, 0.0, 1.0])
-            np.testing.assert_allclose(
-                rotate_vector(pelvis_wxyz, local_z),
-                [0.0, 0.0, 1.0],
-                atol=1.0e-12,
-            )
+            world_z = rotate_vector(pelvis_wxyz, local_z)
+            self.assertAlmostEqual(float(world_z @ [0.0, 0.0, 1.0]), 0.0)
 
     def test_rejects_centers_aligned_with_gravity(self) -> None:
-        from igris_pyroki.palm_alignment import gravity_aligned_palm_targets
+        from igris_pyroki.palm_alignment import ground_parallel_palm_targets
 
         palms = HandPoses(
             Pose([0.0, 0.0, 0.2], [1.0, 0.0, 0.0, 0.0]),
             Pose([0.0, 0.0, -0.2], [1.0, 0.0, 0.0, 0.0]),
         )
         with self.assertRaisesRegex(ValueError, "horizontal separation"):
-            gravity_aligned_palm_targets(
+            ground_parallel_palm_targets(
                 palms, pelvis_wxyz=[1.0, 0.0, 0.0, 0.0]
             )
 

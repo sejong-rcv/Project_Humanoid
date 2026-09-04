@@ -28,6 +28,7 @@ URDF_JOINT_NAMES = (
 LEFT_ARM_SDK_INDICES = np.arange(15, 22, dtype=np.int32)
 RIGHT_ARM_SDK_INDICES = np.arange(22, 29, dtype=np.int32)
 ARM_SDK_INDICES = np.arange(15, 29, dtype=np.int32)
+WRIST_SDK_INDICES = np.asarray([19, 20, 21, 26, 27, 28], dtype=np.int32)
 WAIST_SDK_INDICES = np.arange(0, 3, dtype=np.int32)
 UPPER_BODY_SDK_INDICES = np.concatenate((WAIST_SDK_INDICES, ARM_SDK_INDICES))
 UPPER_BODY_FIXED_SDK_INDICES = np.asarray(
@@ -42,6 +43,7 @@ for _indices in (
     LEFT_ARM_SDK_INDICES,
     RIGHT_ARM_SDK_INDICES,
     ARM_SDK_INDICES,
+    WRIST_SDK_INDICES,
     WAIST_SDK_INDICES,
     UPPER_BODY_SDK_INDICES,
     UPPER_BODY_FIXED_SDK_INDICES,

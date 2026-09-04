@@ -318,12 +318,12 @@ def vr_neutral_viser() -> None:
 
 
 def real_palm_align_viser() -> None:
-    """Run the read-only IMU gravity-aligned palm preview."""
+    """Run the read-only IMU ground-parallel wrist-only preview."""
 
     parser = argparse.ArgumentParser(
         description=(
-            "read-only IGRIS-C LowState/IMU Viser preview with palm +Z aligned "
-            "to world up and palm +X directed toward the opposite hand."
+            "read-only IGRIS-C LowState/IMU wrist-only IK preview with palm +X "
+            "directed inward and the lower hand edge parallel to the ground."
         ),
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
@@ -345,7 +345,6 @@ def real_palm_align_viser() -> None:
         parser.error("--imu-mount-rpy-deg values must be finite")
 
     # Parse --help before importing JAX/PyRoki, Viser, or the native SDK.
-    from igris_pyroki import BimanualIK
     from igris_pyroki.gui import RealPalmAlignmentViewer
     from igris_pyroki.palm_contact import (
         PalmContactConfig,
@@ -354,6 +353,7 @@ def real_palm_align_viser() -> None:
     )
     from igris_pyroki.robot.sdk_transport import IgrisSdkTransport
     from igris_pyroki.robot.state_monitor import ReadOnlyRobotStateMonitor
+    from igris_pyroki.wrist_orientation import WristOrientationIK
 
     roll, pitch, yaw = (
         math.radians(value) / 2.0 for value in args.imu_mount_rpy_deg
@@ -368,9 +368,9 @@ def real_palm_align_viser() -> None:
         cr * cp * sy - sr * sp * cy,
     )
 
-    ik = BimanualIK()
+    ik = WristOrientationIK()
     q0 = ik.default_configuration()
-    print("Warming up gravity-aligned palm IK...", flush=True)
+    print("Warming up wrist-only palm orientation IK...", flush=True)
     ik.warmup(q0)
     clamp_frames = rcv_friction_clamp_frames(
         ik.robot, ik.to_pyroki(q0)

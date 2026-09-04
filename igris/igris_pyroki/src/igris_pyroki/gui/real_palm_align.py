@@ -6,17 +6,18 @@ from typing import Any
 
 from igris_pyroki.configuration import RobotConfiguration
 from igris_pyroki.gui._viser_compat import resolve_viser_port, viser_urdf_with_rgba
-from igris_pyroki.palm_alignment import gravity_aligned_palm_targets
+from igris_pyroki.palm_alignment import ground_parallel_palm_targets
 from igris_pyroki.palm_contact import PalmContactModel
-from igris_pyroki.solver import BimanualIK, load_pyroki_urdf
+from igris_pyroki.solver import load_pyroki_urdf
+from igris_pyroki.wrist_orientation import WristOrientationIK
 
 
 class RealPalmAlignmentViewer:
-    """Show measured palms and gravity-aligned IK without command controls."""
+    """Show measured palms and ground-parallel wrist IK without commands."""
 
     def __init__(
         self,
-        ik: BimanualIK,
+        ik: WristOrientationIK,
         contact: PalmContactModel,
         monitor: Any,
         *,
@@ -25,8 +26,8 @@ class RealPalmAlignmentViewer:
         import viser
         from viser.extras import ViserUrdf
 
-        if not isinstance(ik, BimanualIK):
-            raise ValueError("ik must be a BimanualIK")
+        if not isinstance(ik, WristOrientationIK):
+            raise ValueError("ik must be a WristOrientationIK")
         if not isinstance(contact, PalmContactModel):
             raise ValueError("contact must be a PalmContactModel")
         if not hasattr(monitor, "latest_lowstate") or not hasattr(monitor, "close"):
@@ -36,6 +37,7 @@ class RealPalmAlignmentViewer:
         self.monitor = monitor
         self.close_requested = False
         self._closed = False
+        self.last_result = None
         self.port = resolve_viser_port(port)
         self.url = f"http://localhost:{self.port}"
 
@@ -52,7 +54,7 @@ class RealPalmAlignmentViewer:
             ViserUrdf,
             self.server,
             visual_urdf,
-            root_node_name="/igris/gravity_aligned_ik",
+            root_node_name="/igris/wrist_only_ik",
             rgba=(255, 175, 45, 0.35),
         )
         q0 = self.ik.default_configuration()
@@ -110,7 +112,7 @@ class RealPalmAlignmentViewer:
         wrists = self.ik.forward(configuration)
         palms = self.contact.palms_from_wrists(wrists)
         try:
-            targets = gravity_aligned_palm_targets(
+            targets = ground_parallel_palm_targets(
                 palms, pelvis_wxyz=state.imu_wxyz
             )
         except ValueError as exc:
@@ -126,7 +128,8 @@ class RealPalmAlignmentViewer:
         result = self.ik.solve(
             configuration, target_wrists.left, target_wrists.right
         )
-        self.imu_status.value = "valid | target +Z = world up"
+        self.last_result = result
+        self.imu_status.value = "valid | palm +X inward | hand edge +Z level"
         if result.success:
             self.ghost.update_cfg(self.ik.to_pyroki(result.configuration))
             self.diagnostics.value = "ready"
