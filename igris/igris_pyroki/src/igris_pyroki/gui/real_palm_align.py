@@ -16,7 +16,7 @@ from igris_pyroki.wrist_orientation import WristAxisAlignmentIK
 
 
 _ELBOW_SDK_INDICES = (18, 25)
-_ELBOW_PREVIEW_RAD = -math.pi / 3.0
+_ELBOW_PREVIEW_RAD = (math.pi / 3.0, -math.pi / 3.0)
 
 _FRAME_COLORS = {
     "wrist_seed_left": (20, 70, 180),
@@ -179,20 +179,21 @@ class RealPalmAlignmentViewer:
             )
             imu_detail = f" | pelvis rpy=({roll:.1f}, {pitch:.1f}, {yaw:.1f}) deg"
         self.imu_status.value = (
-            "valid | elbows=-60 deg | hand-root +X=ground normal | +Y/+Z=ground"
+            "valid | elbows=(L +60,R -60) deg | hand-root +Y=ground normal | "
+            "+X/+Z=ground"
             + imu_detail
         )
         if result.success:
             self.diagnostics.value = (
                 f"ready | wrist delta max={wrist_delta_deg:.1f} deg | "
-                f"x-axis={residual_deg:.3f} deg"
+                f"y-axis={residual_deg:.3f} deg"
             )
         else:
             reasons = ",".join(result.reasons) or "solver_invalid"
             self.diagnostics.value = (
                 f"best effort | reasons={reasons} | "
                 f"wrist delta max={wrist_delta_deg:.1f} deg | "
-                f"x-axis={residual_deg:.1f} deg"
+                f"y-axis={residual_deg:.1f} deg"
             )
 
     def close(self) -> None:

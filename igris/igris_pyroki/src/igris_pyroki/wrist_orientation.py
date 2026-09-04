@@ -24,7 +24,7 @@ from igris_pyroki.solver import (
 )
 
 
-def _hand_x_axis_residual(
+def _hand_y_axis_residual(
     values,
     robot,
     joint_var,
@@ -38,16 +38,16 @@ def _hand_x_axis_residual(
     masked_cfg = rest_pose + (joint_cfg - rest_pose) * joint_mask
     fk = robot.forward_kinematics(masked_cfg)
     actual_wxyz = fk[target_link_indices, :4]
-    local_x = jnp.broadcast_to(
-        jnp.asarray([1.0, 0.0, 0.0]), target_axes.shape
+    local_y = jnp.broadcast_to(
+        jnp.asarray([0.0, 1.0, 0.0]), target_axes.shape
     )
-    actual_axes = jaxlie.SO3(actual_wxyz).apply(local_x)
+    actual_axes = jaxlie.SO3(actual_wxyz).apply(local_y)
     return ((actual_axes - target_axes) * weight).flatten()
 
 
-_hand_x_axis_cost = jaxls.Cost.factory(
-    _hand_x_axis_residual,
-    name="hand_x_axis_residual",
+_hand_y_axis_cost = jaxls.Cost.factory(
+    _hand_y_axis_residual,
+    name="hand_y_axis_residual",
 )
 
 
@@ -64,12 +64,12 @@ def _solve_wrist_axis_alignment_jax(
 ):
     JointVar = robot.joint_var_cls
     joint_var = JointVar(0)
-    local_x = jnp.broadcast_to(
-        jnp.asarray([1.0, 0.0, 0.0]), target_wxyz.shape[:-1] + (3,)
+    local_y = jnp.broadcast_to(
+        jnp.asarray([0.0, 1.0, 0.0]), target_wxyz.shape[:-1] + (3,)
     )
-    target_axes = jaxlie.SO3(target_wxyz).apply(local_x)
+    target_axes = jaxlie.SO3(target_wxyz).apply(local_y)
     costs = [
-        _hand_x_axis_cost(
+        _hand_y_axis_cost(
             robot,
             joint_var,
             target_axes,
@@ -174,7 +174,7 @@ class WristOrientationIK(BimanualIK):
 
 
 class WristAxisAlignmentIK(WristOrientationIK):
-    """Align only hand-root +X, leaving rotation about that axis free."""
+    """Align only hand-root +Y, leaving rotation about that axis free."""
 
     def _optimize(self, *, target_wxyz, target_position, rest):
         del target_position
@@ -193,9 +193,9 @@ class WristAxisAlignmentIK(WristOrientationIK):
 
     @staticmethod
     def _axis_error(actual, target) -> float:
-        actual_x = rotate_vector(actual, [1.0, 0.0, 0.0])
-        target_x = rotate_vector(target, [1.0, 0.0, 0.0])
-        return math.acos(float(np.clip(actual_x @ target_x, -1.0, 1.0)))
+        actual_y = rotate_vector(actual, [0.0, 1.0, 0.0])
+        target_y = rotate_vector(target, [0.0, 1.0, 0.0])
+        return math.acos(float(np.clip(actual_y @ target_y, -1.0, 1.0)))
 
     def solve(self, q_sdk, left, right) -> IKResult:
         result = super().solve(q_sdk, left, right)

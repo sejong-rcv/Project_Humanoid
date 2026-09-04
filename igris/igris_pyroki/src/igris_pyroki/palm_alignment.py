@@ -62,11 +62,11 @@ def ground_normal_hand_root_targets(
     *,
     pelvis_wxyz: Sequence[float],
 ) -> HandPoses:
-    """Point each hand-root +X up while keeping +Y/+Z in the ground plane.
+    """Point each hand-root +Y up while keeping +X/+Z in the ground plane.
 
     Inputs and outputs are expressed in the pelvis frame. ``pelvis_wxyz`` is
     the LowState/IMU-derived world orientation of that pelvis frame. Rotation
-    about the ground normal is chosen by projecting the current hand-root +Y
+    about the ground normal is chosen by projecting the current hand-root +X
     into the ground plane, minimizing unnecessary heading change.
     """
 
@@ -76,9 +76,9 @@ def ground_normal_hand_root_targets(
     up = rotate_vector(quaternion_conjugate(orientation), [0.0, 0.0, 1.0])
 
     def target(current: Pose) -> Pose:
-        current_y = rotate_vector(current.wxyz, [0.0, 1.0, 0.0])
-        frame_y = current_y - up * float(current_y @ up)
-        norm = float(np.linalg.norm(frame_y))
+        current_x = rotate_vector(current.wxyz, [1.0, 0.0, 0.0])
+        frame_x = current_x - up * float(current_x @ up)
+        norm = float(np.linalg.norm(frame_x))
         if norm < 1.0e-9:
             current_z = rotate_vector(current.wxyz, [0.0, 0.0, 1.0])
             frame_z = current_z - up * float(current_z @ up)
@@ -86,14 +86,14 @@ def ground_normal_hand_root_targets(
             if frame_z_norm < 1.0e-9:
                 raise ValueError("hand-root heading is degenerate")
             frame_z /= frame_z_norm
-            frame_y = np.cross(frame_z, up)
+            frame_x = np.cross(up, frame_z)
         else:
-            frame_y /= norm
-        frame_z = np.cross(up, frame_y)
+            frame_x /= norm
+        frame_z = np.cross(frame_x, up)
         frame_z /= np.linalg.norm(frame_z)
-        frame_y = np.cross(frame_z, up)
-        frame_y /= np.linalg.norm(frame_y)
-        rotation = np.column_stack((up, frame_y, frame_z))
+        frame_x = np.cross(up, frame_z)
+        frame_x /= np.linalg.norm(frame_x)
+        rotation = np.column_stack((frame_x, up, frame_z))
         return Pose(current.position, _quaternion_from_matrix(rotation))
 
     return HandPoses(

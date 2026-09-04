@@ -323,7 +323,7 @@ def real_palm_align_viser() -> None:
     parser = argparse.ArgumentParser(
         description=(
             "read-only IGRIS-C LowState/IMU wrist-only IK preview with hand-root "
-            "+X along the ground normal and +Y/+Z parallel to the ground."
+            "+Y along the ground normal and +X/+Z parallel to the ground."
         ),
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )

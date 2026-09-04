@@ -51,13 +51,13 @@ class RealPalmAlignmentViewerTest(unittest.TestCase):
         try:
             viewer.tick()
             for target in (viewer.target_left, viewer.target_right):
-                x_axis = rotate_vector(target.wxyz, [1.0, 0.0, 0.0])
                 y_axis = rotate_vector(target.wxyz, [0.0, 1.0, 0.0])
+                x_axis = rotate_vector(target.wxyz, [1.0, 0.0, 0.0])
                 z_axis = rotate_vector(target.wxyz, [0.0, 0.0, 1.0])
                 np.testing.assert_allclose(
-                    x_axis, [0.0, 0.0, 1.0], atol=1.0e-12
+                    y_axis, [0.0, 0.0, 1.0], atol=1.0e-12
                 )
-                self.assertAlmostEqual(float(y_axis[2]), 0.0)
+                self.assertAlmostEqual(float(x_axis[2]), 0.0)
                 self.assertAlmostEqual(float(z_axis[2]), 0.0)
             self.assertIn("read-only", viewer.mode.value)
             self.assertFalse(hasattr(viewer, "activate"))
@@ -70,11 +70,11 @@ class RealPalmAlignmentViewerTest(unittest.TestCase):
             )
             np.testing.assert_allclose(
                 viewer.last_result.q_sdk[[18, 25]],
-                [-math.pi / 3.0, -math.pi / 3.0],
+                [math.pi / 3.0, -math.pi / 3.0],
                 atol=1.0e-12,
             )
             seed_q = self.q0.q_sdk.copy()
-            seed_q[[18, 25]] = -math.pi / 3.0
+            seed_q[[18, 25]] = [math.pi / 3.0, -math.pi / 3.0]
             seed_wrists = self.ik.forward(seed_q)
             np.testing.assert_allclose(
                 viewer.wrist_seed_left.position, seed_wrists.left.position

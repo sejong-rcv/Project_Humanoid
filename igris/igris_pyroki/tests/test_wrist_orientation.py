@@ -6,7 +6,7 @@ import unittest
 import numpy as np
 
 class WristOrientationIKTest(unittest.TestCase):
-    def test_axis_solver_aligns_hand_x_without_constraining_tangent_heading(self) -> None:
+    def test_axis_solver_aligns_hand_y_without_constraining_tangent_heading(self) -> None:
         from igris_pyroki._rigid import rotate_vector
         from igris_pyroki.constants import WRIST_SDK_INDICES
         from igris_pyroki.palm_alignment import ground_normal_hand_root_targets
@@ -19,7 +19,7 @@ class WristOrientationIKTest(unittest.TestCase):
             WristOrientationSolverConfig(max_orientation_error_rad=0.13)
         )
         q = ik.default_configuration().q_sdk.copy()
-        q[[18, 25]] = -math.pi / 3.0
+        q[[18, 25]] = [math.pi / 3.0, -math.pi / 3.0]
         seed = ik.forward(q)
         targets = ground_normal_hand_root_targets(
             seed, pelvis_wxyz=[1.0, 0.0, 0.0, 0.0]
@@ -34,9 +34,9 @@ class WristOrientationIKTest(unittest.TestCase):
             (actual.left, targets.left),
             (actual.right, targets.right),
         ):
-            reached_x = rotate_vector(reached.wxyz, [1.0, 0.0, 0.0])
-            target_x = rotate_vector(target.wxyz, [1.0, 0.0, 0.0])
-            self.assertGreater(float(reached_x @ target_x), math.cos(0.13))
+            reached_y = rotate_vector(reached.wxyz, [0.0, 1.0, 0.0])
+            target_y = rotate_vector(target.wxyz, [0.0, 1.0, 0.0])
+            self.assertGreater(float(reached_y @ target_y), math.cos(0.13))
         self.assertTrue(result.success, result.reasons)
 
     def test_only_wrist_yaw_roll_pitch_can_change(self) -> None:
