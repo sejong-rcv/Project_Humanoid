@@ -662,6 +662,12 @@ igris-vr-zmq-fake-publisher ~/workspace/Project_Humanoid/igris/sim_local/box_pic
 igris-vr-teleop-sim --address 127.0.0.1 --port 5557
 ```
 
+**좌우가 뒤집혀 보일 때.** 먼저 로봇 없이 스트림만 본다:
+`python tools/zmq_probe.py --address <ip> --port <port> --seconds 5 --save probe.jsonl` — 양손을 내리고 서 있으면
+JSON `left` 가 로봇의 +y(왼쪽)에 있어야 한다. −y 에 있으면 퍼블리셔가 물리 오른손을 `left` 로 보내는
+것(교차)이고, 퍼블리셔가 라벨을 고칠 때까지 `igris-vr-teleop-sim ... --hand-mapping swap` 으로 쓴다.
+위치는 맞는데 방향만 뒤틀리면 라벨이 아니라 퍼블리셔의 축 변환(Unity y-up → z-up) 문제다.
+
 ## Optional MuJoCo model
 
 ```python

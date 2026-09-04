@@ -467,5 +467,10 @@ def vr_teleop_sim() -> None:
     )
     parser.add_argument("--address", required=True, help="VR 퍼블리셔 IP, 예: 192.168.99.29")
     parser.add_argument("--port", required=True, type=int, help="VR 퍼블리셔 PUB 포트, 예: 5557")
+    parser.add_argument(
+        "--hand-mapping", choices=("json", "swap"), default="json",
+        help="JSON left/right 를 로봇 왼손/오른손으로(json, 기본) 또는 교차해서(swap) 쓴다. "
+             "퍼블리셔가 물리 오른손을 'left' 로 보내면 swap. 판별은 tools/zmq_probe.py",
+    )
     args = parser.parse_args()
-    run_vr_teleop_sim(args.address, args.port)
+    run_vr_teleop_sim(args.address, args.port, hand_mapping=args.hand_mapping)
