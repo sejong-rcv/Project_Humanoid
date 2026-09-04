@@ -19,7 +19,7 @@ class WristOrientationIKTest(unittest.TestCase):
             WristOrientationSolverConfig(max_orientation_error_rad=0.13)
         )
         q = ik.default_configuration().q_sdk.copy()
-        q[[18, 25]] = [math.pi / 3.0, -math.pi / 3.0]
+        q[[18, 25]] = -math.pi / 3.0
         seed = ik.forward(q)
         targets = ground_normal_hand_root_targets(
             seed, pelvis_wxyz=[1.0, 0.0, 0.0, 0.0]

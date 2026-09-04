@@ -62,7 +62,7 @@ def ground_normal_hand_root_targets(
     *,
     pelvis_wxyz: Sequence[float],
 ) -> HandPoses:
-    """Point each hand-root +Y up while keeping +X/+Z in the ground plane.
+    """Point left -Y and right +Y up with +X/+Z in the ground plane.
 
     Inputs and outputs are expressed in the pelvis frame. ``pelvis_wxyz`` is
     the LowState/IMU-derived world orientation of that pelvis frame. Rotation
@@ -75,28 +75,29 @@ def ground_normal_hand_root_targets(
     orientation = Pose([0.0, 0.0, 0.0], pelvis_wxyz).wxyz
     up = rotate_vector(quaternion_conjugate(orientation), [0.0, 0.0, 1.0])
 
-    def target(current: Pose) -> Pose:
+    def target(current: Pose, up_axis_sign: float) -> Pose:
+        frame_y = up * up_axis_sign
         current_x = rotate_vector(current.wxyz, [1.0, 0.0, 0.0])
-        frame_x = current_x - up * float(current_x @ up)
+        frame_x = current_x - frame_y * float(current_x @ frame_y)
         norm = float(np.linalg.norm(frame_x))
         if norm < 1.0e-9:
             current_z = rotate_vector(current.wxyz, [0.0, 0.0, 1.0])
-            frame_z = current_z - up * float(current_z @ up)
+            frame_z = current_z - frame_y * float(current_z @ frame_y)
             frame_z_norm = float(np.linalg.norm(frame_z))
             if frame_z_norm < 1.0e-9:
                 raise ValueError("hand-root heading is degenerate")
             frame_z /= frame_z_norm
-            frame_x = np.cross(up, frame_z)
+            frame_x = np.cross(frame_y, frame_z)
         else:
             frame_x /= norm
-        frame_z = np.cross(frame_x, up)
+        frame_z = np.cross(frame_x, frame_y)
         frame_z /= np.linalg.norm(frame_z)
-        frame_x = np.cross(up, frame_z)
+        frame_x = np.cross(frame_y, frame_z)
         frame_x /= np.linalg.norm(frame_x)
-        rotation = np.column_stack((frame_x, up, frame_z))
+        rotation = np.column_stack((frame_x, frame_y, frame_z))
         return Pose(current.position, _quaternion_from_matrix(rotation))
 
     return HandPoses(
-        target(hands.left),
-        target(hands.right),
+        target(hands.left, -1.0),
+        target(hands.right, 1.0),
     )

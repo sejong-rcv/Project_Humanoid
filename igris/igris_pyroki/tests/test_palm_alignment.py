@@ -10,7 +10,7 @@ from igris_pyroki.geometry import HandPoses, Pose
 
 
 class PalmAlignmentTest(unittest.TestCase):
-    def test_hand_root_y_is_ground_normal_and_xz_are_ground_parallel(self) -> None:
+    def test_mirrored_hand_y_axes_are_ground_normal(self) -> None:
         from igris_pyroki.palm_alignment import ground_normal_hand_root_targets
 
         hands = HandPoses(
@@ -22,12 +22,12 @@ class PalmAlignmentTest(unittest.TestCase):
             hands, pelvis_wxyz=[1.0, 0.0, 0.0, 0.0]
         )
 
-        for source, target in (
-            (hands.left, targets.left),
-            (hands.right, targets.right),
+        for source, target, y_sign in (
+            (hands.left, targets.left, -1.0),
+            (hands.right, targets.right, 1.0),
         ):
             np.testing.assert_allclose(target.position, source.position)
-            y_axis = rotate_vector(target.wxyz, [0.0, 1.0, 0.0])
+            y_axis = rotate_vector(target.wxyz, [0.0, y_sign, 0.0])
             x_axis = rotate_vector(target.wxyz, [1.0, 0.0, 0.0])
             z_axis = rotate_vector(target.wxyz, [0.0, 0.0, 1.0])
             np.testing.assert_allclose(y_axis, [0.0, 0.0, 1.0], atol=1.0e-12)
@@ -47,9 +47,9 @@ class PalmAlignmentTest(unittest.TestCase):
             hands, pelvis_wxyz=[1.0, 0.0, 0.0, 0.0]
         )
 
-        for source, target in (
-            (hands.left, targets.left),
-            (hands.right, targets.right),
+        for source, target, y_sign in (
+            (hands.left, targets.left, -1.0),
+            (hands.right, targets.right, 1.0),
         ):
             current_x = rotate_vector(source.wxyz, [1.0, 0.0, 0.0])
             current_x[2] = 0.0
@@ -71,9 +71,12 @@ class PalmAlignmentTest(unittest.TestCase):
             hands, pelvis_wxyz=pelvis_wxyz
         )
 
-        for target in (targets.left, targets.right):
+        for target, y_sign in (
+            (targets.left, -1.0),
+            (targets.right, 1.0),
+        ):
             world_y = rotate_vector(
-                pelvis_wxyz, rotate_vector(target.wxyz, [0.0, 1.0, 0.0])
+                pelvis_wxyz, rotate_vector(target.wxyz, [0.0, y_sign, 0.0])
             )
             world_x = rotate_vector(
                 pelvis_wxyz, rotate_vector(target.wxyz, [1.0, 0.0, 0.0])

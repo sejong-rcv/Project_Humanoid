@@ -341,13 +341,12 @@ extension은 현재 Python 3.12 ABI이므로 일반 Python 3.13 환경과 혼용
 사용하지 않는다. IMU quaternion으로 pelvis 좌표계에서의 지면 위쪽 법선을 계산한 뒤
 양손 `HAND ROOT`에 다음 orientation 목표를 만든다.
 
-- HAND ROOT `+Y`: 위쪽 지면 법선
+- 왼쪽 HAND ROOT `-Y`, 오른쪽 HAND ROOT `+Y`: 위쪽 지면 법선
 - HAND ROOT `+X`, `+Z`: 지면 접평면과 평행
 - 법선 둘레의 남는 회전: 현재 HAND ROOT `+X`를 지면에 투영한 가장 가까운 방향
 
 양손 상대 위치와 RCV contact midpoint는 이 목표에 사용하지 않는다. Amber preview에서는
-좌우 mirrored 관절축에 맞춰 `elbow_pitch`를 왼쪽 `+60 deg`, 오른쪽 `-60 deg`로
-고정하고, `wrist_yaw`, `wrist_roll`,
+양쪽 `elbow_pitch`를 `-60 deg`로 고정하고, `wrist_yaw`, `wrist_roll`,
 `wrist_pitch` 6축만 푸는 axis-alignment IK를 계산한다. Waist, shoulder, 하지와
 neck은 현재 LowState 값을 정확히 유지한다. HAND ROOT 위치는 IK cost로 강제하지
 않으므로 elbow 및 손목 회전에 따른 위치 변화는 허용한다.
@@ -356,12 +355,13 @@ solid robot은 실제 LowState, amber ghost는 wrist-only IK 결과다. 화면�
 원점은 각 손의 `HAND ROOT (0, 0, 0)`이며, contact 중점에는 marker를 표시하지 않는다.
 왼쪽은 진한색, 오른쪽은 같은 계열의 연한색이다.
 
-- 파랑 `Seed`: elbow를 `(L +60, R -60) deg`로 둔 현재 HAND ROOT pose
+- 파랑 `Seed`: 양쪽 elbow를 `-60 deg`로 둔 현재 HAND ROOT pose
 - 자홍 `Target`: seed와 같은 위치에 표시한 대표 지면 정렬 HAND ROOT orientation
 - 주황 `Solved`: 축 전용 IK 결과를 다시 FK한 실제 도달 HAND ROOT pose
 
-IK는 전체 quaternion이 아니라 HAND ROOT `+Y`와 지면 법선 사이의 각도만 최소화한다.
-따라서 자홍과 주황의 `+Y` 사이 각도가 GUI의 `y-axis` 잔차다. `+Y` 둘레의 회전은
+IK는 전체 quaternion이 아니라 왼쪽 HAND ROOT `-Y`/오른쪽 `+Y`와 지면 법선 사이의
+각도만 최소화한다. 따라서 자홍과 주황의 해당 Y축 사이 각도가 GUI의 `y-axis` 잔차다.
+Y축 둘레의 회전은
 관절 한계와 현재 자세에 따라 solver가 자유롭게 선택하므로 두 frame의 `+X`, `+Z`가
 서로 달라도 양쪽 모두 지면 접평면과 평행하다. GUI의
 `wrist delta max`는 seed에서 IK 결과까지 6개 wrist 관절 중 가장 크게 변한 각도다.
