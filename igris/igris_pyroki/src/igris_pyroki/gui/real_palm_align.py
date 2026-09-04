@@ -10,10 +10,9 @@ import numpy as np
 from igris_pyroki.configuration import RobotConfiguration
 from igris_pyroki.constants import WRIST_SDK_INDICES
 from igris_pyroki.gui._viser_compat import resolve_viser_port, viser_urdf_with_rgba
-from igris_pyroki.palm_alignment import ground_parallel_palm_targets
-from igris_pyroki.palm_contact import PalmContactModel
+from igris_pyroki.palm_alignment import ground_normal_hand_root_targets
 from igris_pyroki.solver import load_pyroki_urdf
-from igris_pyroki.wrist_orientation import WristOrientationIK
+from igris_pyroki.wrist_orientation import WristAxisAlignmentIK
 
 
 _ELBOW_SDK_INDICES = (18, 25)
@@ -30,12 +29,11 @@ _FRAME_COLORS = {
 
 
 class RealPalmAlignmentViewer:
-    """Show measured palms and ground-parallel wrist IK without commands."""
+    """Show IMU-ground-aligned hand-root wrist IK without commands."""
 
     def __init__(
         self,
-        ik: WristOrientationIK,
-        contact: PalmContactModel,
+        ik: WristAxisAlignmentIK,
         monitor: Any,
         *,
         port: int = 8080,
@@ -43,14 +41,11 @@ class RealPalmAlignmentViewer:
         import viser
         from viser.extras import ViserUrdf
 
-        if not isinstance(ik, WristOrientationIK):
-            raise ValueError("ik must be a WristOrientationIK")
-        if not isinstance(contact, PalmContactModel):
-            raise ValueError("contact must be a PalmContactModel")
+        if not isinstance(ik, WristAxisAlignmentIK):
+            raise ValueError("ik must be a WristAxisAlignmentIK")
         if not hasattr(monitor, "latest_lowstate") or not hasattr(monitor, "close"):
             raise ValueError("monitor must provide latest_lowstate and close")
         self.ik = ik
-        self.contact = contact
         self.monitor = monitor
         self.close_requested = False
         self._closed = False
@@ -144,22 +139,20 @@ class RealPalmAlignmentViewer:
         wrists = self.ik.forward(preview)
         self._set_frame(self.wrist_seed_left, wrists.left)
         self._set_frame(self.wrist_seed_right, wrists.right)
-        palms = self.contact.palms_from_wrists(wrists)
         try:
-            targets = ground_parallel_palm_targets(
-                palms, pelvis_wxyz=state.imu_wxyz
+            targets = ground_normal_hand_root_targets(
+                wrists, pelvis_wxyz=state.imu_wxyz
             )
         except ValueError as exc:
             self.imu_status.value = "valid"
             self.diagnostics.value = f"reasons=alignment_invalid | {exc}"
             return
-        target_wrists = self.contact.wrists_from_palms(targets)
         self.target_left.position = wrists.left.position
-        self.target_left.wxyz = target_wrists.left.wxyz
+        self.target_left.wxyz = targets.left.wxyz
         self.target_right.position = wrists.right.position
-        self.target_right.wxyz = target_wrists.right.wxyz
+        self.target_right.wxyz = targets.right.wxyz
         result = self.ik.solve(
-            preview, target_wrists.left, target_wrists.right
+            preview, targets.left, targets.right
         )
         self.last_result = result
         self.ghost.update_cfg(self.ik.to_pyroki(result.configuration))
@@ -186,20 +179,20 @@ class RealPalmAlignmentViewer:
             )
             imu_detail = f" | pelvis rpy=({roll:.1f}, {pitch:.1f}, {yaw:.1f}) deg"
         self.imu_status.value = (
-            "valid | elbows=-60 deg | palm +X inward | thumbless edge level"
+            "valid | elbows=-60 deg | hand-root +X=ground normal | +Y/+Z=ground"
             + imu_detail
         )
         if result.success:
             self.diagnostics.value = (
                 f"ready | wrist delta max={wrist_delta_deg:.1f} deg | "
-                f"ori={residual_deg:.3f} deg"
+                f"x-axis={residual_deg:.3f} deg"
             )
         else:
             reasons = ",".join(result.reasons) or "solver_invalid"
             self.diagnostics.value = (
                 f"best effort | reasons={reasons} | "
                 f"wrist delta max={wrist_delta_deg:.1f} deg | "
-                f"ori={residual_deg:.1f} deg"
+                f"x-axis={residual_deg:.1f} deg"
             )
 
     def close(self) -> None:

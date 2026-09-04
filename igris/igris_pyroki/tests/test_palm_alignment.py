@@ -10,84 +10,80 @@ from igris_pyroki.geometry import HandPoses, Pose
 
 
 class PalmAlignmentTest(unittest.TestCase):
-    def test_targets_keep_centers_with_edges_level_and_x_toward_opposite_hand(self) -> None:
-        from igris_pyroki.palm_alignment import ground_parallel_palm_targets
+    def test_hand_root_x_is_ground_normal_and_yz_are_ground_parallel(self) -> None:
+        from igris_pyroki.palm_alignment import ground_normal_hand_root_targets
 
-        palms = HandPoses(
+        hands = HandPoses(
             Pose([0.1, 0.2, 0.3], [1.0, 0.0, 0.0, 0.0]),
             Pose([0.1, -0.2, 0.3], [1.0, 0.0, 0.0, 0.0]),
         )
 
-        targets = ground_parallel_palm_targets(
-            palms, pelvis_wxyz=[1.0, 0.0, 0.0, 0.0]
+        targets = ground_normal_hand_root_targets(
+            hands, pelvis_wxyz=[1.0, 0.0, 0.0, 0.0]
         )
 
-        np.testing.assert_allclose(targets.left.position, [0.1, 0.2, 0.3])
-        np.testing.assert_allclose(targets.right.position, [0.1, -0.2, 0.3])
-        np.testing.assert_allclose(
-            rotate_vector(targets.left.wxyz, [1.0, 0.0, 0.0]),
-            [0.0, -1.0, 0.0],
-            atol=1.0e-12,
-        )
-        np.testing.assert_allclose(
-            rotate_vector(targets.right.wxyz, [1.0, 0.0, 0.0]),
-            [0.0, 1.0, 0.0],
-            atol=1.0e-12,
-        )
-        left_edge = rotate_vector(targets.left.wxyz, [0.0, 1.0, 0.0])
-        right_edge = rotate_vector(targets.right.wxyz, [0.0, -1.0, 0.0])
-        self.assertAlmostEqual(float(left_edge @ [0.0, 0.0, 1.0]), 0.0)
-        self.assertAlmostEqual(float(right_edge @ [0.0, 0.0, 1.0]), 0.0)
+        for source, target in (
+            (hands.left, targets.left),
+            (hands.right, targets.right),
+        ):
+            np.testing.assert_allclose(target.position, source.position)
+            x_axis = rotate_vector(target.wxyz, [1.0, 0.0, 0.0])
+            y_axis = rotate_vector(target.wxyz, [0.0, 1.0, 0.0])
+            z_axis = rotate_vector(target.wxyz, [0.0, 0.0, 1.0])
+            np.testing.assert_allclose(x_axis, [0.0, 0.0, 1.0], atol=1.0e-12)
+            self.assertAlmostEqual(float(y_axis @ [0.0, 0.0, 1.0]), 0.0)
+            self.assertAlmostEqual(float(z_axis @ [0.0, 0.0, 1.0]), 0.0)
 
-    def test_thumbless_edges_use_nearest_ground_parallel_direction(self) -> None:
-        from igris_pyroki.palm_alignment import ground_parallel_palm_targets
+    def test_preserves_current_ground_heading(self) -> None:
+        from igris_pyroki.palm_alignment import ground_normal_hand_root_targets
 
         half = math.sqrt(0.5)
-        palms = HandPoses(
+        hands = HandPoses(
             Pose([0.1, 0.2, 0.3], [half, 0.0, 0.0, half]),
             Pose([0.1, -0.2, 0.3], [half, 0.0, 0.0, -half]),
         )
 
-        targets = ground_parallel_palm_targets(
-            palms, pelvis_wxyz=[1.0, 0.0, 0.0, 0.0]
+        targets = ground_normal_hand_root_targets(
+            hands, pelvis_wxyz=[1.0, 0.0, 0.0, 0.0]
         )
 
-        left_edge = rotate_vector(targets.left.wxyz, [0.0, 1.0, 0.0])
-        right_edge = rotate_vector(targets.right.wxyz, [0.0, -1.0, 0.0])
-        np.testing.assert_allclose(left_edge, [-1.0, 0.0, 0.0], atol=1.0e-12)
-        np.testing.assert_allclose(right_edge, [-1.0, 0.0, 0.0], atol=1.0e-12)
+        for source, target in (
+            (hands.left, targets.left),
+            (hands.right, targets.right),
+        ):
+            current_y = rotate_vector(source.wxyz, [0.0, 1.0, 0.0])
+            current_y[2] = 0.0
+            current_y /= np.linalg.norm(current_y)
+            target_y = rotate_vector(target.wxyz, [0.0, 1.0, 0.0])
+            np.testing.assert_allclose(target_y, current_y, atol=1.0e-12)
 
-    def test_target_thumbless_edges_are_ground_parallel_when_pelvis_is_tilted(self) -> None:
-        from igris_pyroki.palm_alignment import ground_parallel_palm_targets
+    def test_uses_imu_ground_normal_when_pelvis_is_tilted(self) -> None:
+        from igris_pyroki.palm_alignment import ground_normal_hand_root_targets
 
         half = math.sqrt(0.5)
         pelvis_wxyz = np.array([half, 0.0, half, 0.0])
-        palms = HandPoses(
+        hands = HandPoses(
             Pose([0.0, 0.2, 0.0], [1.0, 0.0, 0.0, 0.0]),
             Pose([0.0, -0.2, 0.0], [1.0, 0.0, 0.0, 0.0]),
         )
 
-        targets = ground_parallel_palm_targets(palms, pelvis_wxyz=pelvis_wxyz)
-
-        for target, edge_axis in (
-            (targets.left, [0.0, 1.0, 0.0]),
-            (targets.right, [0.0, -1.0, 0.0]),
-        ):
-            local_edge = rotate_vector(target.wxyz, edge_axis)
-            world_edge = rotate_vector(pelvis_wxyz, local_edge)
-            self.assertAlmostEqual(float(world_edge @ [0.0, 0.0, 1.0]), 0.0)
-
-    def test_rejects_centers_aligned_with_gravity(self) -> None:
-        from igris_pyroki.palm_alignment import ground_parallel_palm_targets
-
-        palms = HandPoses(
-            Pose([0.0, 0.0, 0.2], [1.0, 0.0, 0.0, 0.0]),
-            Pose([0.0, 0.0, -0.2], [1.0, 0.0, 0.0, 0.0]),
+        targets = ground_normal_hand_root_targets(
+            hands, pelvis_wxyz=pelvis_wxyz
         )
-        with self.assertRaisesRegex(ValueError, "horizontal separation"):
-            ground_parallel_palm_targets(
-                palms, pelvis_wxyz=[1.0, 0.0, 0.0, 0.0]
+
+        for target in (targets.left, targets.right):
+            world_x = rotate_vector(
+                pelvis_wxyz, rotate_vector(target.wxyz, [1.0, 0.0, 0.0])
             )
+            world_y = rotate_vector(
+                pelvis_wxyz, rotate_vector(target.wxyz, [0.0, 1.0, 0.0])
+            )
+            world_z = rotate_vector(
+                pelvis_wxyz, rotate_vector(target.wxyz, [0.0, 0.0, 1.0])
+            )
+            np.testing.assert_allclose(world_x, [0.0, 0.0, 1.0], atol=1.0e-12)
+            self.assertAlmostEqual(float(world_y @ [0.0, 0.0, 1.0]), 0.0)
+            self.assertAlmostEqual(float(world_z @ [0.0, 0.0, 1.0]), 0.0)
 
 
 if __name__ == "__main__":

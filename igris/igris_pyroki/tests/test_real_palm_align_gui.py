@@ -6,12 +6,6 @@ import unittest
 import numpy as np
 
 from igris_pyroki._rigid import rotate_vector
-from igris_pyroki.geometry import HandPoses, Pose
-from igris_pyroki.palm_contact import (
-    PalmContactConfig,
-    PalmContactModel,
-    rcv_friction_clamp_frames,
-)
 from igris_pyroki.robot import LowStateSnapshot
 
 
@@ -38,18 +32,10 @@ class RecordingGhost:
 class RealPalmAlignmentViewerTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        from igris_pyroki.wrist_orientation import WristOrientationIK
+        from igris_pyroki.wrist_orientation import WristAxisAlignmentIK
 
-        cls.ik = WristOrientationIK()
+        cls.ik = WristAxisAlignmentIK()
         cls.q0 = cls.ik.default_configuration()
-        frames = rcv_friction_clamp_frames(
-            cls.ik.robot, cls.ik.to_pyroki(cls.q0)
-        )
-        cls.contact = PalmContactModel(
-            PalmContactConfig.for_igris_rcv_box(
-                (0.30, 0.20, 0.15), wrist_palms=frames.poses
-            )
-        )
 
     def test_tick_shows_ground_parallel_edges_without_command_controls(self) -> None:
         state = LowStateSnapshot(
@@ -61,28 +47,18 @@ class RealPalmAlignmentViewerTest(unittest.TestCase):
         monitor = FakeMonitor(state)
         from igris_pyroki.gui import RealPalmAlignmentViewer
 
-        viewer = RealPalmAlignmentViewer(
-            self.ik, self.contact, monitor, port=0
-        )
+        viewer = RealPalmAlignmentViewer(self.ik, monitor, port=0)
         try:
             viewer.tick()
-            target_palms = self.contact.palms_from_wrists(
-                HandPoses(
-                    Pose(viewer.target_left.position, viewer.target_left.wxyz),
-                    Pose(viewer.target_right.position, viewer.target_right.wxyz),
+            for target in (viewer.target_left, viewer.target_right):
+                x_axis = rotate_vector(target.wxyz, [1.0, 0.0, 0.0])
+                y_axis = rotate_vector(target.wxyz, [0.0, 1.0, 0.0])
+                z_axis = rotate_vector(target.wxyz, [0.0, 0.0, 1.0])
+                np.testing.assert_allclose(
+                    x_axis, [0.0, 0.0, 1.0], atol=1.0e-12
                 )
-            )
-            left_edge = rotate_vector(
-                target_palms.left.wxyz, [0.0, 1.0, 0.0]
-            )
-            right_edge = rotate_vector(
-                target_palms.right.wxyz, [0.0, -1.0, 0.0]
-            )
-            self.assertAlmostEqual(float(left_edge @ [0.0, 0.0, 1.0]), 0.0)
-            self.assertAlmostEqual(float(right_edge @ [0.0, 0.0, 1.0]), 0.0)
-            left_x = rotate_vector(target_palms.left.wxyz, [1.0, 0.0, 0.0])
-            right_x = rotate_vector(target_palms.right.wxyz, [1.0, 0.0, 0.0])
-            np.testing.assert_allclose(left_x, -right_x, atol=1.0e-8)
+                self.assertAlmostEqual(float(y_axis[2]), 0.0)
+                self.assertAlmostEqual(float(z_axis[2]), 0.0)
             self.assertIn("read-only", viewer.mode.value)
             self.assertFalse(hasattr(viewer, "activate"))
             self.assertFalse(hasattr(viewer, "execute"))
@@ -131,9 +107,7 @@ class RealPalmAlignmentViewerTest(unittest.TestCase):
         monitor = FakeMonitor(state)
         from igris_pyroki.gui import RealPalmAlignmentViewer
 
-        viewer = RealPalmAlignmentViewer(
-            self.ik, self.contact, monitor, port=0
-        )
+        viewer = RealPalmAlignmentViewer(self.ik, monitor, port=0)
         try:
             viewer.tick()
             self.assertIn("imu_unavailable", viewer.diagnostics.value)
@@ -160,20 +134,20 @@ class RealPalmAlignmentViewerTest(unittest.TestCase):
         monitor = FakeMonitor(state)
         from igris_pyroki.gui import RealPalmAlignmentViewer
         from igris_pyroki.wrist_orientation import (
-            WristOrientationIK,
+            WristAxisAlignmentIK,
             WristOrientationSolverConfig,
         )
 
-        strict_ik = WristOrientationIK(
+        strict_ik = WristAxisAlignmentIK(
             WristOrientationSolverConfig(max_orientation_error_rad=1.0e-12)
         )
-        viewer = RealPalmAlignmentViewer(strict_ik, self.contact, monitor, port=0)
+        viewer = RealPalmAlignmentViewer(strict_ik, monitor, port=0)
         recording = RecordingGhost()
         viewer.ghost = recording
         try:
             viewer.tick()
             self.assertFalse(viewer.last_result.success)
-            self.assertIn("orientation_residual", viewer.last_result.reasons)
+            self.assertIn("axis_residual", viewer.last_result.reasons)
             np.testing.assert_allclose(viewer.root.wxyz, state.imu_wxyz)
             self.assertIn("pelvis rpy=(-0.9, -10.9, -139.5) deg", viewer.imu_status.value)
             np.testing.assert_allclose(

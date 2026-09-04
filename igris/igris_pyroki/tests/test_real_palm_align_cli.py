@@ -74,7 +74,7 @@ class RealPalmAlignCliTest(unittest.TestCase):
         from igris_pyroki.robot import sdk_transport
 
         class Viewer(FakeViewer):
-            def __init__(self, ik, contact, monitor, **kwargs) -> None:
+            def __init__(self, ik, monitor, **kwargs) -> None:
                 super().__init__()
                 self.monitor = monitor
 

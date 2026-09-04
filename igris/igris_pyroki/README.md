@@ -338,34 +338,37 @@ extension은 현재 Python 3.12 ABI이므로 일반 Python 3.13 환경과 혼용
 `igris-real-palm-align-viser`는 실제 `LowState` 관절각과 내장
 `LowState.imu_state().quaternion()`만 자세 계산에 사용하는 read-only Viser다.
 기존 SDK transport 제약으로 LowCmd도 passive subscriber로 수신하지만 command에는
-사용하지 않는다. RCV 손의 `Palm(1-6)`과 비엄지 `DIP(1-4)` 사이 중점을 기준으로
-다음 목표 orientation을 만든다. Amber preview에서는 양쪽 `elbow_pitch`를 먼저
-`-60 deg`로 고정하고, `wrist_yaw`, `wrist_roll`, `wrist_pitch` 6축만 푸는
-orientation-only IK를 계산한다. Waist, shoulder, 하지와 neck은 현재 LowState 값을
-정확히 유지한다. 손 중심 위치는 IK cost로 강제하지 않으므로 elbow 및 손목 회전에
-따른 위치 변화는 허용한다.
+사용하지 않는다. IMU quaternion으로 pelvis 좌표계에서의 지면 위쪽 법선을 계산한 뒤
+양손 `HAND ROOT`에 다음 orientation 목표를 만든다.
 
-- 왼손 contact frame `+Y` / 오른손 contact frame `-Y`: 엄지가 없는 손날 방향이며 지면과 평행
-- 목표 orientation: 위 손날 축의 두 수평 해 중 현재 손목 자세에서 가까운 방향
-- 왼손/오른손 contact frame `+X`: 수평면에서 반대편 손을 향하는 방향
-- contact frame `+Y`: `+Z × +X`
+- HAND ROOT `+X`: 위쪽 지면 법선
+- HAND ROOT `+Y`, `+Z`: 지면 접평면과 평행
+- 법선 둘레의 남는 회전: 현재 HAND ROOT `+Y`를 지면에 투영한 가장 가까운 방향
+
+양손 상대 위치와 RCV contact midpoint는 이 목표에 사용하지 않는다. Amber preview에서는
+양쪽 `elbow_pitch`를 먼저 `-60 deg`로 고정하고, `wrist_yaw`, `wrist_roll`,
+`wrist_pitch` 6축만 푸는 axis-alignment IK를 계산한다. Waist, shoulder, 하지와
+neck은 현재 LowState 값을 정확히 유지한다. HAND ROOT 위치는 IK cost로 강제하지
+않으므로 elbow 및 손목 회전에 따른 위치 변화는 허용한다.
 
 solid robot은 실제 LowState, amber ghost는 wrist-only IK 결과다. 화면의 모든 frame
 원점은 각 손의 `HAND ROOT (0, 0, 0)`이며, contact 중점에는 marker를 표시하지 않는다.
-RCV contact 기하학은 손바닥/손날 목표 orientation을 HAND ROOT orientation으로
-변환하는 내부 계산에만 사용한다. 왼쪽은 진한색, 오른쪽은 같은 계열의 연한색이다.
+왼쪽은 진한색, 오른쪽은 같은 계열의 연한색이다.
 
 - 파랑 `Seed`: elbow를 `-60 deg`로 둔 현재 HAND ROOT pose
-- 자홍 `Target`: seed와 같은 HAND ROOT 위치에 표시한 목표 HAND ROOT orientation
-- 주황 `Solved`: IK 결과를 다시 FK한 실제 도달 HAND ROOT pose
+- 자홍 `Target`: seed와 같은 위치에 표시한 대표 지면 정렬 HAND ROOT orientation
+- 주황 `Solved`: 축 전용 IK 결과를 다시 FK한 실제 도달 HAND ROOT pose
 
-따라서 자홍과 주황 frame의 orientation 차이가 최종 잔차이며, GUI의
+IK는 전체 quaternion이 아니라 HAND ROOT `+X`와 지면 법선 사이의 각도만 최소화한다.
+따라서 자홍과 주황의 `+X` 사이 각도가 GUI의 `x-axis` 잔차다. `+X` 둘레의 회전은
+관절 한계와 현재 자세에 따라 solver가 자유롭게 선택하므로 두 frame의 `+Y`, `+Z`가
+서로 달라도 양쪽 모두 지면 접평면과 평행하다. GUI의
 `wrist delta max`는 seed에서 IK 결과까지 6개 wrist 관절 중 가장 크게 변한 각도다.
-Orientation 잔차가 허용치를 넘더라도 amber ghost에는 관절 한계 안의 best-effort 해를
-표시하고 `reasons=`, wrist 변화량 및 잔차를 진단에 남긴다. IMU가 없거나 양손 중심의
-수평 간격이 퇴화한 경우에만 이전 ghost를 유지한다. 이 명령에는 Activate·Execute가
-없으며 LowCmd publisher/streamer를 생성하지 않는다. 즉 subscriber 두 개만 생성하며
-LowCmd publisher는 생성하지 않는다.
+축 잔차가 허용치를 넘더라도 amber ghost에는 관절 한계 안의 best-effort 해를
+표시하고 `reasons=`, wrist 변화량 및 잔차를 진단에 남긴다. IMU가 없거나 HAND ROOT
+축 계산이 퇴화한 경우에만 이전 ghost를 유지한다. 이 명령에는 Activate·Execute가 없으며
+LowCmd publisher/streamer를 생성하지 않는다. 즉 subscriber 두 개만 생성하며 LowCmd
+publisher는 생성하지 않는다.
 
 ```bash
 igris-real-palm-align-viser \

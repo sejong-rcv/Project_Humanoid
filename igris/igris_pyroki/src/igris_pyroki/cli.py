@@ -322,8 +322,8 @@ def real_palm_align_viser() -> None:
 
     parser = argparse.ArgumentParser(
         description=(
-            "read-only IGRIS-C LowState/IMU wrist-only IK preview with palm +X "
-            "directed inward and the lower hand edge parallel to the ground."
+            "read-only IGRIS-C LowState/IMU wrist-only IK preview with hand-root "
+            "+X along the ground normal and +Y/+Z parallel to the ground."
         ),
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
@@ -346,14 +346,9 @@ def real_palm_align_viser() -> None:
 
     # Parse --help before importing JAX/PyRoki, Viser, or the native SDK.
     from igris_pyroki.gui import RealPalmAlignmentViewer
-    from igris_pyroki.palm_contact import (
-        PalmContactConfig,
-        PalmContactModel,
-        rcv_friction_clamp_frames,
-    )
     from igris_pyroki.robot.sdk_transport import IgrisSdkTransport
     from igris_pyroki.robot.state_monitor import ReadOnlyRobotStateMonitor
-    from igris_pyroki.wrist_orientation import WristOrientationIK
+    from igris_pyroki.wrist_orientation import WristAxisAlignmentIK
 
     roll, pitch, yaw = (
         math.radians(value) / 2.0 for value in args.imu_mount_rpy_deg
@@ -368,18 +363,10 @@ def real_palm_align_viser() -> None:
         cr * cp * sy - sr * sp * cy,
     )
 
-    ik = WristOrientationIK()
+    ik = WristAxisAlignmentIK()
     q0 = ik.default_configuration()
-    print("Warming up wrist-only palm orientation IK...", flush=True)
+    print("Warming up wrist-only hand-root orientation IK...", flush=True)
     ik.warmup(q0)
-    clamp_frames = rcv_friction_clamp_frames(
-        ik.robot, ik.to_pyroki(q0)
-    )
-    contact = PalmContactModel(
-        PalmContactConfig.for_igris_rcv_box(
-            (0.30, 0.20, 0.15), wrist_palms=clamp_frames.poses
-        )
-    )
     transport = IgrisSdkTransport(
         args.domain_id,
         args.namespace,
@@ -391,9 +378,7 @@ def real_palm_align_viser() -> None:
     viewer = None
     try:
         monitor.start()
-        viewer = RealPalmAlignmentViewer(
-            ik, contact, monitor, port=args.port
-        )
+        viewer = RealPalmAlignmentViewer(ik, monitor, port=args.port)
         print(f"Viser: {viewer.url}", flush=True)
         print(
             "Mode: read-only — passive LowCmd/LowState subscribers; "

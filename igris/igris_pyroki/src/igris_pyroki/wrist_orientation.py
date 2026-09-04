@@ -2,19 +2,111 @@
 
 from __future__ import annotations
 
+import math
+
+import jax
 import jax.numpy as jnp
 import jax_dataclasses as jdc
+import jaxlie
+import jaxls
 import numpy as np
+import pyroki as pk
 
+from igris_pyroki._rigid import rotate_vector
 from igris_pyroki.configuration import RobotConfiguration
 from igris_pyroki.constants import WRIST_SDK_INDICES
-from igris_pyroki.result import IKResult
+from igris_pyroki.result import IKResult, SolverDiagnostics
 from igris_pyroki.solver import (
     BimanualIK,
     RealtimeBimanualSolverConfig,
     _configuration,
     _solve_realtime_bimanual_jax,
 )
+
+
+def _hand_x_axis_residual(
+    values,
+    robot,
+    joint_var,
+    target_axes,
+    target_link_indices,
+    rest_pose,
+    joint_mask,
+    weight,
+):
+    joint_cfg = values[joint_var]
+    masked_cfg = rest_pose + (joint_cfg - rest_pose) * joint_mask
+    fk = robot.forward_kinematics(masked_cfg)
+    actual_wxyz = fk[target_link_indices, :4]
+    local_x = jnp.broadcast_to(
+        jnp.asarray([1.0, 0.0, 0.0]), target_axes.shape
+    )
+    actual_axes = jaxlie.SO3(actual_wxyz).apply(local_x)
+    return ((actual_axes - target_axes) * weight).flatten()
+
+
+_hand_x_axis_cost = jaxls.Cost.factory(
+    _hand_x_axis_residual,
+    name="hand_x_axis_residual",
+)
+
+
+@jdc.jit
+def _solve_wrist_axis_alignment_jax(
+    robot,
+    collision,
+    target_wxyz,
+    target_link_indices,
+    rest_pose,
+    rest_weights,
+    joint_mask,
+    config,
+):
+    JointVar = robot.joint_var_cls
+    joint_var = JointVar(0)
+    local_x = jnp.broadcast_to(
+        jnp.asarray([1.0, 0.0, 0.0]), target_wxyz.shape[:-1] + (3,)
+    )
+    target_axes = jaxlie.SO3(target_wxyz).apply(local_x)
+    costs = [
+        _hand_x_axis_cost(
+            robot,
+            joint_var,
+            target_axes,
+            target_link_indices,
+            rest_pose,
+            joint_mask,
+            config.orientation_weight,
+        ),
+        pk.costs.rest_cost(
+            joint_var, rest_pose=rest_pose, weight=rest_weights
+        ),
+        pk.costs.limit_constraint(robot, joint_var),
+        pk.costs.self_collision_cost(
+            robot,
+            collision,
+            joint_var,
+            margin=config.collision_margin_m,
+            weight=config.collision_weight,
+        ),
+    ]
+    solution = (
+        jaxls.LeastSquaresProblem(costs=costs, variables=[joint_var])
+        .analyze()
+        .solve(
+            initial_vals=jaxls.VarValues.make(
+                [joint_var.with_value(rest_pose)]
+            ),
+            verbose=False,
+            linear_solver="dense_cholesky",
+            trust_region=jaxls.TrustRegionConfig(lambda_initial=10.0),
+            termination=jaxls.TerminationConfig(
+                max_iterations=config.max_iterations,
+                gradient_tolerance_start_step=min(3, config.max_iterations),
+            ),
+        )
+    )
+    return solution[joint_var]
 
 
 @jdc.pytree_dataclass
@@ -78,4 +170,61 @@ class WristOrientationIK(BimanualIK):
             collision_free=result.collision_free,
             reasons=result.reasons,
             diagnostics=result.diagnostics,
+        )
+
+
+class WristAxisAlignmentIK(WristOrientationIK):
+    """Align only hand-root +X, leaving rotation about that axis free."""
+
+    def _optimize(self, *, target_wxyz, target_position, rest):
+        del target_position
+        solved = _solve_wrist_axis_alignment_jax(
+            self.robot,
+            self.collision,
+            target_wxyz,
+            jnp.asarray(self._target_indices),
+            rest,
+            jnp.asarray(self._rest_weights),
+            jnp.asarray(self._wrist_mask),
+            self.config,
+        )
+        mask = jnp.asarray(self._wrist_mask, dtype=bool)
+        return jnp.where(mask, solved, rest)
+
+    @staticmethod
+    def _axis_error(actual, target) -> float:
+        actual_x = rotate_vector(actual, [1.0, 0.0, 0.0])
+        target_x = rotate_vector(target, [1.0, 0.0, 0.0])
+        return math.acos(float(np.clip(actual_x @ target_x, -1.0, 1.0)))
+
+    def solve(self, q_sdk, left, right) -> IKResult:
+        result = super().solve(q_sdk, left, right)
+        actual = self.forward(result.configuration)
+        axis_errors = (
+            self._axis_error(actual.left.wxyz, left.wxyz),
+            self._axis_error(actual.right.wxyz, right.wxyz),
+        )
+        reasons = [
+            reason for reason in result.reasons
+            if reason != "orientation_residual"
+        ]
+        if max(axis_errors) > self.config.max_orientation_error_rad:
+            reasons.append("axis_residual")
+        diagnostics = SolverDiagnostics(
+            solve_time_s=result.diagnostics.solve_time_s,
+            left_position_error_m=result.diagnostics.left_position_error_m,
+            right_position_error_m=result.diagnostics.right_position_error_m,
+            left_orientation_error_rad=axis_errors[0],
+            right_orientation_error_rad=axis_errors[1],
+            min_collision_distance_m=result.diagnostics.min_collision_distance_m,
+        )
+        success = not reasons
+        if success:
+            self._last_q = self.to_pyroki(result.configuration)
+        return IKResult(
+            configuration=result.configuration,
+            success=success,
+            collision_free=result.collision_free,
+            reasons=tuple(reasons),
+            diagnostics=diagnostics,
         )

@@ -1,4 +1,4 @@
-"""Ground-parallel bilateral palm targets for read-only robot preview."""
+"""IMU-ground-aligned hand-root targets for read-only robot preview."""
 
 from __future__ import annotations
 
@@ -57,48 +57,46 @@ def _quaternion_from_matrix(matrix: np.ndarray) -> np.ndarray:
     return value / np.linalg.norm(value)
 
 
-def ground_parallel_palm_targets(
-    palms: HandPoses,
+def ground_normal_hand_root_targets(
+    hands: HandPoses,
     *,
     pelvis_wxyz: Sequence[float],
 ) -> HandPoses:
-    """Make palm +X face inward and the RCV thumbless axes ground-parallel.
+    """Point each hand-root +X up while keeping +Y/+Z in the ground plane.
 
     Inputs and outputs are expressed in the pelvis frame. ``pelvis_wxyz`` is
-    the LowState/IMU-derived world orientation of that pelvis frame.  For the
-    mirrored RCV contact frames, left +Y and right -Y point toward the
-    thumbless sides.  Their closest world-horizontal directions are selected.
+    the LowState/IMU-derived world orientation of that pelvis frame. Rotation
+    about the ground normal is chosen by projecting the current hand-root +Y
+    into the ground plane, minimizing unnecessary heading change.
     """
 
-    if not isinstance(palms, HandPoses):
-        raise ValueError("palms must be a HandPoses value")
+    if not isinstance(hands, HandPoses):
+        raise ValueError("hands must be a HandPoses value")
     orientation = Pose([0.0, 0.0, 0.0], pelvis_wxyz).wxyz
     up = rotate_vector(quaternion_conjugate(orientation), [0.0, 0.0, 1.0])
-    separation = palms.right.position - palms.left.position
-    horizontal = separation - up * float(separation @ up)
-    norm = float(np.linalg.norm(horizontal))
-    if norm < 1.0e-9:
-        raise ValueError("palm centers must have non-zero horizontal separation")
-    left_x = horizontal / norm
-    def target(
-        current: Pose,
-        frame_x: np.ndarray,
-        thumbless_y_sign: float,
-    ) -> Pose:
-        edge = np.cross(up, frame_x)
-        edge /= np.linalg.norm(edge)
-        current_edge = rotate_vector(
-            current.wxyz, [0.0, thumbless_y_sign, 0.0]
-        )
-        if float(edge @ current_edge) < 0.0:
-            edge = -edge
-        frame_y = edge / thumbless_y_sign
-        frame_z = np.cross(frame_x, frame_y)
+
+    def target(current: Pose) -> Pose:
+        current_y = rotate_vector(current.wxyz, [0.0, 1.0, 0.0])
+        frame_y = current_y - up * float(current_y @ up)
+        norm = float(np.linalg.norm(frame_y))
+        if norm < 1.0e-9:
+            current_z = rotate_vector(current.wxyz, [0.0, 0.0, 1.0])
+            frame_z = current_z - up * float(current_z @ up)
+            frame_z_norm = float(np.linalg.norm(frame_z))
+            if frame_z_norm < 1.0e-9:
+                raise ValueError("hand-root heading is degenerate")
+            frame_z /= frame_z_norm
+            frame_y = np.cross(frame_z, up)
+        else:
+            frame_y /= norm
+        frame_z = np.cross(up, frame_y)
         frame_z /= np.linalg.norm(frame_z)
-        rotation = np.column_stack((frame_x, frame_y, frame_z))
+        frame_y = np.cross(frame_z, up)
+        frame_y /= np.linalg.norm(frame_y)
+        rotation = np.column_stack((up, frame_y, frame_z))
         return Pose(current.position, _quaternion_from_matrix(rotation))
 
     return HandPoses(
-        target(palms.left, left_x, 1.0),
-        target(palms.right, -left_x, -1.0),
+        target(hands.left),
+        target(hands.right),
     )
