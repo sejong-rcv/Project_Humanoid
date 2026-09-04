@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
 from igris_pyroki.configuration import RobotConfiguration
@@ -129,13 +130,26 @@ class RealPalmAlignmentViewer:
             configuration, target_wrists.left, target_wrists.right
         )
         self.last_result = result
-        self.imu_status.value = "valid | palm +X inward | hand edge +Z level"
+        self.ghost.update_cfg(self.ik.to_pyroki(result.configuration))
+        imu_detail = ""
+        if state.imu_rpy is not None:
+            roll, pitch, yaw = (
+                math.degrees(float(value)) for value in state.imu_rpy
+            )
+            imu_detail = f" | pelvis rpy=({roll:.1f}, {pitch:.1f}, {yaw:.1f}) deg"
+        self.imu_status.value = (
+            "valid | palm +X inward | hand edge +Z level" + imu_detail
+        )
         if result.success:
-            self.ghost.update_cfg(self.ik.to_pyroki(result.configuration))
             self.diagnostics.value = "ready"
         else:
             reasons = ",".join(result.reasons) or "solver_invalid"
-            self.diagnostics.value = f"reasons={reasons}"
+            residual_deg = math.degrees(
+                result.diagnostics.max_orientation_error_rad
+            )
+            self.diagnostics.value = (
+                f"best effort | reasons={reasons} | ori={residual_deg:.1f} deg"
+            )
 
     def close(self) -> None:
         if self._closed:

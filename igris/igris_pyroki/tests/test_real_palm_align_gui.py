@@ -25,6 +25,14 @@ class FakeMonitor:
         self.close_count += 1
 
 
+class RecordingGhost:
+    def __init__(self) -> None:
+        self.configuration = None
+
+    def update_cfg(self, configuration) -> None:
+        self.configuration = np.asarray(configuration).copy()
+
+
 class RealPalmAlignmentViewerTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
@@ -88,6 +96,43 @@ class RealPalmAlignmentViewerTest(unittest.TestCase):
         try:
             viewer.tick()
             self.assertIn("imu_unavailable", viewer.diagnostics.value)
+        finally:
+            viewer.close()
+
+    def test_orientation_residual_still_displays_best_effort_wrist_solution(self) -> None:
+        measured = np.array(
+            [
+                -0.0021, -0.0053, -0.5289, 0.0479, -0.0010, 0.0093,
+                0.2897, -0.1452, -0.0012, 0.0399, -0.0097, 0.0048,
+                0.2905, -0.1448, -0.0021, -0.2920, -0.0025, -0.0074,
+                -0.0608, 0.0887, -0.0711, 0.0627, -0.3069, -0.0174,
+                -0.0143, -0.1184, 0.0525, 0.1250, 0.0820, -0.0552,
+                0.3645,
+            ]
+        )
+        state = LowStateSnapshot(
+            measured,
+            1.0,
+            imu_wxyz=[0.3435, -0.0913, -0.0257, -0.9344],
+            imu_rpy=[-0.0150, -0.1894, -2.4356],
+        )
+        monitor = FakeMonitor(state)
+        from igris_pyroki.gui import RealPalmAlignmentViewer
+
+        viewer = RealPalmAlignmentViewer(self.ik, self.contact, monitor, port=0)
+        recording = RecordingGhost()
+        viewer.ghost = recording
+        try:
+            viewer.tick()
+            self.assertFalse(viewer.last_result.success)
+            self.assertIn("orientation_residual", viewer.last_result.reasons)
+            np.testing.assert_allclose(viewer.root.wxyz, state.imu_wxyz)
+            self.assertIn("pelvis rpy=(-0.9, -10.9, -139.5) deg", viewer.imu_status.value)
+            np.testing.assert_allclose(
+                recording.configuration,
+                self.ik.to_pyroki(viewer.last_result.configuration),
+            )
+            self.assertIn("best effort", viewer.diagnostics.value)
         finally:
             viewer.close()
 
