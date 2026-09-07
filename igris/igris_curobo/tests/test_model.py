@@ -122,5 +122,46 @@ class RobotModelTest(unittest.TestCase):
         self.assertEqual(len(model.active_joint_names), 16)
 
 
+class SubsetModelTest(unittest.TestCase):
+    """A wrist-only model with hand tool frames: the shape HandIK needs."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.model = RobotModel(
+            IKConfig(),
+            active_joints=("l_wrist_yaw", "l_wrist_roll", "l_wrist_pitch",
+                           "r_wrist_yaw", "r_wrist_roll", "r_wrist_pitch"),
+            tool_frames=("l_hand_root", "r_hand_root"),
+        )
+
+    def test_active_and_tool_frames(self) -> None:
+        self.assertEqual(self.model.active_joint_names, ("l_wrist_yaw", "l_wrist_roll", "l_wrist_pitch",
+                                                         "r_wrist_yaw", "r_wrist_roll", "r_wrist_pitch"))
+        self.assertEqual(self.model.tool_frames, ("l_hand_root", "r_hand_root"))
+        self.assertIn("l_elbow_pitch", self.model.locked_joint_values)
+        self.assertNotIn("l_wrist_yaw", self.model.locked_joint_values)
+
+    def test_relock_moves_fk_and_full_fk_is_lock_independent(self) -> None:
+        q_sdk = load_default_pose().q_sdk.copy()
+        q_active = np.zeros(6)
+        before = self.model.forward(q_active)["l_hand_root"][0]
+        q_sdk[18] = -1.0   # l_elbow_pitch
+        self.model.relock({"l_elbow_pitch": -1.0})
+        after = self.model.forward(q_active)["l_hand_root"][0]
+        self.assertGreater(np.linalg.norm(after - before), 0.05)
+        self.assertAlmostEqual(self.model.locked_joint_values["l_elbow_pitch"], -1.0)
+        q_sdk[19:22] = 0.0   # the wrists forward() was given as q_active
+        full = self.model.forward_full(q_sdk)["l_hand_root"][0]
+        np.testing.assert_allclose(full, after, atol=1e-5)
+        with self.assertRaises(ValueError):
+            self.model.relock({"l_wrist_yaw": 0.1})
+
+    def test_relock_is_fast(self) -> None:
+        import time
+        t0 = time.perf_counter()
+        self.model.relock({"l_elbow_pitch": -0.5})
+        self.assertLess(time.perf_counter() - t0, 0.5)
+
+
 if __name__ == "__main__":
     unittest.main()
