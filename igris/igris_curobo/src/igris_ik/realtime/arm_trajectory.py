@@ -158,6 +158,10 @@ def run_arm_trajectory(
     Without ``execute`` the plan is only previewed on the ghost. With it the arms follow the
     plan and are blended back to the capture pose over :data:`RETURN_DURATION_S`; a controller
     trip or an executor later than :data:`MAX_LATENESS_S` freezes the replay and holds.
+
+    The summary's ``trip`` is that reason -- from the replay *or* from the return blend, which
+    can trip on its own and leave the arms frozen part way home -- and ``None`` only when both
+    ran to the end. The other keys describe the replay leg alone.
     """
     from igris_ik.gui.robot_monitor import RobotMonitor   # viser is an optional dependency
     from igris_ik.hand_ik import BimanualIK, HandIKConfig
@@ -203,6 +207,13 @@ def run_arm_trajectory(
                 "sim 스택(up.sh → start_sim → bringup)과 브리지를 먼저 올리세요"
             )
         robot_mode = monitor.subscriber.last_state.mode or ""
+        # arming happens on every run, preview included, and the arm lowcmd only passes in
+        # these two modes -- the same gate vr_teleop_sim puts in front of its own arm
+        if STANDING_MODE not in robot_mode and WALK_MODE not in robot_mode:
+            raise RuntimeError(
+                f"robot mode {robot_mode!r}: 기립({STANDING_MODE}) 또는 {WALK_MODE} 에서만"
+                " 팔을 움직인다 -- `SKIP_LOW=1 ./bringup.sh` 로 기립시키세요"
+            )
 
         monitor.sync_ik_to_robot()
         monitor.arm()
@@ -282,18 +293,19 @@ def run_arm_trajectory(
                 summary["tracking_error_rad_p50"] = float(np.percentile(errors, 50))
                 summary["tracking_error_rad_max"] = float(np.max(errors))
             if trip is None:
-                _replay(
+                _, trip = _replay(
                     monitor,
                     _return_trajectory(monitor.controller.q_cmd, capture.q_sdk, limits),
                     errors=[],
                     recorder=recorder,
                     started_s=started_s,
                 )
-            elif recorder is not None:
+                summary["trip"] = trip
+            if trip is not None and recorder is not None:
                 recorder.record_event(
                     "trip", max(0.0, time.monotonic() - started_s), {"reason": trip}
                 )
-            monitor.stop()
+            monitor.stop(trip or "trajectory_done")
         monitor.set_arm_joint_targets(None)
         print(f"summary: {summary}", flush=True)
         return summary

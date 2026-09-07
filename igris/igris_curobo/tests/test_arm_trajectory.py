@@ -58,6 +58,7 @@ class ArmTrajectoryRunTest(unittest.TestCase):
             cmd_bind=f"tcp://127.0.0.1:{cmd_port}",
             hz=100.0,
             tau_s=0.05,
+            mode="ROBOT_STATE_WALK_LOW",   # the run refuses to arm in any other mode
         )
         robot.start()
         try:
@@ -82,7 +83,10 @@ class ArmTrajectoryRunTest(unittest.TestCase):
 
     def test_execute_follows_the_plan_and_records_the_run(self) -> None:
         log_dir = Path(tempfile.mkdtemp(prefix="igris_arm_trajectory_"))
-        summary, _, _ = self._run(execute=True, log_dir=log_dir)
+        summary, before, measured = self._run(execute=True, log_dir=log_dir)
+
+        # the 1 s return blend put the arms back where they were captured
+        np.testing.assert_allclose(measured[ARM], before[ARM], atol=0.02)
 
         self.assertTrue(summary["executed"])
         self.assertIsNone(summary["trip"])
