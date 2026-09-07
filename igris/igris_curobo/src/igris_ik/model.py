@@ -207,8 +207,8 @@ class RobotModel:
     def forward(self, q_active: np.ndarray) -> dict[str, tuple[np.ndarray, np.ndarray]]:
         return self._tool_poses(self._kinematics, q_active)
 
-    def forward_full(self, q_sdk: Sequence[float]) -> dict[str, tuple[np.ndarray, np.ndarray]]:
-        """FK of the tool frames from the full 31-axis SDK pose, independent of the lock values."""
+    def _all_joints_kinematics(self):
+        """Kinematics with nothing locked, so every one of the 31 body joints is active."""
         if self._full_kinematics is None:
             from curobo.kinematics import Kinematics, KinematicsCfg
 
@@ -220,7 +220,26 @@ class RobotModel:
             self._full_order = [
                 URDF_JOINT_NAMES.index(name) for name in self._full_kinematics.joint_names
             ]
-        return self._tool_poses(self._full_kinematics, np.asarray(q_sdk)[self._full_order])
+            if len(self._full_order) != len(URDF_JOINT_NAMES):
+                raise RuntimeError(
+                    "unlocked cuRobo kinematics has "
+                    f"{len(self._full_order)} joints, expected {len(URDF_JOINT_NAMES)}"
+                )
+        return self._full_kinematics
+
+    def forward_full(self, q_sdk: Sequence[float]) -> dict[str, tuple[np.ndarray, np.ndarray]]:
+        """FK of the tool frames from the full 31-axis SDK pose, independent of the lock values."""
+        kinematics = self._all_joints_kinematics()
+        return self._tool_poses(kinematics, np.asarray(q_sdk)[self._full_order])
+
+    def full_joint_limits(self) -> tuple[np.ndarray, np.ndarray]:
+        """Position limits of all 31 body joints in SDK order (waist from the patched URDF)."""
+        limits = self._all_joints_kinematics().get_joint_limits()
+        lower = np.empty(len(URDF_JOINT_NAMES), dtype=np.float64)
+        upper = np.empty(len(URDF_JOINT_NAMES), dtype=np.float64)
+        lower[self._full_order] = limits.position[0].detach().cpu().numpy()
+        upper[self._full_order] = limits.position[1].detach().cpu().numpy()
+        return lower, upper
 
     def make_ik_solver(
         self,
