@@ -96,3 +96,50 @@ class UpperBodyTargets:
             if not math.isfinite(value):
                 raise ValueError("torso_yaw must be finite")
             object.__setattr__(self, "torso_yaw", value)
+
+
+@dataclass(frozen=True)
+class PoseDelta:
+    """Pelvis-frame translation and relative orientation change."""
+
+    position: np.ndarray
+    wxyz: np.ndarray
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "position", _vector(self.position, 3, "position"))
+        object.__setattr__(self, "wxyz", _unit_quaternion(self.wxyz, "wxyz"))
+
+    @classmethod
+    def identity(cls) -> "PoseDelta":
+        return cls(np.zeros(3), np.asarray([1.0, 0.0, 0.0, 0.0]))
+
+    def apply(self, pose: Pose) -> Pose:
+        if not isinstance(pose, Pose):
+            raise ValueError("pose must be a Pose")
+        return Pose(
+            pose.position + self.position,
+            multiply_wxyz(self.wxyz, pose.wxyz),
+        )
+
+
+@dataclass(frozen=True)
+class HandPoses:
+    left: Pose
+    right: Pose
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.left, Pose) or not isinstance(self.right, Pose):
+            raise ValueError("left and right must be Pose values")
+
+
+@dataclass(frozen=True)
+class UpperBodyPoses:
+    """Torso and hand-root transforms expressed in the pelvis frame."""
+
+    torso: Pose
+    left: Pose
+    right: Pose
+
+    def __post_init__(self) -> None:
+        if not all(isinstance(value, Pose) for value in (self.torso, self.left, self.right)):
+            raise ValueError("torso, left, and right must be Pose values")
