@@ -28,6 +28,8 @@ class _BimanualIK(Protocol):
         self, seed: RobotConfiguration, left: Pose, right: Pose
     ) -> IKResult: ...
 
+    def forward(self, q: RobotConfiguration) -> HandPoses: ...
+
 
 class _WorkspaceResult(Protocol):
     accepted: bool
@@ -48,6 +50,38 @@ def _read_only_matrix(values: np.ndarray, label: str) -> np.ndarray:
     if not np.isfinite(result).all():
         raise ValueError(f"{label} must contain finite values")
     result.setflags(write=False)
+    return result
+
+
+def _orientation_error(actual: np.ndarray, target: np.ndarray) -> float:
+    """Angle between two unit quaternions, as ``igris_ik.ik`` measures it."""
+    return 2.0 * math.acos(float(np.clip(abs(np.dot(actual, target)), -1.0, 1.0)))
+
+
+def _smooth_arms(full_q: np.ndarray, window: int) -> np.ndarray:
+    """Median-3 then centred moving average over the arm columns, edge padded.
+
+    Edge padding repeats the first and last samples, so the frame count and every non-arm
+    column stay exactly as solved. ``window < 1`` returns the raw trajectory.
+    """
+    if window < 1:
+        return full_q
+    arms = full_q[:, ARM_SDK_INDICES]
+    padded = np.pad(arms, ((1, 1), (0, 0)), mode="edge")
+    arms = np.median(np.stack((padded[:-2], padded[1:-1], padded[2:])), axis=0)
+    size = window if window % 2 else window + 1
+    if size > 1:
+        padded = np.pad(arms, ((size // 2, size // 2), (0, 0)), mode="edge")
+        kernel = np.full(size, 1.0 / size)
+        arms = np.stack(
+            [
+                np.convolve(padded[:, column], kernel, mode="valid")
+                for column in range(arms.shape[1])
+            ],
+            axis=1,
+        )
+    result = full_q.copy()
+    result[:, ARM_SDK_INDICES] = arms
     return result
 
 
@@ -143,7 +177,18 @@ class PlanFailure(RuntimeError):
 
 
 class BimanualTrajectoryPlanner:
-    """Precompute every IK sample; return nothing unless the whole plan is valid."""
+    """Precompute every IK sample; return nothing unless the whole plan is valid.
+
+    Consecutive cuRobo solutions differ by a few mrad of null-space chatter, and a second
+    difference divides that by dt^2, so the solved arm columns are filtered
+    (``TrajectoryLimits.smoothing_window_s``) and then re-verified frame by frame with
+    ``ik.forward``: the reported residuals, the velocity/acceleration measurements and the
+    time scaling all describe the *filtered* trajectory that the executor will replay.
+
+    Build the solver with recovery disabled -- ``BimanualIK(HandIKConfig(
+    recovery_after_frames=0))`` -- because a recovery (global) solve inside a trajectory is a
+    branch jump rather than a continuation; the planner rejects one with ``solver_recovery``.
+    """
 
     def __init__(self, ik: _BimanualIK, workspace: _Workspace) -> None:
         if not callable(getattr(ik, "solve", None)):
@@ -224,7 +269,10 @@ class BimanualTrajectoryPlanner:
                 )
             if attempt == 3:
                 break
-            cumulative_scale *= required_scale * 1.01
+            # Measured acceleration is the profile's plus a scale-invariant chatter floor, so
+            # near the cap the sqrt() step collapses to ~1.02 and four passes crawl (0.527 ->
+            # 0.518 -> 0.509) instead of converging. Stretch by at least 10 % per retry.
+            cumulative_scale *= max(required_scale * 1.01, 1.10)
 
         raise PlanFailure(-1, ("time_scaling_failed",))
 
@@ -239,8 +287,6 @@ class BimanualTrajectoryPlanner:
     ) -> tuple[ArmJointTrajectory, tuple[float, float]]:
         seed = capture
         frames: list[np.ndarray] = []
-        max_position = 0.0
-        max_orientation = 0.0
         for index, sample in enumerate(poses.samples):
             workspace = self.workspace.check(sample.left, sample.right)
             if not workspace.accepted:
@@ -258,6 +304,11 @@ class BimanualTrajectoryPlanner:
             if result.diagnostics is None:
                 raise PlanFailure(index, ("missing_diagnostics",))
             diagnostic = result.diagnostics
+            # The global solver has no velocity regularisation: mid-trajectory it steps the
+            # joints arbitrarily far from the previous frame, which the executor would replay
+            # as a jump. Plan with HandIKConfig(recovery_after_frames=0).
+            if index > 0 and diagnostic.used_global:
+                raise PlanFailure(index, ("solver_recovery",))
             reasons: list[str] = []
             if diagnostic.max_position_error_m > limits.max_position_residual_m:
                 reasons.append("position_residual")
@@ -279,14 +330,37 @@ class BimanualTrajectoryPlanner:
             frame[FIXED_SDK_INDICES] = capture.q_sdk[FIXED_SDK_INDICES]
             frames.append(frame)
             seed = RobotConfiguration.from_sdk(frame)
-            max_position = max(max_position, diagnostic.max_position_error_m)
-            max_orientation = max(
-                max_orientation, diagnostic.max_orientation_error_rad
-            )
             if progress is not None:
                 progress(completed_before + index + 1, progress_total)
 
-        full_q = np.stack(frames)
+        full_q = _smooth_arms(
+            np.stack(frames), int(round(limits.smoothing_window_s * poses.rate_hz))
+        )
+        max_position = 0.0
+        max_orientation = 0.0
+        for index, sample in enumerate(poses.samples):
+            frame = full_q[index]
+            if np.any(frame < self._lower) or np.any(frame > self._upper):
+                raise PlanFailure(index, ("joint_limit",))
+            hands = self.ik.forward(RobotConfiguration.from_sdk(frame))
+            position = max(
+                float(np.linalg.norm(hands.left.position - sample.left.position)),
+                float(np.linalg.norm(hands.right.position - sample.right.position)),
+            )
+            orientation = max(
+                _orientation_error(hands.left.wxyz, sample.left.wxyz),
+                _orientation_error(hands.right.wxyz, sample.right.wxyz),
+            )
+            reasons = []
+            if position > limits.max_position_residual_m:
+                reasons.append("position_residual")
+            if orientation > limits.max_orientation_residual_rad:
+                reasons.append("orientation_residual")
+            if reasons:
+                raise PlanFailure(index, tuple(reasons))
+            max_position = max(max_position, position)
+            max_orientation = max(max_orientation, orientation)
+
         times = np.asarray([sample.time_s for sample in poses.samples])
         dt = np.diff(times)
         arm_q = full_q[:, ARM_SDK_INDICES]

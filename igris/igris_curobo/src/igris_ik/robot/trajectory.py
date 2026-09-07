@@ -193,6 +193,10 @@ class TrajectoryLimits:
     max_joint_acceleration_rad_s2: float = 0.50
     max_position_residual_m: float = 0.005
     max_orientation_residual_rad: float = 0.05
+    # Width of the planner's post-solve arm filter. Consecutive cuRobo solutions differ by a
+    # few mrad of null-space chatter, which a second difference divides by dt^2; 0.0 disables
+    # the filter and plans the raw solver output.
+    smoothing_window_s: float = 0.05
 
     def __post_init__(self) -> None:
         velocity = _positive_finite(
@@ -213,10 +217,14 @@ class TrajectoryLimits:
             raise ValueError(
                 "max_joint_acceleration_rad_s2 exceeds acceleration safety limit"
             )
+        smoothing = float(self.smoothing_window_s)
+        if not math.isfinite(smoothing) or smoothing < 0.0:
+            raise ValueError("smoothing_window_s must be finite and nonnegative")
         object.__setattr__(self, "max_joint_velocity_rad_s", velocity)
         object.__setattr__(self, "max_joint_acceleration_rad_s2", acceleration)
         object.__setattr__(self, "max_position_residual_m", position)
         object.__setattr__(self, "max_orientation_residual_rad", orientation)
+        object.__setattr__(self, "smoothing_window_s", smoothing)
 
 
 @dataclass(frozen=True)

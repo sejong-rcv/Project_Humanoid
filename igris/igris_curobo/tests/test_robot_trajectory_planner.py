@@ -30,7 +30,7 @@ PROFILE_SPEC = ProfileSpec.translation(
 
 
 def diagnostics(
-    *, position: float = 0.001, orientation: float = 0.01
+    *, position: float = 0.001, orientation: float = 0.01, used_global: bool = False
 ) -> HandIKDiagnostics:
     return HandIKDiagnostics(
         solve_time_s=0.001,
@@ -38,7 +38,7 @@ def diagnostics(
         right_position_error_m=position,
         left_orientation_error_rad=orientation,
         right_orientation_error_rad=orientation,
-        used_global=False,
+        used_global=used_global,
     )
 
 
@@ -59,21 +59,73 @@ class AcceptAllWorkspace:
         return WorkspaceResult(True, (), 0.3, 0.3)
 
 
-class SequentialIK:
+class ReplayingFakeIK:
+    """Fake solver whose ``forward`` replays the targets ``solve`` was given, in order.
+
+    The planner solves every waypoint of a pass and then re-verifies the smoothed frames one
+    by one with ``forward``, so replaying the targets models a perfectly tracked trajectory.
+    """
+
     sdk_limits = (np.full(31, -2.0), np.full(31, 2.0))
 
     def __init__(self) -> None:
+        self.targets: list[HandPoses] = []
+        self.cursor: int | None = None
+
+    def record(self, left: Pose, right: Pose) -> int:
+        """Store one target and return its index within the current planning pass."""
+        if self.cursor is not None:   # the previous pass finished verifying
+            self.targets = []
+            self.cursor = None
+        self.targets.append(HandPoses(left, right))
+        return len(self.targets) - 1
+
+    def forward(self, q: RobotConfiguration) -> HandPoses:
+        del q
+        self.cursor = 0 if self.cursor is None else self.cursor + 1
+        return self.targets[min(self.cursor, len(self.targets) - 1)]
+
+
+class SequentialIK(ReplayingFakeIK):
+    def __init__(self) -> None:
+        super().__init__()
         self.seeds: list[np.ndarray] = []
         self.calls = 0
 
     def solve(self, seed: RobotConfiguration, left: Pose, right: Pose) -> IKResult:
-        del left, right
+        self.record(left, right)
         self.seeds.append(seed.q_sdk.copy())
         self.calls += 1
         q = seed.q_sdk.copy()
         q[ARM_SDK_INDICES] += 0.001
         return IKResult(
             RobotConfiguration.from_sdk(q), True, True, (), diagnostics()
+        )
+
+
+class ConstantArmIK(ReplayingFakeIK):
+    """One arm configuration for every waypoint, with optional per-pass defects."""
+
+    def __init__(
+        self, *, twitch_index: int | None = None, used_global_index: int | None = None
+    ) -> None:
+        super().__init__()
+        self.twitch_index = twitch_index
+        self.used_global_index = used_global_index
+
+    def solve(self, seed: RobotConfiguration, left: Pose, right: Pose) -> IKResult:
+        del seed
+        index = self.record(left, right)
+        q = CAPTURE_CONFIGURATION.q_sdk.copy()
+        q[ARM_SDK_INDICES] = 0.05
+        if index == self.twitch_index:
+            q[ARM_SDK_INDICES[0]] += 0.01   # one-frame null-space twitch
+        return IKResult(
+            RobotConfiguration.from_sdk(q),
+            True,
+            True,
+            (),
+            diagnostics(used_global=index == self.used_global_index),
         )
 
 
@@ -84,7 +136,7 @@ class TrajectoryPlannerTest(unittest.TestCase):
             CAPTURE_CONFIGURATION,
             CAPTURE_HANDS,
             PROFILE_SPEC,
-            TrajectoryLimits(max_joint_velocity_rad_s=0.11),
+            TrajectoryLimits(max_joint_velocity_rad_s=0.11, smoothing_window_s=0.0),
         )
 
         self.assertEqual(planned.command.full_q[:, ARM_SDK_INDICES].shape[1], 14)
@@ -185,13 +237,13 @@ class TrajectoryPlannerTest(unittest.TestCase):
         self.assertEqual(caught.exception.reasons, ("joint_limit",))
 
     def test_global_time_scaling_regenerates_and_resolves_from_capture(self) -> None:
-        class PoseMappedIK:
-            sdk_limits = (np.full(31, -2.0), np.full(31, 2.0))
-
+        class PoseMappedIK(ReplayingFakeIK):
             def __init__(self) -> None:
+                super().__init__()
                 self.zero_seed_calls = 0
 
             def solve(self, seed, left, right):  # type: ignore[no-untyped-def]
+                self.record(left, right)
                 if np.array_equal(seed.q_sdk, CAPTURE_CONFIGURATION.q_sdk):
                     self.zero_seed_calls += 1
                 q = CAPTURE_CONFIGURATION.q_sdk.copy()
@@ -224,7 +276,7 @@ class TrajectoryPlannerTest(unittest.TestCase):
             CAPTURE_CONFIGURATION,
             CAPTURE_HANDS,
             PROFILE_SPEC,
-            TrajectoryLimits(max_joint_velocity_rad_s=0.11),
+            TrajectoryLimits(max_joint_velocity_rad_s=0.11, smoothing_window_s=0.0),
             progress=lambda completed, total: updates.append((completed, total)),
         )
 
@@ -233,6 +285,76 @@ class TrajectoryPlannerTest(unittest.TestCase):
         self.assertTrue(all(completed <= total for completed, total in updates))
         with self.assertRaises(ValueError):
             planned.command.full_q[0, 0] = 1.0
+
+    def test_smoothing_leaves_a_constant_trajectory_and_the_fixed_axes_alone(self) -> None:
+        planned = BimanualTrajectoryPlanner(
+            ConstantArmIK(), AcceptAllWorkspace()
+        ).plan(
+            CAPTURE_CONFIGURATION, CAPTURE_HANDS, PROFILE_SPEC, TrajectoryLimits()
+        )
+
+        frames = planned.command.full_q.shape[0]
+        np.testing.assert_allclose(
+            planned.command.full_q[:, ARM_SDK_INDICES],
+            np.full((frames, len(ARM_SDK_INDICES)), 0.05),
+            rtol=1e-12,
+        )
+        np.testing.assert_array_equal(
+            planned.command.full_q[:, FIXED_SDK_INDICES],
+            np.zeros((frames, len(FIXED_SDK_INDICES))),
+        )
+
+    def test_isolated_twitch_is_filtered_out_but_fails_unsmoothed(self) -> None:
+        planned = BimanualTrajectoryPlanner(
+            ConstantArmIK(twitch_index=5), AcceptAllWorkspace()
+        ).plan(
+            CAPTURE_CONFIGURATION, CAPTURE_HANDS, PROFILE_SPEC, TrajectoryLimits()
+        )
+
+        np.testing.assert_allclose(
+            planned.command.full_q[:, ARM_SDK_INDICES], 0.05, rtol=1e-12
+        )
+        self.assertLessEqual(planned.command.max_joint_acceleration_rad_s2, 0.50)
+
+        with self.assertRaises(PlanFailure) as caught:
+            BimanualTrajectoryPlanner(
+                ConstantArmIK(twitch_index=5), AcceptAllWorkspace()
+            ).plan(
+                CAPTURE_CONFIGURATION,
+                CAPTURE_HANDS,
+                PROFILE_SPEC,
+                TrajectoryLimits(smoothing_window_s=0.0),
+            )
+        self.assertEqual(caught.exception.reasons, ("time_scaling_failed",))
+
+    def test_a_recovery_solve_after_the_first_waypoint_is_rejected(self) -> None:
+        with self.assertRaises(PlanFailure) as caught:
+            BimanualTrajectoryPlanner(
+                ConstantArmIK(used_global_index=3), AcceptAllWorkspace()
+            ).plan(
+                CAPTURE_CONFIGURATION, CAPTURE_HANDS, PROFILE_SPEC, TrajectoryLimits()
+            )
+        self.assertEqual(caught.exception.sample_index, 3)
+        self.assertEqual(caught.exception.reasons, ("solver_recovery",))
+
+        BimanualTrajectoryPlanner(
+            ConstantArmIK(used_global_index=0), AcceptAllWorkspace()
+        ).plan(CAPTURE_CONFIGURATION, CAPTURE_HANDS, PROFILE_SPEC, TrajectoryLimits())
+
+    def test_smoothed_frames_are_reverified_with_forward_kinematics(self) -> None:
+        class DisplacedForwardIK(ConstantArmIK):
+            def forward(self, q: RobotConfiguration) -> HandPoses:
+                poses = super().forward(q)
+                return HandPoses(poses.left.translated((0.02, 0.0, 0.0)), poses.right)
+
+        with self.assertRaises(PlanFailure) as caught:
+            BimanualTrajectoryPlanner(
+                DisplacedForwardIK(), AcceptAllWorkspace()
+            ).plan(
+                CAPTURE_CONFIGURATION, CAPTURE_HANDS, PROFILE_SPEC, TrajectoryLimits()
+            )
+        self.assertEqual(caught.exception.sample_index, 0)
+        self.assertEqual(caught.exception.reasons, ("position_residual",))
 
     def test_four_iterations_that_cannot_reduce_velocity_fail_atomically(self) -> None:
         with self.assertRaises(PlanFailure) as caught:

@@ -52,9 +52,10 @@ def dry_run_profiles() -> tuple[ProfileSpec, ...]:
 class BimanualExperimentDryRunTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        from igris_ik.hand_ik import BimanualIK
+        from igris_ik.hand_ik import BimanualIK, HandIKConfig
 
-        cls.ik = BimanualIK()
+        # A recovery (global) solve mid-trajectory is a branch jump the planner rejects.
+        cls.ik = BimanualIK(HandIKConfig(recovery_after_frames=0))
         cls.capture = cls.ik.default_configuration()
         cls.ik.warmup(cls.capture)
         cls.hands = cls.ik.forward(cls.capture)
@@ -65,13 +66,8 @@ class BimanualExperimentDryRunTest(unittest.TestCase):
         limits = TrajectoryLimits(max_joint_velocity_rad_s=0.30)
         for spec in dry_run_profiles():
             with self.subTest(profile=spec.kind.value, phase=spec.phase_offset_rad):
-                # 25 Hz, not the planner's 100 Hz default: consecutive cuRobo solutions differ
-                # by a few mrad of null-space chatter, and a second difference divides that by
-                # dt^2, so at 100 Hz the chatter alone measures 0.8-3.7 rad/s^2 against the
-                # module's 0.50 rad/s^2 experiment cap and no amount of time scaling removes it
-                # (the profile slows down, the chatter does not). The floor falls with rate^2.
                 planned = self.planner.plan(
-                    self.capture, self.hands, spec, limits, rate_hz=25.0
+                    self.capture, self.hands, spec, limits
                 )
                 np.testing.assert_allclose(
                     planned.command.full_q[:, FIXED_SDK_INDICES],
