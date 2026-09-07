@@ -94,6 +94,10 @@ class ControlConfig:
     # the ghost and the robot disagree by whatever the waist solved to (0.22 rad measured).
     # Off by default: commanding the waist moves the torso, which is a bigger step than arms-only.
     command_waist: bool = False
+    # A solution sitting on a self-collision boundary flickers collision_free frame to frame
+    # (measured 2026-09-07: ~1 trip/s), and each trip stutters the arms. With this on a
+    # colliding frame holds the last collision-free command instead of tripping.
+    collision_hold: bool = False
     arm_gains: Mapping[str, tuple[float, float]] | None = None
     hold_untracked: bool = True
 
@@ -112,6 +116,7 @@ class ControlConfig:
             raise ValueError("ik_residual_gate_frames must be a positive integer")
         object.__setattr__(self, "ik_residual_gate_frames", int(frames))
         object.__setattr__(self, "command_waist", bool(self.command_waist))
+        object.__setattr__(self, "collision_hold", bool(self.collision_hold))
         object.__setattr__(self, "hold_untracked", bool(self.hold_untracked))
         if self.arm_gains is not None:
             if set(self.arm_gains) != set(ARM_GROUPS):
@@ -146,6 +151,7 @@ class ArmController:
         self.joint_upper = upper
         self.mode = "DISARMED"
         self.last_trip: str | None = None
+        self.collision_skips = 0   # ticks held by config.collision_hold instead of tripped
         self.slew_rad_s = config.slew_rad_s
         self._tracked = UPPER_BODY_SDK_INDICES if config.command_waist else ARM_SDK_INDICES
         self._q_cmd = np.zeros(JOINT_COUNT)
@@ -231,9 +237,12 @@ class ArmController:
         moment = _finite(now, "now")
         if state is not None and not isinstance(state, RobotState):
             raise ValueError("state must be a RobotState or None")
+        hold = False
         if self.mode == "FOLLOWING":
-            self._check_gates(moment, state, bool(ik_ok), _finite(ik_hand_error_m, "ik_hand_error_m"))
-        if self.mode == "FOLLOWING":
+            hold = self._check_gates(
+                moment, state, bool(ik_ok), _finite(ik_hand_error_m, "ik_hand_error_m")
+            )
+        if self.mode == "FOLLOWING" and not hold:
             step = self.slew_rad_s * self._tick_dt(moment)
             if ik_q_arm is not None:
                 self._slew(ARM_SDK_INDICES, ik_q_arm, "ik_q_arm", step)
@@ -253,22 +262,27 @@ class ArmController:
             kinematic_modes=np.ones(KINEMATIC_MODE_COUNT, dtype=np.int64),
         )
 
-    def _check_gates(self, now: float, state: RobotState | None, ik_ok: bool, hand_error_m: float) -> None:
+    def _check_gates(self, now: float, state: RobotState | None, ik_ok: bool, hand_error_m: float) -> bool:
+        """Run the safety gates; ``True`` means hold this tick without leaving FOLLOWING."""
         if state is None or now - state.t_wall > self.config.state_timeout_s:
             self.stop("state_timeout")
-            return
+            return False
         if np.abs(self._q_cmd[self._tracked] - state.q[self._tracked]).max() > self.config.max_track_error_rad:
             self.stop("tracking_error")
-            return
+            return False
         if not ik_ok:
+            if self.config.collision_hold:
+                self.collision_skips += 1
+                return True
             self.stop("ik_collision")
-            return
+            return False
         if hand_error_m > self.config.ik_residual_gate_m:
             self._residual_frames += 1
             if self._residual_frames >= self.config.ik_residual_gate_frames:
                 self.stop("ik_residual")
-            return
+            return False
         self._residual_frames = 0
+        return False
 
     def _slew(self, indices, values, label: str, step: float) -> None:
         target = _vector(values, len(indices), label)

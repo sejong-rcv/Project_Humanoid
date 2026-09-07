@@ -253,6 +253,16 @@ class UpperBodyIK:
             self._prev_velocity = None
             self._local_failures = 0
 
+    def warm_start(self):
+        """Opaque snapshot of the warm start, so a caller can undo a :meth:`reset`."""
+        with self._lock:
+            return (self._prev_solution, self._prev_velocity, self._local_failures)
+
+    def restore_warm_start(self, snapshot) -> None:
+        """Put back a :meth:`warm_start` snapshot; the next solve is local again."""
+        with self._lock:
+            self._prev_solution, self._prev_velocity, self._local_failures = snapshot
+
     def forward(self, q_sdk: RobotConfiguration | Sequence[float]) -> UpperBodyTargets:
         with self._lock:
             q_active = self.joint_map.sdk_to_active(_configuration(q_sdk).q_sdk)

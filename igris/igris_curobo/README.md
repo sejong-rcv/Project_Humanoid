@@ -330,7 +330,7 @@ igris-vr-zmq-track tcp://127.0.0.1:5557 --control-hz 30 --duration-s 20 --viser
 
 ## 로봇 모니터 (실기/sim 상태 동기화 + IK ghost + 양팔 명령)
 
-viser 에서 **측정 자세(불투명)** 와 **IK ghost(반투명 파랑)** 를 겹쳐 보며, 손 타깃을 조금씩 옮겼을 때
+viser 에서 **측정 자세(불투명)** 와 **IK ghost(반투명 파랑, alpha 0.55)** 를 겹쳐 보며, 손 타깃을 조금씩 옮겼을 때
 로봇이 어떻게 따라오는지 관찰·기록하는 도구다. 명령은 명시적 토글 뒤 **양팔 14축만** 나가고,
 나머지 17축은 `Arm` 순간의 측정 자세로 홀드한다(`--command-waist` 면 허리 3축도 함께 나간다). 설계는
 `igris/docs/superpowers/specs/2026-09-02-igris-robot-monitor-design.md`.
@@ -447,6 +447,14 @@ igris-robot-monitor --state tcp://172.17.0.2:5560 --cmd tcp://172.17.0.2:5561 \
   기운 만큼 기울어 보인다. `/igris` 높이는 MuJoCo 창과 같은 방식으로 매 프레임 측정 다리에서 다시
   구해(`_place_on_floor`) 발이 항상 바닥 그리드에 닿는다 — `WALK_LOW` 무릎 굽힘만큼 뜨지 않는다.
   패널 `Pelvis tilt` 가 `pitch/roll` 을 보여 준다.
+
+- **로봇 기울기는 torso IMU 에서 허리 각을 빼서 pelvis 기준으로 표시.** sim IMU 사이트
+  (`base_link_imu_site`)는 허리 관절 *위* `torso` 에 달려 있어, 읽은 자세를 그대로 쓰면 허리 각이
+  골반 기울기로 섞인다(2026-09-07 실측: `WALK_LOW` 허리 −34° 에서 +30°, 실제 base 는 ≤8°). 그래서
+  그리기 직전에 측정 허리 각(FK)을 빼고 남은 yaw-free 기울기만 `/igris/pelvis` 에 준다
+  (`pelvis_wxyz_from_torso_imu`) — 발 접지(`_place_on_floor`)와 같은 프레임에서 함께 계산하므로
+  로봇은 실제로 기운 채 바닥에 서 있다. `--no-gravity-align` 이어도 표시는 그대로 나온다(플래그는
+  타깃 변환만 끈다). 패널 `Pelvis tilt` 와 상태 줄 `tilt=` 도 같은 보정값이다.
   `imu_quat` 이 없으면(구버전 브리지) 항등 변환 + `Last action` 에 `no IMU: gravity align off` 1회.
   `--no-gravity-align` 은 이 변환을 끄고 기즈모를 `P` 로 읽는다(기울기 표시는 그대로 나온다).
 
@@ -601,15 +609,19 @@ z 가 0.859 → 0.856 → 0.852 → 0.844 → 0.836 → 0.823(9 s 간격, 가속
 ## VR 텔레옵 (sim) — `igris-vr-teleop-sim`
 
 Quest 앱이 발행하는 pose 스트림을 받아 sim_local 안의 IGRIS-C 가 그대로 따라 움직이게 하는 원커맨드다.
-위 두 도구(HMD ZMQ 추종 + 로봇 모니터)를 하나로 묶은 것이라 옵션은 스트림 주소 둘(+아래 셋)뿐이고,
+위 두 도구(HMD ZMQ 추종 + 로봇 모니터)를 하나로 묶은 것이라 옵션은 스트림 주소 둘(+아래 넷)뿐이고,
 나머지(엔드포인트, viser 포트, 슬루 1.0 rad/s, 벤더 soft 게인, 비명령 축 kp=kd=0, 중력 정렬 off)는
 sim_local 고정값이다.
 
 - `--mujoco` — 호스트 MuJoCo 창에 측정 로봇 + EE/타깃 프레임을 띄운다(아래 절).
 - `--waist` — 허리 3축을 IK 에 열고 명령까지 한다(`waist_mode="ik"`, `command_waist=True`). 스트림의
-  `head` **yaw 변화량**이 torso 목표가 되어 로봇이 상체를 돌린다. **기본은 잠금**(위 "sim 실측 3" 참고:
+  `head` **yaw 변화량**이 torso 목표가 되어 로봇이 상체를 돌리고, 몸 기준으로 잡은 손 타깃도 골반 원점을
+  중심으로 같이 돈다(아래 6). **기본은 잠금**(위 "sim 실측 3" 참고:
   팔만 명령하면서 허리를 IK 에 열어 두면 ghost 와 실기가 어긋난다).
 - `--calibrate-countdown-s` — 재-Arm 뒤 몇 초 있다가 조작자 자세를 잡을지(기본 5, `0` = 즉시).
+- `--delta-scale` — 조작자 손 이동 델타에 곱하는 배율(기본 1.0 = 1:1). 로봇 팔 0.485 m 대 사람 팔
+  ≈0.65 m 라 2026-09-07 세션은 절반이 도달 불가 프레임이었다. 0.75 로 줄이면 리플레이에서 로봇↔타깃
+  p95 가 102 → 80 mm, 0.60 이면 44 mm 로 떨어진다. 회전은 스케일하지 않는다.
 
 ```bash
 cd ~/workspace/curobo && source .venv/bin/activate
@@ -644,9 +656,19 @@ igris-vr-teleop-sim --address 192.168.99.29 --port 5557
    (`calibration in 3 s -- stand like the robot: arms relaxed at your sides`), 그 사이 타깃은 계속
    측정 자세에 붙여 둔다(로봇은 안 움직인다). 카운트다운이 끝난 **첫 프레임**의 조작자 자세를 그 순간의
    로봇 FK 자세에 맞춰 0 점으로 잡고 `follow()` 한다. 흡수한 오프셋을 한 줄로 찍는다
-   (`calibrated: left offset 0.31 m / 62 deg, right 0.28 m / 58 deg, head yaw 12 deg`, 요약 `calibration`).
+   (`calibrated: left offset 0.31 m / 62 deg, right 0.28 m / 58 deg, head yaw 12 deg, delta scale 1,
+   body-relative`, 요약 `calibration`/`delta_scale`).
    즉 **조작자 프레임을 로봇 프레임에 절대 정합할 필요가 없다** — 손은 캘리브레이션 이후의 **변화량**만
-   따라가고, 방향은 HMD yaw 로만 고정한다(머리 roll/pitch 는 버린다). `--calibrate-countdown-s 0` 이면
+   따라가고, 그 변화량은 **HMD 기준 몸 프레임에서** 잰다: 각 손을 HMD 위치에서 본 오프셋으로 바꿔 HMD yaw
+   만큼 되돌린 뒤(머리 roll/pitch 는 버린다) 그 값의 델타를 쓴다. 그래서 조작자가 **몸을 돌리거나 몇 걸음
+   움직여도 손은 몸 기준 그대로**이고, 로봇도 안 움직인다. 2026-09-07 세션(120 s)은 머리 yaw 가 평균 15°
+   (최대 45°) 흘러 세계 기준 델타가 양손을 +y 로 0.21/0.27 m 쓸어 갔고, 로봇 오른손이 프레임의 64 % 에서
+   몸 중심선 12 cm 안(|y| p50 0.10 m)에 들어와 `r_forearm ↔ torso` 자기충돌 43 프레임을 냈다. 몸 프레임으로
+   재면 오른손 |y| p50 0.20 m, 12 cm 안 0 %, 충돌 0 프레임이다.
+   `--waist` 면 yaw 델타(Δψ)를 **허리와 손에 같이** 되돌려 준다 — torso 목표가 Δψ 만큼 돌고, 손 타깃도
+   골반 원점을 중심으로 Δψ 만큼 회전한다(로봇이 같이 도니까). `--waist` 없이는 로봇이 돌 수 없으니 손은 몸
+   기준 그대로 둔다. 스트림에 `head` 가 없으면 예전 세계 기준 델타로 되돌아간다
+   (`DeltaCalibration(body_relative=False)`, 로그 `world-delta`). `--calibrate-countdown-s 0` 이면
    바로 다음 프레임에서 잡는다.
 7. 루프: 프레임의 **손 포즈 둘**만 타깃으로 넣고 IK 를 풀어 팔 14축을 명령한다. 허리는 IK 에서 잠겨 있고
    로봇에서도 Arm 시점 자세 그대로 둔다(HMD 방향은 쓰지 않는다). 매 프레임 두 가지를 더 거친다.
@@ -657,6 +679,24 @@ igris-vr-teleop-sim --address 192.168.99.29 --port 5557
      기본 자세가 0.4842 m 라 그 사이 값이다 — 더 작게 잡으면(0.46 을 시도했다) 조작자가 움직이기도 전에
      매 프레임 손을 2.4 cm 씩 당긴다. 요약 `reach_clamped`(둘 중 하나라도 걸린 프레임 수).
 
+**IK 연속성 (2026-09-07 리플레이 실측)** — 60 s 조작자 타깃을 폐루프로 되돌려 재본 결과다.
+
+- **전역 재해는 가드를 달아서 쓴다** (`recovery_after_frames=0`, 모니터 `resolve_on_failure=True`
+  + `branch_guard_rad=0.5`). 실패 프레임마다 `ik.reset()` + 32-seed 전역 재해를 무방비로 돌리던
+  경로가 가끔 **다른 팔 가지**(118°, 잔차 272 mm)로 착지해 분당 111 회 튀었다. 이제 전역 해는 **측정
+  팔에서 0.5 rad 안**일 때만 채택하고, 벗어나면 워밍스타트를 되돌려 로컬 해를 그대로 쓴다(상태 줄
+  `guard=N`). 전역 재해를 아예 끄면 로컬 해가 얕은 극소점에 눌러앉아 잔차가 ~22 mm 에서 안 내려온다 —
+  가드된 재해는 1–3 mm 다. 반복은 기본 100 그대로 둔다: 100·200·300 이 모두 p50 9 mm 로 같았다(리플레이).
+- **충돌 프레임은 트립이 아니라 명령 유지다** (`ControlConfig(collision_hold=True)`). 해가 자기충돌
+  경계에 앉으면 `collision_free` 가 프레임마다 흔들려 초당 한 번꼴로 `ik_collision` 트립이 났다
+  (2026-09-07 세션에서 214 회). 이제 그런 틱은 슬루만 건너뛰고 FOLLOWING 을 유지한다 — 마지막
+  충돌 없는 명령이 계속 나간다(상태 줄 `col_skips=N`). 기본값은 `False` 라 실기 모니터는 그대로 트립한다.
+- **손 방향 가중치 0.1** (`hand_axes_weight=(1,1,1,.1,.1,.1)`). 1.0 이면 도달 불가한 손목 방향을 맞추려고
+  위치를 27 cm 까지 희생한다. 0.1 로 내려 IK 잔차 p95 가 286 → 89 mm.
+- **torso 목표는 기본적으로 고정이다** — `--waist` 없이는 델타 캘리브레이션이 HMD yaw 변화량을 torso
+  목표에 넣지 않는다(`DeltaCalibration(waist_yaw=False)`). 허리가 잠긴 채로 넣으면 따라갈 축이 없어
+  `head_orientation_residual` 이 프레임의 ~95 % 에서 실패했고, 그것이 위의 전역 재해를 매 프레임 불렀다.
+
 **벤더 구조, 벤더 게인은 아님** — 벤더 마스터암 릴레이(`igris_c_masterarm_node.cpp`)처럼 **팔 14축만** 명령하고
 허리는 IK 에서도 잠그고 명령도 하지 않는다(`command_waist=False`). 릴레이의 게인(`softKpKd` 어깨 kp 10/kd 0.05,
 나머지 축 kp=kd=0)은 **쓰지 않는다**: 그 값은 실기 감속기 마찰과 실기 컨트롤러에 기댄 것이라 MuJoCo 에서는
@@ -666,7 +706,7 @@ VENDOR_SOFT_ARM_GAINS, hold_untracked=False)` 로 남아 있고 실기 검증용
 
 **MuJoCo 창(`--mujoco`)** — viser 는 그대로 두고 호스트에 MuJoCo 창을 하나 더 띄운다. 로봇은 상태
 스트림의 측정 관절값으로만 움직이고(운동학만, 물리 없음), 몸체는 밝게·손은 어둡게 다시 칠한다.
-골반 기울기는 IMU 에서 읽고, 매 프레임 발이 바닥(z=0)에 닿도록 base 를 내려놓는다 — `WALK_LOW` 에서는
+골반 기울기는 IMU 에서 허리 각을 빼서 읽고, 매 프레임 발이 바닥(z=0)에 닿도록 base 를 내려놓는다 — `WALK_LOW` 에서는
 무릎이 굽어서 고정 높이로 두면 로봇이 떠 보인다. 오도메트리가 없으니 base x/y 는 0 고정, 제자리에 선다.
 가는 RGB 축이 **측정 EE**(`wrist_connector`), 굵은 RGB 축이 **VR 손 타깃**이다.
 venv 에 `mujoco`+`glfw` 가 있어야 한다(`sim` extra). 창을 닫아도 텔레옵은 계속 돈다 — 그리기만 멈춘다.
@@ -674,11 +714,12 @@ venv 에 `mujoco`+`glfw` 가 있어야 한다(`sim` extra). 창을 닫아도 텔
 **상태 줄** — 2 s 마다 한 줄.
 
 ```
-vr=46 (15.1 Hz) seq=107 | hand=2.3 mm | collision_free=True | FOLLOWING/trip=none | arm=0.005 waist=-- rad | tilt=0.0/-0.0° | robot=ROBOT_STATE_WALK_LOW sent=154
+vr=46 (15.1 Hz) seq=107 | hand=2.3 mm | collision_free=True col_skips=0 | FOLLOWING/trip=none | arm=0.005 waist=-- rad | tilt=0.0/-0.0° | robot=ROBOT_STATE_WALK_LOW sent=154
 ```
 
 `vr` 누적 수신 프레임 수와 **최근 구간(2 s) 수신 Hz**(홀드 중에는 0 Hz, 재개하면 스트림 Hz 그대로),
 `seq` 마지막 시퀀스, `resets` 퍼블리셔 재시작 감지 횟수, `hand` IK 손 잔차 중앙값, `collision_free` IK 충돌 여부,
+`col_skips` 충돌로 슬루를 건너뛴 틱 수, `guard` 가지 가드가 되돌린 전역 재해 수(0 이면 안 찍힌다),
 `FOLLOWING/trip` 제어 모드와 마지막 강등 사유, `arm`/`waist` 팔·허리 (IK−측정) 최대 오차, `tilt` pelvis
 pitch/roll, `robot`/`sent` 로봇 모드와 누적 송신 수. **수신 Hz 가 30 Hz 스트림보다 낮은 것이 정상이다** —
 루프가 프레임마다 IK 를 동기로 풀어서 solve 속도(≈15~30 Hz)로 걸러진다. 소켓이 CONFLATE 라 지연이
@@ -784,7 +825,7 @@ print(bundle.model.nq, bundle.model.nv, bundle.model.nu)  # 31 31 31
 ## cuRobo 모델 재생성
 
 패키지의 cuRobo robot YAML(`src/igris_ik/data/curobo/igris_c_rcv_hand_pelvis.yml`,
-34개 링크 200개 구)은 도구로 재생성한다. GPU가 필요하고 cuRobo venv 안에서 돌린다.
+34개 링크 242개 구)은 도구로 재생성한다. GPU가 필요하고 cuRobo venv 안에서 돌린다.
 
 ```bash
 python tools/build_curobo_model.py \
@@ -793,6 +834,27 @@ python tools/build_curobo_model.py \
 
 `--sphere-density`(기본 0.08)는 250개 구 예산 안에 들어가는 최대값이다. 0.10이면
 251개로 넘친다. 자기충돌 pruning이 GPU 메모리를 넘기면 `--batch-size`를 줄인다.
+
+`--dense-links`(2026-09-07)는 큰 링크만 다시 피팅해 기존 yaml 에 끼워 넣는다. 기본 밀도의
+구각(sphere hull)은 큰 링크에서 메시 AABB 를 2~3 cm 넘겨 부풀어, 팔을 몸 옆에 내린 기본
+자세에서 이미 "충돌 5 mm 전"이라 실 텔레옵 120 s 재생에서 2,130 프레임 중 62 프레임이
+`collision_free=False` 로 떴다(61개가 `r_forearm`↔`torso`, 침투 중앙값 −4.8 mm). MorphIt 의
+protrusion weight 를 10 → 500 으로 올려 `torso`/`pelvis`/`{l,r}_hip_frame` 네 링크를 다시
+피팅한 결과 구각 초과가 torso 3.1 → 0.7 cm, pelvis 3.4 → 1.2 cm, l_hip_frame 1.8 → 0.5 cm,
+r_hip_frame 2.0 → 0.3 cm 로 줄었고(구 200 → 242개), 기본 자세 최근접 쌍은
+`r_forearm`↔`r_hip_frame` +6.0 → +21.1 mm, `pelvis`↔`r_upper_leg` +6.0 → +19.2 mm,
+`head`↔`torso` +9.3 → +27.4 mm 로 전부 1.5 cm 이상 벌어졌다. 같은 재생에서 플래그 프레임은
+62 → 43 개(전부 `r_forearm`↔`torso`)로 줄었다. 남은 43개는 forearm 구각이 아직 메시를
+1.2~1.4 cm 넘기기 때문이고, 예산(250)에 8개밖에 안 남아 이번에는 손대지 않았다.
+
+```bash
+python tools/build_curobo_model.py \
+  --output src/igris_ik/data/curobo/igris_c_rcv_hand_pelvis.yml \
+  --dense-links torso,pelvis,l_hip_frame,r_hip_frame
+```
+
+MorphIt 피팅에는 seed 가 없어 전체 재빌드는 모든 링크의 구가 매번 달라진다. `--dense-links`
+는 그래서 지정한 링크만 갈아끼우고 나머지 링크·collision matrix·ignore/buffer 는 그대로 둔다.
 
 ## cuRobo 고정 커밋과 로컬 패치
 

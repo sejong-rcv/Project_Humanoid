@@ -218,8 +218,9 @@ class ZmqPoseSubscriberTest(unittest.TestCase):
         quarter = [math.cos(math.pi / 4.0), 0.0, 0.0, math.sin(math.pi / 4.0)]
         np.testing.assert_allclose(sample.targets.torso.position, TORSO_DEFAULT.position)
         np.testing.assert_allclose(sample.targets.torso.wxyz, quarter)
-        # the head target is still filled in, so the viewers and the head mode keep working
-        np.testing.assert_allclose(sample.targets.head.position, HEAD_DEFAULT.position)
+        # the head target is not a goal here, so it carries the stream's own head position --
+        # what the body-relative retargeting measures the hands against
+        np.testing.assert_allclose(sample.targets.head.position, [9.0, 9.0, 9.0])
         np.testing.assert_allclose(sample.targets.head.wxyz, quarter)
 
     def test_torso_target_falls_back_to_the_default_without_a_head_field(self) -> None:

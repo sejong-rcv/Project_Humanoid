@@ -5,6 +5,12 @@ Run inside the cuRobo venv (GPU required):
 
 The default sphere density is the highest one that keeps the model inside the 250-sphere
 budget (0.08 gives ~210 spheres, 0.10 already reaches 251).
+
+``--dense-links a,b,c`` refits just those links and splices them into the existing ``--output``
+yaml, leaving every other link and the collision matrix untouched (the MorphIt fit is not seeded,
+so a full rebuild moves every sphere). It fits at ``--dense-density`` with a much higher protrusion
+weight, which is what actually tightens the hull -- the density alone barely helps (the torso hull
+still overshoots its mesh by 2.1 cm at 3x the spheres, 0.7 cm with the protrusion weight).
 """
 from __future__ import annotations
 
@@ -30,6 +36,9 @@ HAND_SPHERE_COUNT = 6
 HAND_SPHERE_MAX_RADIUS = 0.035
 SELF_COLLISION_BUFFER = 0.005
 SPHERE_DENSITY = 0.08
+SPHERE_BUDGET = 250
+DENSE_DENSITY = 0.1
+DENSE_PROTRUSION_WEIGHT = 500.0  # MorphIt default is 10.0, which lets the big links bulge 2-3 cm
 HAND_JOINT_EFFORT = 10.0
 HAND_JOINT_VELOCITY = 1.0
 
@@ -125,15 +134,50 @@ def hand_spheres(side: str) -> list[dict]:
     return [{"center": [float(v) for v in c], "radius": radius} for c in centers]
 
 
+def _write(doc: dict, output: Path) -> None:
+    k = doc["kinematics"]
+    total = sum(len(v) for v in k["collision_spheres"].values())
+    if total > SPHERE_BUDGET:
+        raise SystemExit(f"{total} spheres over the {SPHERE_BUDGET} budget -- lower the density")
+    print(json.dumps({"links": len(k["collision_link_names"]), "spheres": total}, indent=2))
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with output.open("w", encoding="utf-8") as stream:
+        yaml.safe_dump(doc, stream, allow_unicode=True, sort_keys=False)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--sphere-density", type=float, default=SPHERE_DENSITY)
     parser.add_argument("--num-collision-samples", type=int, default=2000)
     parser.add_argument("--batch-size", type=int, default=2000)
+    parser.add_argument("--dense-links", default="", help="comma list of links to refit into an existing --output")
+    parser.add_argument("--dense-density", type=float, default=DENSE_DENSITY)
     args = parser.parse_args()
 
     from curobo.robot_builder import RobotBuilder
+
+    dense = [name for name in args.dense_links.split(",") if name]
+    if dense:
+        with args.output.open("r", encoding="utf-8") as stream:
+            doc = yaml.safe_load(stream)
+        spheres = doc["kinematics"]["collision_spheres"]
+        with scaled_urdf() as (urdf, asset_root):
+            builder = RobotBuilder(str(urdf), asset_path=str(asset_root), tool_frames=TOOL_FRAMES)
+            _fill_continuous_joint_limits(builder)
+            for link in dense:
+                fitted = builder._fit_single_link(
+                    link,
+                    sphere_density=args.dense_density,
+                    use_collision_mesh=True,
+                    protrusion_weight=DENSE_PROTRUSION_WEIGHT,
+                )
+                spheres[link] = [
+                    {"center": [float(v) for v in s["center"]], "radius": float(s["radius"])}
+                    for s in fitted
+                ]
+        _write(doc, args.output)
+        return
 
     tmp = args.output.with_suffix(".builder.yml")
     with scaled_urdf() as (urdf, asset_root):
@@ -184,11 +228,7 @@ def main() -> None:
         ignore.setdefault(link, [])
         ignore[link] += [other for other in others if other not in ignore[link]]
 
-    total = sum(len(v) for v in k["collision_spheres"].values())
-    print(json.dumps({"links": len(k["collision_link_names"]), "spheres": total}, indent=2))
-    args.output.parent.mkdir(parents=True, exist_ok=True)
-    with args.output.open("w", encoding="utf-8") as stream:
-        yaml.safe_dump(doc, stream, allow_unicode=True, sort_keys=False)
+    _write(doc, args.output)
 
 
 if __name__ == "__main__":

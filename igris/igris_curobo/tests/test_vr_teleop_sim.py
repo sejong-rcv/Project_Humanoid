@@ -43,6 +43,25 @@ def _shifted(targets, offset_m, yaw_deg: float):
     )
 
 
+def _hands(targets, offset_m):
+    """The operator's hands moved; his head (and so his body frame) stays put.
+
+    The mapping is body-relative: moving the whole frame -- head included -- is exactly what
+    the calibration absorbs, so a hand motion has to be a hand motion.
+    """
+    from igris_ik.geometry import Pose, UpperBodyTargets
+
+    def moved(pose: "Pose") -> "Pose":
+        return Pose(pose.position + np.asarray(offset_m), pose.wxyz)
+
+    return UpperBodyTargets(
+        left=moved(targets.left),
+        right=moved(targets.right),
+        head=targets.head,
+        torso=targets.torso,
+    )
+
+
 class _FakeVrStream:
     """PUB one fixed pose frame in the HMD schema; a new instance restarts ``seq`` at 1."""
 
@@ -220,7 +239,7 @@ class VrTeleopSimTest(unittest.TestCase):
         # would otherwise push the right hand past the robot's own reach
         step = [0.0, 0.0, 0.03] if operator_offset else [0.03, 0.0, 0.0]
         zero = _shifted(measured, frame_offset, frame_yaw_deg)
-        targets = _shifted(measured, np.add(frame_offset, step), frame_yaw_deg)
+        targets = _hands(zero, step)
         endpoint = f"tcp://127.0.0.1:{vr_port}"
         stream = _FakeVrStream(endpoint, zero)
         stream.start()
@@ -266,17 +285,17 @@ class VrTeleopSimTest(unittest.TestCase):
                 robot.jump(SHOULDERS, track_jump_rad)
             if glitch_m is not None:
                 self._await_motion(robot, before)
-                stream.glitch(_shifted(targets, [glitch_m, 0.0, 0.0], 0.0))
+                stream.glitch(_hands(targets, [glitch_m, 0.0, 0.0]))
             if park_m is not None:
                 self._await_motion(robot, before)
                 at_jump = np.asarray(robot.snapshot().q).copy()
-                stream.set_targets(_shifted(targets, [park_m, 0.0, 0.0], 0.0))
+                stream.set_targets(_hands(targets, [park_m, 0.0, 0.0]))
                 time.sleep(2.0)
                 away = np.asarray(robot.snapshot().q).copy()
                 stream.set_targets(targets)   # hands back where the robot's are
                 time.sleep(1.5)
                 back = np.asarray(robot.snapshot().q).copy()
-                stream.set_targets(_shifted(targets, [0.03, 0.0, 0.0], 0.0))
+                stream.set_targets(_hands(targets, [0.03, 0.0, 0.0]))
                 self.park_q = (at_jump, away, back)
             if entry_jump_rad is not None:
                 self._await_file(marker)
@@ -289,7 +308,7 @@ class VrTeleopSimTest(unittest.TestCase):
                 robot.mode = "ROBOT_STATE_WALK_LOW"   # only now, so the settle wait sees the jump
                 # settle (0.5 s) + re-arm + calibration, then the delta that moves the arms
                 time.sleep(1.5)
-                stream.set_targets(_shifted(reached, [0.03, 0.0, 0.0], 0.0))
+                stream.set_targets(_hands(reached, [0.03, 0.0, 0.0]))
             thread.join(timeout=duration_s + 180.0)
         finally:
             stream.stop()

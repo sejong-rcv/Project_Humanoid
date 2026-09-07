@@ -55,6 +55,19 @@ def _yaw_wxyz(psi: float) -> np.ndarray:
     return np.asarray([math.cos(0.5 * psi), 0.0, 0.0, math.sin(0.5 * psi)])
 
 
+def _body_frames(targets: UpperBodyTargets) -> dict[str, tuple[np.ndarray, np.ndarray]]:
+    """Each hand as ``(offset from the HMD, rotation)``, both in the HMD-yaw frame."""
+    back = _yaw_wxyz(-_yaw_rad(targets.head.wxyz))
+    unyaw = _matrix(back)
+    return {
+        name: (
+            unyaw @ (hand.position - targets.head.position),
+            multiply_wxyz(back, hand.wxyz),
+        )
+        for name, hand in (("left", targets.left), ("right", targets.right))
+    }
+
+
 @dataclass
 class ReferenceJumpChecker:
     """Reject a goal pair that teleported since the last *accepted* one."""
@@ -99,25 +112,55 @@ class DeltaCalibration:
     identity on the robot's own pose, so an operator standing anywhere with any hand offset
     starts the session without moving the robot. The only absolute term is the HMD yaw, which
     anchors the operator's heading to the robot's -- roll and pitch of the head are dropped.
+
+    ``delta_scale`` shrinks the operator's *position* delta (rotations are never scaled): the
+    robot's arm is 0.485 m against a human's ~0.65 m, so half of a 2026-09-07 session's frames
+    asked for reach it does not have. ``waist_yaw=False`` drops the head-yaw term from the
+    torso goal, which a locked waist cannot follow anyway -- it only fails the head residual.
+
+    ``body_relative`` (the default, and only with a head in the sample) measures each hand as
+    its offset from the HMD in the HMD-yaw frame and takes the delta of *that*: an operator who
+    turns his body carries his hands with him instead of sweeping them sideways. The world
+    stream measured on 2026-09-07 drifted 15 deg of head yaw (45 deg peak), which put both raw
+    hand deltas 0.21-0.27 m into +y and the robot's right hand inside 12 cm of its own midline
+    on 64 % of frames -- the one self-collision pair the IK ever reported.
     """
 
-    def __init__(self) -> None:
+    def __init__(
+        self, delta_scale: float = 1.0, waist_yaw: bool = True, body_relative: bool = True
+    ) -> None:
+        if not float(delta_scale) > 0.0:
+            raise ValueError("delta_scale must be > 0")
+        self.delta_scale = float(delta_scale)
+        self.waist_yaw = bool(waist_yaw)
+        self.body_relative = bool(body_relative)
         self._operator: UpperBodyTargets | None = None
         self._robot: UpperBodyTargets | None = None
+        self._zero_body: dict[str, tuple[np.ndarray, np.ndarray]] | None = None
         self.head_yaw_rad = 0.0
 
     @property
     def calibrated(self) -> bool:
         return self._operator is not None
 
+    @property
+    def body_frame(self) -> bool:
+        """Whether :meth:`map` measures the hands against the operator's body or the world."""
+        return self._zero_body is not None
+
     def calibrate(self, operator: UpperBodyTargets, robot: UpperBodyTargets) -> None:
         self._operator = operator
         self._robot = robot
         self.head_yaw_rad = 0.0 if operator.head is None else _yaw_rad(operator.head.wxyz)
+        self._zero_body = (
+            _body_frames(operator) if self.body_relative and operator.head is not None else None
+        )
 
     def map(self, operator: UpperBodyTargets) -> UpperBodyTargets:
         if self._operator is None or self._robot is None:
             raise RuntimeError("calibrate() before map()")
+        if self._zero_body is not None and operator.head is not None:
+            return self._map_body(operator)
         back = _yaw_wxyz(-self.head_yaw_rad)
         forward = _yaw_wxyz(self.head_yaw_rad)
         unyaw = _matrix(back)
@@ -127,16 +170,41 @@ class DeltaCalibration:
             robot0 = getattr(self._robot, name)
             moved = multiply_wxyz(now.wxyz, conjugate_wxyz(zero.wxyz))
             hands[name] = Pose(
-                robot0.position + unyaw @ (now.position - zero.position),
+                robot0.position + unyaw @ (self.delta_scale * (now.position - zero.position)),
                 multiply_wxyz(multiply_wxyz(multiply_wxyz(back, moved), forward), robot0.wxyz),
             )
-        torso0 = self._robot.torso if self._robot.torso is not None else self._robot.head
-        turn = 0.0 if operator.head is None else _yaw_rad(operator.head.wxyz) - self.head_yaw_rad
-        return UpperBodyTargets(
-            left=hands["left"],
-            right=hands["right"],
-            torso=Pose(torso0.position, multiply_wxyz(_yaw_wxyz(turn), torso0.wxyz)),
-        )
+        torso = self._robot.torso if self._robot.torso is not None else self._robot.head
+        if self.waist_yaw and operator.head is not None:
+            turn = _yaw_rad(operator.head.wxyz) - self.head_yaw_rad
+            torso = Pose(torso.position, multiply_wxyz(_yaw_wxyz(turn), torso.wxyz))
+        return UpperBodyTargets(left=hands["left"], right=hands["right"], torso=torso)
+
+    def _map_body(self, operator: UpperBodyTargets) -> UpperBodyTargets:
+        now = _body_frames(operator)
+        hands = {}
+        for name in ("left", "right"):
+            robot0 = getattr(self._robot, name)
+            offset, rotation = now[name]
+            zero_offset, zero_rotation = self._zero_body[name]
+            hands[name] = Pose(
+                robot0.position + self.delta_scale * (offset - zero_offset),
+                multiply_wxyz(
+                    multiply_wxyz(rotation, conjugate_wxyz(zero_rotation)), robot0.wxyz
+                ),
+            )
+        torso = self._robot.torso if self._robot.torso is not None else self._robot.head
+        if self.waist_yaw:
+            # The hands are body-relative, so the operator's own turn has to be added back --
+            # about the robot's vertical axis through the pelvis origin, which is the origin
+            # of the frame these targets are already in, so the position just rotates.
+            spin = _yaw_wxyz(_yaw_rad(operator.head.wxyz) - self.head_yaw_rad)
+            turn = _matrix(spin)
+            hands = {
+                name: Pose(turn @ pose.position, multiply_wxyz(spin, pose.wxyz))
+                for name, pose in hands.items()
+            }
+            torso = Pose(torso.position, multiply_wxyz(spin, torso.wxyz))
+        return UpperBodyTargets(left=hands["left"], right=hands["right"], torso=torso)
 
 
 @dataclass

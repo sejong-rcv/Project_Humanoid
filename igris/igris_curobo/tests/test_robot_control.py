@@ -138,6 +138,16 @@ class GateTest(unittest.TestCase):
         controller.tick(0.02, _state(Q0, t_wall=0.02), Q0[ARM], False, 0.0)
         self.assertEqual((controller.mode, controller.last_trip), ("ARMED", "ik_collision"))
 
+    def test_collision_hold_freezes_the_command_instead_of_tripping(self) -> None:
+        controller = self._following(collision_hold=True)
+        target = Q0[ARM] + 0.5
+        controller.tick(0.02, _state(Q0, t_wall=0.02), target, True, 0.0)
+        moved = controller.q_cmd
+        command = controller.tick(0.04, _state(Q0, t_wall=0.04), target, False, 0.0)
+        self.assertEqual((controller.mode, controller.last_trip), ("FOLLOWING", None))
+        self.assertEqual(controller.collision_skips, 1)
+        np.testing.assert_allclose(command.q, moved)
+
     def test_hand_residual_trips_only_after_30_frames(self) -> None:
         controller = self._following()
         for step in range(1, 30):

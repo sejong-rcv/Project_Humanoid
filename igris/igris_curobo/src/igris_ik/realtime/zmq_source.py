@@ -244,12 +244,23 @@ class ZmqPoseSubscriber:
         The HMD is an orientation sensor: only its rotation is used, on top of the fixed
         default position of whichever frame it drives. With ``torso_default`` given (the
         ``third_keypoint="torso"`` setup) the same rotation is also handed to the torso
-        target, which is the one the solver reads there.
+        target, which is the one the solver reads there -- and the head target is then not a
+        goal at all, so it carries the stream's own head *position*, which is what the
+        body-relative retargeting (:class:`~igris_ik.realtime.retarget.DeltaCalibration`)
+        measures the hands against.
         """
         left = message.left
         right = message.right
         wxyz = None if message.hmd is None else message.hmd.wxyz
-        head = self.head_default if wxyz is None else Pose(self.head_default.position, wxyz)
+        head = (
+            self.head_default
+            if wxyz is None
+            else Pose(
+                message.hmd.position if self.torso_default is not None
+                else self.head_default.position,
+                wxyz,
+            )
+        )
         torso = (
             None
             if self.torso_default is None

@@ -534,6 +534,13 @@ def vr_teleop_sim() -> None:
         help="재-Arm 뒤 이 시간 뒤의 첫 프레임에서 조작자 자세를 로봇 자세에 맞춰 캘리브레이션한다"
         " (0 = 즉시)",
     )
+    parser.add_argument(
+        "--delta-scale",
+        type=float,
+        default=1.0,
+        help="조작자 손 이동 델타에 곱하는 배율. 1.0 = 1:1(스펙 기본), 로봇 팔 0.485 m 대 사람 팔"
+        " 비율은 ≈0.75",
+    )
     args = parser.parse_args()
     run_vr_teleop_sim(
         args.address,
@@ -541,6 +548,7 @@ def vr_teleop_sim() -> None:
         mujoco_view=args.mujoco,
         waist=args.waist,
         calibrate_countdown_s=args.calibrate_countdown_s,
+        delta_scale=args.delta_scale,
     )
 
 
