@@ -85,6 +85,13 @@ RATE_HZ = 50.0
 # no longer replaying at the rate the plan was time-scaled for.
 MAX_LATENESS_S = 0.05
 RETURN_DURATION_S = 1.0
+# The plan's frame 0 is a *global* solve against the capture targets, not an increment from
+# the capture posture: nothing anchors it to the pose the controller is holding, and the two
+# can sit a null-space branch apart. FOLLOWING would then slew the arms straight at that
+# branch (94 mrad on Shoulder_Pitch_R, measured in the 2026-09-07 sim run, 0.12 s in). One
+# 50 Hz slew step at ControlConfig.slew_rad_s=1.0 is 20 mrad; 0.05 rad is a step the return
+# blend's own velocity limit would allow, and past it the run is refused instead of chased.
+MAX_FOLLOW_START_DELTA_RAD = 0.05
 
 
 def profile_spec(
@@ -161,7 +168,12 @@ def run_arm_trajectory(
 
     The summary's ``trip`` is that reason -- from the replay *or* from the return blend, which
     can trip on its own and leave the arms frozen part way home -- and ``None`` only when both
-    ran to the end. The other keys describe the replay leg alone.
+    ran to the end. The other keys describe the replay leg alone: ``planned_duration_s``,
+    ``time_scale``, ``max_position_residual_m``, ``max_joint_velocity_rad_s``,
+    ``follow_start_delta_rad`` (how far the plan's first frame sits from the armed hold pose,
+    measured on every run and gated at :data:`MAX_FOLLOW_START_DELTA_RAD` before following),
+    ``executed``, ``submitted``, ``skipped``, ``max_lateness_s``, ``tracking_error_rad_p50``
+    and ``tracking_error_rad_max``.
     """
     from igris_ik.gui.robot_monitor import RobotMonitor   # viser is an optional dependency
     from igris_ik.hand_ik import BimanualIK, HandIKConfig
@@ -236,11 +248,19 @@ def run_arm_trajectory(
         plan_ik.warmup(capture)
         planner = BimanualTrajectoryPlanner(plan_ik, FixedWaistWorkspace.igris_default())
         plan = planner.plan(capture, plan_ik.forward(capture), spec, limits, rate_hz=RATE_HZ)
+        # ARMED holds q_cmd frozen, so this is the step FOLLOWING would take on its first tick.
+        follow_start_delta_rad = float(
+            np.abs(
+                plan.command.full_q[0][ARM_SDK_INDICES]
+                - monitor.controller.q_cmd[ARM_SDK_INDICES]
+            ).max()
+        )
         summary = {
             "planned_duration_s": plan.command.duration_s,
             "time_scale": plan.time_scale,
             "max_position_residual_m": plan.max_position_residual_m,
             "max_joint_velocity_rad_s": plan.command.max_joint_velocity_rad_s,
+            "follow_start_delta_rad": follow_start_delta_rad,
             "executed": False,
             "submitted": 0,
             "skipped": 0,
@@ -253,12 +273,15 @@ def run_arm_trajectory(
             f"planned {profile}: {plan.command.duration_s:.2f} s"
             f" | time scale {plan.time_scale:.2f}"
             f" | residual {plan.max_position_residual_m * 1000.0:.1f} mm"
-            f" | {plan.command.max_joint_velocity_rad_s:.3f} rad/s",
+            f" | {plan.command.max_joint_velocity_rad_s:.3f} rad/s"
+            f" | follow start delta {follow_start_delta_rad * 1000.0:.1f} mrad",
             flush=True,
         )
         if log_dir is not None:
-            recorder = ExperimentRecorder(Path(log_dir).expanduser())
-            paths = recorder.start_run(
+            # assigned only once the run is open: finish() below refuses an inactive recorder
+            # and would mask whatever start_run raised
+            experiment = ExperimentRecorder(Path(log_dir).expanduser())
+            paths = experiment.start_run(
                 profile,
                 plan,
                 metadata={
@@ -272,10 +295,26 @@ def run_arm_trajectory(
                     "cmd_endpoint": str(cmd_endpoint),
                 },
             )
+            recorder = experiment
             print(f"recording: {paths.directory}", flush=True)
 
         _preview(monitor, plan.command)
-        if execute:
+        if execute and follow_start_delta_rad > MAX_FOLLOW_START_DELTA_RAD:
+            trip = "follow_start_delta"
+            summary["trip"] = trip
+            print(
+                f"NOT following: the plan starts {follow_start_delta_rad * 1000.0:.1f} mrad"
+                f" from the armed pose (limit {MAX_FOLLOW_START_DELTA_RAD * 1000.0:.0f} mrad)"
+                " -- holding ARMED",
+                flush=True,
+            )
+            if recorder is not None:
+                recorder.record_event(
+                    "trip",
+                    0.0,
+                    {"reason": trip, "follow_start_delta_rad": follow_start_delta_rad},
+                )
+        elif execute:
             started_s = time.monotonic()
             monitor.set_arm_joint_targets(plan.command.full_q[0][ARM_SDK_INDICES])
             monitor.follow()
@@ -370,7 +409,13 @@ def _watch(monitor, executor) -> str | None:
     while True:
         status = executor.status()
         if not status.running:
-            return status.error if status.aborted else None
+            if not status.aborted:
+                return None
+            if status.error == "submit_rejected":
+                # the executor only saw its submit callback return False; the reason is
+                # whichever controller gate left FOLLOWING in the first place
+                return monitor.controller.last_trip or "submit_rejected"
+            return status.error
         if status.max_lateness_s > MAX_LATENESS_S:
             executor.freeze()
             monitor.stop("executor_lateness")

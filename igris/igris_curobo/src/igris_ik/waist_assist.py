@@ -212,7 +212,10 @@ class WaistAssistedBimanualIK(HandIK):
         self.workspace = FixedWaistWorkspace.igris_default()
         names = self.joint_map.active_names
         self._yaw_index = names.index("waist_yaw")
-        self._pitch_index = names.index("waist_pitch") if config.enable_waist_pitch else None
+        # Membership, not the policy flag: with joint_set="arms_waist_yaw_pitch" and the
+        # assist disabled the pitch is still a solved joint, and only the locked rest
+        # weight below keeps it on the seed.
+        self._pitch_index = names.index("waist_pitch") if "waist_pitch" in names else None
         # Every active joint is a waist or an arm joint, so the arm weight covers the rest.
         arm_weight = config.null_space_weight["arm"]
         self._base_weights = [

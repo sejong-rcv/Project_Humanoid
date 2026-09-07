@@ -211,8 +211,8 @@ class BimanualTrajectoryPlanner:
             raise ValueError("ik.sdk_limits must contain valid 31-axis bounds")
         self.ik = ik
         self.workspace = workspace
-        self._lower = lower.copy()
-        self._upper = upper.copy()
+        self._arm_lower = lower[ARM_SDK_INDICES].copy()
+        self._arm_upper = upper[ARM_SDK_INDICES].copy()
 
     def plan(
         self,
@@ -324,7 +324,12 @@ class BimanualTrajectoryPlanner:
             q = np.asarray(result.q_sdk, dtype=np.float64)
             if q.shape != (31,) or not np.isfinite(q).all():
                 raise PlanFailure(index, ("nonfinite_configuration",))
-            if np.any(q < self._lower) or np.any(q > self._upper):
+            # Only the arm axes are the planner's: the other 17 are the capture's own
+            # values, copied through verbatim, and a leg the operator parked a hair outside
+            # the SDK bounds is not a reason to refuse an arm trajectory.
+            if np.any(q[ARM_SDK_INDICES] < self._arm_lower) or np.any(
+                q[ARM_SDK_INDICES] > self._arm_upper
+            ):
                 raise PlanFailure(index, ("joint_limit",))
             frame = q.copy()
             frame[FIXED_SDK_INDICES] = capture.q_sdk[FIXED_SDK_INDICES]
@@ -340,7 +345,9 @@ class BimanualTrajectoryPlanner:
         max_orientation = 0.0
         for index, sample in enumerate(poses.samples):
             frame = full_q[index]
-            if np.any(frame < self._lower) or np.any(frame > self._upper):
+            if np.any(frame[ARM_SDK_INDICES] < self._arm_lower) or np.any(
+                frame[ARM_SDK_INDICES] > self._arm_upper
+            ):
                 raise PlanFailure(index, ("joint_limit",))
             hands = self.ik.forward(RobotConfiguration.from_sdk(frame))
             position = max(

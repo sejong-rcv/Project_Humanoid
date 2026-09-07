@@ -160,10 +160,14 @@ def solve_parallel_palm_twist(
     *,
     twist_angle_rad: float,
 ) -> PalmTwistSolution:
-    """Solve a minimum-change pose IK candidate after the approach stage.
+    """Solve a twisted-palm IK candidate from the approach stage's hands.
 
-    The full-arm solver is reset to the approach configuration before every
-    nonzero solve. This is a computation-only API and never sends commands.
+    A zero angle reuses the approach solution untouched. Any other angle runs a fresh
+    global solve: :meth:`HandIK.reset` discards the configuration it is handed, so the
+    rest cost pulls towards the package default pose rather than towards the approach
+    posture, and the twist is not a minimum-displacement step away from it. Anchoring the
+    rest target to the previous stage is a documented follow-up.
+    This is a computation-only API and never sends commands.
     """
 
     if not isinstance(ik, BimanualIK) or isinstance(ik, WristOrientationIK):

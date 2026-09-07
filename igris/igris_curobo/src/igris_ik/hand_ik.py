@@ -107,6 +107,12 @@ class HandIKConfig:
             weights = getattr(self, name)
             if len(weights) != 3 or any(not math.isfinite(w) or w < 0.0 for w in weights):
                 raise ValueError(f"{name} must be 3 finite non-negative values")
+        if not any(self.position_axes_weight) and not any(self.rotation_axes_weight):
+            # No goal axis left: every solve would be pose-blind and could only ever fail on
+            # self-collision.
+            raise ValueError(
+                "position_axes_weight and rotation_axes_weight must not both be all zero"
+            )
         for name in ("max_position_error_m", "max_orientation_error_rad", "lock_tolerance_rad"):
             value = float(getattr(self, name))
             if not math.isfinite(value) or value <= 0.0:

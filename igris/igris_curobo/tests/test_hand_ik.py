@@ -18,6 +18,17 @@ from igris_ik.geometry import Pose
 from igris_ik.palm_alignment import ground_normal_hand_root_targets
 
 
+class HandIKConfigTest(unittest.TestCase):
+    def test_all_zero_pose_weights_are_refused(self):
+        """No goal axis left: the solve could only ever fail on self-collision."""
+        from igris_ik.hand_ik import HandIKConfig
+
+        with self.assertRaises(ValueError):
+            HandIKConfig(
+                position_axes_weight=(0.0, 0.0, 0.0), rotation_axes_weight=(0.0, 0.0, 0.0)
+            )
+
+
 class BimanualIKTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

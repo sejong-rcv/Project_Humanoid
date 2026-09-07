@@ -116,10 +116,14 @@ def solve_minimum_motion_palm_approach(
     approach_ratio: float,
     minimum_gap_m: float = DEFAULT_MINIMUM_PALM_GAP_M,
 ) -> PalmApproachSolution:
-    """Solve a symmetric palm approach relative to the facing configuration.
+    """Solve a symmetric palm approach from the facing configuration's hands.
 
-    The full-arm solver is reset to the facing configuration for every call,
-    making its rest cost minimize joint displacement from that fixed baseline.
+    The approach *targets* are derived from the facing solution, but the solve itself is
+    not anchored to it: :meth:`HandIK.reset` discards the configuration it is handed (the
+    global solver takes no seed), so this runs a fresh multi-seed solve whose rest cost
+    pulls towards the package default pose, not towards the facing posture. The stage can
+    therefore land on a different null-space branch than the facing solve did. Anchoring
+    the rest target to the previous stage is a documented follow-up.
     This function computes a candidate only and never sends robot commands.
     """
 

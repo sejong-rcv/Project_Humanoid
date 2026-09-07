@@ -236,6 +236,45 @@ class TrajectoryPlannerTest(unittest.TestCase):
             )
         self.assertEqual(caught.exception.reasons, ("joint_limit",))
 
+    def test_joint_limits_are_checked_on_the_arm_axes_only(self) -> None:
+        """A capture whose legs sit outside the bounds still plans; an arm outside does not."""
+
+        class OutsideLegIK(ConstantArmIK):
+            """Solutions that keep the capture's out-of-bounds leg value verbatim."""
+
+            def solve(self, seed, left, right):  # type: ignore[no-untyped-def]
+                result = super().solve(seed, left, right)
+                q = result.configuration.q_sdk.copy()
+                q[3] = 2.01   # a leg axis 0.01 rad past sdk_limits
+                return IKResult(
+                    RobotConfiguration.from_sdk(q), True, True, (), diagnostics()
+                )
+
+        capture = CAPTURE_CONFIGURATION.q_sdk.copy()
+        capture[3] = 2.01
+        planned = BimanualTrajectoryPlanner(OutsideLegIK(), AcceptAllWorkspace()).plan(
+            RobotConfiguration.from_sdk(capture),
+            CAPTURE_HANDS,
+            PROFILE_SPEC,
+            TrajectoryLimits(),
+        )
+        np.testing.assert_allclose(planned.command.full_q[:, 3], 2.01)
+
+        class OutsideArmIK(ConstantArmIK):
+            def solve(self, seed, left, right):  # type: ignore[no-untyped-def]
+                result = super().solve(seed, left, right)
+                q = result.configuration.q_sdk.copy()
+                q[ARM_SDK_INDICES[0]] = 2.01
+                return IKResult(
+                    RobotConfiguration.from_sdk(q), True, True, (), diagnostics()
+                )
+
+        with self.assertRaises(PlanFailure) as caught:
+            BimanualTrajectoryPlanner(OutsideArmIK(), AcceptAllWorkspace()).plan(
+                CAPTURE_CONFIGURATION, CAPTURE_HANDS, PROFILE_SPEC, TrajectoryLimits()
+            )
+        self.assertEqual(caught.exception.reasons, ("joint_limit",))
+
     def test_global_time_scaling_regenerates_and_resolves_from_capture(self) -> None:
         class PoseMappedIK(ReplayingFakeIK):
             def __init__(self) -> None:

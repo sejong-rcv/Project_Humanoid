@@ -48,7 +48,7 @@ class ProfileTableTest(unittest.TestCase):
 
 @unittest.skipUnless(CUDA_AVAILABLE, "CUDA required")
 class ArmTrajectoryRunTest(unittest.TestCase):
-    def _run(self, *, execute: bool, log_dir: Path):
+    def _run(self, *, execute: bool, log_dir: Path, mode: str = "ROBOT_STATE_WALK_LOW"):
         from igris_ik.realtime.arm_trajectory import run_arm_trajectory
         from igris_ik.realtime.robot_io import FakeRobot
 
@@ -58,26 +58,31 @@ class ArmTrajectoryRunTest(unittest.TestCase):
             cmd_bind=f"tcp://127.0.0.1:{cmd_port}",
             hz=100.0,
             tau_s=0.05,
-            mode="ROBOT_STATE_WALK_LOW",   # the run refuses to arm in any other mode
+            mode=mode,   # the run refuses to arm in anything but standing/WALK_LOW
         )
         robot.start()
         try:
             before = np.asarray(robot.snapshot().q).copy()
-            summary = run_arm_trajectory(
-                profile="symmetric_forward",
-                amplitude_m=0.01,
-                orientation_deg=5.0,
-                duration_s=1.0,
-                cycles=1,
-                velocity_rad_s=0.10,
-                execute=execute,
-                sim=False,
-                state_endpoint=f"tcp://127.0.0.1:{state_port}",
-                cmd_endpoint=f"tcp://127.0.0.1:{cmd_port}",
-                viser_port=0,
-                log_dir=log_dir,
-            )
-            return summary, before, np.asarray(robot.snapshot().q)
+            try:
+                summary = run_arm_trajectory(
+                    profile="symmetric_forward",
+                    amplitude_m=0.01,
+                    orientation_deg=5.0,
+                    duration_s=1.0,
+                    cycles=1,
+                    velocity_rad_s=0.10,
+                    execute=execute,
+                    sim=False,
+                    state_endpoint=f"tcp://127.0.0.1:{state_port}",
+                    cmd_endpoint=f"tcp://127.0.0.1:{cmd_port}",
+                    viser_port=0,
+                    log_dir=log_dir,
+                )
+            finally:
+                # on the instance too, so a run that raises can still be checked
+                self.q_before = before
+                self.q_after = np.asarray(robot.snapshot().q)
+            return summary, self.q_before, self.q_after
         finally:
             robot.stop()
 
@@ -96,6 +101,7 @@ class ArmTrajectoryRunTest(unittest.TestCase):
         self.assertGreaterEqual(summary["time_scale"], 1.0)
         self.assertLessEqual(summary["max_joint_velocity_rad_s"], 0.10 + 1e-9)
         self.assertLess(summary["max_lateness_s"], 0.05)
+        self.assertLess(summary["follow_start_delta_rad"], 0.05)
         self.assertLess(summary["tracking_error_rad_max"], 0.05)
         self.assertLessEqual(
             summary["tracking_error_rad_p50"], summary["tracking_error_rad_max"]
@@ -109,12 +115,24 @@ class ArmTrajectoryRunTest(unittest.TestCase):
             self.assertGreater(data["command_q"].shape[0], 50)
             self.assertEqual(data["command_q"].shape[1], 31)
 
+    def test_an_unsupported_robot_mode_refuses_before_anything_moves(self) -> None:
+        log_dir = Path(tempfile.mkdtemp(prefix="igris_arm_trajectory_"))
+        with self.assertRaises(RuntimeError) as caught:
+            self._run(execute=True, log_dir=log_dir, mode="FAKE")
+
+        self.assertIn("FAKE", str(caught.exception))
+        # refused before the arm was armed, let alone commanded
+        np.testing.assert_allclose(self.q_after[ARM], self.q_before[ARM], atol=1e-6)
+        self.assertEqual(sorted(log_dir.glob("*/metadata.json")), [])
+
     def test_without_execute_the_robot_holds_its_pose(self) -> None:
         log_dir = Path(tempfile.mkdtemp(prefix="igris_arm_trajectory_"))
         summary, before, measured = self._run(execute=False, log_dir=log_dir)
 
         self.assertFalse(summary["executed"])
         self.assertEqual((summary["submitted"], summary["skipped"]), (0, 0))
+        # measured on every run, execute or not
+        self.assertGreaterEqual(summary["follow_start_delta_rad"], 0.0)
         self.assertIsNone(summary["trip"])
         # the preview only moved the ghost: the fake robot is still where it started
         np.testing.assert_allclose(measured[ARM], before[ARM], atol=1e-6)

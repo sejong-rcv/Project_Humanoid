@@ -109,13 +109,21 @@ class WaistAssistedBimanualIKTest(unittest.TestCase):
         cls.fixed_pitch_ik = waist_assist.WaistAssistedBimanualIK(
             waist_assist.WaistAssistConfig(enable_waist_pitch=False)
         )
+        # pitch in the active set, assist off: only the locked rest weight holds it
+        cls.solved_pitch_ik = waist_assist.WaistAssistedBimanualIK(
+            waist_assist.WaistAssistConfig(
+                joint_set="arms_waist_yaw_pitch", enable_waist_pitch=False
+            )
+        )
         cls.q0 = cls.ik.default_configuration()
         cls.ik.warmup(cls.q0)
         cls.fixed_pitch_ik.warmup(cls.q0)
+        cls.solved_pitch_ik.warmup(cls.q0)
 
     def setUp(self) -> None:
         self.ik.reset()
         self.fixed_pitch_ik.reset()
+        self.solved_pitch_ik.reset()
 
     def test_disabled_pitch_keeps_seed_pitch_for_long_reach(self) -> None:
         ik = self.fixed_pitch_ik
@@ -129,6 +137,21 @@ class WaistAssistedBimanualIKTest(unittest.TestCase):
 
         self.assertEqual(result.diagnostics.pitch_assistance, 0.0)
         self.assertEqual(result.q_sdk[2], self.q0.q_sdk[2])
+
+    def test_disabled_pitch_stays_pinned_when_pitch_is_a_solved_joint(self) -> None:
+        """``enable_waist_pitch=False`` must pin the pitch, not free it to the arm weight."""
+        ik = self.solved_pitch_ik
+        self.assertIsNotNone(ik._pitch_index)
+        hands = ik.forward(self.q0)
+        targets = HandPoses(
+            left=_at_ratio(ik.workspace, "left", hands.left, 0.72),
+            right=_at_ratio(ik.workspace, "right", hands.right, 0.72),
+        )
+
+        result = ik.solve(self.q0, targets)
+
+        self.assertEqual(result.diagnostics.pitch_assistance, 0.0)
+        self.assertLess(abs(result.q_sdk[2] - self.q0.q_sdk[2]), 0.005)
 
     def test_small_common_turn_recruits_yaw_without_roll(self) -> None:
         q_reference = self.q0.q_sdk.copy()
