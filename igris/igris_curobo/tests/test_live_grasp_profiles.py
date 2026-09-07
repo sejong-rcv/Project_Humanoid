@@ -391,10 +391,6 @@ class LiveGraspRealSolverProfilesTest(unittest.TestCase):
                 self.assertEqual(rejected.diagnostics.command_reasons, (expected,))
                 np.testing.assert_array_equal(rejected.q_sdk, aligning.q_sdk)
 
-    # cuRobo's local solve is not bit-reproducible, so the alignment out-and-back returns to
-    # the ready configuration only to ~1e-3 rad on 15 of 31 axes -- assert_array_equal wants
-    # it bit-exact. Physically a non-jump; the object metrics of the same lock are 0.02 mm.
-    @unittest.expectedFailure
     def test_unlock_then_relock_uses_new_session_identity_without_jump(self) -> None:
         session, ready_input, _ = make_real_ready_session(self.ik)
         session.update(ready_input)
@@ -409,7 +405,13 @@ class LiveGraspRealSolverProfilesTest(unittest.TestCase):
         session.lock()
         second_lock, _ = finish_alignment(session, ready_again_input)
         self.assertGreater(session.virtual_object.record.session_id, first_identity)
-        np.testing.assert_array_equal(second_lock.q_sdk, ready_again.q_sdk)
+        # "Without jump" is a tolerance claim: cuRobo's local solve is not bit-reproducible (PyRoki
+        # returned bit-exact), so the alignment out-and-back lands 0.0079 rad from the ready
+        # configuration on 15 of 31 axes -- 0.0154 rad when earlier tests leave a different warm
+        # start. It is a null-space difference, not a jump: the hands sit 0.13 mm apart, and
+        # 0.0154 rad in one 90 Hz frame is 1.4 rad/s against the 4.0 rad/s arm limit. 0.02 rad
+        # bounds both measurements.
+        np.testing.assert_allclose(second_lock.q_sdk, ready_again.q_sdk, atol=0.02)
 
 
 if __name__ == "__main__":

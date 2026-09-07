@@ -167,11 +167,13 @@ class WaistAssistConfig(HandIKConfig):
     pitch_activation_full: float = 0.90
     yaw_follow_gain: float = 0.35
     yaw_rest_weight: float = 1.0
-    # 20.0 (the PyRoki default) lets the seed pitch drift up to 0.009 rad below the activation
-    # band on this solver, well past the 0.005 rad the policy promises; 50.0 holds it under
-    # 0.003 rad over 40 solves. Above ~80 the transition band stops recruiting pitch at all
-    # (0.88 reach collapses to the seed in ~10% of solves). Full activation blends to
-    # pitch_rest_weight_active regardless, so only the gate sharpens.
+    # Re-measured at the shipped solver (HandIKConfig.rest_weight 1.0, lbfgs_ik.yml local),
+    # 40 consecutive solves per point: 20.0 (the PyRoki default) drifts the seed pitch 0.0068 rad
+    # below the activation band, past the 0.005 rad the policy promises; 50.0 holds it at 0.0027.
+    # The earlier upper bound ("above ~80 the band stops recruiting pitch") no longer reproduces --
+    # 80.0 measures 0.0017 below the band and a full 0.95 assistance at 0.88 reach -- so 50.0 now
+    # stands on the lower bound alone, which test_pitch_waits_until_arm_reach_band re-validates.
+    # Full activation blends to pitch_rest_weight_active regardless, so only the gate sharpens.
     pitch_rest_weight_locked: float = 50.0
     pitch_rest_weight_active: float = 0.05
     palm_facing_min_separation_m: float = 0.12
