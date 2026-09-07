@@ -27,19 +27,14 @@ def _entry(pose: Pose) -> dict:
     }
 
 
-def _payload(
-    sequence: int, frame: UpperBodyTargets, hand_mapping: str, include_hmd: bool
-) -> dict:
-    left, right = (
-        (frame.left, frame.right) if hand_mapping == "json" else (frame.right, frame.left)
-    )
+def _payload(sequence: int, frame: UpperBodyTargets, include_hmd: bool) -> dict:
     message = {
         "seq": sequence,
         "t_capture": time.time(),
         "t_capture_monotonic_ns": time.monotonic_ns(),
         "ee_frame": EE_FRAME,
-        "left": _entry(left),
-        "right": _entry(right),
+        "left": _entry(frame.left),
+        "right": _entry(frame.right),
     }
     if include_hmd:
         message["head"] = _entry(frame.head)
@@ -51,24 +46,17 @@ def publish_gmr_stream(
     *,
     endpoint: str = DEFAULT_ENDPOINT,
     hz: float = 30.0,
-    hand_mapping: str = "json",
     include_hmd: bool = False,
     loop: bool = False,
     frames: int | None = None,
     ik: UpperBodyIK | None = None,
     stop: threading.Event | None = None,
 ) -> int:
-    """Publish the trajectory's FK hand poses at ``hz`` and return the message count.
-
-    ``hand_mapping="swap"`` reproduces the headset's crossed sides: the JSON ``left`` entry
-    carries the robot's *right* hand, which a subscriber with ``hand_mapping="swap"`` undoes.
-    """
+    """Publish the trajectory's FK hand poses at ``hz`` and return the message count."""
     import zmq
 
     if not isinstance(trajectory, GmrTrajectory):
         raise ValueError("trajectory must be a GmrTrajectory")
-    if hand_mapping not in ("json", "swap"):
-        raise ValueError("hand_mapping must be 'json' or 'swap'")
     rate = float(hz)
     if not math.isfinite(rate) or rate <= 0.0:
         raise ValueError("hz must be finite and positive")
@@ -95,7 +83,7 @@ def publish_gmr_stream(
                     break
                 sequence += 1
                 socket.send_string(
-                    json.dumps(_payload(sequence, frame, hand_mapping, include_hmd))
+                    json.dumps(_payload(sequence, frame, include_hmd))
                 )
                 next_at += period_s
                 delay = next_at - time.monotonic()

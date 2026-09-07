@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Inspect a VR ZMQ pose stream without a robot: which side each JSON hand is on, how the
-frames are oriented, and how fast it runs. Use it to decide between a publisher fix and
-``--hand-mapping swap`` before teleoperating.
+frames are oriented, and how fast it runs. Use it to check the stream before teleoperating.
 
     python tools/zmq_probe.py --address 192.168.99.29 --port 5557 --seconds 5 --save probe.jsonl
 
@@ -77,7 +76,7 @@ def main() -> int:
     if "left" in last and "right" in last:
         left = np.array(last["left"]["pos"], dtype=float)
         right = np.array(last["right"]["pos"], dtype=float)
-        side = "LEFT (+y) -> labels match the robot" if left[1] > right[1] else "RIGHT (-y) -> labels are CROSSED (use --hand-mapping swap or fix the publisher)"
+        side = "LEFT (+y) -> labels match the robot" if left[1] > right[1] else "RIGHT (-y) -> labels are CROSSED (fix the publisher)"
         print(f"hand distance {np.linalg.norm(left - right):.3f} m | JSON 'left' is on the robot's {side}")
         if abs(left[1] - right[1]) < 0.05:
             print("warning: hands are less than 5 cm apart in y -- hold them at your sides for a clear verdict")

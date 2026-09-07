@@ -5,12 +5,15 @@ from __future__ import annotations
 from dataclasses import dataclass
 import tempfile
 from pathlib import Path
+from typing import Any
 import xml.etree.ElementTree as ET
 
 import mujoco
+import numpy as np
 
 from igris_ik.assets import HAND_JOINT_NAMES, PACKAGE_PREFIX, description_root
 from igris_ik.constants import URDF_JOINT_NAMES
+from igris_ik.geometry import Pose
 
 
 PELVIS_WORLD_Z = 0.89064
@@ -182,3 +185,37 @@ def load_fixed_hand_model() -> MujocoModelBundle:
             f"model must expose 31 axes: nq={model.nq}, nv={model.nv}, nu={model.nu}"
         )
     return MujocoModelBundle(model, tuple(qpos), tuple(dofs), tuple(actuators))
+
+
+def _add_pose_frame(
+    scene: Any,
+    pose: Pose,
+    length: float,
+    width: float,
+    *,
+    pelvis_offset: bool = True,
+) -> None:
+    rotation_flat = np.empty(9, dtype=np.float64)
+    mujoco.mju_quat2Mat(rotation_flat, pose.wxyz)
+    rotation = rotation_flat.reshape(3, 3)
+    origin = pose.position.copy()
+    if pelvis_offset:
+        origin += np.asarray([0.0, 0.0, PELVIS_WORLD_Z])
+    colors = (
+        np.asarray([0.95, 0.08, 0.08, 1.0], dtype=np.float32),
+        np.asarray([0.08, 0.95, 0.08, 1.0], dtype=np.float32),
+        np.asarray([0.08, 0.08, 0.95, 1.0], dtype=np.float32),
+    )
+    for axis in range(3):
+        if scene.ngeom >= scene.maxgeom:
+            return
+        geometry = scene.geoms[scene.ngeom]
+        mujoco.mjv_initGeom(
+            geometry, mujoco.mjtGeom.mjGEOM_LINE, np.zeros(3), np.zeros(3),
+            np.eye(3).reshape(9), colors[axis],
+        )
+        mujoco.mjv_connector(
+            geometry, mujoco.mjtGeom.mjGEOM_LINE, width,
+            origin, origin + length * rotation[:, axis],
+        )
+        scene.ngeom += 1

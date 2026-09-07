@@ -24,7 +24,7 @@ from igris_ik.constants import URDF_JOINT_NAMES
 
 PACKAGE_DATA = Path(__file__).resolve().parents[1] / "src" / "igris_ik" / "data"
 URDF = PACKAGE_DATA / "igris_c_description" / "urdf" / "igris_c_rcv_hand_pelvis.urdf"
-TOOL_FRAMES = ["l_hand_root", "r_hand_root", "head", "torso"]
+TOOL_FRAMES = ["l_wrist_connector", "r_wrist_connector", "head", "torso"]
 LEG_JOINTS = [name for name in URDF_JOINT_NAMES if name.split("_", 1)[1].startswith(("hip", "knee", "ankle"))]
 HAND_SPHERE_COUNT = 6
 HAND_SPHERE_MAX_RADIUS = 0.035
@@ -155,8 +155,9 @@ def main() -> None:
         if root not in k["collision_link_names"]:
             k["collision_link_names"].append(root)
     k["self_collision_buffer"] = {name: SELF_COLLISION_BUFFER for name in k["collision_link_names"]}
-    # only the legs: cuRobo prunes the finger joints out of the chain, since nothing
-    # beyond the *_hand_root tool frames is referenced, so locking them raises a KeyError.
+    # only the legs: cuRobo prunes the finger joints out of the chain, since the hands are
+    # collision links only now and nothing beyond *_hand_root is referenced, so locking
+    # them raises a KeyError.
     default = load_default_pose().to_dict()
     k["lock_joints"] = {name: float(default[name]) for name in LEG_JOINTS}
     k["tool_frames"] = TOOL_FRAMES

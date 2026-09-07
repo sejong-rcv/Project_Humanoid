@@ -2,8 +2,14 @@
 
 Glue only -- the pieces are :class:`~igris_ik.realtime.zmq_source.ZmqPoseSubscriber` (the
 headset stream, pelvis frame) and :class:`~igris_ik.gui.robot_monitor.RobotMonitor` (IK ghost,
-arm/waist command loop, viser panel). What this module adds is the startup order a live sim
-run needs: state before arm, arm before the walk mode, and a hold whenever the stream stalls.
+arm command loop, viser panel). What this module adds is the startup order a live sim run
+needs: state before arm, arm before the walk mode, a hold whenever the stream stalls, and a
+re-follow once a safety trip's condition has cleared.
+
+Between the arm and the follow it runs a countdown and then a delta calibration
+(:mod:`igris_ik.realtime.retarget`), so the operator's frame never has to match the robot's;
+every frame after that is jump-checked, mapped and clamped to the robot's own reach, and a
+re-follow additionally waits for the goals to sit near the measured hands.
 
 **Sim only.** It switches the controller's mode (``ctl.sh mode lowwalk``), which the monitor
 deliberately never does -- see README "안전 규칙" 1.
@@ -12,6 +18,7 @@ deliberately never does -- see README "안전 규칙" 1.
 from __future__ import annotations
 
 from collections import deque
+import math
 from pathlib import Path
 import subprocess
 import time
@@ -19,8 +26,19 @@ import time
 import numpy as np
 
 from igris_ik.configuration import RobotConfiguration
+from igris_ik.constants import ARM_SDK_INDICES, UPPER_BODY_SDK_INDICES
+from igris_ik.geometry import UpperBodyTargets
 from igris_ik.ik import UpperBodyIK
 from igris_ik.ik_config import IKConfig
+from igris_ik.realtime.retarget import (
+    REACH_M,
+    SHOULDER_LEFT,
+    SHOULDER_RIGHT,
+    DeltaCalibration,
+    ReferenceJumpChecker,
+    StartGate,
+    clamp_reach,
+)
 from igris_ik.realtime.robot_control import ControlConfig
 from igris_ik.realtime.zmq_source import ZmqPoseSubscriber
 from igris_ik.realtime.zmq_track import RESIDUAL_WINDOW, _percentile
@@ -36,7 +54,14 @@ WALK_MODE = "WALK_LOW"
 # a stream gap longer than this drops the arms back to hold; the bridge keeps republishing
 FRAME_GAP_S = 1.0
 FIRST_FRAME_TIMEOUT_S = 10.0
-CALIBRATION_WARN_M = 0.5
+# one line per event, not per frame: a stuck stream would otherwise flood the console
+GATE_HINT_S = 2.0
+# The controller moves the arms itself when it enters WALK_LOW (2026-09-05: ~1 rad, a
+# different pose every time), so the hold snapshot taken while standing is stale by the time
+# it gets there. These bound the wait for that entry motion to stop.
+SETTLE_RAD = 0.005
+SETTLE_WINDOW_S = 0.5
+SETTLE_TIMEOUT_S = 5.0
 
 
 def run_vr_teleop_sim(
@@ -47,22 +72,31 @@ def run_vr_teleop_sim(
     cmd_endpoint: str = CMD_ENDPOINT,
     viser_port: int = 8083,
     slew_rad_s: float = 1.0,
-    hand_mapping: str = "json",
     auto_mode_switch: bool = True,
     ctl_script: Path | str | None = SIM_LOCAL / "ctl.sh",
     bridge_script: Path | str | None = SIM_LOCAL / "start_dds_bridge.sh",
     duration_s: float | None = None,
     status_every_s: float = 2.0,
+    mujoco_view: bool = False,
+    waist: bool = False,
+    calibrate_countdown_s: float = 5.0,
 ) -> dict:
     """Subscribe to ``tcp://address:port``, drive the sim robot, and return a run summary.
 
     Everything past ``port`` is a sim_local constant the CLI does not expose; the tests move
-    the endpoints and the scripts, nothing else.
+    the endpoints and the scripts, nothing else. The arms follow the IK on the stiff sim
+    gains with the waist locked at the Arm snapshot (vendor structure, not vendor gains).
+    ``mujoco_view`` opens a host MuJoCo window next to viser with the measured robot and
+    the measured-EE/VR-target frames. ``waist`` opens the three waist axes to the IK and
+    commands them, so the stream's head orientation actually turns the torso.
+    ``calibrate_countdown_s`` is how long the operator gets to stand like the robot before
+    the frame that zeroes the delta calibration is taken (0 = the next frame).
     """
     from igris_ik.gui.robot_monitor import RobotMonitor   # viser is an optional dependency
 
     endpoint = f"tcp://{address}:{port}"
-    ik = UpperBodyIK(IKConfig(neck_mode="fixed", third_keypoint="torso"))
+    waist_mode = "ik" if waist else "fixed"
+    ik = UpperBodyIK(IKConfig(waist_mode=waist_mode, neck_mode="fixed", third_keypoint="torso"))
     ik.warmup(ik.default_configuration())
     defaults = ik.forward(ik.default_configuration())
     monitor = RobotMonitor(
@@ -70,13 +104,33 @@ def run_vr_teleop_sim(
         state_endpoint,
         cmd_endpoint,
         port=viser_port,
-        control=ControlConfig(slew_rad_s=slew_rad_s, command_waist=True),
-        gravity_align=True,
+        # The vendor relay's *structure* (arms only, waist never IK-driven) but not its gains:
+        # its kp=kd=0 on the waist and kp 10 on the arms lean on gearbox friction and the
+        # real controller, and MuJoCo has neither -- a 2026-09-04 run folded the waist to
+        # -71 deg and flipped the robot. So: stiff arm gains, hold gains on everything else.
+        control=ControlConfig(slew_rad_s=slew_rad_s, command_waist=waist),
+        # body-relative like the vendor relay: the targets are read in the robot's own pelvis
+        # frame, so the IMU never enters the command path (the 2026-09-04 recording had the
+        # walker's tilt moving the IK targets by 8-11 mm median, 35 mm peak, for nothing)
+        gravity_align=False,
     )
     print(f"Viser: {monitor.url}", flush=True)
+    print(f"waist: {'IK + commanded' if waist else 'locked'}", flush=True)
+    view = None
+    if mujoco_view:
+        from igris_ik.gui.mujoco_view import MujocoTeleopView   # mujoco is optional too
+
+        view = MujocoTeleopView()
+        print("MuJoCo view: window open", flush=True)
     subscriber = None
     interrupted = False
-    frames = timeouts = holds = resumes = 0
+    frames = timeouts = holds = resumes = refollows = 0
+    reference_jumps = reach_clamped = 0
+    entry_arm_delta = None
+    calibration_offsets = None
+    calibration = DeltaCalibration()
+    jump_checker = ReferenceJumpChecker()
+    gate = StartGate()
     sequence = 0
     reached_following = False
     residuals_mm: deque[float] = deque(maxlen=RESIDUAL_WINDOW)
@@ -103,7 +157,6 @@ def run_vr_teleop_sim(
 
             subscriber = ZmqPoseSubscriber(
                 endpoint,
-                hand_mapping=hand_mapping,
                 head_default=defaults.head,
                 torso_default=defaults.torso,
                 recv_timeout_ms=100,
@@ -112,26 +165,69 @@ def run_vr_teleop_sim(
             sample = _first_sample(subscriber, monitor, ik)
             if sample is None:
                 raise RuntimeError(f"no VR frames from {endpoint}")
-            _report_calibration(sample, monitor, ik)
+            print(f"first VR frame seq={sample.sequence}", flush=True)
             sequence = sample.sequence
 
             monitor.sync_ik_to_robot()
             monitor.arm()
             if STANDING_MODE in robot_mode and auto_mode_switch:
                 print(f"{robot_mode}: {ctl_script} mode lowwalk", flush=True)
+                standing = np.asarray(monitor.subscriber.last_state.q)[ARM_SDK_INDICES].copy()
                 subprocess.run([str(ctl_script), "mode", "lowwalk"], check=True)
                 if not _wait_for_mode(monitor, WALK_MODE, 5.0):
                     print(f"WARNING: {WALK_MODE} 로 안 바뀌었다 -- 팔 명령만 나간다", flush=True)
+                # The controller bends the arms on its own at the WALK_LOW entry, which leaves
+                # the standing snapshot ~1 rad from the robot: its own SlowStartModule and our
+                # tracking-error gate then both wait forever. Let its motion stop, then arm
+                # again so the hold command *is* the current pose.
+                settled_s = _wait_for_settle(monitor)
+                entry_arm_delta = float(
+                    np.abs(
+                        np.asarray(monitor.subscriber.last_state.q)[ARM_SDK_INDICES] - standing
+                    ).max()
+                )
+                print(
+                    f"{WALK_MODE} entry moved the arms {entry_arm_delta:.2f} rad max;"
+                    f" settled in {settled_s:.1f} s -- re-arming at the new pose",
+                    flush=True,
+                )
+                monitor.sync_ik_to_robot()
+                monitor.arm()
+            # Calibrate *after* the re-arm: the WALK_LOW entry pose is the one the operator is
+            # asked to copy, and it is the FK of that pose the deltas are measured from.
+            sample = _countdown(subscriber, monitor, ik, calibrate_countdown_s)
+            if sample is None:
+                raise RuntimeError(f"VR frames stopped before the calibration on {endpoint}")
+            sequence = sample.sequence
+            measured = ik.forward(_reference(monitor, ik))
+            calibration.calibrate(sample.targets, measured)
+            jump_checker.reset()
+            calibration_offsets = gate.distances(sample.targets, measured)
+            calibration_offsets["head_yaw_deg"] = math.degrees(calibration.head_yaw_rad)
+            print(
+                "calibrated: left offset {left_m:.2f} m / {left_deg:.0f} deg,"
+                " right {right_m:.2f} m / {right_deg:.0f} deg,"
+                " head yaw {head_yaw_deg:.0f} deg".format(**calibration_offsets),
+                flush=True,
+            )
             monitor.follow()
             reached_following = True
 
-            # The stream is already gravity-aligned pelvis (VR spec 2026-09-03), which is the
-            # frame set_hand_targets reads, so the targets go straight through.
+            # The stream is the operator's gravity-aligned pelvis frame (VR spec 2026-09-03);
+            # with gravity_align off the monitor reads it as the robot's pelvis frame as is.
             started = time.monotonic()
             next_status = started + status_every_s
             last_frame_at = window_started = started
+            next_gate_hint = started
             window_frames = 0
             holding = False
+            # a jump latches (cyclo's divergence): every later frame is mapped and measured
+            # against the robot, but nothing is commanded until the hands are back near it
+            diverged = False
+            stale_result = False
+            last_targets = None
+            mapped = None
+            result = None
             while duration_s is None or time.monotonic() - started < duration_s:
                 sample = subscriber.receive(_reference(monitor, ik))
                 now = time.monotonic()
@@ -140,15 +236,62 @@ def run_vr_teleop_sim(
                     window_frames += 1
                     sequence = sample.sequence
                     last_frame_at = now
-                    if holding:
-                        holding = False
-                        resumes += 1
-                        monitor.follow()
-                        print(f"VR frames back after {resumes} gap(s): FOLLOWING", flush=True)
-                    monitor.set_hand_targets(
-                        sample.targets.left, sample.targets.right, sample.targets.torso
+                    last_targets = sample.targets
+                    # while diverged the checker has no memory to compare against: the way
+                    # back is the start gate below, not the next "small enough" step
+                    reason = (
+                        None
+                        if diverged
+                        else jump_checker.check(sample.targets.left, sample.targets.right)
                     )
-                    residuals_mm.append(monitor.snapshot()["ik_hand_error_m"] * 1000.0)
+                    if reason is not None:
+                        # a teleported goal is a tracking glitch, not an operator: hold, and
+                        # keep holding until the goals come back to the robot. Rejecting frame
+                        # by frame never re-learns (the checker only remembers accepted pairs),
+                        # so the arms stayed frozen for the rest of the session (2026-09-07).
+                        reference_jumps += 1
+                        diverged = True
+                        stale_result = True
+                        jump_checker.reset()
+                        monitor.stop("reference_jump")
+                        print(
+                            f"reference jump ({reason}): holding until the hands are back"
+                            " near the robot's",
+                            flush=True,
+                        )
+                    else:
+                        targets = calibration.map(sample.targets)
+                        left, left_hit = clamp_reach(targets.left, SHOULDER_LEFT, REACH_M)
+                        right, right_hit = clamp_reach(targets.right, SHOULDER_RIGHT, REACH_M)
+                        reach_clamped += int(left_hit or right_hit)
+                        mapped = UpperBodyTargets(left=left, right=right, torso=targets.torso)
+                        distances = (
+                            gate.distances(mapped, ik.forward(_reference(monitor, ik)))
+                            if diverged
+                            else None
+                        )
+                        if diverged and not gate.ok(distances):
+                            stale_result = True
+                            if now >= next_gate_hint:
+                                print(_gate_hint(distances), flush=True)
+                                next_gate_hint = now + GATE_HINT_S
+                        else:
+                            if holding:
+                                holding = False
+                                resumes += 1
+                                monitor.follow()
+                                print(f"VR frames back after {resumes} gap(s): FOLLOWING", flush=True)
+                            result = monitor.set_hand_targets(left, right, targets.torso)
+                            stale_result = False
+                            if diverged:
+                                # this frame is the checker's new reference, and the goals sit
+                                # near the hands again, so handing control back is safe
+                                jump_checker.check(sample.targets.left, sample.targets.right)
+                                diverged = False
+                                refollows += 1
+                                monitor.follow()
+                                print("reference back near the robot: FOLLOWING again", flush=True)
+                            residuals_mm.append(monitor.snapshot()["ik_hand_error_m"] * 1000.0)
                 else:
                     timeouts += 1
                     if not holding and now - last_frame_at > FRAME_GAP_S:
@@ -157,9 +300,38 @@ def run_vr_teleop_sim(
                         monitor.stop()
                         print(f"no VR frame for {FRAME_GAP_S:g} s: holding", flush=True)
                 snapshot = monitor.snapshot()
+                state = monitor.subscriber.last_state
+                # a closed window only stops the drawing, never the teleop
+                if view is not None and view.is_running() and state is not None:
+                    view.sync(state.q, last_targets, state.imu_quat)
                 trip = snapshot["last_trip"]
                 if trip is not None and (not trips or trips[-1] != trip):
                     trips.append(trip)
+                # a gate trip is a hold with no resume path of its own -- "manual" is our own
+                # stream-gap hold above, which the next frame lifts
+                # ``diverged``/``stale_result``: a reference jump has its own way back (above),
+                # and a trip must never be cleared on the solve from *before* the dropped
+                # frame -- that pair used to re-follow every frame and chatter (2026-09-07).
+                if (
+                    reached_following
+                    and not holding
+                    and not diverged
+                    and not stale_result
+                    and snapshot["mode"] == "ARMED"
+                    and trip not in (None, "manual")
+                ):
+                    distances = (
+                        None
+                        if mapped is None
+                        else gate.distances(mapped, ik.forward(_reference(monitor, ik)))
+                    )
+                    if _trip_cleared(result, snapshot, monitor.control, distances, gate):
+                        monitor.follow()
+                        refollows += 1
+                        print(f"trip {trip} cleared: FOLLOWING again (#{refollows})", flush=True)
+                    elif distances is not None and not gate.ok(distances) and now >= next_gate_hint:
+                        print(_gate_hint(distances), flush=True)
+                        next_gate_hint = now + GATE_HINT_S
                 if now >= next_status:
                     # the rate over the last interval, not since the start: a hold has to read
                     # 0 Hz while it lasts and the stream's real rate right after it resumes
@@ -196,6 +368,11 @@ def run_vr_teleop_sim(
             "hand_error_mm_p95": _percentile(list(residuals_mm), 95.0),
             "holds": holds,
             "resumes": resumes,
+            "refollows": refollows,
+            "reference_jumps": reference_jumps,
+            "reach_clamped": reach_clamped,
+            "calibration": calibration_offsets,
+            "entry_arm_delta_rad": entry_arm_delta,
             "reached_following": reached_following,
             "trips": trips,
             "mode": snapshot["mode"],
@@ -207,7 +384,9 @@ def run_vr_teleop_sim(
             f" | timeouts={timeouts} bad={summary['dropped_malformed']}"
             f" old={summary['dropped_out_of_order']} resets={summary['stream_resets']}\n"
             f"hand error mm p50/p95: {summary['hand_error_mm_p50']:.1f}/"
-            f"{summary['hand_error_mm_p95']:.1f} | holds/resumes={holds}/{resumes}"
+            f"{summary['hand_error_mm_p95']:.1f}"
+            f" | holds/resumes/refollows={holds}/{resumes}/{refollows}"
+            f" | jumps={reference_jumps} clamped={reach_clamped}"
             f" | trips={','.join(trips) or 'none'}\n"
             f"{snapshot['mode']} on {snapshot['robot_mode']}, {snapshot['commands_sent']} commands sent"
             " -- 로봇은 마지막 명령을 홀드한다(브리지 워치독)\n"
@@ -218,7 +397,37 @@ def run_vr_teleop_sim(
     finally:
         if subscriber is not None:
             subscriber.close()
+        if view is not None:
+            view.close()
         monitor.close()
+
+
+def _gate_hint(distances: dict) -> str:
+    """How far the goals still are from the measured hands, for the operator."""
+    return (
+        "waiting for hands near the robot's:"
+        " left {left_m:.2f} m / {left_deg:.0f} deg,"
+        " right {right_m:.2f} m / {right_deg:.0f} deg".format(**distances)
+    )
+
+
+def _trip_cleared(result, snapshot: dict, control, distances, gate: StartGate) -> bool:
+    """Is every gate in ``ArmController._check_gates`` happy again on the latest solve?
+
+    Plus cyclo's startup check: the goals have to sit near the measured hands before control
+    is handed back, so a re-follow can never start with a long unattended slew.
+    """
+    return (
+        distances is not None
+        and gate.ok(distances)
+        and result is not None
+        and result.collision_free
+        and result.diagnostics.max_hand_position_error_m <= control.ik_residual_gate_m
+        and snapshot["arm_error_max_rad"] is not None
+        and snapshot["arm_error_max_rad"] < control.max_track_error_rad
+        and snapshot["state_age_s"] is not None
+        and snapshot["state_age_s"] < control.state_timeout_s
+    )
 
 
 def _script(path) -> Path | None:
@@ -246,6 +455,24 @@ def _wait_for_mode(monitor, mode: str, timeout_s: float) -> bool:
     return False
 
 
+def _wait_for_settle(monitor) -> float:
+    """Seconds until no arm/waist axis moved ``SETTLE_RAD`` for ``SETTLE_WINDOW_S``."""
+    started = steady_since = time.monotonic()
+    reference = None
+    while True:
+        now = time.monotonic()
+        state = monitor.subscriber.last_state
+        if state is not None:
+            q = np.asarray(state.q, dtype=np.float64)[UPPER_BODY_SDK_INDICES]
+            if reference is None or np.abs(q - reference).max() > SETTLE_RAD:
+                reference, steady_since = q, now
+            elif now - steady_since >= SETTLE_WINDOW_S:
+                return now - started
+        if now - started >= SETTLE_TIMEOUT_S:
+            return now - started
+        time.sleep(0.02)
+
+
 def _reference(monitor, ik: UpperBodyIK) -> RobotConfiguration:
     state = monitor.subscriber.last_state
     return ik.default_configuration() if state is None else RobotConfiguration.from_sdk(state.q)
@@ -260,27 +487,29 @@ def _first_sample(subscriber: ZmqPoseSubscriber, monitor, ik: UpperBodyIK):
     return None
 
 
-def _report_calibration(sample, monitor, ik: UpperBodyIK) -> None:
-    """How far the first VR hand targets sit from where the robot's hands are right now."""
-    measured = ik.forward(_reference(monitor, ik))
-    gaps = [
-        float(np.linalg.norm(np.asarray(target.position) - np.asarray(hand.position)))
-        for target, hand in (
-            (sample.targets.left, measured.left),
-            (sample.targets.right, measured.right),
-        )
-    ]
-    print(
-        f"first VR frame seq={sample.sequence} | 손 타깃 − 측정 손: "
-        f"left {gaps[0] * 100:.1f} cm, right {gaps[1] * 100:.1f} cm",
-        flush=True,
-    )
-    if max(gaps) > CALIBRATION_WARN_M:
-        print(
-            f"WARNING: 첫 프레임이 현재 자세에서 {max(gaps) * 100:.0f} cm 떨어져 있다 --"
-            " 슬루 한계로 천천히 끌려간다(캘리브레이션을 다시 보라)",
-            flush=True,
-        )
+def _countdown(subscriber: ZmqPoseSubscriber, monitor, ik: UpperBodyIK, seconds: float):
+    """Hold at the measured pose for ``seconds``, then return the calibration frame.
+
+    The stream keeps flowing during the countdown -- the targets are simply kept on the robot
+    (``sync_ik_to_robot``) instead of on the operator, so nothing moves while he gets into the
+    robot's pose. ``None`` if the stream dies before the frame arrives.
+    """
+    deadline = time.monotonic() + max(0.0, float(seconds))
+    next_line = 0.0
+    while True:
+        now = time.monotonic()
+        if now >= deadline:
+            break
+        if now >= next_line:
+            print(
+                f"calibration in {math.ceil(deadline - now):.0f} s"
+                " -- stand like the robot: arms relaxed at your sides",
+                flush=True,
+            )
+            next_line = now + 1.0
+        if subscriber.receive(_reference(monitor, ik)) is not None:
+            monitor.sync_ik_to_robot()
+    return _first_sample(subscriber, monitor, ik)
 
 
 def _status_line(

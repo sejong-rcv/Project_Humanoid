@@ -2072,8 +2072,8 @@ kinematics:
     - r_hip_frame
     - r_hip_bracket
   tool_frames:
-  - l_hand_root
-  - r_hand_root
+  - l_wrist_connector
+  - r_wrist_connector
   - head
   - torso
   urdf_path: igris_c_description/urdf/igris_c_rcv_hand_pelvis.urdf

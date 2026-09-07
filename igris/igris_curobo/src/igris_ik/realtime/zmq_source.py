@@ -20,7 +20,6 @@ from dataclasses import dataclass
 import json
 import math
 import time
-from typing import Literal
 
 import numpy as np
 
@@ -142,7 +141,6 @@ class ZmqPoseSubscriber:
         self,
         endpoint: str,
         *,
-        hand_mapping: Literal["json", "swap"] = "json",
         tcp_offset: Pose | None = None,
         head_default: Pose,
         torso_default: Pose | None = None,
@@ -150,8 +148,6 @@ class ZmqPoseSubscriber:
     ) -> None:
         import zmq
 
-        if hand_mapping not in ("json", "swap"):
-            raise ValueError("hand_mapping must be 'json' or 'swap'")
         if tcp_offset is not None and not isinstance(tcp_offset, Pose):
             raise ValueError("tcp_offset must be a Pose or None")
         if not isinstance(head_default, Pose):
@@ -162,7 +158,6 @@ class ZmqPoseSubscriber:
         if timeout <= 0:
             raise ValueError("recv_timeout_ms must be a positive integer")
         self.endpoint = str(endpoint)
-        self.hand_mapping = hand_mapping
         self.tcp_offset = tcp_offset
         self.head_default = head_default
         self.torso_default = torso_default
@@ -244,18 +239,15 @@ class ZmqPoseSubscriber:
         )
 
     def targets(self, message: PoseMessage) -> UpperBodyTargets:
-        """Map one message onto robot-side targets: sides, TCP offset, and head fallback.
+        """Map one message onto robot-side targets: TCP offset and the head fallback.
 
         The HMD is an orientation sensor: only its rotation is used, on top of the fixed
         default position of whichever frame it drives. With ``torso_default`` given (the
         ``third_keypoint="torso"`` setup) the same rotation is also handed to the torso
         target, which is the one the solver reads there.
         """
-        left, right = (
-            (message.left, message.right)
-            if self.hand_mapping == "json"
-            else (message.right, message.left)
-        )
+        left = message.left
+        right = message.right
         wxyz = None if message.hmd is None else message.hmd.wxyz
         head = self.head_default if wxyz is None else Pose(self.head_default.position, wxyz)
         torso = (

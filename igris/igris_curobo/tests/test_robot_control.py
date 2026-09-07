@@ -5,7 +5,7 @@ import unittest
 import numpy as np
 
 from igris_ik.constants import ARM_SDK_INDICES, WAIST_SDK_INDICES
-from igris_ik.realtime.robot_control import (ARM_GAIN_INIT, ARM_GAIN_MAX, ARM_GROUPS, ArmController, ControlConfig, VENDOR_HOLD_KD, VENDOR_HOLD_KP)
+from igris_ik.realtime.robot_control import (ARM_GAIN_INIT, ARM_GAIN_MAX, ARM_GROUPS, ArmController, ControlConfig, VENDOR_HOLD_KD, VENDOR_HOLD_KP, VENDOR_SOFT_ARM_GAINS)
 from igris_ik.realtime.robot_io import RobotState
 
 ARM = np.asarray(ARM_SDK_INDICES)
@@ -226,6 +226,26 @@ class GainTest(unittest.TestCase):
         np.testing.assert_allclose(done.kd[ARM_GROUPS["shoulder"]], 7.0)
         np.testing.assert_allclose(done.kp[ARM_GROUPS["wrist"]], ARM_GAIN_INIT["wrist"][0])
         np.testing.assert_allclose(done.kp[FIXED], VENDOR_HOLD_KP[FIXED])
+
+    def test_the_vendor_profile_is_soft_arms_and_zero_everywhere_else(self) -> None:
+        controller = _armed(command_waist=False, arm_gains=VENDOR_SOFT_ARM_GAINS, hold_untracked=False)
+        controller.follow()
+        command = controller.tick(0.02, _state(Q0, t_wall=0.02), Q0[ARM], True, 0.0)
+        np.testing.assert_allclose(command.kp[FIXED], 0.0)
+        np.testing.assert_allclose(command.kd[FIXED], 0.0)
+        for group in ("shoulder", "elbow"):
+            np.testing.assert_allclose(command.kp[ARM_GROUPS[group]], 10.0)
+            np.testing.assert_allclose(command.kd[ARM_GROUPS[group]], 0.05)
+        np.testing.assert_allclose(command.kp[ARM_GROUPS["wrist"]], 5.0)
+        np.testing.assert_allclose(command.kd[ARM_GROUPS["wrist"]], 0.05)
+        # the waist is only the controller's to hold when it is the one following it
+        controller = _armed(command_waist=True, arm_gains=VENDOR_SOFT_ARM_GAINS, hold_untracked=False)
+        command = controller.tick(0.0, _state(Q0), None, True, 0.0)
+        np.testing.assert_allclose(command.kp[WAIST], VENDOR_HOLD_KP[WAIST])
+        np.testing.assert_allclose(command.kd[WAIST], VENDOR_HOLD_KD[WAIST])
+        legs_neck = np.asarray([i for i in range(31) if i not in set(ARM.tolist() + WAIST.tolist())])
+        np.testing.assert_allclose(command.kp[legs_neck], 0.0)
+        np.testing.assert_allclose(command.kd[legs_neck], 0.0)
 
     def test_gains_are_clipped_and_negatives_rejected(self) -> None:
         controller = _armed()

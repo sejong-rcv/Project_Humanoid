@@ -171,17 +171,8 @@ class ZmqPoseSubscriberTest(unittest.TestCase):
         self.assertEqual(sample.motion_time_s, 0.0)
         self.assertIsNotNone(subscriber.latency_estimate_s)
 
-    def test_swap_mapping_exchanges_sides(self) -> None:
-        subscriber = self._subscriber(hand_mapping="swap")
-        self._connect(subscriber)
-        self.publisher.send_string(json.dumps(_message(2)))
-        sample = self._receive(subscriber)
-
-        np.testing.assert_allclose(sample.targets.left.position, [0.3, -0.2, 1.0])
-        np.testing.assert_allclose(sample.targets.right.position, [0.3, 0.2, 1.0])
-
     def test_tcp_offset_composes_in_the_tcp_frame(self) -> None:
-        """The offset is a child transform: T_hand_root = T_tcp * offset, in that order.
+        """The offset is a child transform: T_wrist_connector = T_tcp * offset, in that order.
 
         The offset rotates about x while the right controller is yawed about z, so the two
         rotations do not commute and the reversed product would fail: z90*x90 is
@@ -334,7 +325,6 @@ class ZmqPoseSubscriberTest(unittest.TestCase):
 
     def test_rejects_invalid_construction(self) -> None:
         for kwargs in (
-            {"hand_mapping": "mirror"},
             {"tcp_offset": [0.0, 0.0, 0.0]},
             {"recv_timeout_ms": 0},
             {"head_default": None},

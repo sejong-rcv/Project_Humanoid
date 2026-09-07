@@ -23,7 +23,7 @@ class _SlowModel:
         self.events.append("enter")
         time.sleep(0.01)
         self.events.append("exit")
-        return {name: _POSE for name in ("l_hand_root", "r_hand_root", "head", "torso")}
+        return {name: _POSE for name in ("l_wrist_connector", "r_wrist_connector", "head", "torso")}
 
 
 class _PassThroughJointMap:

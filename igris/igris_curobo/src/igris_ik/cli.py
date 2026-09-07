@@ -281,13 +281,12 @@ def vr_zmq_track() -> None:
         description="Follow a Quest HMD ZMQ pose stream with the upper-body IK"
     )
     parser.add_argument("endpoint", help="HMD PUB endpoint, e.g. tcp://192.168.0.10:5557")
-    parser.add_argument("--hand-mapping", choices=("json", "swap"), default="json")
     parser.add_argument(
         "--tcp-offset",
         type=float,
         nargs=7,
         metavar=("X", "Y", "Z", "QW", "QX", "QY", "QZ"),
-        help="fixed controller TCP -> hand_root transform, applied as T_tcp * offset",
+        help="fixed controller TCP -> wrist_connector transform, applied as T_tcp * offset",
     )
     parser.add_argument("--control-hz", type=float, default=30.0)
     parser.add_argument("--neck-mode", choices=("fixed", "ik"), default="fixed")
@@ -312,7 +311,6 @@ def vr_zmq_track() -> None:
     run_zmq_tracking(
         ZmqTrackConfig(
             endpoint=args.endpoint,
-            hand_mapping=args.hand_mapping,
             tcp_offset=offset,
             control_hz=args.control_hz,
             ik_config=IKConfig(
@@ -338,7 +336,6 @@ def vr_zmq_fake_publisher() -> None:
     parser.add_argument("trajectory", help="trusted GMR .pkl path")
     parser.add_argument("--endpoint", default=DEFAULT_ENDPOINT)
     parser.add_argument("--hz", type=float, default=30.0)
-    parser.add_argument("--hand-mapping", choices=("json", "swap"), default="json")
     parser.add_argument("--include-hmd", action="store_true", help="publish the head FK too")
     parser.add_argument("--loop", action="store_true")
     parser.add_argument("--frames", type=int, help="publish only the first N frames")
@@ -349,12 +346,64 @@ def vr_zmq_fake_publisher() -> None:
         trajectory,
         endpoint=args.endpoint,
         hz=args.hz,
-        hand_mapping=args.hand_mapping,
         include_hmd=args.include_hmd,
         loop=args.loop,
         frames=args.frames,
     )
     print(f"published {published} messages")
+
+
+def vr_test_trajectory() -> None:
+    from pathlib import Path
+
+    from igris_ik.realtime.zmq_test_trajectory import (
+        DEFAULT_ENDPOINT,
+        STATE_ENDPOINT,
+        WAIST_YAW_RIGHT_DEG,
+        publish_test_trajectory,
+    )
+
+    parser = argparse.ArgumentParser(
+        description="Publish a scripted 관절공간 테스트 궤적 in the HMD's ZMQ pose schema",
+        epilog=(
+            "측정 자세 q0 에서: 양팔 앞으로 나란히 → 허리 오른쪽 60° → 팔 내림 → 다시 나란히 → 복귀."
+            " 각 구간은 smoothstep 3 s 이동 + 2 s 홀드(총 ≈25 s).\n"
+            "헤드셋 대신 이걸 켜고 `igris-vr-teleop-sim --address 127.0.0.1 --port 5557 --waist` 로 받는다."
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    parser.add_argument("--endpoint", default=DEFAULT_ENDPOINT, help="PUB bind")
+    parser.add_argument(
+        "--state-endpoint", default=STATE_ENDPOINT, help="q0 를 읽을 로봇 상태 PUB (3 s 대기)"
+    )
+    parser.add_argument("--hz", type=float, default=30.0)
+    parser.add_argument("--transition-s", type=float, default=3.0)
+    parser.add_argument("--hold-s", type=float, default=2.0)
+    parser.add_argument(
+        "--waist-yaw-deg",
+        type=float,
+        default=WAIST_YAW_RIGHT_DEG,
+        help="K2 허리 회전, 양수 = 로봇 오른쪽",
+    )
+    parser.add_argument(
+        "--start-file",
+        type=Path,
+        help="이 파일이 생길 때까지 측정 자세를 홀드하며 기다린다(없으면 1 s 뒤 바로 시작)",
+    )
+    parser.add_argument("--tail-s", type=float, default=3.0, help="마지막 프레임 유지 시간")
+    args = parser.parse_args()
+    print(f"Publishing {args.endpoint} at {args.hz:g} Hz (Ctrl-C to stop)", flush=True)
+    published = publish_test_trajectory(
+        endpoint=args.endpoint,
+        state_endpoint=args.state_endpoint,
+        hz=args.hz,
+        transition_s=args.transition_s,
+        hold_s=args.hold_s,
+        waist_yaw_deg=args.waist_yaw_deg,
+        start_file=args.start_file,
+        tail_s=args.tail_s,
+    )
+    print(f"published {published} frames")
 
 
 def fake_robot() -> None:
@@ -468,9 +517,27 @@ def vr_teleop_sim() -> None:
     parser.add_argument("--address", required=True, help="VR 퍼블리셔 IP, 예: 192.168.99.29")
     parser.add_argument("--port", required=True, type=int, help="VR 퍼블리셔 PUB 포트, 예: 5557")
     parser.add_argument(
-        "--hand-mapping", choices=("json", "swap"), default="json",
-        help="JSON left/right 를 로봇 왼손/오른손으로(json, 기본) 또는 교차해서(swap) 쓴다. "
-             "퍼블리셔가 물리 오른손을 'left' 로 보내면 swap. 판별은 tools/zmq_probe.py",
+        "--mujoco",
+        action="store_true",
+        help="호스트 MuJoCo 창에 측정 로봇 + EE/타깃 프레임 표시",
+    )
+    parser.add_argument(
+        "--waist",
+        action="store_true",
+        help="허리 3축도 IK 로 풀어 명령한다 — 스트림 head 방향이 torso 목표(기본은 잠금)",
+    )
+    parser.add_argument(
+        "--calibrate-countdown-s",
+        type=float,
+        default=5.0,
+        help="재-Arm 뒤 이 시간 뒤의 첫 프레임에서 조작자 자세를 로봇 자세에 맞춰 캘리브레이션한다"
+        " (0 = 즉시)",
     )
     args = parser.parse_args()
-    run_vr_teleop_sim(args.address, args.port, hand_mapping=args.hand_mapping)
+    run_vr_teleop_sim(
+        args.address,
+        args.port,
+        mujoco_view=args.mujoco,
+        waist=args.waist,
+        calibrate_countdown_s=args.calibrate_countdown_s,
+    )

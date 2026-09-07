@@ -17,10 +17,10 @@ from igris_ik.assets import load_default_pose
 from igris_ik.ik_config import IKConfig
 from igris_ik.model import RobotModel, build_robot_dict, write_patched_urdf
 
-# validated in the PyRoki era (tests/test_solver.py); cuRobo FK must agree
-LEFT_HAND_DEFAULT = np.array([-0.01957256905734539, 0.23334521055221558, -0.17067229747772217])
-RIGHT_HAND_DEFAULT = np.array([-0.005710345692932606, -0.23402786254882812, -0.17060139775276184])
-LEFT_HAND_WXYZ = np.array([0.07597768714358809, -0.6992075132736404, 0.7105586213205414, -0.021040202115343354])
+# cuRobo FK of the IK tool frames at the package default pose
+LEFT_HAND_DEFAULT = np.array([-0.02298642322421074, 0.2206471562385559, -0.14782685041427612])
+RIGHT_HAND_DEFAULT = np.array([-0.010679509490728378, -0.22137704491615295, -0.14801661670207977])
+LEFT_HAND_WXYZ = np.array([0.9968551397323608, 0.03884653374552727, -0.06860339641571045, -0.00802469439804554])
 
 
 class PatchedUrdfTest(unittest.TestCase):
@@ -50,7 +50,7 @@ class RobotDictTest(unittest.TestCase):
             self.assertTrue(Path(d["asset_root_path"], "igris_c_description", "package.xml").exists())
             self.assertNotIn("waist_yaw", d["lock_joints"])
             self.assertNotIn("neck_yaw", d["lock_joints"])
-            self.assertEqual(len(d["lock_joints"]), 12)   # legs only; finger joints are pruned by cuRobo (tool frames end at hand_root)
+            self.assertEqual(len(d["lock_joints"]), 12)   # legs only; finger joints are pruned by cuRobo (tool frames end at the wrist)
             self.assertEqual(set(d["self_collision_buffer"].values()), {0.005})
             fixed = build_robot_dict(IKConfig(waist_mode="fixed", neck_mode="ik", third_keypoint="head"), urdf)["kinematics"]
             self.assertEqual(len(fixed["lock_joints"]), 15)
@@ -85,13 +85,13 @@ class RobotModelTest(unittest.TestCase):
         actual = self.model._kinematics.default_joint_position.detach().cpu().numpy()
         np.testing.assert_allclose(actual, expected, atol=1e-6)
 
-    def test_fk_matches_pyroki_reference(self) -> None:
+    def test_fk_matches_wrist_connector_reference(self) -> None:
         default = load_default_pose().to_dict()
         q = np.array([default[name] for name in self.model.active_joint_names])
         poses = self.model.forward(q)
-        np.testing.assert_allclose(poses["l_hand_root"][0], LEFT_HAND_DEFAULT, atol=1e-4)
-        np.testing.assert_allclose(poses["r_hand_root"][0], RIGHT_HAND_DEFAULT, atol=1e-4)
-        wxyz = poses["l_hand_root"][1]
+        np.testing.assert_allclose(poses["l_wrist_connector"][0], LEFT_HAND_DEFAULT, atol=1e-4)
+        np.testing.assert_allclose(poses["r_wrist_connector"][0], RIGHT_HAND_DEFAULT, atol=1e-4)
+        wxyz = poses["l_wrist_connector"][1]
         self.assertGreater(abs(float(np.dot(wxyz, LEFT_HAND_WXYZ))), 0.9999)
         self.assertIn("head", poses)
         self.assertIn("torso", poses)

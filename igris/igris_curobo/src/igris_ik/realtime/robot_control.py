@@ -8,8 +8,10 @@ wherever the measurement happens to be.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 import math
+from types import MappingProxyType
 
 import numpy as np
 
@@ -42,6 +44,9 @@ VENDOR_HOLD_KD.setflags(write=False)
 
 ARM_GROUPS = {"shoulder": [15, 16, 17, 22, 23, 24], "elbow": [18, 25], "wrist": [19, 20, 21, 26, 27, 28]}
 ARM_GAIN_INIT = {"shoulder": (121.51457, 6.077864), "elbow": (121.51457, 6.077864), "wrist": (30.0, 3.0)}
+# the vendor master-arm relay's softKpKd (igris_c_masterarm_node.cpp), which leans on the
+# controller's own gravity compensation to hold the arm up
+VENDOR_SOFT_ARM_GAINS = {"shoulder": (10.0, 0.05), "elbow": (10.0, 0.05), "wrist": (5.0, 0.05)}
 ARM_GAIN_MAX = {group: (kp * 1.5, kd * 1.5) for group, (kp, kd) in ARM_GAIN_INIT.items()}
 
 MODES = ("DISARMED", "ARMED", "FOLLOWING")
@@ -70,7 +75,13 @@ def _vector(values, size: int, label: str) -> np.ndarray:
 
 @dataclass(frozen=True)
 class ControlConfig:
-    """Owned, read-only tuning of the arm command loop."""
+    """Owned, read-only tuning of the arm command loop.
+
+    ``arm_gains`` is the initial per-group ``(kp, kd)`` (``None`` -> :data:`ARM_GAIN_INIT`).
+    ``hold_untracked=False`` sends ``kp=kd=0`` on every axis the controller is not following
+    -- the vendor relay's convention, where the controller holds those itself -- instead of
+    the :data:`VENDOR_HOLD_KP`/:data:`VENDOR_HOLD_KD` snapshot gains.
+    """
 
     cmd_hz: float = 50.0
     slew_rad_s: float = 1.0
@@ -83,6 +94,8 @@ class ControlConfig:
     # the ghost and the robot disagree by whatever the waist solved to (0.22 rad measured).
     # Off by default: commanding the waist moves the torso, which is a bigger step than arms-only.
     command_waist: bool = False
+    arm_gains: Mapping[str, tuple[float, float]] | None = None
+    hold_untracked: bool = True
 
     def __post_init__(self) -> None:
         for name in ("cmd_hz", "gain_ramp_s", "state_timeout_s", "max_track_error_rad", "ik_residual_gate_m"):
@@ -99,6 +112,17 @@ class ControlConfig:
             raise ValueError("ik_residual_gate_frames must be a positive integer")
         object.__setattr__(self, "ik_residual_gate_frames", int(frames))
         object.__setattr__(self, "command_waist", bool(self.command_waist))
+        object.__setattr__(self, "hold_untracked", bool(self.hold_untracked))
+        if self.arm_gains is not None:
+            if set(self.arm_gains) != set(ARM_GROUPS):
+                raise ValueError(f"arm_gains must have exactly the keys {sorted(ARM_GROUPS)}")
+            gains = {}
+            for group, pair in self.arm_gains.items():
+                kp, kd = (_finite(value, f"arm_gains[{group}]") for value in pair)
+                if kp < 0.0 or kd < 0.0:
+                    raise ValueError("arm_gains must be non-negative")
+                gains[group] = (kp, kd)
+            object.__setattr__(self, "arm_gains", MappingProxyType(gains))
 
 
 class ArmController:
@@ -125,7 +149,10 @@ class ArmController:
         self.slew_rad_s = config.slew_rad_s
         self._tracked = UPPER_BODY_SDK_INDICES if config.command_waist else ARM_SDK_INDICES
         self._q_cmd = np.zeros(JOINT_COUNT)
-        self._gain = {group: np.asarray(value, dtype=np.float64) for group, value in ARM_GAIN_INIT.items()}
+        self._gain = {
+            group: np.asarray(value, dtype=np.float64)
+            for group, value in (config.arm_gains or ARM_GAIN_INIT).items()
+        }
         self._gain_target = dict(self._gain)
         self._gain_ramp: dict[str, tuple[np.ndarray, float | None]] = {}
         self._residual_frames = 0
@@ -269,8 +296,14 @@ class ArmController:
                 del self._gain_ramp[group]
 
     def _gain_vectors(self) -> tuple[np.ndarray, np.ndarray]:
-        kp = np.array(VENDOR_HOLD_KP, dtype=np.float64)
-        kd = np.array(VENDOR_HOLD_KD, dtype=np.float64)
+        if self.config.hold_untracked:
+            kp = np.array(VENDOR_HOLD_KP, dtype=np.float64)
+            kd = np.array(VENDOR_HOLD_KD, dtype=np.float64)
+        else:
+            kp, kd = np.zeros(JOINT_COUNT), np.zeros(JOINT_COUNT)
+            if self.config.command_waist:   # followed, so it is the controller's axis to hold
+                kp[WAIST_SDK_INDICES] = VENDOR_HOLD_KP[WAIST_SDK_INDICES]
+                kd[WAIST_SDK_INDICES] = VENDOR_HOLD_KD[WAIST_SDK_INDICES]
         for group, indices in ARM_GROUPS.items():
             kp[indices], kd[indices] = self._gain[group]
         return kp, kd

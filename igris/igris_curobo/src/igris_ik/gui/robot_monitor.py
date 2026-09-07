@@ -54,6 +54,14 @@ from igris_ik.realtime.robot_control import (
 from igris_ik.realtime.robot_io import JOINT_COUNT, RobotCommandPublisher, RobotStateSubscriber
 from igris_ik.result import SolveResult
 
+try:   # optional (``sim`` extra): without it the robot hangs at the fixed pelvis height
+    import mujoco
+
+    from igris_ik.gui.mujoco_view import _place_on_floor, floor_ids
+    from igris_ik.sim.mujoco_model import load_fixed_hand_model
+except ImportError:   # pragma: no cover - depends on the venv's extras
+    mujoco = None
+
 CSV_HEADER = tuple(
     ["t_wall", "seq", "mode", "trip"]
     + [f"ik_q_{index}" for index in ARM_SDK_INDICES]
@@ -68,11 +76,6 @@ CSV_HEADER = tuple(
     + [f"cmd_q_{index}" for index in WAIST_SDK_INDICES]
     + ["imu_qw", "imu_qx", "imu_qy", "imu_qz"]
 )
-
-
-# The torso gizmo rides this far above the torso link origin, in the pelvis frame: chest
-# height, where it is easy to grab. Only its orientation is a target.
-TORSO_GIZMO_OFFSET_M = (0.0, 0.0, 0.30)
 
 
 def _floats(values) -> list[str]:
@@ -178,7 +181,7 @@ class RobotMonitor:
         self._ik_ok = True
         self._ik_error_m = 0.0
         self._ik_configuration = self._default
-        self._gains = {group: value for group, value in ARM_GAIN_INIT.items()}
+        self._gains = dict(control.arm_gains or ARM_GAIN_INIT)
         self._state_hz: float | None = None
         self._loop_error: str | None = None
         self._state_at_s: float | None = None
@@ -194,8 +197,21 @@ class RobotMonitor:
         # /igris is the gravity-aligned frame G (the ground grid is G too), and the gizmos
         # below are its children. The meshes hang off /igris/pelvis instead, which carries the
         # measured tilt R_GP, so the robot leans against the grid the way it really does while
-        # the targets stay upright.
-        self.server.scene.add_frame("/igris", position=(0.0, 0.0, 0.89064), show_axes=False)
+        # the targets stay upright. Its height is redone every frame from the measured legs
+        # the way the MuJoCo window does it -- in WALK_LOW the knees bend and a fixed 0.89064
+        # leaves the feet ~10 cm above the grid. Without mujoco that fixed height stands.
+        self._mj = None
+        if mujoco is not None:
+            bundle = load_fixed_hand_model()
+            self._mj = (
+                bundle.model,
+                mujoco.MjData(bundle.model),
+                np.asarray(bundle.qpos_addresses),
+                *floor_ids(bundle.model),
+            )
+        self.base = self.server.scene.add_frame(
+            "/igris", position=(0.0, 0.0, 0.89064), show_axes=False
+        )
         self.pelvis = self.server.scene.add_frame("/igris/pelvis", show_axes=False)
         self.urdf = load_visual_urdf(load_meshes=True)
         self.measured = ViserUrdf(
@@ -252,7 +268,7 @@ class RobotMonitor:
         initial_slew = min(3.0, max(0.1, float(self.control.slew_rad_s)))
         self.slew = gui.add_slider("slew_rad_s", 0.1, 3.0, 0.05, initial_slew)
         self._gain_sliders = {}
-        for group, (kp, kd) in ARM_GAIN_INIT.items():
+        for group, (kp, kd) in self._gains.items():
             kp_max, kd_max = ARM_GAIN_MAX[group]
             self._gain_sliders[group] = (
                 gui.add_slider(f"{group} kp", 0.0, kp_max, kp_max / 200.0, kp),
@@ -288,10 +304,6 @@ class RobotMonitor:
         with self._lock:
             self.controller.set_gains(group, kp_slider.value, kd_slider.value)
 
-    def _chest(self, torso: Pose) -> Pose:
-        """Where the torso gizmo is drawn: the torso link turned into a grabbable chest frame."""
-        return torso.translated(TORSO_GIZMO_OFFSET_M)
-
     def _apply_targets(self, targets: UpperBodyTargets) -> None:
         """Put pelvis-frame targets (FK output) on the gizmos, which live in ``G``."""
         q_imu = self._align_quat()
@@ -302,7 +314,7 @@ class RobotMonitor:
             (self.right, targets.right),
             (
                 self.third,
-                targets.head if self._third_keypoint == "head" else self._chest(targets.torso),
+                targets.head if self._third_keypoint == "head" else targets.torso,
             ),
         ):
             control.position, control.wxyz = pose.position, pose.wxyz
@@ -338,10 +350,10 @@ class RobotMonitor:
         with self._lock:
             self.controller.follow()
 
-    def stop(self) -> None:
+    def stop(self, reason: str = "manual") -> None:
         """Freeze the arm targets at the last commanded values and keep holding."""
         with self._lock:
-            self.controller.stop("manual")
+            self.controller.stop(reason)
 
     def disarm(self) -> None:
         """Stop sending; the bridge keeps republishing the last command."""
@@ -475,6 +487,19 @@ class RobotMonitor:
         """The quaternion the G <-> P transforms use, or ``None`` when there is no alignment."""
         return self._imu_quat() if self.gravity_align else None
 
+    def _base_z(self, q_measured) -> float | None:
+        """Pelvis height with the lowest foot corner on the floor; ``None`` without mujoco.
+
+        ``imu_quat=None``: only the height is wanted here, the lean is already on
+        ``/igris/pelvis``.
+        """
+        if self._mj is None:
+            return None
+        model, data, addresses, base_id, foot_geom_ids = self._mj
+        data.qpos[addresses] = q_measured
+        _place_on_floor(model, data, base_id, foot_geom_ids, None)
+        return float(data.xpos[base_id][2])
+
     def _solve(self) -> SolveResult:
         """Solve for the current control poses and cache the result for the control thread."""
         third = Pose(self.third.position, self.third.wxyz)
@@ -503,11 +528,11 @@ class RobotMonitor:
             result = self.ik.solve(seed, targets)
         if self._third_keypoint == "torso":
             # The torso position is never a goal, so the gizmo is put back on the solved
-            # chest instead of being left wherever a drag pulled it -- in G, like the gizmo.
+            # torso origin instead of being left wherever a drag pulled it -- in G, like the gizmo.
             solved = self.ik.forward(result.configuration)
             if q_imu is not None:
                 solved = targets_pelvis_to_gravity(solved, q_imu)
-            self.third.position = self._chest(solved.torso).position
+            self.third.position = solved.torso.position
         with self._lock:
             self._ik_arm_q = result.q_sdk[ARM_SDK_INDICES].copy()
             self._ik_waist_q = result.q_sdk[WAIST_SDK_INDICES].copy()
@@ -638,6 +663,9 @@ class RobotMonitor:
         q_measured, configuration, snapshot, pelvis_wxyz = value
         self.pelvis.wxyz = pelvis_wxyz
         if q_measured is not None:
+            base_z = self._base_z(q_measured)
+            if base_z is not None:
+                self.base.position = (0.0, 0.0, base_z)
             self.measured.update_cfg(
                 urdf_configuration(self.urdf, RobotConfiguration.from_sdk(q_measured))
             )

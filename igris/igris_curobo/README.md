@@ -204,7 +204,7 @@ result.right_arm_q  # (7,)
 
 `FixedWaistWorkspace.igris_default()`는 waist를 고정했을 때의 보수적 도달 영역이다.
 어깨 중심 구각(0.14 m … 0.52 m)과 pelvis frame 축 경계의 교집합으로, 최대 반경은
-측정한 어깨→`hand_root` 체인 길이 약 0.514 m에 여유를 더한 값이다. IK를 부르기 전에
+측정한 어깨→`wrist_connector` 체인 길이 약 0.49 m에 여유를 더한 값이다. IK를 부르기 전에
 명백히 도달 불가한 목표를 걸러낼 때 쓴다.
 
 ## GMR trajectory 재생
@@ -300,6 +300,8 @@ single-frame UTF-8 JSON), PC 가 구독해서 그대로 상체 IK 로 추종한�
 `left`/`right`/`head` 는 모두 골반(root base) 기준이다. `head`(HMD 포즈)와 `gripper`
 (파싱만 하고 무시)는 선택 필드이고, `head` 는 예전 이름 `hmd` 로도 받는다(둘 다 있으면
 `head` 우선). `ee_frame` 이 `robot_base` 가 아니면 `ValueError` 다.
+IK 타깃 링크는 손목 `l/r_wrist_connector` 이고, 이 프레임은 좌우가 같은 방향이다(기본자세
+q=0 에서 항등에 가깝고 z 가 위). 그래서 VR 손 pose 는 좌우 구분 없이 그대로 넣는다.
 
 ```bash
 # 터미널 1: HMD 대신 GMR 녹화를 같은 스키마로 발행
@@ -309,11 +311,8 @@ igris-vr-zmq-fake-publisher /path/to/box_pickup.pkl --hz 30 --loop
 igris-vr-zmq-track tcp://127.0.0.1:5557 --control-hz 30 --duration-s 20 --viser
 ```
 
-- `--hand-mapping json|swap`: HMD 앱은 좌우가 교차되어 나올 수 있다. `json` 은 JSON `left`
-  를 로봇 왼손으로, `swap` 은 오른손으로 보낸다. 가짜 퍼블리셔의 `--hand-mapping swap` 과
-  구독기의 `--hand-mapping swap` 을 함께 쓰면 원래대로 돌아온다.
-- `--tcp-offset X Y Z QW QX QY QZ`: 컨트롤러 UMI TCP 에서 `hand_root` 로의 고정 변환.
-  `T_hand_root = T_tcp · offset` 으로 합성한다(기본값 없음 = 항등).
+- `--tcp-offset X Y Z QW QX QY QZ`: 컨트롤러 UMI TCP 에서 `wrist_connector` 로의 고정 변환.
+  `T_wrist_connector = T_tcp · offset` 으로 합성한다(기본값 없음 = 항등).
 - 소켓은 `zmq.CONFLATE=1` 이다. 뒤쪽 IK worker 가 이미 최신 하나만 처리하므로, 수신 큐를
   두면 순간적인 정체가 지연 누적으로 바뀌기만 한다. 정체는 지연 대신 seq 건너뜀으로 나온다.
 - `head` 필드가 오면 **방향만** 쓰고 위치는 고정값을 유지한다. 기본 `--keypoint torso`
@@ -445,7 +444,9 @@ igris-robot-monitor --state tcp://172.17.0.2:5560 --cmd tcp://172.17.0.2:5561 \
   IK 에 넣는다(`p_P = R_PG p_G`, `R_P = R_PG R_G`). FK 결과는 반대로 `G` 로 돌려 기즈모에 놓는다.
   구현은 `src/igris_ik/realtime/gravity.py`, IMU 규약과 출처는 위 상태 프레임 표.
   viser 에서 바닥 그리드와 기즈모가 `G`, 로봇·ghost 는 `/igris/pelvis` 프레임(`R_GP`) 아래라 실제로
-  기운 만큼 기울어 보인다. 패널 `Pelvis tilt` 가 `pitch/roll` 을 보여 준다.
+  기운 만큼 기울어 보인다. `/igris` 높이는 MuJoCo 창과 같은 방식으로 매 프레임 측정 다리에서 다시
+  구해(`_place_on_floor`) 발이 항상 바닥 그리드에 닿는다 — `WALK_LOW` 무릎 굽힘만큼 뜨지 않는다.
+  패널 `Pelvis tilt` 가 `pitch/roll` 을 보여 준다.
   `imu_quat` 이 없으면(구버전 브리지) 항등 변환 + `Last action` 에 `no IMU: gravity align off` 1회.
   `--no-gravity-align` 은 이 변환을 끄고 기즈모를 `P` 로 읽는다(기울기 표시는 그대로 나온다).
 
@@ -454,9 +455,9 @@ igris-robot-monitor --state tcp://172.17.0.2:5560 --cmd tcp://172.17.0.2:5561 \
   추종 오차 게이트에도 허리 3축이 포함된다. 기본은 꺼짐(허리는 `Arm` 스냅샷 홀드).
   **허리를 IK에 열어 둔 채 명령하지 않으면 ghost 와 실기가 어긋난다(실측 0.22 rad).**
 
-- 세 번째 기즈모는 기본(`--keypoint torso`)에서 **torso 기즈모**다. 잡기 쉽도록 torso 링크 원점
-  +0.30 m(가슴 높이)에 그려지지만 **방향만** 타깃이고, 위치는 무시한 뒤 solve 결과의 torso
-  위치로 되돌려 붙인다. `--keypoint head` 면 예전처럼 head 기즈모다.
+- 세 번째 기즈모는 기본(`--keypoint torso`)에서 **torso 기즈모**다. torso 링크 원점(허리 3축 위,
+  팔 베이스)에 그려지고 **방향만** 타깃이다. 위치는 무시한 뒤 solve 결과의 torso 위치로 되돌려
+  붙인다. `--keypoint head` 면 예전처럼 head 기즈모다.
 - 버튼: `Sync IK to robot`(타깃 3개를 측정 자세 FK 로 리셋) / `Arm` / `Follow IK` / `STOP` / `Disarm`,
   체크박스 `Record`(CSV), 슬라이더 `slew_rad_s`(0.1~3.0)와 그룹별 kp/kd(어깨·팔꿈치·손목, 상한 벤더 ×1.5).
 - 패널: 제어 모드/트립, 로봇 모드·상태 Hz·지연·송신 수, 팔 14축 (IK−측정) 오차 max/mean, 손 잔차 mm, 게인·슬루,
@@ -600,8 +601,15 @@ z 가 0.859 → 0.856 → 0.852 → 0.844 → 0.836 → 0.823(9 s 간격, 가속
 ## VR 텔레옵 (sim) — `igris-vr-teleop-sim`
 
 Quest 앱이 발행하는 pose 스트림을 받아 sim_local 안의 IGRIS-C 가 그대로 따라 움직이게 하는 원커맨드다.
-위 두 도구(HMD ZMQ 추종 + 로봇 모니터)를 하나로 묶은 것이라 옵션은 스트림 주소 둘뿐이고, 나머지
-(엔드포인트, viser 포트, 슬루 1.0 rad/s, 허리 명령 on, 중력 정렬 on)는 sim_local 고정값이다.
+위 두 도구(HMD ZMQ 추종 + 로봇 모니터)를 하나로 묶은 것이라 옵션은 스트림 주소 둘(+아래 셋)뿐이고,
+나머지(엔드포인트, viser 포트, 슬루 1.0 rad/s, 벤더 soft 게인, 비명령 축 kp=kd=0, 중력 정렬 off)는
+sim_local 고정값이다.
+
+- `--mujoco` — 호스트 MuJoCo 창에 측정 로봇 + EE/타깃 프레임을 띄운다(아래 절).
+- `--waist` — 허리 3축을 IK 에 열고 명령까지 한다(`waist_mode="ik"`, `command_waist=True`). 스트림의
+  `head` **yaw 변화량**이 torso 목표가 되어 로봇이 상체를 돌린다. **기본은 잠금**(위 "sim 실측 3" 참고:
+  팔만 명령하면서 허리를 IK 에 열어 두면 ghost 와 실기가 어긋난다).
+- `--calibrate-countdown-s` — 재-Arm 뒤 몇 초 있다가 조작자 자세를 잡을지(기본 5, `0` = 즉시).
 
 ```bash
 cd ~/workspace/curobo && source .venv/bin/activate
@@ -614,23 +622,59 @@ igris-vr-teleop-sim --address 192.168.99.29 --port 5557
 2. DDS↔ZMQ 브리지: `igris/sim_local/start_dds_bridge.sh`. 상태가 안 오면 이 명령이 한 번 대신 띄우고
    5 s 더 기다린다(그래도 없으면 에러).
 3. Quest 앱이 `tcp://<Quest IP>:5557` 로 PUB 중. 스키마·프레임 규약은 "HMD ZMQ 스트림 추종" 절과
-   같다(pelvis 기준, 중력 정렬).
+   같다(pelvis 기준, 중력 정렬). 로봇 쪽에서는 **중력 정렬 보정을 하지 않는다** — 타깃을 로봇 골반 프레임
+   그대로 읽는 body-relative 방식이라 명령 경로에 IMU 가 없다(벤더 릴레이와 같음). walker 가 기울면 손도
+   같이 기운다. 2026-09-04 녹화에서 골반 tilt 10° 변동이 IK 손 타깃을 중앙값 8~11 mm·최대 35 mm 움직이고
+   있었다. IMU 는 `--mujoco` 창의 기울기 표시에만 쓴다.
 
 **흐름** — 어긋나면 그 자리에서 사유를 띄우고 멈춘다.
 
-1. `UpperBodyIK(neck_mode="fixed", third_keypoint="torso")` 빌드 + warmup(≈5 s).
+1. `UpperBodyIK(waist_mode="fixed", neck_mode="fixed", third_keypoint="torso")` 빌드 + warmup(≈5 s).
 2. 모니터 기동(viser `:8083` — 측정 로봇·IK ghost·타깃 기즈모), 상태 3 s 대기 → 없으면 브리지 → 5 s.
 3. 로봇 모드 확인: `HIGH_MOTION_STANDBY`(기립)와 `WALK_LOW` 만 통과. `JOINT_HOLD`/`LOW` 면 거절한다.
-4. VR 첫 프레임을 최대 10 s 기다린다. 첫 프레임의 손 타깃과 **측정 손 위치의 거리**를 찍는다
-   (캘리브레이션 감각용, 50 cm 넘으면 경고만 — 슬루 한계로 천천히 끌려간다).
+4. VR 첫 프레임을 최대 10 s 기다린다(seq 만 찍는다 — 프레임이 오는지만 본다).
 5. `sync_ik_to_robot()` → `arm()` → 기립 상태면 `ctl.sh mode lowwalk` 실행 후 `WALK_LOW` 를 5 s 기다림
-   → `follow()`.
-6. 루프: 프레임의 좌/우 손 + HMD 방향(= 허리 yaw/pitch/roll)을 타깃으로 넣고 IK 를 풀어 명령한다.
+   → **재-Arm** → `follow()`. 전환 직후 컨트롤러가 스스로 팔을 접기 때문이다(2026-09-05 실측 ~1 rad,
+   매번 다른 자세). 그 움직임이 멎을 때까지(0.5 s 동안 상체 전 축 < 0.005 rad, 최대 5 s) 기다렸다가
+   `sync_ik_to_robot()` → `arm()` 을 한 번 더 해서 홀드 명령을 **새 자세**로 다시 잡는다. 안 하면
+   컨트롤러의 `SlowStartModule`(현재 자세 근처 명령을 기다린다)과 우리 `tracking_error` 게이트(0.5 rad)가
+   같이 물려 팔이 세션 내내 안 움직인다. 로그 한 줄 `WALK_LOW entry moved the arms 1.02 rad max;
+   settled in 1.4 s -- re-arming at the new pose`, 요약 `entry_arm_delta_rad`(전환이 없었으면 `None`).
+6. **델타 캘리브레이션** — 재-Arm 뒤 `--calibrate-countdown-s`(기본 5 s) 동안 1 초마다 카운트다운을 찍고
+   (`calibration in 3 s -- stand like the robot: arms relaxed at your sides`), 그 사이 타깃은 계속
+   측정 자세에 붙여 둔다(로봇은 안 움직인다). 카운트다운이 끝난 **첫 프레임**의 조작자 자세를 그 순간의
+   로봇 FK 자세에 맞춰 0 점으로 잡고 `follow()` 한다. 흡수한 오프셋을 한 줄로 찍는다
+   (`calibrated: left offset 0.31 m / 62 deg, right 0.28 m / 58 deg, head yaw 12 deg`, 요약 `calibration`).
+   즉 **조작자 프레임을 로봇 프레임에 절대 정합할 필요가 없다** — 손은 캘리브레이션 이후의 **변화량**만
+   따라가고, 방향은 HMD yaw 로만 고정한다(머리 roll/pitch 는 버린다). `--calibrate-countdown-s 0` 이면
+   바로 다음 프레임에서 잡는다.
+7. 루프: 프레임의 **손 포즈 둘**만 타깃으로 넣고 IK 를 풀어 팔 14축을 명령한다. 허리는 IK 에서 잠겨 있고
+   로봇에서도 Arm 시점 자세 그대로 둔다(HMD 방향은 쓰지 않는다). 매 프레임 두 가지를 더 거친다.
+   - **점프 검사** — 직전에 **채택된** 프레임 대비 손이 0.10 m 또는 30° 넘게 튀면 트래킹 글리치로 보고
+     `stop("reference_jump")` 후 그 프레임을 **버린다**(IK 에 안 들어간다). 요약 `reference_jumps`.
+   - **리치 클램프** — 타깃이 어깨(P 프레임 `(-0.050, ±0.171, 0.332)`, 2026-09-04 MJCF 실측)에서
+     `REACH_M = 0.485 m` 보다 멀면 같은 방향으로 구면 위에 올려 놓는다. 팔을 쭉 편 길이가 0.4865 m,
+     기본 자세가 0.4842 m 라 그 사이 값이다 — 더 작게 잡으면(0.46 을 시도했다) 조작자가 움직이기도 전에
+     매 프레임 손을 2.4 cm 씩 당긴다. 요약 `reach_clamped`(둘 중 하나라도 걸린 프레임 수).
+
+**벤더 구조, 벤더 게인은 아님** — 벤더 마스터암 릴레이(`igris_c_masterarm_node.cpp`)처럼 **팔 14축만** 명령하고
+허리는 IK 에서도 잠그고 명령도 하지 않는다(`command_waist=False`). 릴레이의 게인(`softKpKd` 어깨 kp 10/kd 0.05,
+나머지 축 kp=kd=0)은 **쓰지 않는다**: 그 값은 실기 감속기 마찰과 실기 컨트롤러에 기댄 것이라 MuJoCo 에서는
+허리가 풀린다 — 2026-09-04 실측에서 kp=kd=0 허리가 −71° 로 접히며 로봇이 뒤집혔다. 그래서 팔은 sim 에서 검증된
+`ARM_GAIN_INIT`, 비명령 축은 Arm 스냅샷 + 벤더 홀드 게인으로 둔다. soft 프로파일은 `ControlConfig(arm_gains=
+VENDOR_SOFT_ARM_GAINS, hold_untracked=False)` 로 남아 있고 실기 검증용이다.
+
+**MuJoCo 창(`--mujoco`)** — viser 는 그대로 두고 호스트에 MuJoCo 창을 하나 더 띄운다. 로봇은 상태
+스트림의 측정 관절값으로만 움직이고(운동학만, 물리 없음), 몸체는 밝게·손은 어둡게 다시 칠한다.
+골반 기울기는 IMU 에서 읽고, 매 프레임 발이 바닥(z=0)에 닿도록 base 를 내려놓는다 — `WALK_LOW` 에서는
+무릎이 굽어서 고정 높이로 두면 로봇이 떠 보인다. 오도메트리가 없으니 base x/y 는 0 고정, 제자리에 선다.
+가는 RGB 축이 **측정 EE**(`wrist_connector`), 굵은 RGB 축이 **VR 손 타깃**이다.
+venv 에 `mujoco`+`glfw` 가 있어야 한다(`sim` extra). 창을 닫아도 텔레옵은 계속 돈다 — 그리기만 멈춘다.
 
 **상태 줄** — 2 s 마다 한 줄.
 
 ```
-vr=46 (15.1 Hz) seq=107 | hand=2.3 mm | collision_free=True | FOLLOWING/trip=none | arm=0.005 waist=0.000 rad | tilt=0.0/-0.0° | robot=ROBOT_STATE_WALK_LOW sent=154
+vr=46 (15.1 Hz) seq=107 | hand=2.3 mm | collision_free=True | FOLLOWING/trip=none | arm=0.005 waist=-- rad | tilt=0.0/-0.0° | robot=ROBOT_STATE_WALK_LOW sent=154
 ```
 
 `vr` 누적 수신 프레임 수와 **최근 구간(2 s) 수신 Hz**(홀드 중에는 0 Hz, 재개하면 스트림 Hz 그대로),
@@ -643,6 +687,30 @@ pitch/roll, `robot`/`sent` 로봇 모드와 누적 송신 수. **수신 Hz 가 3
 **끊김** — VR 프레임이 **1.0 s** 이상 안 오면 `stop()`(팔 목표를 마지막 명령값에서 동결, 송신은 계속)으로
 내려가고, 프레임이 다시 들어오면 `follow()` 로 복귀한다(둘 다 로그 한 줄). 요약의 `holds`/`resumes` 가
 그 횟수다. **퍼블리셔를 껐다 켜서 seq 가 1 부터 다시 시작해도 그대로 재개한다**(요약 `stream_resets`).
+
+**점프 → 홀드 → 복귀(divergence latch)** — 점프는 한 프레임짜리 글리치가 아니라 **상태**다. 컨트롤러가
+트래킹을 놓쳤다가 30 cm 떨어진 곳에서 다시 잡히면 그 자리에 계속 머문다. 그래서 점프를 만나면 홀드로
+내려간 뒤 **그 상태를 걸어 잠그고**(점프 검사의 기억은 지운다) 들어오는 모든 프레임을 매핑·클램프해서
+측정 손과의 거리만 잰다 — 시작 게이트(0.15 m·45°) 안에 들어오는 첫 프레임이 새 기준이 되면서
+`reference back near the robot: FOLLOWING again` 으로 재개한다(요약 `refollows`). 막혀 있는 동안은
+2 초마다 `waiting for hands near the robot's: ...` 한 줄. **조작자가 할 일은 손을 로봇 손 근처로
+가져오는 것뿐이다.** (2026-09-07 이전에는 점프 프레임을 버리기만 해서 기억이 갱신되지 않았고, 한 번
+놓치면 세션이 끝날 때까지 팔이 얼어붙었다.)
+
+**트립 복귀** — 안전 게이트(`ik_residual`/`ik_collision`/`tracking_error`/`state_timeout`)로
+홀드에 떨어지면, 그 조건이 모두 풀린 첫 프레임에 자동으로 `follow()` 로 돌아간다(로그 `trip <사유> cleared:
+FOLLOWING again (#n)`, 요약 `refollows`). 판정은 게이트와 같은 값 — IK 충돌 없음, 손 잔차 ≤ 5 cm,
+팔 (IK−측정) 오차 < 0.5 rad, 상태 나이 < 0.3 s — **에 시작 게이트가 하나 더 붙는다**: 매핑·클램프까지
+끝낸 타깃이 측정 손에서 0.15 m·45° 안에 있어야 한다. 조작자가 로봇에서 멀어진 채로 복귀해 긴 슬루가
+무인으로 나가는 것을 막는다. 막혀 있는 동안 2 초마다 한 줄 `waiting for hands near the robot's: left
+0.32 m / 38 deg, right 0.05 m / 12 deg`. 끊김 홀드(`manual`)와 `reference_jump` 는 각각 위의 프레임 재개·복귀 경로가 처리한다 — 여기서는
+손대지 않는다. 그리고 이 판정은 **버려진 프레임 이후의 낡은 solve 로는 하지 않는다**(그 짝이
+2026-09-07 의 재추종 채터링 원인이었다).
+트립 사유는 바뀔 때마다 요약 `trips` 에 그대로 남는다.
+
+점프 검사 · 시작 게이트 · 리치 클램프의 아이디어는 ROBOTIS `cyclo_control`(Apache-2.0) 에서 가져왔다 —
+`reference_checker_node.cpp`, `vr_controller_node.cpp` 의 startup arming, `arm_retargeting.py` 의
+`_project_wrist_to_forearm_length`. 코드는 우리 numpy 구현(`igris_ik/realtime/retarget.py`)이다.
 
 **종료** — Ctrl-C 하면 `stop()` → 요약(수신 프레임·드롭·손 잔차 p50/p95·트립 목록·지속 시간) → 소켓 정리.
 **Disarm 하지 않는다**: 브리지 워치독이 마지막 명령을 계속 재발행하므로 로봇은 그 자세를 홀드한다.
@@ -662,11 +730,47 @@ igris-vr-zmq-fake-publisher ~/workspace/Project_Humanoid/igris/sim_local/box_pic
 igris-vr-teleop-sim --address 127.0.0.1 --port 5557
 ```
 
+### 테스트 궤적 — `igris-vr-test-trajectory`
+
+헤드셋도 녹화도 없이 **같은 궤적을 반복** 하고 싶을 때 쓰는 가짜 퍼블리셔다. 키프레임을 관절공간으로 잡고
+그 FK 손·머리 포즈를 HMD 스키마로 내보내므로 모든 타깃이 정의상 도달 가능하다. 시작 자세 q0 는
+`--state-endpoint`(기본 `tcp://172.17.0.2:5560`)에서 3 s 동안 읽은 **측정값**이고, 안 오면 기본 자세로 떨어진다.
+
+| 구간 | 자세 |
+|---|---|
+| K1 | 양팔 앞으로 나란히 (shoulder pitch −1.45 rad, 팔꿈치 −0.10 rad) |
+| K2 | 팔은 그대로, 허리를 로봇 **오른쪽으로 60°** (`--waist-yaw-deg`, 양수 = 오른쪽) |
+| K3 | 허리는 그대로, 팔만 q0 로 내림 |
+| K4 | 다시 K2 (팔 나란히 + 허리 오른쪽) |
+| K5 | q0 복귀 |
+
+각 구간은 smoothstep 3 s 이동(`--transition-s`) + 2 s 홀드(`--hold-s`), 총 ≈25 s. 끝나면 마지막 프레임을
+`--tail-s`(3 s) 더 내보내고 종료한다.
+
+```bash
+# 터미널 1: 시작 파일이 생길 때까지 q0 프레임만 내보내며 대기
+igris-vr-test-trajectory --start-file /tmp/traj.go
+
+# 터미널 2: 허리까지 열고 받는다
+igris-vr-teleop-sim --address 127.0.0.1 --port 5557 --waist
+
+# 터미널 2 가 FOLLOWING 을 찍은 뒤, 터미널 3 에서 한 번
+touch /tmp/traj.go
+```
+
+대기하는 동안에는 고정 q0 가 아니라 **매 프레임 측정 자세의 FK** 를 내보낸다 — 텔레옵의 IK 타깃이 로봇을
+그대로 따라가므로 그 사이 컨트롤러가 팔을 움직여도(WALK_LOW 진입) 타깃이 어긋나지 않는다. 궤적은
+**트리거 순간의 측정 자세**에서 만들고, 트리거 뒤 `computing N frames ...`(FK 몇 초) → `playing ...` 순으로
+찍힌다. 그래서 touch 는 **텔레옵이 FOLLOWING 을 찍은 뒤에** 한다.
+
+`--start-file` 없이 쓰면 q0 를 1 s 흘린 뒤 바로 재생한다. 진행은 `t=3.0 s  K1 arms forward` 처럼 키프레임마다
+한 줄씩 찍힌다.
+
 **좌우가 뒤집혀 보일 때.** 먼저 로봇 없이 스트림만 본다:
 `python tools/zmq_probe.py --address <ip> --port <port> --seconds 5 --save probe.jsonl` — 양손을 내리고 서 있으면
 JSON `left` 가 로봇의 +y(왼쪽)에 있어야 한다. −y 에 있으면 퍼블리셔가 물리 오른손을 `left` 로 보내는
-것(교차)이고, 퍼블리셔가 라벨을 고칠 때까지 `igris-vr-teleop-sim ... --hand-mapping swap` 으로 쓴다.
-위치는 맞는데 방향만 뒤틀리면 라벨이 아니라 퍼블리셔의 축 변환(Unity y-up → z-up) 문제다.
+것(교차)이고, 이건 퍼블리셔가 라벨을 고쳐야 한다. 그 밖에 방향이 뒤틀리면
+퍼블리셔의 축 변환(Unity y-up → z-up) 문제다.
 
 ## Optional MuJoCo model
 

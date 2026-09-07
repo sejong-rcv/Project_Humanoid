@@ -184,8 +184,8 @@ class UpperBodyIK:
         self.model = RobotModel(config)
         self.joint_map = ActiveJointMap.from_names(self.model.active_joint_names)
         criteria = {
-            "l_hand_root": ToolPoseCriteria(terminal_pose_axes_weight_factor=list(config.hand_axes_weight)),
-            "r_hand_root": ToolPoseCriteria(terminal_pose_axes_weight_factor=list(config.hand_axes_weight)),
+            "l_wrist_connector": ToolPoseCriteria(terminal_pose_axes_weight_factor=list(config.hand_axes_weight)),
+            "r_wrist_connector": ToolPoseCriteria(terminal_pose_axes_weight_factor=list(config.hand_axes_weight)),
             "head": ToolPoseCriteria(terminal_pose_axes_weight_factor=list(config.head_axes_weight)),
             "torso": ToolPoseCriteria(terminal_pose_axes_weight_factor=list(config.torso_axes_weight)),
         }
@@ -232,7 +232,7 @@ class UpperBodyIK:
         self._prev_solution = None      # torch (1, dof)
         self._prev_velocity = None      # torch (1, dof) or None
         self._local_failures = 0
-        self._tool_order = ["l_hand_root", "r_hand_root", "head", "torso"]
+        self._tool_order = ["l_wrist_connector", "r_wrist_connector", "head", "torso"]
         # A locked neck (every third_keypoint="torso" config included) asks for the whole
         # orientation, so the diagnostic has to score roll too; with the neck free only the
         # forward axis is a goal.
@@ -258,8 +258,8 @@ class UpperBodyIK:
             q_active = self.joint_map.sdk_to_active(_configuration(q_sdk).q_sdk)
             poses = self.model.forward(q_active)
         return UpperBodyTargets(
-            left=Pose(*poses["l_hand_root"]),
-            right=Pose(*poses["r_hand_root"]),
+            left=Pose(*poses["l_wrist_connector"]),
+            right=Pose(*poses["r_wrist_connector"]),
             head=Pose(*poses["head"]),
             torso=Pose(*poses["torso"]),
         )
@@ -321,7 +321,7 @@ class UpperBodyIK:
                 half = targets.torso_yaw / 2.0
                 torso_pose = Pose(torso_now[0], [math.cos(half), 0.0, 0.0, math.sin(half)])
         return GoalToolPose.from_poses(
-            {"l_hand_root": cu(targets.left), "r_hand_root": cu(targets.right), "head": cu(head_pose), "torso": cu(torso_pose)},
+            {"l_wrist_connector": cu(targets.left), "r_wrist_connector": cu(targets.right), "head": cu(head_pose), "torso": cu(torso_pose)},
             ordered_tool_frames=self._tool_order,
         )
 
@@ -371,10 +371,10 @@ class UpperBodyIK:
             q_out = self.joint_map.active_to_sdk(q_active, configuration.q_sdk)
 
             poses = self.model.forward(q_active)
-            left_p = float(np.linalg.norm(poses["l_hand_root"][0] - targets.left.position))
-            right_p = float(np.linalg.norm(poses["r_hand_root"][0] - targets.right.position))
-            left_o = _orientation_error(poses["l_hand_root"][1], targets.left.wxyz)
-            right_o = _orientation_error(poses["r_hand_root"][1], targets.right.wxyz)
+            left_p = float(np.linalg.norm(poses["l_wrist_connector"][0] - targets.left.position))
+            right_p = float(np.linalg.norm(poses["r_wrist_connector"][0] - targets.right.position))
+            left_o = _orientation_error(poses["l_wrist_connector"][1], targets.left.wxyz)
+            right_o = _orientation_error(poses["r_wrist_connector"][1], targets.right.wxyz)
             frame, third = self._third_goal(targets)
             head_o = self._head_error(poses[frame][1], third.wxyz)
 

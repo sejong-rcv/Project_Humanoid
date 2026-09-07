@@ -215,7 +215,7 @@ class RobotMonitorTest(unittest.TestCase):
             monitor.arm()
             # turn the torso gizmo 30 deg about pelvis z: with the neck locked that is a waist
             # yaw goal. The position handed in is deliberately wrong -- only the orientation is
-            # a target, and the gizmo is put back on the solved chest.
+            # a target, and the gizmo is put back on the solved torso origin.
             measured = RobotConfiguration.from_sdk(robot.snapshot().q)
             targets = self.ik.forward(measured)
             self.assertEqual(monitor._third_keypoint, "torso")
@@ -227,7 +227,7 @@ class RobotMonitorTest(unittest.TestCase):
             result = monitor.set_hand_targets(None, None, turned)
             np.testing.assert_allclose(
                 monitor.third.position,
-                self.ik.forward(result.configuration).torso.position + [0.0, 0.0, 0.30],
+                self.ik.forward(result.configuration).torso.position,
                 atol=1e-6,
             )
             # the older keyword still names the same gizmo and lands in the same place
@@ -326,6 +326,40 @@ class RobotMonitorTest(unittest.TestCase):
         finally:
             monitor.close()
             robot.stop()
+
+    def test_the_igris_frame_stands_the_robot_on_the_grid(self) -> None:
+        """The /igris frame carries the measured pelvis height, not a fixed 0.89064."""
+        from igris_ik.assets import load_default_pose
+        from igris_ik.constants import URDF_JOINT_NAMES
+        from igris_ik.gui.robot_monitor import RobotMonitor
+        from igris_ik.realtime.robot_control import ControlConfig
+
+        monitor = RobotMonitor(
+            self.ik,
+            f"tcp://127.0.0.1:{_free_port()}",
+            f"tcp://127.0.0.1:{_free_port()}",
+            port=0,
+            control=ControlConfig(),
+            log_dir=Path(tempfile.mkdtemp(prefix="igris_monitor_test_")),
+        )
+        try:
+            default = load_default_pose().q_sdk
+            # deeper than the (already crouched) default stance: hip back, knee up, ankle with it
+            crouched = default.copy()
+            for side in ("l", "r"):
+                for joint, delta in (("hip", -0.4), ("knee", 0.8), ("ankle", -0.4)):
+                    crouched[URDF_JOINT_NAMES.index(f"{side}_{joint}_pitch")] += delta
+            heights = []
+            for q_sdk in (default, crouched):
+                monitor._render(
+                    (q_sdk, monitor._ik_configuration, monitor.snapshot(), (1.0, 0.0, 0.0, 0.0))
+                )
+                heights.append(float(np.asarray(monitor.base.position)[2]))
+            # the measured legs decide the height, not the old fixed 0.89064
+            self.assertNotAlmostEqual(heights[0], 0.89064, places=3)
+            self.assertLess(heights[1] + 0.1, heights[0])
+        finally:
+            monitor.close()
 
     def test_arm_refuses_a_stale_or_missing_state(self) -> None:
         from igris_ik.gui.robot_monitor import RobotMonitor

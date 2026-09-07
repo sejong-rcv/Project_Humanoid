@@ -9,7 +9,7 @@ from tests.cuda import CUDA_AVAILABLE
 
 class WorkspaceTest(unittest.TestCase):
     def test_reach_shell_matches_the_shoulder_to_hand_chain(self) -> None:
-        # 0.52 m is the shoulder-to-hand_root chain length (about 0.514 m) plus a margin.
+        # 0.52 m is the shoulder-to-wrist_connector chain length (about 0.49 m) plus a margin.
         for side, config in FixedWaistWorkspace.igris_default().sides.items():
             with self.subTest(side=side):
                 self.assertAlmostEqual(config.max_radius_m, 0.52)
