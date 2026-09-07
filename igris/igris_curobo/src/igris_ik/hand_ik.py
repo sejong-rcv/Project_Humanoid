@@ -71,7 +71,10 @@ class HandIKConfig:
     # residual (see HandIK.solve).
     max_position_error_m: float = 0.008
     max_orientation_error_rad: float = 0.08
-    rest_weight: float = 5.0
+    # 1.0, not UpperBodyIK's 5.0: the local solver below runs lbfgs_ik.yml (pose weights
+    # 10000/500), where a rest term of 5.0 still pulled poses far from the default posture
+    # off target by up to 5 mm; 1.0 measured <= 1 mm and 0.5 measured 0 mm.
+    rest_weight: float = 1.0
     null_space_weight: Mapping[str, float] = field(
         default_factory=lambda: _frozen({"arm": 0.08, "waist_yaw": 1.0, "waist_pitch": 1.0})
     )
@@ -79,6 +82,12 @@ class HandIKConfig:
     # fixed_transforms; above it the model is relocked and the warm start dropped.
     lock_tolerance_rad: float = 1e-4
     control_dt_s: float = 1.0 / 90.0
+    # Velocity-bound the local solver at control_dt_s * velocity_limit_rad_s (~0.044 rad per
+    # arm joint per solve). Off by default: one solve then converges fully, which is what the
+    # palm/grasp/planner callers assume when they step a goal by centimetres per call --
+    # bounded, a 3 cm step left 12-24 mm on the table. UpperBodyIK keeps its bound for
+    # streaming teleop.
+    velocity_bounded_local: bool = False
     velocity_limit_rad_s: Mapping[str, float] = field(
         default_factory=lambda: _frozen({"arm": 4.0, "waist": 1.5})
     )
@@ -209,10 +218,15 @@ class HandIK:
             use_lm_seed=True,
             exit_early=False,
         )
+        # lbfgs_ik.yml, not lbfgs_retarget_ik.yml: the retarget config weighs the pose goal
+        # 1000/100 against the global config's 10000/500, so its rest term outweighed tens of mm
+        # of hand error once the arm left the default posture (26-40 mm on the grasp alignment
+        # path, against 1-12 mm for the global solver). With lbfgs_ik.yml every step measured
+        # <= 1 mm at the same 9.1/9.7 ms p50/p95.
         self._local = self.model.make_ik_solver(
             num_seeds=1,
-            optimizer_configs=[_optimizer_config("lbfgs_retarget_ik.yml", config.rest_weight)],
-            optimization_dt=config.control_dt_s,
+            optimizer_configs=[_optimizer_config("lbfgs_ik.yml", config.rest_weight)],
+            optimization_dt=config.control_dt_s if config.velocity_bounded_local else None,
             override_optimizer_num_iters={"lbfgs": config.local_num_iters},
             velocity_regularization_weight=None,
             use_lm_seed=False,

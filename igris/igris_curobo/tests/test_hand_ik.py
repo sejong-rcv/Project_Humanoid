@@ -39,6 +39,20 @@ class BimanualIKTest(unittest.TestCase):
         np.testing.assert_array_equal(r.q_sdk[FIXED_SDK_INDICES], self.q0.q_sdk[FIXED_SDK_INDICES])
         self.assertLess(r.diagnostics.max_position_error_m, 0.008)
 
+    def test_one_local_solve_converges_on_a_three_centimetre_step(self):
+        # The local solver runs lbfgs_ik.yml unbounded (velocity_bounded_local off), so one call
+        # reaches the target -- what the palm/grasp/planner callers assume when they step a goal by
+        # centimetres per solve. Bounded, or on lbfgs_retarget_ik.yml, this leaves 12-24 mm.
+        q = self.q0.q_sdk.copy()
+        q[[18, 25]] = -math.pi / 3   # elbows bent; the default pose has the arms nearly extended
+        seed = RobotConfiguration.from_sdk(q)
+        hands = self.ik.forward(seed)
+        self.ik.solve(seed, hands.left, hands.right)   # global; the call below is the local solver
+        step = [0.0, 0.03, 0.0]   # the lateral object step the grasp-lock profiles drive
+        r = self.ik.solve(seed, hands.left.translated(step), hands.right.translated(step))
+        self.assertTrue(r.success, r.reasons)
+        self.assertLess(r.diagnostics.max_position_error_m, 0.002)   # measured 0.0001
+
     def test_unreachable_reports_position_residual(self):
         hands = self.ik.forward(self.q0)
         r = self.ik.solve(self.q0, hands.left.translated([5.0, 0, 0]), hands.right)

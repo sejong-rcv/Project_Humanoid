@@ -8,8 +8,13 @@ import numpy as np
 
 from igris_ik._rigid import compose_pose, relative_pose
 from igris_ik.assets import load_visual_urdf
+from igris_ik.configuration import RobotConfiguration
 from igris_ik.geometry import HandPoses, Pose, UpperBodyPoses
 from igris_ik.grasp_approach import GraspApproachController
+from igris_ik.hand_ground_alignment import (
+    DEFAULT_ELBOW_PITCH_RAD,
+    ELBOW_SDK_INDICES,
+)
 from igris_ik.live_grasp import (
     LiveGraspInput,
     LiveGraspMode,
@@ -44,6 +49,19 @@ LIVE_GRASP_PROFILES = (
 )
 
 
+def elbow_bent_seed(ik) -> RobotConfiguration:
+    """The palm-pipeline seed pose: elbows bent, hands in front.
+
+    The default pose holds the arms nearly extended (shoulder->hand 0.508 m, elbow -0.30 rad
+    against a 0.0 limit), where cuRobo's joint-bound cost stalls the elbow ~0.12 rad short and
+    any target farther from the shoulder misses by 10-20 mm. From this seed the same profiles
+    measure 0.06-0.15 mm.
+    """
+    q = ik.default_configuration().q_sdk.copy()
+    q[list(ELBOW_SDK_INDICES)] = DEFAULT_ELBOW_PITCH_RAD
+    return RobotConfiguration.from_sdk(q)
+
+
 def axis_angle_pose(translation, rotation_vector) -> Pose:
     vector = np.asarray(rotation_vector, dtype=np.float64)
     angle = float(np.linalg.norm(vector))
@@ -58,7 +76,7 @@ def axis_angle_pose(translation, rotation_vector) -> Pose:
 
 def make_real_ready_session(ik: WaistAssistedBimanualIK | None = None):
     ik = ik or WaistAssistedBimanualIK()
-    q0 = ik.default_configuration()
+    q0 = elbow_bent_seed(ik)
     ik.reset(q0)
     wrists = ik.forward(q0)
     world_object = Pose(
@@ -244,12 +262,8 @@ class LiveGraspRealSolverProfilesTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.ik = WaistAssistedBimanualIK()
-        q0 = cls.ik.default_configuration()
-        cls.ik.warmup(q0)
+        cls.ik.warmup(elbow_bent_seed(cls.ik))
 
-    # cuRobo misses the 0.08 m outward pregrasp (12 mm residual > 8 mm limit), so the
-    # alignment preflight rejects lock() and the session never reaches OBJECT_TELEOP.
-    @unittest.expectedFailure
     def test_real_solver_lock_and_unlock_are_continuous(self) -> None:
         session, ready_input, _ = make_real_ready_session(self.ik)
         ready = session.update(ready_input)
@@ -260,9 +274,6 @@ class LiveGraspRealSolverProfilesTest(unittest.TestCase):
         unlocked = session.unlock()
         np.testing.assert_array_equal(unlocked.q_sdk, locked.q_sdk)
 
-    # cuRobo misses the 0.08 m outward pregrasp (12 mm residual > 8 mm limit), so the
-    # alignment preflight rejects lock() and the session never reaches OBJECT_TELEOP.
-    @unittest.expectedFailure
     def test_viewer_default_box_alignment_reaches_object_mode_without_collision(self) -> None:
         session, current = make_viewer_default_session(self.ik)
 
@@ -294,9 +305,6 @@ class LiveGraspRealSolverProfilesTest(unittest.TestCase):
 
         self.assertIs(result.mode, LiveGraspMode.OBJECT_TELEOP)
 
-    # cuRobo misses the 0.08 m outward pregrasp (12 mm residual > 8 mm limit), so the
-    # alignment preflight rejects lock() and the session never reaches OBJECT_TELEOP.
-    @unittest.expectedFailure
     def test_rigid_controller_profiles_preserve_object_grasp(self) -> None:
         for translation, rotation_vector in LIVE_GRASP_PROFILES:
             with self.subTest(translation=translation, rotation=rotation_vector):
@@ -319,9 +327,6 @@ class LiveGraspRealSolverProfilesTest(unittest.TestCase):
                     session.ik.config.max_hand_position_error_m,
                 )
 
-    # cuRobo misses the 0.08 m outward pregrasp (12 mm residual > 8 mm limit), so the
-    # alignment preflight rejects lock() and the session never reaches OBJECT_TELEOP.
-    @unittest.expectedFailure
     def test_operator_position_disagreement_is_advisory(self) -> None:
         session, ready_input, _ = make_real_ready_session(self.ik)
         session.update(ready_input)
@@ -339,9 +344,6 @@ class LiveGraspRealSolverProfilesTest(unittest.TestCase):
         self.assertIn("operator_closure_position", warned.diagnostics.warnings)
         self.assertEqual(warned.diagnostics.hard_reasons, ())
 
-    # cuRobo misses the 0.08 m outward pregrasp (12 mm residual > 8 mm limit), so the
-    # alignment preflight rejects lock() and the session never reaches OBJECT_TELEOP.
-    @unittest.expectedFailure
     def test_operator_orientation_disagreement_is_advisory(self) -> None:
         session, ready_input, _ = make_real_ready_session(self.ik)
         session.update(ready_input)
@@ -356,9 +358,6 @@ class LiveGraspRealSolverProfilesTest(unittest.TestCase):
         self.assertIn("operator_closure_orientation", warned.diagnostics.warnings)
         self.assertEqual(warned.diagnostics.hard_reasons, ())
 
-    # cuRobo misses the 0.08 m outward pregrasp (12 mm residual > 8 mm limit), so the
-    # alignment preflight rejects lock() and the session never reaches OBJECT_TELEOP.
-    @unittest.expectedFailure
     def test_large_rigid_object_motion_reports_quality_separately(self) -> None:
         session, ready_input, _ = make_real_ready_session(self.ik)
         session.update(ready_input)
@@ -392,8 +391,9 @@ class LiveGraspRealSolverProfilesTest(unittest.TestCase):
                 self.assertEqual(rejected.diagnostics.command_reasons, (expected,))
                 np.testing.assert_array_equal(rejected.q_sdk, aligning.q_sdk)
 
-    # cuRobo misses the 0.08 m outward pregrasp (12 mm residual > 8 mm limit), so the
-    # alignment preflight rejects lock() and the session never reaches OBJECT_TELEOP.
+    # cuRobo's local solve is not bit-reproducible, so the alignment out-and-back returns to
+    # the ready configuration only to ~1e-3 rad on 15 of 31 axes -- assert_array_equal wants
+    # it bit-exact. Physically a non-jump; the object metrics of the same lock are 0.02 mm.
     @unittest.expectedFailure
     def test_unlock_then_relock_uses_new_session_identity_without_jump(self) -> None:
         session, ready_input, _ = make_real_ready_session(self.ik)

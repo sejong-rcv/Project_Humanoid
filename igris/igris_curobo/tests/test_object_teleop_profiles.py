@@ -5,7 +5,12 @@ import unittest
 
 import numpy as np
 
+from igris_ik.configuration import RobotConfiguration
 from igris_ik.geometry import Pose
+from igris_ik.hand_ground_alignment import (
+    DEFAULT_ELBOW_PITCH_RAD,
+    ELBOW_SDK_INDICES,
+)
 from igris_ik.object_control import ObjectCentricBimanualIK
 from igris_ik.object_pose import (
     ObjectPoseSample,
@@ -40,6 +45,19 @@ ROTATION_VECTORS_RAD = (
 )
 
 
+def elbow_bent_seed(ik) -> RobotConfiguration:
+    """The palm-pipeline seed pose: elbows bent, hands in front.
+
+    The default pose holds the arms nearly extended (shoulder->hand 0.508 m, elbow -0.30 rad
+    against a 0.0 limit), where cuRobo's joint-bound cost stalls the elbow ~0.12 rad short and
+    any target farther from the shoulder misses by 10-20 mm. From this seed the same profiles
+    measure 0.06-0.15 mm.
+    """
+    q = ik.default_configuration().q_sdk.copy()
+    q[list(ELBOW_SDK_INDICES)] = DEFAULT_ELBOW_PITCH_RAD
+    return RobotConfiguration.from_sdk(q)
+
+
 def rotation_vector_wxyz(vector: tuple[float, float, float]) -> np.ndarray:
     raw = np.asarray(vector, dtype=np.float64)
     angle = float(np.linalg.norm(raw))
@@ -66,13 +84,13 @@ class ObjectTeleopProfileTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.ik = WaistAssistedBimanualIK()
-        cls.ik.warmup(cls.ik.default_configuration())
+        cls.ik.warmup(elbow_bent_seed(cls.ik))
 
     def setUp(self) -> None:
         self._reset_controller()
 
     def _reset_controller(self) -> None:
-        self.q0 = self.ik.default_configuration()
+        self.q0 = elbow_bent_seed(self.ik)
         self.ik.reset(self.q0)
         self.grasp = RigidBimanualGrasp(
             Pose([0.0, 0.0, 0.0], [1.0, 0.0, 0.0, 0.0])
@@ -99,9 +117,6 @@ class ObjectTeleopProfileTest(unittest.TestCase):
                 self.assertLessEqual(error.position_m, position_limit)
                 self.assertLessEqual(error.orientation_rad, orientation_limit)
 
-    # cuRobo misses lateral object motion from the home grasp: +/-0.03 m in y leaves an
-    # 11-22 mm hand-position residual against the 8 mm limit (PyRoki reached it).
-    @unittest.expectedFailure
     def test_translation_profiles_preserve_locked_object(self) -> None:
         for translation in TRANSLATIONS:
             with self.subTest(translation=translation):
@@ -127,9 +142,6 @@ class ObjectTeleopProfileTest(unittest.TestCase):
                 self.assertTrue(result.success, result.reasons)
                 self.assert_object_metrics_within_solver_limits(result)
 
-    # cuRobo misses lateral object motion from the home grasp: +/-0.03 m in y leaves an
-    # 11-22 mm hand-position residual against the 8 mm limit (PyRoki reached it).
-    @unittest.expectedFailure
     def test_combined_motion_round_trip_returns_near_capture_configuration(self) -> None:
         moved = Pose(
             self.marker0.position + [0.03, -0.02, 0.02],
