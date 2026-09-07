@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "igris-ik"
-version = "0.4.0"
+version = "0.5.0"
 description = "cuRobo-backed upper-body inverse kinematics for the IGRIS-C humanoid"
 readme = "README.md"
 requires-python = ">=3.10"

@@ -813,6 +813,182 @@ JSON `left` 가 로봇의 +y(왼쪽)에 있어야 한다. −y 에 있으면 퍼
 것(교차)이고, 이건 퍼블리셔가 라벨을 고쳐야 한다. 그 밖에 방향이 뒤틀리면
 퍼블리셔의 축 변환(Unity y-up → z-up) 문제다.
 
+## 손 기준 솔버 계열 (`HandIK`)
+
+`UpperBodyIK` 가 항상 허리 3 + 팔 14(+목 2)를 `wrist_connector` 두 개와 세 번째 keypoint 로
+푸는 반면, `HandIK` 계열은 `JOINT_SETS` 가 지정한 관절 부분집합만 `l/r_hand_root` 두 개에
+맞춘다. hand_root 는 **좌우 거울 규약**(palm 법선 +X, 손가락 +Z, palm center = hand_root +Z
+0.125 m) 위에 정의된 프레임이고, 아래 palm·접촉·grasp 파이프라인 전부가 이 규약을 쓴다.
+기존 `UpperBodyIK` 는 `wrist_connector` 그대로다 — 스트리밍 텔레옵 경로는 바뀌지 않았다.
+
+| 클래스 | 활성 관절 (`joint_set`) | 목표 | 툴 프레임 |
+| --- | --- | --- | --- |
+| `BimanualIK` = `RealtimeBimanualIK` | 팔 14 (`arms`) | 양손 6D | `hand_root` |
+| `WristOrientationIK` | 손목 6 (`wrists`) | 방향만 (`position_axes_weight=(0,0,0)`) | `hand_root` |
+| `WristAxisAlignmentIK` | 손목 6 (`wrists`) | 방향, base +Z 둘레 자유 (`rotation_axes_weight=(1,1,0)`) | `hand_root` |
+| `WaistAssistedBimanualIK` | 팔 14 + `waist_yaw`(+`waist_pitch`) | 양손 6D + 선택적 palm-facing | `hand_root` |
+| `UpperBodyIK` (기존, 불변) | 허리 3 + 팔 14 (+목 2) | 양손 6D + torso/head | `wrist_connector` |
+
+### `HandIKConfig` 기본값이 `IKConfig` 와 다른 이유
+
+- `rest_weight = 1.0`(`IKConfig` 는 5.0). 로컬 솔버가 `lbfgs_ik.yml`(pose 가중 10000/500,
+  전역 솔버와 같은 값)로 도는데, 리타깃 yml 의 1000/100 에서는 rest 항이 파지 자세의 팔을
+  기본 자세 쪽으로 수십 mm 끌어당겼다. 가중 5.0 은 같은 로컬 솔버에서도 최대 5 mm 를 남겼고,
+  1.0 은 ≤ 1 mm, 0.5 는 0 mm 였다.
+- `velocity_bounded_local = False`. `solve()` 한 번이 끝까지 수렴한다(3 cm 스텝에서 잔차
+  0.06~0.15 mm, p50 9.1 ms / p95 9.7 ms). 속도 bound 를 켜면 같은 3 cm 스텝이 12~24 mm 를
+  남기는데, palm·grasp·플래너 호출자는 목표를 cm 단위로 옮기며 한 번에 수렴하기를 기대한다.
+  `UpperBodyIK` 는 스트리밍 텔레옵용이라 자기 bound 를 유지한다.
+
+### 잠긴 관절은 시드를 따른다 (재잠금 비용)
+
+비활성 관절은 시드 값에 고정된다. `solve()` 직전 시드의 잠긴 관절이 현재 잠금값과
+`lock_tolerance_rad`(기본 1e-4)보다 크게 다르면 cuRobo kinematics 를 재생성해 다시 잠근다
+(약 0.3 s). 재잠금은 warm start 를 버리므로 **다음 solve 는 전역 solve** 가 된다. 손목-only
+솔버(팔꿈치 시드 −60°)와 측정 자세 기반 프리뷰가 이걸 요구한다. 로봇이 서 있는 프리뷰에서는
+사실상 1회다. FK(`forward`)는 31축 전부 활성인 별도 kinematics 로 계산하므로 어떤 q 에도
+정확하고 재잠금과 무관하다.
+
+### 회전 축 가중치는 base 프레임이다
+
+`rotation_axes_weight` 는 `q_cur·q_goal⁻¹` 의 벡터부에 곱해진다. 즉 **base(pelvis) 프레임
+축**이지 목표 프레임 축이 아니다. `WristAxisAlignmentIK` 의 `(1, 1, 0)` 은 base +Z 둘레
+회전을 자유롭게 두는 것이고, pelvis 가 거의 세워져 있을 때 그게 지면 법선이다. 진단은
+가중치와 무관하게 **진짜 hand_root Y축 오차**를 보고한다.
+
+### 진단에 `min_collision_distance_m` 이 없다
+
+cuRobo 는 "충돌 없음"만 싸게 준다. 그래서 `HandIKDiagnostics`/`WaistAssistDiagnostics` 에는
+원본 PyRoki 의 `min_collision_distance_m` 이 없고, 게이트는 결과의 `collision_free` 다.
+
+### 알려진 도달 한계 — 기본 자세 대신 팔꿈치 시드에서 시작한다
+
+패키지 기본 자세는 팔이 거의 펴져 있다(shoulder→hand 0.508 m, elbow −0.30 rad, 한계 0.0).
+cuRobo 의 관절한계 비용이 팔꿈치를 한계 약 0.12 rad 앞에서 세우기 때문에 **기본 자세의 손보다
+어깨에서 먼 목표는 10~20 mm 모자란다**. 또 내린 손을 안쪽으로 3 cm 옮기면 hip/thigh 구와
+자기충돌한다. palm/grasp 작업은 palm 파이프라인과 프로파일 테스트가 그렇게 하듯
+팔꿈치를 굽힌 시드(`hand_ground_alignment.DEFAULT_ELBOW_PITCH_RAD` = −60°)에서 시작한다
+— 같은 프로파일이 그 시드에서는 0.06~0.15 mm 로 떨어진다. 원본 PyRoki 가 기본 자세에서
+같은 프로파일을 통과한 것은 충돌 모델에 hip 구가 없고 관절한계를 hard constraint 로
+걸었기 때문이다.
+
+### Waist-assist
+
+원본의 "팔 먼저, 그다음 허리" 2-stage 대신 **한 번에 푼다**(cuRobo 로컬 솔버 100 반복 +
+warm start). 정책은 rest 가중으로 표현한다: `yaw_rest_weight = 1.0`,
+`pitch_rest_weight_locked = 50.0`. reach 비 0.75(활성화 시작) 아래에서 pitch 표류는
+40회 연속 solve 기준 0.0027 rad 로 측정됐다(`enable_waist_pitch=False` 면 pitch 는 아예
+잠긴다). 실패 사유는 `hand_position_residual` / `hand_orientation_residual` / `self_collision`.
+
+```python
+from igris_ik import BimanualIK, HandIKConfig
+
+ik = BimanualIK(HandIKConfig())
+q0 = ik.default_configuration()
+ik.warmup(q0)
+hands = ik.forward(q0)                      # HandPoses(left, right) — hand_root
+result = ik.solve(q0, hands.left, hands.right)
+```
+
+## 양손 palm 파이프라인
+
+순수 기하 + 위 솔버 호출이다. 정본 순서는 네 단계다.
+
+1. `solve_ground_aligned_wrists` — IMU 지면 법선에 hand_root 왼손 −Y / 오른손 +Y 를 정렬한다
+   (손목 6축, 팔꿈치 시드 −60°).
+2. `solve_ground_aligned_facing_palms` — 양 palm 의 +X 가 서로의 palm center 를 향하게 하고
+   손가락 +Z 를 공통 투영 방향에 맞춘다.
+3. `solve_minimum_motion_palm_approach` — palm center 중점을 유지한 채 최소 간격(기본 0.10 m)
+   까지 대칭으로 접근한다(팔 14축).
+4. `solve_parallel_palm_twist` — palm center 를 고정하고 mirrored-Y 축 둘레로 ±90° 평행 회전.
+
+각 단계는 목표만 만드는 `*_hand_root_targets` 함수와 그걸 푸는 `solve_*` 함수로 나뉘어 있고,
+`palm_center_poses` / `palm_gap_m` / `palm_facing_diagnostics` 가 진단을 준다.
+
+## Object-centric grasp-lock 텔레옵 — `igris-live-grasp-viser`
+
+DDS 없이 Viser 안에서만 도는 시뮬레이션이다. 상태기계는
+`HAND_TELEOP → (Lock) GRASP_ALIGN(0.8 s) → OBJECT_TELEOP → (Unlock, 무점프 재중심) HAND_TELEOP`
+이고, lock 시점의 object↔hand 변환을 굳혀(`RigidBimanualGrasp`) 이후 object 포즈에서 양손
+목표를 재생성한다(`ObjectCentricBimanualIK` 가 좌우를 원자적으로 수락/거부).
+`PalmContactModel` 은 RCV 마찰 클램프 접촉 프레임을 쓰고, `VirtualObjectFusion` 은 두
+컨트롤러를 하나의 강체 object 프레임으로 융합하며 조작자 손 불일치를 경고/차단한다.
+
+```bash
+igris-live-grasp-viser --box-dimensions-m 0.30 0.20 0.15 --port 8080
+```
+
+## VIVE neutral-delta 프리뷰 — `igris-vr-neutral-viser` / `igris-vr-virtual-bridge`
+
+읽기 전용이다. 이 경로는 **자체 ZMQ 패킷 스키마**(`schema_version` 1, role
+`chest`/`left_wrist`/`right_wrist`, `wxyz`, `tracking_universe="standing"`)를 쓰고,
+`igris-vr-zmq-track` / `igris-vr-teleop-sim` 이 쓰는 Quest `igris_ee_pose_v1` 스트림과
+합쳐지지 않는다(합치는 것은 후속 작업). 솔버는 `BimanualIK` 를
+`FixedWaistUpperBodyAdapter` 로 감싸 기존 3-pose 세션 인터페이스에 붙인다.
+
+`UpperBodyTargets`(왼손·오른손 + 세 번째 keypoint)는 이 VIVE/텔레옵 스택이 쓰고,
+`UpperBodyPoses`(chest·left·right 컨트롤러 포즈)는 grasp 스택이 쓴다. 두 타입이 공존하는
+이유가 그것이다.
+
+```bash
+# 터미널 1: GMR 녹화를 가상 트래커 패킷으로 발행
+igris-vr-virtual-bridge /path/to/motion.pkl --endpoint tcp://127.0.0.1:5555 --tracker-hz 90
+# 터미널 2: neutral 캘리브레이션 + 고정 허리 팔 프리뷰
+igris-vr-neutral-viser --endpoint tcp://127.0.0.1:5555 --mount-config identity
+```
+
+`--robot-source bridge` 를 주면 합성 home 대신 브리지 LowState 를 읽는다. 이 프로세스는
+어떤 경우에도 로봇 명령을 만들지 않는다.
+
+## 실기 palm 정렬 프리뷰 — `igris-real-palm-align-viser`
+
+브리지 상태 스트림(`--state`, 기본 `tcp://172.17.0.2:5560`)에서 q 31축과 `imu_quat` 를 읽어
+위 palm 파이프라인 4단계를 ghost 로 보여 준다. pelvis 방향은 **torso IMU 에서 측정 허리
+회전을 되돌려** 구한다(`realtime.gravity.pelvis_wxyz_from_torso_imu`) — sim/실기 모두 IMU
+가 torso 위에 있다는 0905 실측을 반영한 것이다. 읽기 전용이라 명령을 발행하지 않는다.
+
+```bash
+igris-real-palm-align-viser --state tcp://172.17.0.2:5560 --port 8080
+```
+
+## 양팔 궤적 계획·실행 — `igris-arm-trajectory`
+
+`robot/` 의 프로파일 생성기(`generate_profile`, 병진/회전/원/8자/리사주)와
+`BimanualTrajectoryPlanner` 를 브리지 경로로 실제 실행까지 잇는 CLI 다.
+
+플래너는 모든 웨이포인트를 IK 로 미리 풀고, 팔 열에 필터를 건 뒤
+(`TrajectoryLimits.smoothing_window_s`, 기본 0.05 s — median-3 + 중심 이동평균)
+프레임마다 `ik.forward` 로 다시 검증한다. 보고되는 잔차·속도/가속·시간 스케일은 전부
+**필터 뒤** 궤적의 값이다. 플래너에 넣는 솔버는 `BimanualIK(HandIKConfig(recovery_after_frames=0))`
+여야 한다 — 궤적 도중의 전역(복구) solve 는 연속이 아니라 분기 점프라서 플래너가
+`solver_recovery` 로 거절한다. 평활 뒤에도 솔버 노이즈에서 오는 **가속 바닥이 100 Hz 에서
+0.41~0.49 rad/s²**(상한 0.50 의 82~98 %)라, 길거나 빠른 프로파일은 여전히
+`time_scaling_failed` 로 떨어질 수 있다.
+
+CLI 는 **50 Hz** 로 계획하고 재생한다(브리지의 팔 컨트롤러가 50 Hz 틱이다. 플래너 자체의
+기본값은 100 Hz 그대로다). 절차는 모니터와 같다.
+
+1. 상태 수신 확인 → `sync_ik_to_robot` → Arm.
+2. `--sim` 이면 `ctl.sh mode lowwalk` → 안정 대기 → **재-Arm**(WALK_LOW 진입에서 컨트롤러가
+   팔을 스스로 굽히므로 기립 스냅샷은 그 사이 어긋난다).
+3. 측정 자세를 캡처로 계획 → 요약 출력 → viser ghost 프리뷰.
+4. `--execute` 일 때만 재생 → 1 s 5차 블렌드로 캡처 자세 복귀 → 홀드.
+
+로봇 모드가 `HIGH_MOTION_STANDBY` 또는 `WALK_LOW` 가 아니면 Arm 자체를 거부한다.
+요약 키: `planned_duration_s`, `time_scale`, `max_position_residual_m`,
+`max_joint_velocity_rad_s`, `executed`, `submitted`, `skipped`, `max_lateness_s`,
+`tracking_error_rad_p50`, `tracking_error_rad_max`, `trip`.
+`--log-dir` 를 주면 `ExperimentRecorder` 가 `metadata.json` + `trace.npz` 를 쓴다. trace 의
+`session_state`/`trip` 열이 원본 PyRoki 의 `SessionStatus` 열을 대신한다.
+
+```bash
+# 계획 + 프리뷰만 (로봇은 홀드)
+igris-arm-trajectory --profile symmetric_forward --amplitude-m 0.02 --duration-s 4 --sim
+# 실제 재생
+igris-arm-trajectory --profile symmetric_forward --amplitude-m 0.02 --duration-s 4 --sim \
+  --execute --log-dir ./igris_arm_experiments
+```
+
 ## Optional MuJoCo model
 
 ```python
@@ -887,6 +1063,11 @@ update api for warp 1.13")에 고정되어 있고, 그 위에 로컬 패치 2건
 - 병렬링크 가동역 — URDF의 직렬 관절 한계만 쓴다. 실기 병렬링크의 결합 가동역은
   모델링하지 않았다.
 - gripper actuation, 자유 pelvis 보행·균형 제어, DDS/LowCmd 및 real robot command.
+- PyRoki 원본의 **네이티브 CycloneDDS SDK 경로** — `sdk_transport`, DDS 소유권 상태기계
+  `session`, `preflight`, `motion`, `igris-real-viser`, `igris-real-preflight`. cuRobo venv
+  (py3.11)에서 SDK(py3.12 ABI)를 못 쓰고, 실기 명령은 이미 검증된 ZMQ↔DDS 브리지 경로
+  (`robot_io`/`robot_control`/`robot_monitor`)가 맡는다.
+- PyRoki 판 `UpperBodyIK`/`RealtimeUpperBodyIK` — 이 패키지의 cuRobo `UpperBodyIK` 가 대체한다.
 
 ## 측정 결과
 
