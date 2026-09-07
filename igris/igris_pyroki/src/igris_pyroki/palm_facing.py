@@ -236,7 +236,7 @@ def solve_ground_aligned_facing_palms(
     q_sdk: RobotConfiguration | Sequence[float],
     imu_wxyz: Sequence[float],
     *,
-    elbow_pitch_rad: Sequence[float] = DEFAULT_ELBOW_PITCH_RAD,
+    elbow_pitch_rad: Sequence[float] | None = DEFAULT_ELBOW_PITCH_RAD,
 ) -> PalmFacingSolution:
     """Run ground alignment and inward-facing palm IK in one reusable call.
 

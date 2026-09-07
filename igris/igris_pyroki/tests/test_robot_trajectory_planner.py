@@ -69,6 +69,23 @@ class SequentialIK:
         )
 
 
+class ResetAwareIK(SequentialIK):
+    def __init__(self) -> None:
+        super().__init__()
+        self.resets: list[np.ndarray] = []
+
+    def reset(self, q_sdk: RobotConfiguration) -> None:
+        self.resets.append(q_sdk.q_sdk.copy())
+
+    def solve(self, seed: RobotConfiguration, left: Pose, right: Pose) -> IKResult:
+        del seed, right
+        q = CAPTURE_CONFIGURATION.q_sdk.copy()
+        q[ARM_SDK_INDICES] = 10.0 * (left.position[0] - 0.4)
+        return IKResult(
+            RobotConfiguration.from_sdk(q), True, True, (), diagnostics()
+        )
+
+
 class TrajectoryPlannerTest(unittest.TestCase):
     def test_plan_uses_previous_solution_as_next_seed(self) -> None:
         ik = SequentialIK()
@@ -207,6 +224,23 @@ class TrajectoryPlannerTest(unittest.TestCase):
         self.assertGreaterEqual(ik.zero_seed_calls, 2)
         self.assertLessEqual(planned.command.max_joint_velocity_rad_s, 0.20 + 1e-9)
         self.assertLessEqual(planned.command.max_joint_acceleration_rad_s2, 0.50 + 1e-9)
+
+    def test_each_time_scaling_attempt_resets_optional_ik_warm_start(self) -> None:
+        ik = ResetAwareIK()
+
+        planned = BimanualTrajectoryPlanner(ik, AcceptAllWorkspace()).plan(
+            CAPTURE_CONFIGURATION,
+            CAPTURE_HANDS,
+            ProfileSpec.symmetric_translation(
+                axis="x", amplitude_m=0.05, duration_s=1.0, cycles=1
+            ),
+            TrajectoryLimits(max_joint_velocity_rad_s=0.20),
+        )
+
+        self.assertGreater(planned.time_scale, 1.0)
+        self.assertGreaterEqual(len(ik.resets), 2)
+        for reset in ik.resets:
+            np.testing.assert_array_equal(reset, CAPTURE_CONFIGURATION.q_sdk)
 
     def test_progress_is_monotonic_and_outputs_are_immutable(self) -> None:
         updates: list[tuple[int, int]] = []

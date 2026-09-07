@@ -85,8 +85,9 @@ self-collision은 정상 solve 결과로 처리하여 `success=False`와 `reason
 - palm normal: 각 HAND ROOT `+X`
 - 회전축: 왼손 로컬 `-Y`와 오른손 로컬 `+Y`가 나타내는 동일한 물리적 지면 법선
 
-기본 elbow seed는 좌우 `-60°`다. 1·2단계는 wrist 6축만 사용하고, 3·4단계는
-waist·하지·neck을 고정한 양팔 14축 최소변화 pose IK다.
+기본 elbow seed는 좌우 `-60°`이며 Viser에서 각 손을 `-120~0°` 범위로 독립
+조절할 수 있다. 1·2단계는 wrist 6축만 사용하고, 3·4단계는 waist·하지·neck을
+고정한 양팔 14축 최소변화 pose IK다.
 
 ```python
 import math
@@ -139,12 +140,14 @@ safety gate에서 후보값 사용 여부를 결정해야 한다.
 ### LowState/IMU Viser
 
 ```bash
-igris-real-palm-align-viser \
-  --domain-id 0 \
-  --namespace igris_c_IG17 \
-  --imu-mount-rpy-deg 0 90 0 \
-  --minimum-palm-gap-m 0.10 \
-  --port 8091
+./run_real_palm_align_viser.sh
+```
+
+Palm 실험은 `http://localhost:8091`, 별도 collision editor는 아래 명령으로
+`http://localhost:8092`에 실행한다.
+
+```bash
+./run_collision_editor_viser.sh
 ```
 
 표시 항목:
@@ -154,11 +157,48 @@ igris-real-palm-align-viser \
 - blue frame: 현재 HAND ROOT
 - green/cyan frame: 최종 target/solved palm center
 - `Palm approach (%)`: 현재 간격에서 최소 간격까지의 비율
+- `Approach planner`: 별도 worker가 요청값과 5% 간격 후보를 선행 계산한다.
+  전체 slider 범위는 `0~100%`이며 현재 요청보다 앞으로 최대 `20%p`까지만
+  선계산한다. 2초 soft deadline을 넘으면 완성된 연속 안전 구간만 유지한다.
+  `requested/planned/previewed`를 분리해서 표시하며, 아직 계산되지 않았거나 충돌로
+  막힌 요청은 그 이하의 검증 완료 자세에서 멈춘다.
+- `Rebuild approach from measured`: 최신 measured/facing 자세와 active collision
+  model을 새 anchor로 캡처하고 이전 세대의 미완료 계산 결과를 폐기한다.
 - `Palm rotation (deg)`: 왼손 `-Y`/오른손 `+Y` 기준 `-90°`부터 `+90°`
+- `Use adjustable elbow seed`: 좌·우 seed slider 값을 사용한다. 해제하면 현재
+  LowState elbow를 seed로 사용한다. 상태창의 seed/final/delta와 IK diagnostics로
+  가능한 구간을 확인하며 approach/rotation full-arm IK에서는 elbow_pitch를 푼다.
+- `Show collision spheres`: torso·upper arm·forearm·hand와 타이트하게 배치한
+  pelvis·좌우 hip의 충돌 근사 구를 표시한다. thigh 이하 다리는 포함하지 않는다.
+- `Collision Editor`: 8092의 별도 화면에서 link local frame의 3축 gizmo로 충돌
+  근사를 편집한다.
+  - gizmo는 robot mesh 앞에 표시되며 `Center X/Y/Z (m)`로 같은 link-local 위치를
+    수치 입력할 수 있다. 내부 형상을 확인할 때는 `Show robot meshes`를 해제한다.
+  - `Sphere`, `Capsule`, `Box fill`과 크기를 바꾸면 cyan wireframe 미리보기가 즉시
+    바뀌며, 이때 active collision model은 수정되지 않는다.
+  - `Place preview`: 현재 미리보기를 하나의 primitive group으로 배치한다.
+    Capsule은 gizmo의 local `+Z` 방향을 따른 구 체인이고, Box fill은 gizmo 자세와
+    X/Y/Z 크기 안을 보수적인 구 격자로 채운다.
+  - `Primitive group`은 `id | link | shape | sphere count`로 표시하며 `Delete group`은
+    Capsule/Box-fill 전체를 한 번에 지운다. `Delete sphere`는 개별 미세 조정용이다.
+  - `Duplicate/Delete/Mirror L/R`: 선택 구를 복제·삭제하거나 좌우 대응 link로 복사한다.
+  - 배치된 형상은 빨간 wireframe으로 표시된다. `Apply & rebuild IK`를 눌러야
+    approach/rotation IK와 collision gate가 새 모델을 사용하며, 다음 solve에서 한 번
+    재컴파일될 수 있다. `Save JSON`은 `--collision-output` 경로에 저장한다.
+
+저장한 모델은 다음 실행에서 `--collision-model ./igris_collision_spheres.json`으로
+다시 불러올 수 있다. JSON v2는 primitive group을 보존하고 기존 v1 파일도 불러올 수
+있다. Capsule과 Box-fill은 편집 편의를 위한 도구이며 PyRoki에 적용되는 최종 표현은
+모두 multi-sphere다.
 
 이 Viser는 LowCmd publisher나 command streamer를 생성하지 않는다. 큰 접근 또는
 회전각에서는 `best effort`와 `reasons=position_residual,orientation_residual`이 표시될
-수 있으며, 이는 실행 가능한 현실 로봇 명령을 의미하지 않는다. 최신 LowState가
+수 있으며, 이는 실행 가능한 현실 로봇 명령을 의미하지 않는다. approach와 rotation은
+관절 경로를 최대 `0.5°` 간격으로 검사하며 sphere clearance가 `5 mm`보다 작아지면
+`COLLISION_BLOCKED`로 표시하고 마지막 안전 후보에서 멈춘다. direct 경로가 막히면
+양손 6D pose를 유지한 elbow-out waypoint 후보를 1–8 cm 범위에서 탐색하고, 검증된
+후보 중 관절 이동량이 가장 작은 경로를 선택한다. background planner와 Viser는
+LowCmd를 발행하지 않으며 현재 기능은 command trajectory executor가 아니다. 최신 LowState가
 `0.10 s`보다 오래되거나 IMU가 없으면 모든 IK 후보 ghost/frame을 숨기고
 `reasons=lowstate_stale` 또는 `reasons=imu_unavailable`로 무효화한다.
 

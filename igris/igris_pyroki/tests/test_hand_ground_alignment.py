@@ -90,6 +90,34 @@ class GroundAlignedWristsTest(unittest.TestCase):
                 imu_wxyz=[1.0, 0.0, 0.0, 0.0],
             )
 
+    def test_none_elbow_seed_preserves_measured_elbow_pitch(self) -> None:
+        """Catches reintroducing the artificial -60 degree elbow seed."""
+
+        from igris_pyroki.configuration import RobotConfiguration
+        from igris_pyroki.hand_ground_alignment import solve_ground_aligned_wrists
+
+        measured_q = self.ik.default_configuration().q_sdk.copy()
+        measured_q[[18, 25]] = [-0.40, -0.55]
+        measured = RobotConfiguration.from_sdk(measured_q)
+
+        solution = solve_ground_aligned_wrists(
+            self.ik,
+            measured,
+            imu_wxyz=[1.0, 0.0, 0.0, 0.0],
+            elbow_pitch_rad=None,
+        )
+
+        np.testing.assert_allclose(
+            solution.seed_configuration.q_sdk[[18, 25]],
+            [-0.40, -0.55],
+            atol=1.0e-12,
+        )
+        np.testing.assert_allclose(
+            solution.configuration.q_sdk[[18, 25]],
+            [-0.40, -0.55],
+            atol=1.0e-12,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

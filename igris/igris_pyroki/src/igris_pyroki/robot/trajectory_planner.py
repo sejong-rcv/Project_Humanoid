@@ -201,6 +201,9 @@ class BimanualTrajectoryPlanner:
             scaled_spec = replace(spec, duration_s=spec.duration_s * cumulative_scale)
             poses = generate_profile(capture_hands, scaled_spec, rate_hz=rate_hz)
             iteration_total = completed_samples + len(poses.samples)
+            reset_ik = getattr(self.ik, "reset", None)
+            if callable(reset_ik):
+                reset_ik(capture)
             command, residuals = self._solve_once(
                 capture,
                 poses,

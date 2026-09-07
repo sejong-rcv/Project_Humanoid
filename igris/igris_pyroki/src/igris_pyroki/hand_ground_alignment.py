@@ -88,14 +88,15 @@ def solve_ground_aligned_wrists(
     q_sdk: RobotConfiguration | Sequence[float],
     imu_wxyz: Sequence[float],
     *,
-    elbow_pitch_rad: Sequence[float] = DEFAULT_ELBOW_PITCH_RAD,
+    elbow_pitch_rad: Sequence[float] | None = DEFAULT_ELBOW_PITCH_RAD,
 ) -> GroundAlignedWristSolution:
     """Solve IGRIS wrist joints against the ground normal from an IMU pose.
 
     This function has no DDS, Viser, or LowCmd dependency. It seeds only the
-    two elbow pitches, asks ``WristAxisAlignmentIK`` to modify only the six
-    wrist joints, and returns every stage required for diagnostics or display.
-    It never publishes the returned configuration to a robot.
+    two elbow pitches when ``elbow_pitch_rad`` is provided. Passing ``None``
+    preserves the measured elbow pitches. ``WristAxisAlignmentIK`` modifies
+    only the six wrist joints and returns every stage required for diagnostics
+    or display. It never publishes the returned configuration to a robot.
     """
 
     if not isinstance(ik, WristAxisAlignmentIK):
@@ -106,7 +107,8 @@ def solve_ground_aligned_wrists(
         else RobotConfiguration.from_sdk(q_sdk)
     )
     seed_q = measured.q_sdk.copy()
-    seed_q[list(ELBOW_SDK_INDICES)] = _elbow_seed(elbow_pitch_rad)
+    if elbow_pitch_rad is not None:
+        seed_q[list(ELBOW_SDK_INDICES)] = _elbow_seed(elbow_pitch_rad)
     seed_configuration = RobotConfiguration.from_sdk(seed_q)
     seed_hands = ik.forward(seed_configuration)
     target_hands = ground_normal_hand_root_targets(

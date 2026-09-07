@@ -67,6 +67,25 @@ class RealPalmAlignCliTest(unittest.TestCase):
         self.assertEqual(exited.exception.code, 0)
         self.assertIn("read-only", output.getvalue())
         self.assertIn("--minimum-palm-gap-m", output.getvalue())
+        self.assertIn("--collision-model", output.getvalue())
+        self.assertIn("--collision-output", output.getvalue())
+        self.assertIn("--approach-precompute-max-percent", output.getvalue())
+        self.assertIn("--approach-planning-deadline-s", output.getvalue())
+        self.assertNotIn("igris_c_sdk", sys.modules)
+
+    def test_collision_editor_help_uses_its_own_default_port(self) -> None:
+        from igris_pyroki import cli
+
+        output = io.StringIO()
+        with (
+            mock.patch.object(sys, "argv", ["igris-collision-editor-viser", "--help"]),
+            redirect_stdout(output),
+            self.assertRaises(SystemExit) as exited,
+        ):
+            cli.real_collision_editor_viser()
+
+        self.assertEqual(exited.exception.code, 0)
+        self.assertIn("8092", output.getvalue())
         self.assertNotIn("igris_c_sdk", sys.modules)
 
     def test_runtime_remains_publisher_free(self) -> None:
@@ -80,6 +99,7 @@ class RealPalmAlignCliTest(unittest.TestCase):
             ) -> None:
                 super().__init__()
                 self.monitor = monitor
+                self.kwargs = kwargs
 
         FakeTransport.instances.clear()
         Viewer.instances.clear()
@@ -97,6 +117,46 @@ class RealPalmAlignCliTest(unittest.TestCase):
         self.assertTrue(FakeTransport.instances[0].closed)
         self.assertEqual(Viewer.instances[0].tick_count, 1)
         self.assertEqual(Viewer.instances[0].close_count, 1)
+        self.assertTrue(Viewer.instances[0].kwargs["enable_background_planning"])
+        self.assertEqual(
+            Viewer.instances[0].kwargs["approach_precompute_lookahead_ratio"],
+            0.20,
+        )
+        self.assertEqual(
+            Viewer.instances[0].kwargs["approach_planning_deadline_s"],
+            2.0,
+        )
+        self.assertEqual(Viewer.instances[0].kwargs["view_mode"], "alignment")
+
+    def test_collision_editor_runtime_uses_separate_read_only_view(self) -> None:
+        from igris_pyroki import cli
+        from igris_pyroki import gui
+        from igris_pyroki.robot import sdk_transport
+
+        class Viewer(FakeViewer):
+            def __init__(
+                self, ground_ik, facing_ik, approach_ik, monitor, **kwargs
+            ) -> None:
+                super().__init__()
+                self.monitor = monitor
+                self.kwargs = kwargs
+
+        FakeTransport.instances.clear()
+        Viewer.instances.clear()
+        argv = ["igris-collision-editor-viser", "--no-browser"]
+        with (
+            mock.patch.object(sys, "argv", argv),
+            mock.patch.object(sdk_transport, "IgrisSdkTransport", FakeTransport),
+            mock.patch.object(gui, "RealPalmAlignmentViewer", Viewer),
+            mock.patch.object(cli.time, "sleep", side_effect=KeyboardInterrupt),
+        ):
+            cli.real_collision_editor_viser()
+
+        self.assertEqual(len(FakeTransport.instances), 1)
+        self.assertFalse(FakeTransport.instances[0].publisher_constructed)
+        self.assertEqual(Viewer.instances[0].kwargs["view_mode"], "collision_editor")
+        self.assertFalse(Viewer.instances[0].kwargs["enable_background_planning"])
+        self.assertEqual(Viewer.instances[0].kwargs["port"], 8092)
 
 
 if __name__ == "__main__":

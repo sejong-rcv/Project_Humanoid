@@ -20,6 +20,10 @@ class PublicApiTest(unittest.TestCase):
         import igris_pyroki
 
         expected = {
+            "BackgroundApproachPlanner",
+            "BackgroundApproachSnapshot",
+            "CertifiedApproachSegment",
+            "CertifiedApproachTrajectory",
             "BimanualPalmResiduals",
             "BimanualIK",
             "FixedWaistWorkspace",
@@ -45,6 +49,7 @@ class PublicApiTest(unittest.TestCase):
             "OperatorClosureError",
             "PalmContactConfig",
             "PalmContactModel",
+            "PalmApproachRoute",
             "PalmApproachSolution",
             "PalmFacingDiagnostics",
             "PalmFacingSolution",
@@ -96,6 +101,7 @@ class PublicApiTest(unittest.TestCase):
             "solve_facing_palms",
             "solve_ground_aligned_facing_palms",
             "solve_ground_aligned_wrists",
+            "solve_collision_aware_palm_approach",
             "solve_minimum_motion_palm_approach",
             "solve_parallel_palm_twist",
         }
@@ -111,7 +117,12 @@ class PublicApiTest(unittest.TestCase):
 
     def test_ground_alignment_function_is_available_from_root(self) -> None:
         from igris_pyroki import (
+            BackgroundApproachPlanner,
+            BackgroundApproachSnapshot,
+            CertifiedApproachSegment,
+            CertifiedApproachTrajectory,
             GroundAlignedWristSolution,
+            PalmApproachRoute,
             PalmApproachSolution,
             PalmFacingSolution,
             PalmTwistSolution,
@@ -125,11 +136,17 @@ class PublicApiTest(unittest.TestCase):
             solve_facing_palms,
             solve_ground_aligned_facing_palms,
             solve_ground_aligned_wrists,
+            solve_collision_aware_palm_approach,
             solve_minimum_motion_palm_approach,
             solve_parallel_palm_twist,
         )
 
         self.assertTrue(GroundAlignedWristSolution)
+        self.assertTrue(BackgroundApproachPlanner)
+        self.assertTrue(BackgroundApproachSnapshot)
+        self.assertTrue(CertifiedApproachSegment)
+        self.assertTrue(CertifiedApproachTrajectory)
+        self.assertTrue(PalmApproachRoute)
         self.assertTrue(PalmApproachSolution)
         self.assertTrue(PalmFacingSolution)
         self.assertTrue(PalmTwistSolution)
@@ -143,6 +160,7 @@ class PublicApiTest(unittest.TestCase):
         self.assertTrue(solve_facing_palms)
         self.assertTrue(solve_ground_aligned_facing_palms)
         self.assertTrue(solve_ground_aligned_wrists)
+        self.assertTrue(solve_collision_aware_palm_approach)
         self.assertTrue(solve_minimum_motion_palm_approach)
         self.assertTrue(solve_parallel_palm_twist)
 

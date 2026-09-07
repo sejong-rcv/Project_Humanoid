@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 import math
+from typing import Literal
 
 import numpy as np
 
 from igris_pyroki.configuration import RobotConfiguration
+from igris_pyroki.constants import ARM_SDK_INDICES
 from igris_pyroki.geometry import HandPoses, Pose
 from igris_pyroki.palm_facing import PalmFacingSolution, palm_center_poses
 from igris_pyroki.result import IKResult
@@ -16,6 +19,9 @@ from igris_pyroki.wrist_orientation import WristOrientationIK
 
 
 DEFAULT_MINIMUM_PALM_GAP_M = 0.10
+DEFAULT_ELBOW_OUTWARD_OFFSETS_M = tuple(
+    float(value) for value in np.arange(0.01, 0.081, 0.01)
+)
 
 
 @dataclass(frozen=True)
@@ -54,6 +60,27 @@ class PalmApproachSolution:
                 (*self.facing_solution.reasons, *self.ik_result.reasons)
             )
         )
+
+
+@dataclass(frozen=True)
+class PalmApproachRoute:
+    """Direct or elbow-out collision-aware route to a palm approach target."""
+
+    approach_solution: PalmApproachSolution
+    mode: Literal["direct", "detour", "blocked"]
+    waypoint_configuration: RobotConfiguration | None
+    elbow_outward_offset_m: float
+    min_collision_distance_m: float
+    total_arm_motion_rad: float
+    last_safe_configuration: RobotConfiguration
+
+    @property
+    def success(self) -> bool:
+        return self.mode in ("direct", "detour") and self.approach_solution.success
+
+    @property
+    def configuration(self) -> RobotConfiguration:
+        return self.approach_solution.configuration
 
 
 def _finite_float(value: float, label: str) -> float:
@@ -116,18 +143,27 @@ def solve_minimum_motion_palm_approach(
     *,
     approach_ratio: float,
     minimum_gap_m: float = DEFAULT_MINIMUM_PALM_GAP_M,
+    start_configuration: RobotConfiguration | None = None,
 ) -> PalmApproachSolution:
     """Solve a symmetric palm approach relative to the facing configuration.
 
-    The full-arm solver is reset to the facing configuration for every call,
-    making its rest cost minimize joint displacement from that fixed baseline.
-    This function computes a candidate only and never sends robot commands.
+    By default the full-arm solver starts at the facing configuration. A
+    sequential planner may instead provide the previous certified endpoint,
+    making the rest cost local to the adjacent trajectory segment. This
+    function computes a candidate only and never sends robot commands.
     """
 
     if not isinstance(ik, BimanualIK) or isinstance(ik, WristOrientationIK):
         raise ValueError("ik must be a full-arm BimanualIK")
     if not isinstance(facing_solution, PalmFacingSolution):
         raise ValueError("facing_solution must be a PalmFacingSolution")
+    start = (
+        facing_solution.configuration
+        if start_configuration is None
+        else start_configuration
+    )
+    if not isinstance(start, RobotConfiguration):
+        raise ValueError("start_configuration must be a RobotConfiguration")
     targets = palm_approach_hand_root_targets(
         facing_solution.solved_hands,
         approach_ratio=approach_ratio,
@@ -136,9 +172,9 @@ def solve_minimum_motion_palm_approach(
     ratio = _finite_float(approach_ratio, "approach_ratio")
     initial_gap = palm_gap_m(facing_solution.solved_hands)
     target_gap = palm_gap_m(targets)
-    ik.reset(facing_solution.configuration)
+    ik.reset(start)
     ik_result = ik.solve(
-        facing_solution.configuration,
+        start,
         targets.left,
         targets.right,
     )
@@ -152,4 +188,155 @@ def solve_minimum_motion_palm_approach(
         ik_result=ik_result,
         solved_hands=solved_hands,
         actual_gap_m=palm_gap_m(solved_hands),
+    )
+
+
+def _arm_motion(
+    start: RobotConfiguration,
+    waypoint: RobotConfiguration,
+    end: RobotConfiguration,
+) -> float:
+    first = waypoint.q_sdk[ARM_SDK_INDICES] - start.q_sdk[ARM_SDK_INDICES]
+    second = end.q_sdk[ARM_SDK_INDICES] - waypoint.q_sdk[ARM_SDK_INDICES]
+    return float(np.linalg.norm(first) + np.linalg.norm(second))
+
+
+def solve_collision_aware_palm_approach(
+    ik: BimanualIK,
+    facing_solution: PalmFacingSolution,
+    *,
+    approach_ratio: float,
+    minimum_gap_m: float = DEFAULT_MINIMUM_PALM_GAP_M,
+    elbow_outward_offsets_m: Sequence[float] = DEFAULT_ELBOW_OUTWARD_OFFSETS_M,
+    start_configuration: RobotConfiguration | None = None,
+) -> PalmApproachRoute:
+    """Prefer the direct path, then search elbow-out two-segment detours.
+
+    This is a read-only planner: it computes configurations and collision
+    samples but never publishes commands. The hand 6D targets remain fixed at
+    both the elbow-out waypoint and the final approach configuration.
+    """
+
+    start = (
+        facing_solution.configuration
+        if start_configuration is None
+        else start_configuration
+    )
+    if not isinstance(start, RobotConfiguration):
+        raise ValueError("start_configuration must be a RobotConfiguration")
+    direct = solve_minimum_motion_palm_approach(
+        ik,
+        facing_solution,
+        approach_ratio=approach_ratio,
+        minimum_gap_m=minimum_gap_m,
+        start_configuration=start,
+    )
+    direct_path = ik.check_self_collision_path(
+        start,
+        direct.configuration,
+    )
+    direct_motion = _arm_motion(
+        start,
+        start,
+        direct.configuration,
+    )
+    if direct.success and direct_path.collision_free:
+        return PalmApproachRoute(
+            approach_solution=direct,
+            mode="direct",
+            waypoint_configuration=None,
+            elbow_outward_offset_m=0.0,
+            min_collision_distance_m=direct_path.min_collision_distance_m,
+            total_arm_motion_rad=direct_motion,
+            last_safe_configuration=direct.configuration,
+        )
+
+    offsets = tuple(
+        _finite_float(value, "elbow_outward_offsets_m")
+        for value in elbow_outward_offsets_m
+    )
+    if any(value <= 0.0 for value in offsets):
+        raise ValueError("elbow_outward_offsets_m values must be positive")
+    base_outward = ik.elbow_outward_coordinates(start)
+    start_hands = ik.forward(start)
+    candidates: list[PalmApproachRoute] = []
+    for offset in offsets:
+        target_outward = base_outward + offset
+        ik.reset(start)
+        waypoint_result = ik.solve_with_elbow_outward_targets(
+            start,
+            start_hands.left,
+            start_hands.right,
+            target_outward,
+        )
+        if not waypoint_result.success:
+            continue
+        first_path = ik.check_self_collision_path(
+            start,
+            waypoint_result.configuration,
+        )
+        if not first_path.collision_free:
+            continue
+
+        ik.reset(waypoint_result.configuration)
+        final_result = ik.solve_with_elbow_outward_targets(
+            waypoint_result.configuration,
+            direct.target_hands.left,
+            direct.target_hands.right,
+            target_outward,
+        )
+        if not final_result.success:
+            continue
+        second_path = ik.check_self_collision_path(
+            waypoint_result.configuration,
+            final_result.configuration,
+        )
+        if not second_path.collision_free:
+            continue
+        solved_hands = ik.forward(final_result.configuration)
+        approach = PalmApproachSolution(
+            facing_solution=facing_solution,
+            approach_ratio=direct.approach_ratio,
+            initial_gap_m=direct.initial_gap_m,
+            target_gap_m=direct.target_gap_m,
+            target_hands=direct.target_hands,
+            ik_result=final_result,
+            solved_hands=solved_hands,
+            actual_gap_m=palm_gap_m(solved_hands),
+        )
+        candidates.append(
+            PalmApproachRoute(
+                approach_solution=approach,
+                mode="detour",
+                waypoint_configuration=waypoint_result.configuration,
+                elbow_outward_offset_m=offset,
+                min_collision_distance_m=min(
+                    first_path.min_collision_distance_m,
+                    second_path.min_collision_distance_m,
+                ),
+                total_arm_motion_rad=_arm_motion(
+                    start,
+                    waypoint_result.configuration,
+                    final_result.configuration,
+                ),
+                last_safe_configuration=final_result.configuration,
+            )
+        )
+
+    if candidates:
+        return min(
+            candidates,
+            key=lambda route: (
+                route.total_arm_motion_rad,
+                route.elbow_outward_offset_m,
+            ),
+        )
+    return PalmApproachRoute(
+        approach_solution=direct,
+        mode="blocked",
+        waypoint_configuration=None,
+        elbow_outward_offset_m=0.0,
+        min_collision_distance_m=direct_path.min_collision_distance_m,
+        total_arm_motion_rad=direct_motion,
+        last_safe_configuration=direct_path.last_safe_configuration,
     )

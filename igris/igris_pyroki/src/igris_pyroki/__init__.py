@@ -16,6 +16,12 @@ from igris_pyroki.result import (
 from igris_pyroki.workspace import FixedWaistWorkspace
 
 if TYPE_CHECKING:
+    from igris_pyroki.background_approach import (
+        BackgroundApproachPlanner,
+        BackgroundApproachSnapshot,
+        CertifiedApproachSegment,
+        CertifiedApproachTrajectory,
+    )
     from igris_pyroki.grasp_alignment import (
         GraspAlignment,
         GraspAlignmentConfig,
@@ -51,9 +57,11 @@ if TYPE_CHECKING:
         rcv_friction_clamp_frames,
     )
     from igris_pyroki.palm_approach import (
+        PalmApproachRoute,
         PalmApproachSolution,
         palm_approach_hand_root_targets,
         palm_gap_m,
+        solve_collision_aware_palm_approach,
         solve_minimum_motion_palm_approach,
     )
     from igris_pyroki.palm_facing import (
@@ -112,6 +120,10 @@ if TYPE_CHECKING:
     )
 
 __all__ = [
+    "BackgroundApproachPlanner",
+    "BackgroundApproachSnapshot",
+    "CertifiedApproachSegment",
+    "CertifiedApproachTrajectory",
     "BimanualPalmResiduals",
     "BimanualIK",
     "FixedWaistWorkspace",
@@ -137,6 +149,7 @@ __all__ = [
     "OperatorClosureError",
     "PalmContactConfig",
     "PalmContactModel",
+    "PalmApproachRoute",
     "PalmApproachSolution",
     "PalmFacingDiagnostics",
     "PalmFacingSolution",
@@ -188,12 +201,32 @@ __all__ = [
     "solve_facing_palms",
     "solve_ground_aligned_facing_palms",
     "solve_ground_aligned_wrists",
+    "solve_collision_aware_palm_approach",
     "solve_minimum_motion_palm_approach",
     "solve_parallel_palm_twist",
 ]
 
 
 def __getattr__(name: str) -> Any:
+    if name in {
+        "BackgroundApproachPlanner",
+        "BackgroundApproachSnapshot",
+        "CertifiedApproachSegment",
+        "CertifiedApproachTrajectory",
+    }:
+        from igris_pyroki.background_approach import (
+            BackgroundApproachPlanner,
+            BackgroundApproachSnapshot,
+            CertifiedApproachSegment,
+            CertifiedApproachTrajectory,
+        )
+
+        return {
+            "BackgroundApproachPlanner": BackgroundApproachPlanner,
+            "BackgroundApproachSnapshot": BackgroundApproachSnapshot,
+            "CertifiedApproachSegment": CertifiedApproachSegment,
+            "CertifiedApproachTrajectory": CertifiedApproachTrajectory,
+        }[name]
     if name in {
         "PalmTwistSolution",
         "palm_twist_hand_root_targets",
@@ -211,22 +244,30 @@ def __getattr__(name: str) -> Any:
             "solve_parallel_palm_twist": solve_parallel_palm_twist,
         }[name]
     if name in {
+        "PalmApproachRoute",
         "PalmApproachSolution",
         "palm_approach_hand_root_targets",
         "palm_gap_m",
+        "solve_collision_aware_palm_approach",
         "solve_minimum_motion_palm_approach",
     }:
         from igris_pyroki.palm_approach import (
+            PalmApproachRoute,
             PalmApproachSolution,
             palm_approach_hand_root_targets,
             palm_gap_m,
+            solve_collision_aware_palm_approach,
             solve_minimum_motion_palm_approach,
         )
 
         return {
+            "PalmApproachRoute": PalmApproachRoute,
             "PalmApproachSolution": PalmApproachSolution,
             "palm_approach_hand_root_targets": palm_approach_hand_root_targets,
             "palm_gap_m": palm_gap_m,
+            "solve_collision_aware_palm_approach": (
+                solve_collision_aware_palm_approach
+            ),
             "solve_minimum_motion_palm_approach": (
                 solve_minimum_motion_palm_approach
             ),

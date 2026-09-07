@@ -320,14 +320,30 @@ def vr_neutral_viser() -> None:
 def real_palm_align_viser() -> None:
     """Run the read-only ground/facing/approach/rotation palm preview."""
 
-    parser = argparse.ArgumentParser(
-        description=(
+    _real_palm_viser("alignment", default_port=8091)
+
+
+def real_collision_editor_viser() -> None:
+    """Run the collision-envelope editor on its own read-only Viser page."""
+
+    _real_palm_viser("collision_editor", default_port=8092)
+
+
+def _real_palm_viser(view_mode: str, *, default_port: int) -> None:
+    description = (
+        "read-only IGRIS-C collision-envelope editor using measured LowState."
+        if view_mode == "collision_editor"
+        else (
             "read-only IGRIS-C LowState/IMU wrist-only IK preview with hand-root "
             "left -Y/right +Y along the ground normal and +X/+Z parallel "
             "to the ground, followed by inward-facing RCV palms."
             " Includes slider-controlled symmetric approach and mirrored-Y "
             "parallel palm rotation."
-        ),
+        )
+    )
+
+    parser = argparse.ArgumentParser(
+        description=description,
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
     parser.add_argument("--domain-id", type=int, default=0)
@@ -341,12 +357,35 @@ def real_palm_align_viser() -> None:
         metavar=("ROLL", "PITCH", "YAW"),
         default=(0.0, 90.0, 0.0),
     )
-    parser.add_argument("--port", type=int, default=8080)
+    parser.add_argument("--port", type=int, default=default_port, help="Viser HTTP port")
     parser.add_argument(
         "--minimum-palm-gap-m",
         type=float,
         default=0.10,
         help="palm-center gap requested by the 100%% approach slider position",
+    )
+    parser.add_argument(
+        "--collision-model",
+        help="optional collision-envelope JSON loaded before IK warmup",
+    )
+    parser.add_argument(
+        "--collision-output",
+        default="igris_collision_spheres.json",
+        help="JSON path used by the Viser Collision Editor Save button",
+    )
+    parser.add_argument(
+        "--approach-precompute-lookahead-percent",
+        "--approach-precompute-max-percent",
+        dest="approach_precompute_lookahead_percent",
+        type=float,
+        default=20.0,
+        help="forward lookahead window; the full approach remains 0..100%%",
+    )
+    parser.add_argument(
+        "--approach-planning-deadline-s",
+        type=float,
+        default=2.0,
+        help="soft wall-clock deadline for background trajectory expansion",
     )
     parser.add_argument("--no-browser", action="store_true")
     args = parser.parse_args()
@@ -357,9 +396,24 @@ def real_palm_align_viser() -> None:
         or args.minimum_palm_gap_m < 0.0
     ):
         parser.error("--minimum-palm-gap-m must be finite and non-negative")
+    if (
+        not math.isfinite(args.approach_precompute_lookahead_percent)
+        or not 0.0 < args.approach_precompute_lookahead_percent <= 100.0
+    ):
+        parser.error(
+            "--approach-precompute-lookahead-percent must be within (0, 100]"
+        )
+    if (
+        not math.isfinite(args.approach_planning_deadline_s)
+        or args.approach_planning_deadline_s <= 0.0
+    ):
+        parser.error(
+            "--approach-planning-deadline-s must be finite and positive"
+        )
 
     # Parse --help before importing JAX/PyRoki, Viser, or the native SDK.
     from igris_pyroki.gui import RealPalmAlignmentViewer
+    from igris_pyroki.collision_editor import CollisionEnvelope
     from igris_pyroki.robot.sdk_transport import IgrisSdkTransport
     from igris_pyroki.robot.state_monitor import ReadOnlyRobotStateMonitor
     from igris_pyroki.solver import BimanualIK
@@ -384,14 +438,27 @@ def real_palm_align_viser() -> None:
     ground_ik = WristAxisAlignmentIK()
     facing_ik = WristOrientationIK()
     approach_ik = BimanualIK()
+    collision_envelope = None
+    if args.collision_model:
+        try:
+            collision_envelope = CollisionEnvelope.load_json(args.collision_model)
+            approach_ik.replace_collision_spheres(collision_envelope.to_pyroki())
+        except ValueError as exc:
+            parser.error(str(exc))
+        print(
+            f"Collision model: {args.collision_model} "
+            f"({len(collision_envelope.sphere_ids())} spheres)",
+            flush=True,
+        )
     q0 = ground_ik.default_configuration()
-    print(
-        "Warming up wrist orientation and full-arm approach/rotation IK...",
-        flush=True,
-    )
-    ground_ik.warmup(q0)
-    facing_ik.warmup(q0)
-    approach_ik.warmup(q0)
+    if view_mode == "alignment":
+        print(
+            "Warming up wrist orientation and full-arm approach/rotation IK...",
+            flush=True,
+        )
+        ground_ik.warmup(q0)
+        facing_ik.warmup(q0)
+        approach_ik.warmup(q0)
     transport = IgrisSdkTransport(
         args.domain_id,
         args.namespace,
@@ -410,11 +477,19 @@ def real_palm_align_viser() -> None:
             monitor,
             port=args.port,
             minimum_palm_gap_m=args.minimum_palm_gap_m,
+            collision_output_path=args.collision_output,
+            collision_envelope=collision_envelope,
+            enable_background_planning=view_mode == "alignment",
+            approach_precompute_lookahead_ratio=(
+                args.approach_precompute_lookahead_percent / 100.0
+            ),
+            approach_planning_deadline_s=args.approach_planning_deadline_s,
+            view_mode=view_mode,
         )
         print(f"Viser: {viewer.url}", flush=True)
         print(
-            "Mode: read-only — passive LowCmd/LowState subscribers; "
-            "no LowCmd publisher.",
+            f"Mode: read-only {view_mode} — passive LowCmd/LowState "
+            "subscribers; no LowCmd publisher.",
             flush=True,
         )
         if not args.no_browser:
