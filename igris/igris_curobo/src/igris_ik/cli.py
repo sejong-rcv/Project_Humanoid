@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import math
 import time
 
 
@@ -541,3 +542,402 @@ def vr_teleop_sim() -> None:
         waist=args.waist,
         calibrate_countdown_s=args.calibrate_countdown_s,
     )
+
+
+def live_grasp_viser() -> None:
+    """Run the DDS-free live hand-to-object grasp-lock simulation."""
+
+    parser = argparse.ArgumentParser(
+        description=(
+            "DDS-free Viser simulation for live two-hand approach, explicit "
+            "grasp lock, and rigid virtual-object teleoperation."
+        ),
+        formatter_class=argparse.ArgumentDefaultsHelpFormatter,
+    )
+    parser.add_argument("--port", type=int, default=8080, help="Viser server port")
+    parser.add_argument(
+        "--no-browser", action="store_true", help="do not open the Viser URL"
+    )
+    parser.add_argument(
+        "--box-dimensions-m",
+        type=float,
+        nargs=3,
+        default=(0.30, 0.20, 0.15),
+        metavar=("X", "Y", "Z"),
+        help="virtual box dimensions in object-frame X/Y/Z",
+    )
+    args = parser.parse_args()
+    if not all(
+        math.isfinite(value) and value > 0.0 for value in args.box_dimensions_m
+    ):
+        parser.error("--box-dimensions-m values must be finite and positive")
+
+    # Parse --help before importing NumPy, cuRobo/torch, or Viser. This command never
+    # constructs a robot transport or command publisher.
+    from igris_ik.assets import load_visual_urdf
+    from igris_ik.grasp_approach import GraspApproachController
+    from igris_ik.gui import LiveGraspTeleopViewer
+    from igris_ik.live_grasp import LiveGraspTeleopSession
+    from igris_ik.palm_contact import (
+        PalmContactConfig,
+        PalmContactModel,
+        rcv_friction_clamp_frames,
+    )
+    from igris_ik.vr_object_fusion import VirtualObjectFusion
+    from igris_ik.waist_assist import WaistAssistedBimanualIK
+
+    ik = WaistAssistedBimanualIK()
+    q0 = ik.default_configuration()
+    print("Warming up live grasp-lock IK...", flush=True)
+    ik.warmup(q0)
+
+    dimensions = tuple(args.box_dimensions_m)
+    clamp_frames = rcv_friction_clamp_frames(load_visual_urdf(), q0)
+    contact = PalmContactModel(
+        PalmContactConfig.for_igris_rcv_box(
+            dimensions,
+            wrist_palms=clamp_frames.poses,
+        )
+    )
+    session = LiveGraspTeleopSession(
+        ik,
+        contact,
+        GraspApproachController(contact),
+        VirtualObjectFusion(advisory_closure=True),
+    )
+    viewer = LiveGraspTeleopViewer(
+        session,
+        q0,
+        port=args.port,
+        box_dimensions_m=dimensions,
+    )
+    print(f"Viser: {viewer.url}", flush=True)
+    if not args.no_browser:
+        import webbrowser
+
+        webbrowser.open(viewer.url)
+    try:
+        while True:
+            viewer.update_once()
+            time.sleep(0.02)
+    except KeyboardInterrupt:
+        print("Live grasp-lock Viser stopped.", flush=True)
+    finally:
+        viewer.close()
+
+
+def vr_virtual_bridge() -> None:
+    """Publish a trusted GMR trajectory as versioned virtual tracker packets."""
+
+    parser = argparse.ArgumentParser(
+        description=(
+            "Publish a trusted GMR pickle as read-only virtual VIVE tracker "
+            "packets over a latest-only ZMQ boundary."
+        ),
+        formatter_class=argparse.ArgumentDefaultsHelpFormatter,
+    )
+    parser.add_argument("trajectory", help="trusted GMR .pkl trajectory")
+    parser.add_argument("--endpoint", default="tcp://127.0.0.1:5555")
+    parser.add_argument(
+        "--tracker-hz", type=float, default=90.0, help="virtual tracker rate in Hz"
+    )
+    parser.add_argument("--playback-speed", type=float, default=1.0)
+    parser.add_argument("--session-id")
+    args = parser.parse_args()
+    if not math.isfinite(args.tracker_hz) or args.tracker_hz <= 0.0:
+        parser.error("--tracker-hz must be finite and positive")
+    if not math.isfinite(args.playback_speed) or args.playback_speed <= 0.0:
+        parser.error("--playback-speed must be finite and positive")
+
+    # Keep trusted pickle, cuRobo/torch, and pyzmq imports after --help parsing.
+    from uuid import uuid4
+
+    from igris_ik import GmrTrajectory
+    from igris_ik.hand_ik import BimanualIK
+    from igris_ik.realtime.fixed_waist import FixedWaistUpperBodyAdapter
+    from igris_ik.realtime.virtual_bridge import (
+        GmrVirtualTrackerSource,
+        run_virtual_tracker_bridge,
+    )
+    from igris_ik.realtime.zmq_transport import ZmqTrackerPublisher
+
+    trajectory = GmrTrajectory.load_pickle(args.trajectory)
+    adapter = FixedWaistUpperBodyAdapter(BimanualIK())
+    source = GmrVirtualTrackerSource(
+        adapter,
+        trajectory,
+        tracker_hz=args.tracker_hz,
+        session_id=args.session_id or f"gmr-{uuid4()}",
+    )
+    publisher = ZmqTrackerPublisher(args.endpoint)
+    print(
+        f"Virtual tracker bridge: {source.sample_count} samples at "
+        f"{source.tracker_hz:g} Hz -> {args.endpoint}",
+        flush=True,
+    )
+    try:
+        status = run_virtual_tracker_bridge(
+            source,
+            publisher,
+            playback_speed=args.playback_speed,
+        )
+    except KeyboardInterrupt:
+        print("Virtual tracker bridge interrupted.", flush=True)
+        return
+    finally:
+        publisher.close()
+    print(
+        f"sent={status.sent_samples} scheduled={status.scheduled_samples} "
+        f"skipped={status.skipped_samples}",
+        flush=True,
+    )
+
+
+def vr_neutral_viser() -> None:
+    """Run the read-only robot/VIVE neutral calibration preview."""
+
+    # cheap: numpy plus igris_ik.ik, no zmq/torch/cuRobo (see the lazy imports below)
+    from igris_ik.realtime.vr_teleop_sim import STATE_ENDPOINT
+
+    parser = argparse.ArgumentParser(
+        description=(
+            "Read-only IGRIS-C VIVE neutral calibration and fixed-waist arm "
+            "preview. This process never constructs or publishes a robot command."
+        ),
+        formatter_class=argparse.ArgumentDefaultsHelpFormatter,
+    )
+    parser.add_argument("--endpoint", default="tcp://127.0.0.1:5555")
+    parser.add_argument(
+        "--mount-config",
+        default="identity",
+        help="strict mount JSON path or identity for the GMR virtual bridge",
+    )
+    parser.add_argument(
+        "--robot-source",
+        choices=("nominal", "bridge"),
+        default="nominal",
+        help="nominal = synthetic home pose; bridge = the robot state stream",
+    )
+    parser.add_argument(
+        "--state",
+        default=STATE_ENDPOINT,
+        help="robot state PUB endpoint read by --robot-source bridge",
+    )
+    parser.add_argument("--tracking-universe", default="standing")
+    parser.add_argument("--target-rate-hz", type=float, default=100.0)
+    parser.add_argument("--source-stale-ms", type=float, default=50.0)
+    parser.add_argument("--source-timeout-ms", type=float, default=150.0)
+    parser.add_argument("--port", type=int, default=8080)
+    parser.add_argument("--log-dir", default="./igris_vr_experiments")
+    parser.add_argument(
+        "--no-browser", action="store_true", help="do not open the Viser URL"
+    )
+    args = parser.parse_args()
+    if args.target_rate_hz != 100.0:
+        parser.error("--target-rate-hz must be 100 for the initial read-only workflow")
+    if args.tracking_universe != "standing":
+        parser.error("--tracking-universe must be standing")
+    if not math.isfinite(args.source_stale_ms) or args.source_stale_ms <= 0.0:
+        parser.error("--source-stale-ms must be finite and positive")
+    if not math.isfinite(args.source_timeout_ms) or args.source_timeout_ms <= 0.0:
+        parser.error("--source-timeout-ms must be finite and positive")
+    if args.source_stale_ms >= args.source_timeout_ms:
+        parser.error("--source-stale-ms must be below --source-timeout-ms")
+
+    # Keep Viser, pyzmq, and cuRobo/torch after validation.
+    from pathlib import Path
+    import threading
+    from uuid import uuid4
+
+    from igris_ik.gui import VRNeutralViewer
+    from igris_ik.hand_ik import BimanualIK
+    from igris_ik.realtime.fixed_waist import FixedWaistUpperBodyAdapter
+    from igris_ik.realtime.home import LowStateSnapshot, SDK_GUI_HOME_Q
+    from igris_ik.realtime.neutral import MountConfiguration
+    from igris_ik.realtime.teleop import (
+        ReadOnlyVRTeleopSession,
+        VRTeleopConfig,
+    )
+    from igris_ik.realtime.teleop_log import VRTeleopRecorder
+    from igris_ik.realtime.zmq_transport import ZmqTrackerReceiver
+
+    mounts = (
+        MountConfiguration.identity(
+            chest_serial="virtual-chest",
+            left_serial="virtual-left",
+            right_serial="virtual-right",
+        )
+        if args.mount_config == "identity"
+        else MountConfiguration.load_json(args.mount_config)
+    )
+    solver = BimanualIK()
+    adapter = FixedWaistUpperBodyAdapter(solver)
+    run_id = f"vr-{uuid4()}"
+    recorder = VRTeleopRecorder(
+        Path(args.log_dir).expanduser().resolve(),
+        session_id=run_id,
+    )
+    session = ReadOnlyVRTeleopSession(
+        adapter,
+        mounts,
+        config=VRTeleopConfig(
+            source_stale_ns=int(args.source_stale_ms * 1.0e6),
+            source_timeout_ns=int(args.source_timeout_ms * 1.0e6),
+            target_rate_hz=args.target_rate_hz,
+        ),
+        recorder=recorder,
+    )
+    receiver = ZmqTrackerReceiver(args.endpoint)
+    subscriber = None
+    pump = None
+    stop = threading.Event()
+    viewer = None
+    try:
+        session.start()
+        if args.robot_source == "nominal":
+            for index in range(11):
+                session.on_lowstate(
+                    LowStateSnapshot(SDK_GUI_HOME_Q, index * 0.1)
+                )
+            print(
+                "Robot source: SIMULATED_HOME — visualization only; this is not "
+                "measured robot validation.",
+                flush=True,
+            )
+        else:
+            from igris_ik.realtime.robot_io import RobotStateSubscriber
+
+            subscriber = RobotStateSubscriber(args.state)
+
+            def _feed_lowstate() -> None:
+                while not stop.is_set():
+                    state = subscriber.receive()
+                    if state is not None:
+                        session.on_lowstate(
+                            LowStateSnapshot(state.q, time.monotonic())
+                        )
+
+            pump = threading.Thread(
+                target=_feed_lowstate, name="vr-neutral-lowstate", daemon=True
+            )
+            pump.start()
+            print(
+                f"Robot source: bridge LowState monitor only ({args.state}); "
+                "no command is ever published.",
+                flush=True,
+            )
+        receiver.start(session.on_tracker_receive)
+        viewer = VRNeutralViewer(solver, session, port=args.port)
+        print(f"Viser: {viewer.url}", flush=True)
+        print(
+            f"Mode: read-only | trackers={args.endpoint} | universe=standing | "
+            "waist/legs/neck fixed",
+            flush=True,
+        )
+        if not args.no_browser:
+            import webbrowser
+
+            webbrowser.open(viewer.url)
+        while not viewer.close_requested:
+            started = time.monotonic()
+            viewer.tick()
+            time.sleep(max(0.0, 1.0 / 30.0 - (time.monotonic() - started)))
+    except KeyboardInterrupt:
+        pass
+    finally:
+        stop.set()
+        receiver.close()
+        if pump is not None:
+            pump.join(timeout=1.0)
+        if subscriber is not None:
+            subscriber.close()
+        if viewer is not None:
+            viewer.close()
+        else:
+            session.close()
+
+
+def real_palm_align_viser() -> None:
+    """Run the read-only ground/facing/approach/rotation palm preview."""
+
+    # cheap: numpy plus igris_ik.ik, no zmq/torch/cuRobo (see the lazy imports below)
+    from igris_ik.realtime.vr_teleop_sim import STATE_ENDPOINT
+
+    parser = argparse.ArgumentParser(
+        description=(
+            "read-only IGRIS-C LowState/IMU wrist-only IK preview with hand-root "
+            "left -Y/right +Y along the ground normal and +X/+Z parallel "
+            "to the ground, followed by inward-facing RCV palms."
+            " Includes slider-controlled symmetric approach and mirrored-Y "
+            "parallel palm rotation."
+        ),
+        formatter_class=argparse.ArgumentDefaultsHelpFormatter,
+    )
+    parser.add_argument(
+        "--state",
+        default=STATE_ENDPOINT,
+        help="robot state PUB endpoint (the bridge's JSON-over-ZMQ stream)",
+    )
+    parser.add_argument("--port", type=int, default=8080)
+    parser.add_argument(
+        "--minimum-palm-gap-m",
+        type=float,
+        default=0.10,
+        help="palm-center gap requested by the 100%% approach slider position",
+    )
+    parser.add_argument("--no-browser", action="store_true")
+    args = parser.parse_args()
+    if (
+        not math.isfinite(args.minimum_palm_gap_m)
+        or args.minimum_palm_gap_m < 0.0
+    ):
+        parser.error("--minimum-palm-gap-m must be finite and non-negative")
+
+    # Parse --help before importing cuRobo/torch, Viser, or pyzmq.
+    from igris_ik.gui import RealPalmAlignmentViewer
+    from igris_ik.hand_ik import BimanualIK, WristAxisAlignmentIK, WristOrientationIK
+    from igris_ik.realtime.robot_io import RobotStateSubscriber
+
+    ground_ik = WristAxisAlignmentIK()
+    facing_ik = WristOrientationIK()
+    approach_ik = BimanualIK()
+    q0 = ground_ik.default_configuration()
+    print(
+        "Warming up wrist orientation and full-arm approach/rotation IK...",
+        flush=True,
+    )
+    ground_ik.warmup(q0)
+    facing_ik.warmup(q0)
+    approach_ik.warmup(q0)
+    state_source = RobotStateSubscriber(args.state)
+    viewer = None
+    try:
+        viewer = RealPalmAlignmentViewer(
+            ground_ik,
+            facing_ik,
+            approach_ik,
+            state_source,
+            port=args.port,
+            minimum_palm_gap_m=args.minimum_palm_gap_m,
+        )
+        print(f"Viser: {viewer.url}", flush=True)
+        print(
+            f"Mode: read-only — state subscriber only ({args.state}); "
+            "no command is ever published.",
+            flush=True,
+        )
+        if not args.no_browser:
+            import webbrowser
+
+            webbrowser.open(viewer.url)
+        while not viewer.close_requested:
+            started = time.monotonic()
+            viewer.tick()
+            time.sleep(max(0.0, 1.0 / 30.0 - (time.monotonic() - started)))
+    except KeyboardInterrupt:
+        pass
+    finally:
+        if viewer is not None:
+            viewer.close()
+        else:
+            state_source.close()

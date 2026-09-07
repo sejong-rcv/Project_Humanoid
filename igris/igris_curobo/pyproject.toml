@@ -29,6 +29,10 @@ igris-vr-test-trajectory = "igris_ik.cli:vr_test_trajectory"
 igris-fake-robot = "igris_ik.cli:fake_robot"
 igris-robot-monitor = "igris_ik.cli:robot_monitor"
 igris-vr-teleop-sim = "igris_ik.cli:vr_teleop_sim"
+igris-live-grasp-viser = "igris_ik.cli:live_grasp_viser"
+igris-vr-virtual-bridge = "igris_ik.cli:vr_virtual_bridge"
+igris-vr-neutral-viser = "igris_ik.cli:vr_neutral_viser"
+igris-real-palm-align-viser = "igris_ik.cli:real_palm_align_viser"
 
 [project.optional-dependencies]
 sim = ["mujoco>=3,<4"]
