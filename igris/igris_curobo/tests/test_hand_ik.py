@@ -12,6 +12,7 @@ if not torch.cuda.is_available():
     pytest.skip("CUDA required", allow_module_level=True)
 
 from igris_ik._rigid import quaternion_conjugate, rotate_vector
+from igris_ik.configuration import RobotConfiguration
 from igris_ik.constants import FIXED_SDK_INDICES
 from igris_ik.geometry import HandPoses, Pose
 
@@ -139,6 +140,18 @@ class BimanualIKTest(unittest.TestCase):
         np.testing.assert_array_equal(r.q_sdk[:3], q[:3])
         self.assertAlmostEqual(self.ik.model.locked_joint_values["waist_yaw"], 0.3)
         self.assertTrue(r.diagnostics.used_global)  # relock resets the warm start
+
+    def test_solve_active_relocks_on_its_own_seed(self):
+        """The hook Task 5 calls directly carries the lock check, not just solve()."""
+        q = self.q0.q_sdk.copy()
+        q[0] = 0.3               # waist yaw, a locked joint
+        q[[18, 25]] = -math.pi / 3
+        hands = self.ik.forward(q)
+        at_default = self.ik.forward(self.q0)
+        self.ik.solve(self.q0, at_default.left, at_default.right)   # locks and warm start at q0
+        _, _, used_global = self.ik._solve_active(RobotConfiguration.from_sdk(q), hands.left, hands.right)
+        self.assertAlmostEqual(self.ik.model.locked_joint_values["waist_yaw"], 0.3)
+        self.assertTrue(used_global)   # the relock dropped the warm start
 
     def test_solve_delta_reference_modes(self):
         from igris_ik.geometry import PoseDelta

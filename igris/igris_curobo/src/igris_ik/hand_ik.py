@@ -354,6 +354,9 @@ class HandIK:
         import torch
         from curobo.types import JointState
 
+        # Always on the seed actually being solved: a subclass calling this hook directly with a
+        # fresh measured state would otherwise be solved against the previously baked locks.
+        self._ensure_lock(_configuration(q_sdk).q_sdk)
         goal = self._goal(left, right)
         rest = self._rest_target if rest_active is None else np.asarray(rest_active, dtype=np.float64)
         weights = self._rest_dof_weights if rest_dof_weights is None else list(rest_dof_weights)
@@ -412,7 +415,6 @@ class HandIK:
                 raise ValueError("left and right targets must be Pose values")
             started = time.perf_counter()
             configuration = _configuration(q_sdk)
-            self._ensure_lock(configuration.q_sdk)
             q_active, collision_free, used_global = self._solve_active(configuration, left, right)
             q_out = self.joint_map.active_to_sdk(q_active, configuration.q_sdk)
 
