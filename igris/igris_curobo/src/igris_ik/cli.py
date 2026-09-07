@@ -941,3 +941,77 @@ def real_palm_align_viser() -> None:
             viewer.close()
         else:
             state_source.close()
+
+
+def arm_trajectory() -> None:
+    from pathlib import Path
+
+    from igris_ik.realtime.arm_trajectory import (
+        MAX_ORIENTATION_DEG,
+        MAX_TRANSLATION_M,
+        PROFILE_NAMES,
+        VELOCITY_STAGES_RAD_S,
+        run_arm_trajectory,
+    )
+    from igris_ik.realtime.vr_teleop_sim import CMD_ENDPOINT, STATE_ENDPOINT
+
+    parser = argparse.ArgumentParser(
+        description="Plan, preview and replay a bimanual arm profile through the robot bridge",
+        epilog=(
+            "기본은 계획 + ghost 프리뷰까지고, 로봇은 홀드로 서 있는다. "
+            "실제로 팔을 움직이려면 --execute 를 준다.\n"
+            "--sim 은 sim_local 전용이다: 컨트롤러 모드를 'mode lowwalk' 로 바꾸고 재-Arm 한다. "
+            "실기에서는 --sim 없이 쓰고 모드는 조작자가 준다.\n"
+            "실행 뒤에는 1 s 5차 블렌드로 캡처 자세로 돌아온 다음 홀드로 내려놓는다."
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    parser.add_argument("--profile", choices=PROFILE_NAMES, default="symmetric_forward")
+    parser.add_argument(
+        "--amplitude-m",
+        type=float,
+        default=0.02,
+        help=f"병진 진폭 (최대 {MAX_TRANSLATION_M:g} m)",
+    )
+    parser.add_argument(
+        "--orientation-deg",
+        type=float,
+        default=5.0,
+        help=f"회전 진폭 (최대 {MAX_ORIENTATION_DEG:g} deg)",
+    )
+    parser.add_argument("--duration-s", type=float, default=4.0, help="한 프로파일의 공칭 길이")
+    parser.add_argument("--cycles", type=int, default=1, help="그 안에서 반복할 왕복 횟수")
+    parser.add_argument(
+        "--velocity-rad-s",
+        type=float,
+        choices=VELOCITY_STAGES_RAD_S,
+        default=0.10,
+        help="관절 속도 상한 단계",
+    )
+    parser.add_argument("--execute", action="store_true", help="계획을 로봇에 실제로 재생한다")
+    parser.add_argument("--sim", action="store_true", help="sim_local 전용: mode lowwalk + 재-Arm")
+    parser.add_argument("--state", default=STATE_ENDPOINT, help="robot state PUB endpoint")
+    parser.add_argument("--cmd", default=CMD_ENDPOINT, help="robot command SUB endpoint")
+    parser.add_argument("--viser-port", type=int, default=8084, help="Viser server port")
+    parser.add_argument("--log-dir", type=Path, help="ExperimentRecorder 산출물을 쓸 디렉터리")
+    args = parser.parse_args()
+    if not 0.0 < args.amplitude_m <= MAX_TRANSLATION_M:
+        parser.error(f"--amplitude-m must be in (0, {MAX_TRANSLATION_M:g}] m")
+    if not 0.0 < args.orientation_deg <= MAX_ORIENTATION_DEG:
+        parser.error(f"--orientation-deg must be in (0, {MAX_ORIENTATION_DEG:g}]")
+    if not args.duration_s > 0.0 or args.cycles < 1:
+        parser.error("--duration-s must be positive and --cycles at least 1")
+    run_arm_trajectory(
+        profile=args.profile,
+        amplitude_m=args.amplitude_m,
+        orientation_deg=args.orientation_deg,
+        duration_s=args.duration_s,
+        cycles=args.cycles,
+        velocity_rad_s=args.velocity_rad_s,
+        execute=args.execute,
+        sim=args.sim,
+        state_endpoint=args.state,
+        cmd_endpoint=args.cmd,
+        viser_port=args.viser_port,
+        log_dir=args.log_dir,
+    )

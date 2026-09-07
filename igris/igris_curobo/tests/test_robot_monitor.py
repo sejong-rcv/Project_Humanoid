@@ -443,6 +443,71 @@ class RobotMonitorTest(unittest.TestCase):
             monitor.close()
             robot.stop()
 
+    def test_joint_targets_bypass_the_ik_until_they_are_cleared(self) -> None:
+        """The trajectory runner drives the 14 axes directly; the gizmo solves stand aside."""
+        from igris_ik.gui.robot_monitor import RobotMonitor
+        from igris_ik.realtime.robot_control import ControlConfig
+        from igris_ik.realtime.robot_io import FakeRobot
+
+        state_port, cmd_port = _free_port(), _free_port()
+        robot = FakeRobot(
+            state_bind=f"tcp://127.0.0.1:{state_port}",
+            cmd_bind=f"tcp://127.0.0.1:{cmd_port}",
+            hz=100.0,
+            tau_s=0.05,
+        )
+        robot.start()
+        monitor = RobotMonitor(
+            self.ik,
+            f"tcp://127.0.0.1:{state_port}",
+            f"tcp://127.0.0.1:{cmd_port}",
+            port=0,
+            control=ControlConfig(),
+            log_dir=Path(tempfile.mkdtemp(prefix="igris_monitor_test_")),
+        )
+        try:
+            monitor.start()
+            monitor.arm()
+            self.assertFalse(monitor.snapshot()["joint_target_mode"])
+            targets = np.asarray(monitor.snapshot()["ik_q_arm"]) + 0.05
+
+            monitor.set_arm_joint_targets(targets)
+            snapshot = monitor.snapshot()
+            self.assertTrue(snapshot["joint_target_mode"])
+            np.testing.assert_allclose(snapshot["ik_q_arm"], targets)
+            self.assertTrue(snapshot["ik_collision_free"])
+            self.assertEqual(snapshot["ik_hand_error_m"], 0.0)
+            # the ghost carries them too, so a preview shows the trajectory
+            np.testing.assert_allclose(monitor._ik_configuration.q_sdk[ARM], targets)
+
+            # a gizmo solve still runs, it just no longer writes the cache
+            result = monitor.sync_ik_to_robot()
+            self.assertGreater(np.abs(result.q_sdk[ARM] - targets).max(), 0.01)
+            np.testing.assert_allclose(monitor.snapshot()["ik_q_arm"], targets)
+            monitor.set_hand_targets(None, None, None)
+            np.testing.assert_allclose(monitor.snapshot()["ik_q_arm"], targets)
+
+            # FOLLOWING slews the commanded arm towards them
+            monitor.follow()
+            deadline = time.monotonic() + 2.0
+            while time.monotonic() < deadline:
+                if np.abs(np.asarray(monitor.snapshot()["q_cmd_arm"]) - targets).max() < 0.01:
+                    break
+                time.sleep(0.05)
+            np.testing.assert_allclose(monitor.snapshot()["q_cmd_arm"], targets, atol=0.01)
+
+            # None hands the cache back to the solver
+            monitor.set_arm_joint_targets(None)
+            self.assertFalse(monitor.snapshot()["joint_target_mode"])
+            result = monitor.sync_ik_to_robot()
+            np.testing.assert_allclose(monitor.snapshot()["ik_q_arm"], result.q_sdk[ARM])
+
+            with self.assertRaises(ValueError):
+                monitor.set_arm_joint_targets(np.zeros(31))
+        finally:
+            monitor.close()
+            robot.stop()
+
 
 if __name__ == "__main__":
     unittest.main()

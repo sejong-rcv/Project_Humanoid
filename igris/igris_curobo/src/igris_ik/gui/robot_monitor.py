@@ -176,6 +176,7 @@ class RobotMonitor:
 
         self._default = ik.default_configuration()
         self._lock = threading.Lock()
+        self._joint_target_mode = False   # set_arm_joint_targets owns the cache below
         self._ik_arm_q: np.ndarray | None = None
         self._ik_waist_q: np.ndarray | None = None
         self._ik_ok = True
@@ -288,7 +289,7 @@ class RobotMonitor:
             kp_slider.on_update(lambda _event, name=group: self._apply_gains(name))
             kd_slider.on_update(lambda _event, name=group: self._apply_gains(name))
         for control in (self.left, self.right, self.third):
-            control.on_update(lambda _event: self._guard("solve", self._solve))
+            control.on_update(lambda _event: self._guard("solve", self._solve_guarded))
 
     def _guard(self, name: str, action) -> None:
         """Run a GUI action; a refusal belongs in the panel, not in viser's threadpool."""
@@ -364,7 +365,7 @@ class RobotMonitor:
     def sync_ik_to_robot(self) -> SolveResult:
         """Reset the three transform controls to the measured pose FK and re-solve."""
         self._apply_targets(self.ik.forward(self._seed()))
-        return self._solve()
+        return self._solve_guarded()
 
     def set_hand_targets(
         self,
@@ -390,7 +391,55 @@ class RobotMonitor:
             if not isinstance(pose, Pose):
                 raise ValueError("targets must be Pose values or None")
             control.position, control.wxyz = pose.position, pose.wxyz
-        return self._solve()
+        return self._solve_guarded()
+
+    def set_arm_joint_targets(self, q_arm) -> None:
+        """Drive the 14 arm axes from joint values instead of the IK, or ``None`` to stop.
+
+        The trajectory runner (:mod:`igris_ik.realtime.arm_trajectory`) replays a plan through
+        here: while it is on, a gizmo solve still runs and still draws, but it no longer feeds
+        the control thread. The ghost follows the commanded pose, so previewing a plan in
+        ``ARMED`` -- where the controller sends the hold command whatever the cache says --
+        moves the ghost alone.
+        """
+        if q_arm is None:
+            with self._lock:
+                self._joint_target_mode = False
+            return
+        arm = np.asarray(q_arm, dtype=np.float64)
+        if arm.shape != ARM_SDK_INDICES.shape or not np.isfinite(arm).all():
+            raise ValueError(f"q_arm must contain {ARM_SDK_INDICES.size} finite values")
+        with self._lock:
+            q_sdk = self._ik_configuration.q_sdk.copy()
+            q_sdk[ARM_SDK_INDICES] = arm
+            self._ik_arm_q = arm
+            self._ik_ok = True
+            self._ik_error_m = 0.0
+            self._ik_configuration = RobotConfiguration.from_sdk(q_sdk)
+            self._joint_target_mode = True
+
+    def _solve_guarded(self) -> SolveResult:
+        """:meth:`_solve`, with the cache left alone while joint targets are driving it."""
+        if not self._joint_target_mode:
+            return self._solve()
+        with self._lock:
+            cache = (
+                self._ik_arm_q,
+                self._ik_waist_q,
+                self._ik_ok,
+                self._ik_error_m,
+                self._ik_configuration,
+            )
+        result = self._solve()
+        with self._lock:
+            (
+                self._ik_arm_q,
+                self._ik_waist_q,
+                self._ik_ok,
+                self._ik_error_m,
+                self._ik_configuration,
+            ) = cache
+        return result
 
     def set_recording(self, enabled: bool) -> None:
         """Open or close ``<log_dir>/<YYYYmmdd_HHMMSS>.csv``; the control thread writes rows.
@@ -638,6 +687,7 @@ class RobotMonitor:
         return {
             "mode": self.controller.mode,
             "last_trip": self.controller.last_trip,
+            "joint_target_mode": self._joint_target_mode,
             "robot_mode": None if state is None else state.mode,
             "state_hz": self._state_hz,
             "state_age_s": self.subscriber.age_s(),
