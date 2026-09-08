@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.Text;
@@ -11,7 +12,13 @@ namespace PassthroughCameraSamples.HmdIgrisTrajectory
 {
     internal sealed class PoseOnlyZmqPublisher : IDisposable
     {
-        private readonly RealTrajectorySendControllerPoseService m_poseService;
+        private static readonly PoseValue ControllerRotationOffset = new(
+            Vector3.zero,
+            Quaternion.AngleAxis(-90f, Vector3.right));
+
+        private readonly Transform m_leftController;
+        private readonly Transform m_rightController;
+        private readonly IReadOnlyDictionary<string, float> m_seedQpos;
         private readonly string m_bindAddress;
         private readonly float m_publishRateHz;
         private PublisherSocket m_socket;
@@ -24,11 +31,15 @@ namespace PassthroughCameraSamples.HmdIgrisTrajectory
         public string LastError => m_lastError;
 
         public PoseOnlyZmqPublisher(
-            RealTrajectorySendControllerPoseService poseService,
+            Transform leftController,
+            Transform rightController,
+            IReadOnlyDictionary<string, float> seedQpos,
             string bindAddress,
             float publishRateHz)
         {
-            m_poseService = poseService;
+            m_leftController = leftController;
+            m_rightController = rightController;
+            m_seedQpos = seedQpos;
             m_bindAddress = bindAddress;
             m_publishRateHz = publishRateHz;
         }
@@ -59,27 +70,34 @@ namespace PassthroughCameraSamples.HmdIgrisTrajectory
 
         public bool Update(
             PoseValue vrRobotBase,
-            PoseValue vrRobotHead,
+            PoseValue vrHmd,
             out ControllerPoseVisualization visualization)
         {
             visualization = ControllerPoseVisualization.Empty;
             // Sample every rendered frame so visualization stays live even between ZMQ publish ticks.
             var captureUtc = DateTime.UtcNow;
             var captureMonotonicTicks = Stopwatch.GetTimestamp();
-            if (!m_poseService.TryReadRobotBaseTcpForZmq(
-                    false,
-                    0.0,
-                    true,
-                    PoseValue.Identity,
-                    vrRobotBase,
-                    out var leftTcpUrdf,
-                    out var rightTcpUrdf,
-                    out _,
-                    out visualization))
+            if (m_leftController == null || m_rightController == null)
             {
-                m_lastError = "missing UMI-calibrated left/right TCP pose";
+                m_lastError = "missing left/right controller transform";
                 return false;
             }
+
+            var leftControllerVr = PoseValue.Compose(
+                new PoseValue(m_leftController.position, m_leftController.rotation),
+                ControllerRotationOffset);
+            var rightControllerVr = PoseValue.Compose(
+                new PoseValue(m_rightController.position, m_rightController.rotation),
+                ControllerRotationOffset);
+            visualization = new ControllerPoseVisualization(
+                true,
+                leftControllerVr,
+                true,
+                rightControllerVr,
+                false,
+                PoseValue.Identity,
+                false,
+                PoseValue.Identity);
 
             if (m_socket == null)
             {
@@ -100,7 +118,14 @@ namespace PassthroughCameraSamples.HmdIgrisTrajectory
 
             var unixSeconds = (captureUtc - DateTime.UnixEpoch).TotalSeconds;
             var monotonicNs = (long)(captureMonotonicTicks * (1_000_000_000.0 / Stopwatch.Frequency));
-            var robotBaseHeadUnity = PoseValue.Compose(PoseValue.Inverse(vrRobotBase), vrRobotHead);
+            var robotBaseInverse = PoseValue.Inverse(vrRobotBase);
+            var leftControllerRobotBase = PoseValue.Compose(robotBaseInverse, leftControllerVr);
+            var rightControllerRobotBase = PoseValue.Compose(robotBaseInverse, rightControllerVr);
+            var leftControllerUrdf = RealTrajectorySendControllerPoseService.UnityRobotBasePoseToUrdfPose(
+                leftControllerRobotBase);
+            var rightControllerUrdf = RealTrajectorySendControllerPoseService.UnityRobotBasePoseToUrdfPose(
+                rightControllerRobotBase);
+            var robotBaseHeadUnity = PoseValue.Compose(robotBaseInverse, vrHmd);
             var headUrdf = RealTrajectorySendControllerPoseService.UnityRobotBasePoseToUrdfPose(
                 robotBaseHeadUnity);
             var nextSequence = m_sequence + 1;
@@ -108,9 +133,10 @@ namespace PassthroughCameraSamples.HmdIgrisTrajectory
                 nextSequence,
                 unixSeconds,
                 monotonicNs,
-                leftTcpUrdf,
-                rightTcpUrdf,
-                headUrdf);
+                leftControllerUrdf,
+                rightControllerUrdf,
+                headUrdf,
+                m_seedQpos);
             try
             {
                 if (!m_socket.TrySendFrame(TimeSpan.Zero, Encoding.UTF8.GetBytes(json)))
@@ -153,20 +179,45 @@ namespace PassthroughCameraSamples.HmdIgrisTrajectory
             long sequence,
             double unixSeconds,
             long monotonicNs,
-            PoseValue leftTcp,
-            PoseValue rightTcp,
-            PoseValue head)
+            PoseValue leftController,
+            PoseValue rightController,
+            PoseValue head,
+            IReadOnlyDictionary<string, float> seedQpos)
         {
             return
                 "{" +
+                "\"schema\":\"igris_ee_pose_v1\"," +
                 $"\"seq\":{sequence}," +
                 $"\"t_capture\":{unixSeconds.ToString("F6", CultureInfo.InvariantCulture)}," +
                 $"\"t_capture_monotonic_ns\":{monotonicNs}," +
                 "\"ee_frame\":\"robot_base\"," +
-                $"\"left\":{PoseJson(leftTcp)}," +
-                $"\"right\":{PoseJson(rightTcp)}," +
-                $"\"head\":{PoseJson(head)}" +
+                $"\"left\":{PoseJson(leftController)}," +
+                $"\"right\":{PoseJson(rightController)}," +
+                $"\"head\":{PoseJson(head)}," +
+                $"\"seed_qpos\":{QposJson(seedQpos)}" +
                 "}";
+        }
+
+        private static string QposJson(IReadOnlyDictionary<string, float> qpos)
+        {
+            var json = new StringBuilder("{");
+            var first = true;
+            foreach (var entry in qpos)
+            {
+                if (!first)
+                {
+                    json.Append(',');
+                }
+
+                json.Append('"');
+                json.Append(entry.Key);
+                json.Append("\":");
+                json.Append(F7(entry.Value));
+                first = false;
+            }
+
+            json.Append('}');
+            return json.ToString();
         }
 
         private static string PoseJson(PoseValue pose)

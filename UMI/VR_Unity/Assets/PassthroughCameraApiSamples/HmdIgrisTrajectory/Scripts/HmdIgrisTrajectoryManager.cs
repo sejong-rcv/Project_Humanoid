@@ -25,23 +25,24 @@ namespace PassthroughCameraSamples.HmdIgrisTrajectory
 
         [SerializeField] private TextAsset m_jointTrajectoryAsset;
         [SerializeField] private float m_pelvisWorldHeightMeters = 0.86f;
-        [SerializeField] private string m_umiCalibrationDirectoryName = "UMICalibrationCaptures";
         [SerializeField] private string m_zmqBindAddress = "tcp://*:5557";
         [SerializeField] private float m_zmqPublishRateHz = 30f;
+        [SerializeField] private string m_ikQposBindAddress = "tcp://*:5558";
 
         private Transform m_head;
         private Transform m_leftController;
         private Transform m_rightController;
-        private Transform m_trackingSpace;
         private Transform m_robotRoot;
         private Transform m_robotBase;
         private Transform m_robotPelvis;
         private Transform m_robotHead;
+        private Transform m_robotLeftWrist;
+        private Transform m_robotRightWrist;
         private PoseValue m_rootToPelvis;
         private PoseValue m_zmqRobotBasePose;
         private bool m_ready;
-        private RealTrajectorySendControllerPoseService m_controllerPoseService;
         private PoseOnlyZmqPublisher m_publisher;
+        private IgrisRealtimeIkReceiver m_ikReceiver;
         private IgrisJointTrajectoryPlayer m_trajectoryPlayer;
         private Collider m_playButtonCollider;
         private Renderer m_playButtonRenderer;
@@ -52,16 +53,16 @@ namespace PassthroughCameraSamples.HmdIgrisTrajectory
         private TextMesh m_statusText;
         private Camera m_robotPreviewCamera;
         private RenderTexture m_robotPreviewTexture;
-        private LineRenderer[] m_targetLeftEeAxes;
-        private LineRenderer[] m_targetRightEeAxes;
+        private LineRenderer[] m_targetLeftControllerAxes;
+        private LineRenderer[] m_targetRightControllerAxes;
+        private LineRenderer[] m_robotLeftWristAxes;
+        private LineRenderer[] m_robotRightWristAxes;
         private LineRenderer[] m_hmdAxes;
         private LineRenderer[] m_pelvisAxes;
-        private LineRenderer[] m_leftControllerRawAxes;
-        private LineRenderer[] m_rightControllerRawAxes;
-        private LineRenderer[] m_leftControllerTcpAxes;
-        private LineRenderer[] m_rightControllerTcpAxes;
-        private TextMesh m_targetLeftEeLabel;
-        private TextMesh m_targetRightEeLabel;
+        private LineRenderer[] m_leftControllerAxes;
+        private LineRenderer[] m_rightControllerAxes;
+        private TextMesh m_targetLeftControllerLabel;
+        private TextMesh m_targetRightControllerLabel;
         private TextMesh m_hmdLabel;
         private TextMesh m_pelvisLabel;
         private float m_hoverStartedAt = -1f;
@@ -129,10 +130,15 @@ namespace PassthroughCameraSamples.HmdIgrisTrajectory
 
             m_robotPelvis = FindChild(m_robotRoot, "pelvis");
             m_robotHead = FindChild(m_robotRoot, "head");
+            m_robotLeftWrist = FindChild(m_robotRoot, "l_wrist_connector");
+            m_robotRightWrist = FindChild(m_robotRoot, "r_wrist_connector");
             m_robotBase = FindChild(m_robotRoot, profile.robot_base_transform_name) ?? m_robotRoot;
-            if (m_robotPelvis == null || m_robotHead == null)
+            if (m_robotPelvis == null ||
+                m_robotHead == null ||
+                m_robotLeftWrist == null ||
+                m_robotRightWrist == null)
             {
-                SetStatus("IGRIS-C pelvis or head link not found");
+                SetStatus("IGRIS-C pelvis, head, or wrist connector link not found");
                 yield break;
             }
 
@@ -141,29 +147,25 @@ namespace PassthroughCameraSamples.HmdIgrisTrajectory
             CreateRobotPreview();
             UpdateRobotPreviewCamera();
 
-            m_controllerPoseService = new RealTrajectorySendControllerPoseService(
-                m_leftController,
-                m_rightController,
-                m_trackingSpace,
-                m_head,
-                profile,
-                m_umiCalibrationDirectoryName);
-            m_controllerPoseService.LoadUmiControllerTcpCalibrations();
             m_trajectoryPlayer = new IgrisJointTrajectoryPlayer(m_robotRoot, urdfText, homeQpos);
             var trajectoryAsset = m_jointTrajectoryAsset != null
                 ? m_jointTrajectoryAsset
                 : Resources.Load<TextAsset>("Trajectories/teleop_0005");
             m_trajectoryPlayer.Load(trajectoryAsset);
             m_publisher = new PoseOnlyZmqPublisher(
-                m_controllerPoseService,
+                m_leftController,
+                m_rightController,
+                homeQpos,
                 m_zmqBindAddress,
                 m_zmqPublishRateHz);
             m_publisher.Start(out var publisherStatus);
+            m_ikReceiver = new IgrisRealtimeIkReceiver(m_robotRoot, urdfText, m_ikQposBindAddress);
+            m_ikReceiver.Start(out var ikStatus);
             m_ready = true;
             Debug.Log(
                 $"HmdIgrisTrajectory ready: {fkStatus}, " +
                 $"pelvis world Y={m_pelvisWorldHeightMeters:F3} m, " +
-                $"robot base fixed, {publisherStatus}");
+                $"robot base fixed, {publisherStatus}, {ikStatus}");
             UpdateStatusText();
         }
 
@@ -171,7 +173,10 @@ namespace PassthroughCameraSamples.HmdIgrisTrajectory
         {
             UpdateHover();
             UpdatePelvisPlacementHover();
+            var trajectoryWasPlaying = m_trajectoryPlayer?.IsPlaying == true;
             m_trajectoryPlayer?.Update();
+            var trajectoryIsPlaying = m_trajectoryPlayer?.IsPlaying == true;
+            m_ikReceiver?.Update(!trajectoryWasPlaying && !trajectoryIsPlaying);
         }
 
         private void LateUpdate()
@@ -182,9 +187,9 @@ namespace PassthroughCameraSamples.HmdIgrisTrajectory
             }
 
             UpdateRobotPreviewCamera();
-            var robotHeadPose = new PoseValue(m_robotHead.position, m_robotHead.rotation);
+            var hmdPose = new PoseValue(m_head.position, m_head.rotation);
             var visualization = ControllerPoseVisualization.Empty;
-            m_publisher?.Update(m_zmqRobotBasePose, robotHeadPose, out visualization);
+            m_publisher?.Update(m_zmqRobotBasePose, hmdPose, out visualization);
             UpdateControllerAxes(visualization);
             UpdateRobotPreviewAxes(visualization);
             if (Time.unscaledTime >= m_nextStatusUpdate)
@@ -194,9 +199,14 @@ namespace PassthroughCameraSamples.HmdIgrisTrajectory
             }
         }
 
-        private void OnDisable() => m_publisher?.Dispose();
+        private void OnDisable()
+        {
+            m_ikReceiver?.Dispose();
+            m_publisher?.Dispose();
+        }
         private void OnDestroy()
         {
+            m_ikReceiver?.Dispose();
             m_publisher?.Dispose();
             if (m_robotPreviewTexture != null)
             {
@@ -205,14 +215,17 @@ namespace PassthroughCameraSamples.HmdIgrisTrajectory
                 m_robotPreviewTexture = null;
             }
         }
-        private void OnApplicationQuit() => m_publisher?.Dispose();
+        private void OnApplicationQuit()
+        {
+            m_ikReceiver?.Dispose();
+            m_publisher?.Dispose();
+        }
 
         private void ResolveRigTransforms()
         {
             m_head = GameObject.Find("CenterEyeAnchor")?.transform;
             m_leftController = GameObject.Find("LeftControllerAnchor")?.transform;
             m_rightController = GameObject.Find("RightControllerAnchor")?.transform;
-            m_trackingSpace = GameObject.Find("TrackingSpace")?.transform ?? m_leftController?.parent;
         }
 
         private void PlaceRobotFromCurrentHmdPose()
@@ -348,19 +361,22 @@ namespace PassthroughCameraSamples.HmdIgrisTrajectory
             image.raycastTarget = false;
             image.texture = m_robotPreviewTexture;
 
-            m_targetLeftEeAxes = CreatePoseAxes("TargetLeftEE", RobotPreviewOverlayLayer);
-            m_targetRightEeAxes = CreatePoseAxes("TargetRightEE", RobotPreviewOverlayLayer);
+            m_targetLeftControllerAxes = CreatePoseAxes("TargetLeftController", RobotPreviewOverlayLayer);
+            m_targetRightControllerAxes = CreatePoseAxes("TargetRightController", RobotPreviewOverlayLayer);
+            m_robotLeftWristAxes = CreatePoseAxes("RobotLeftWrist", RobotPreviewLayer);
+            m_robotRightWristAxes = CreatePoseAxes("RobotRightWrist", RobotPreviewLayer);
             m_hmdAxes = CreatePoseAxes("HMD", RobotPreviewOverlayLayer);
             m_pelvisAxes = CreatePoseAxes("Pelvis", RobotPreviewOverlayLayer);
-            m_leftControllerRawAxes = CreatePoseAxes("LeftControllerRaw", 0);
-            m_rightControllerRawAxes = CreatePoseAxes("RightControllerRaw", 0);
-            m_leftControllerTcpAxes = CreatePoseAxes("LeftUmiTcp", 0);
-            m_rightControllerTcpAxes = CreatePoseAxes("RightUmiTcp", 0);
-            m_targetLeftEeLabel = CreateEeLabel(
-                "TargetLeftEELabel",
-                "TARGET L EE",
+            m_leftControllerAxes = CreatePoseAxes("LeftController", 0);
+            m_rightControllerAxes = CreatePoseAxes("RightController", 0);
+            m_targetLeftControllerLabel = CreateEeLabel(
+                "TargetLeftControllerLabel",
+                "TARGET L CTRL",
                 new Color(1f, 0.15f, 0.8f));
-            m_targetRightEeLabel = CreateEeLabel("TargetRightEELabel", "TARGET R EE", Color.cyan);
+            m_targetRightControllerLabel = CreateEeLabel(
+                "TargetRightControllerLabel",
+                "TARGET R CTRL",
+                Color.cyan);
             m_hmdLabel = CreateEeLabel("HMDLabel", "HMD", Color.yellow);
             m_pelvisLabel = CreateEeLabel("PelvisLabel", "PELVIS", new Color(1f, 0.55f, 0.1f));
         }
@@ -394,47 +410,40 @@ namespace PassthroughCameraSamples.HmdIgrisTrajectory
         private void UpdateControllerAxes(ControllerPoseVisualization visualization)
         {
             UpdatePoseAxes(
-                m_leftControllerRawAxes,
+                m_leftControllerAxes,
                 visualization.hasLeftController,
                 visualization.leftController);
             UpdatePoseAxes(
-                m_rightControllerRawAxes,
+                m_rightControllerAxes,
                 visualization.hasRightController,
                 visualization.rightController);
-            UpdatePoseAxes(
-                m_leftControllerTcpAxes,
-                visualization.hasLeftTcp,
-                visualization.leftTcp);
-            UpdatePoseAxes(
-                m_rightControllerTcpAxes,
-                visualization.hasRightTcp,
-                visualization.rightTcp);
         }
 
         private void UpdateRobotPreviewAxes(ControllerPoseVisualization visualization)
         {
             UpdateEeAxes(m_hmdAxes, m_head);
             UpdateEeAxes(m_pelvisAxes, m_robotPelvis);
+            UpdateEeAxes(m_robotLeftWristAxes, m_robotLeftWrist);
+            UpdateEeAxes(m_robotRightWristAxes, m_robotRightWrist);
             UpdateEeLabel(m_hmdLabel, m_head);
             UpdateEeLabel(m_pelvisLabel, m_robotPelvis);
 
-            // Match the ZMQ convention: physical right TCP drives robot left, and vice versa.
             UpdatePoseAxes(
-                m_targetLeftEeAxes,
-                visualization.hasRightTcp,
-                visualization.rightTcp);
+                m_targetLeftControllerAxes,
+                visualization.hasLeftController,
+                visualization.leftController);
             UpdatePoseAxes(
-                m_targetRightEeAxes,
-                visualization.hasLeftTcp,
-                visualization.leftTcp);
+                m_targetRightControllerAxes,
+                visualization.hasRightController,
+                visualization.rightController);
             UpdatePoseLabel(
-                m_targetLeftEeLabel,
-                visualization.hasRightTcp,
-                visualization.rightTcp);
+                m_targetLeftControllerLabel,
+                visualization.hasLeftController,
+                visualization.leftController);
             UpdatePoseLabel(
-                m_targetRightEeLabel,
-                visualization.hasLeftTcp,
-                visualization.leftTcp);
+                m_targetRightControllerLabel,
+                visualization.hasRightController,
+                visualization.rightController);
         }
 
         private static LineRenderer[] CreatePoseAxes(string name, int layer)
@@ -673,12 +682,16 @@ namespace PassthroughCameraSamples.HmdIgrisTrajectory
             var publisher = m_publisher == null
                 ? "ZMQ: not started"
                 : $"ZMQ: {(m_publisher.IsReady ? "sending" : "off")} seq={m_publisher.Sequence}";
-            var error = string.IsNullOrEmpty(m_publisher?.LastError) ? "" : $"\n{m_publisher.LastError}";
+            var ik = m_ikReceiver?.Status ?? "IK qpos: not started";
+            var publisherError = string.IsNullOrEmpty(m_publisher?.LastError)
+                ? ""
+                : $"\n{m_publisher.LastError}";
             SetStatus(
                 $"IGRIS-C fixed placement: {(m_ready ? "on" : "loading")}\n" +
                 $"{publisher}\n" +
+                $"{ik}\n" +
                 $"{m_trajectoryPlayer?.Status ?? "trajectory: loading"}" +
-                error,
+                publisherError,
                 false);
         }
 

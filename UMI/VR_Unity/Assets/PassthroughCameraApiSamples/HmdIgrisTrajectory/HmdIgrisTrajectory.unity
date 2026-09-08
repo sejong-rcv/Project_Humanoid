@@ -86760,6 +86760,7 @@ MonoBehaviour:
   m_umiCalibrationDirectoryName: UMICalibrationCaptures
   m_zmqBindAddress: tcp://*:5557
   m_zmqPublishRateHz: 30
+  m_ikQposBindAddress: tcp://*:5558
 --- !u!4 &782307910003
 Transform:
   m_ObjectHideFlags: 0
