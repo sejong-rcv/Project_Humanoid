@@ -109,6 +109,37 @@ uv run --no-sync lerobot-record \
 ```
 
 - lowcmd 없이 파이프라인만 점검: `--teleop.require_lowcmd=false` (액션 전부 0 기록됨).
+
+### 양팔만 수집·학습: `igris_c_upper`
+
+위 기록 명령에서 **두 옵션 모두** 다음과 같이 바꾼다:
+
+```bash
+--robot.type=igris_c_upper --teleop.type=igris_c_upper
+```
+
+MasterArm의 LowCmd wire 형식은 여전히 31칸이다. 이 중 실제 양팔 명령인
+DDS 인덱스 15–28만 선택하여 `observation.state`와 `action`을 각각 float32
+`(14,)`로 저장한다. 순서는 `left_arm_0.pos`부터 `left_arm_6.pos`, 이어서
+`right_arm_0.pos`부터 `right_arm_6.pos`이다. 허리·다리·목·손가락은 두 벡터에
+포함하지 않는다. 카메라와 tactile raw/heatmap feature는 기존과 동일하다.
+
+State는 `lowstate.joint_state.q`, action은 `lowcmd.motors.q`이다. PJS 기준이며
+MasterArm의 MS 손목 명령은 오류로 거부한다. 기존 전신 `igris_c`는 31차원을 유지한다.
+학습에는 새 upper 데이터셋을 사용한다. 데이터셋에서 변환되는 policy state/action
+feature도 14차원이며, 기존 31차원 데이터셋·체크포인트를 그대로 혼용하면 안 된다.
+
+`lerobot-rollout`에도 타입을 등록했으며 upper `send_action()`은 정확히 14개의
+유한한 양팔 위치만 받는다. **실제 DDS 제어 발행은 기존 IGRIS 구현부터 미구현**이다.
+upper에서 `allow_control=true`는 `NotImplementedError`로 중단하므로 이 옵션만으로
+실기 배포가 완료되는 것은 아니다. 기록에는 기본 `allow_control=false`를 사용한다.
+
+하드웨어 없이 인터페이스 검사:
+
+```bash
+uv run --no-sync python tests/robots/test_igris_upper.py
+```
+
 - 카메라 채널 변경: `--robot.cam_channels='["d435_color"]'`.
 - `--robot.allow_control=true` 는 정책 rollout 전용 — lowcmd 발행부(TODO)가 아직
   무장해제 상태라 켜도 실제 제어는 안 나간다. 로봇 옆 검증 후 채울 것.

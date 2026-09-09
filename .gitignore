@@ -75,7 +75,6 @@
 /igris/retargeting/GMR/
 /igris/robros_lab_public/
 /igris/sonic-x2/
-/igris/igris-lerobot/lerobot/
 
 # 결과물: 아카이브·휠·영상·모션 데이터 (소스 아님).
 **/*.zip
@@ -94,3 +93,6 @@
 /igris/igris_curobo/dist/
 /igris/igris_curobo/videos/
 /igris/igris_curobo/benchmarks/
+
+# Include the IGRIS SDK distributed with the LeRobot integration.
+!/igris/igris-lerobot/igris_c_sdk-2.1.0.post2-py3-none-any.whl
