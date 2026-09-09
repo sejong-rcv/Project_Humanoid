@@ -59,6 +59,11 @@ d435_color/left_hand/right_hand/d435_imu 발행자도 같은 위치에 존재한
 
 ## 환경 세팅 (2026-09-01 이 머신에 구축 완료)
 
+다른 머신에서 이번 IGRIS/GoPro 코드를 복원하려면 먼저
+[패치 적용 안내](patches/README.md)를 따른다. 로컬 `lerobot/`은 상위 저장소에서
+제외되어 있으며, 기준 커밋과 전체 변경분은 `patches/lerobot-igris-gopro.patch`로 관리한다.
+`gopro-webcam` 설치 패키지의 저지연·종료 충돌 수정도 같은 폴더에 포함돼 있다.
+
 Python 3.12 필수 (lerobot >=3.12). 재현 절차:
 
 ```bash
@@ -110,6 +115,70 @@ uv run --no-sync lerobot-record \
   (이 경로는 igris_c_sdk 필요 → glibc ≥2.38 환경에서만.)
 
 ## 검증 상태 (2026-09-01)
+
+### GoPro USB 카메라 (2026-09-09 추가)
+
+GoPro를 수집 PC에 USB로 연결하고, 기존 record 명령에 다음 옵션을 추가한다:
+
+```bash
+--robot.cameras='{cam_gopro: {type: gopro, ip_address: "172.28.170.51", width: 1280, height: 720, fps: 30}}'
+```
+
+`ip_address`는 카메라의 USB 네트워크 IP다(위 주소는 이 머신의 HERO13).
+기존 DDS 카메라에 **추가**되며 `observation.images.cam_gopro`로 기록된다.
+DDS 카메라를 대체하려면 `--robot.cam_channels='[]'`도 지정한다.
+관절 DDS 연결은 여전히 필요하다. tactile도 끄려면 `--robot.tactile_channels='[]'`를 쓴다.
+1080p 출력은 `width: 1920, height: 1080`으로 설정한다. FPS는 30이다.
+640×480 출력은 `width: 640, height: 480`으로 설정한다. 전체 16:9 영상을
+640×360으로 축소하고 위아래에 검은 여백을 각각 60픽셀 추가한다(자르기·왜곡 없음).
+이 변환은 PC에서 수행하므로 카메라의 전송 대역폭은 줄지 않는다.
+
+- GoPro HTTP API로 시작/종료하고 OpenCV로 MPEG-TS를 받아 RGB uint8 H×W×3을 반환한다.
+  새 의존성 설치나 `gopro-webcam` 동시 실행은 필요 없다.
+- **HERO13 펌웨어 H24.01.02.10.00은 `res=7`/`res=12`를 error=6으로 거부한다.**
+  이 경우 경고를 출력하고 기본 1080p 스트림을 받는다. 720p 출력은 PC에서 축소하므로
+  USB 전송 해상도/대역폭은 줄지 않는다. 해상도 인자를 지원하는 모델에는 원래 값을 보낸다.
+  [공식 API 명세](https://gopro.github.io/OpenGoPro/http/http.html)의 `webcam/start` 참고.
+- `status=4` 때문에 SDK 파싱이 실패하는 문제는 직접 HTTP 응답을 처리해 피하지만,
+  `error=7`(웹캠 사용 불가) 등 실제 카메라 오류는 실패로 처리한다. 렌즈 설정은 변경하지 않는다.
+- 연결 시 BUSY/ENCODING 해제를 기다리고 첫 정상 프레임을 확인한다.
+  수신 단절 시 읽기가 실패하며, 과거 프레임을 계속 기록하지 않는다.
+- `port` 기본값은 8554. 여러 카메라는 서로 다른 IP와 UDP 포트를 지정해야 한다.
+  다른 뷰어가 같은 카메라/UDP 포트를 점유하지 않도록 종료한다.
+- 프레임 도착 기준으로 최신 이미지를 제공한다. DDS와 GoPro의 하드웨어 시간 동기화는 하지 않는다.
+
+지연 수정(2026-09-09): OpenCV/FFmpeg 자동 설정은 이 PC에서 디코딩 스레드를 16개 사용해
+약 500ms의 프레임 대기를 추가했다. `CAP_PROP_N_THREADS=1`을 카메라 open 파라미터로
+지정해 수정했다. 같은 USB 5Gbps 연결·640×480 출력·마커 300표본 비교에서 중앙값은
+681ms → 184ms, 5~95백분위는 659~702ms → 159~207ms로 줄었다.
+이는 화면 마커 표시 요청부터 RGB 프레임 준비까지의 측정이며, 마커 갱신 간격에 따른
+약 0~50ms가 포함되고 최종 뷰어의 화면 출력 지연은 제외된다.
+[FFmpeg 프레임 스레딩 설명](https://ffmpeg.org/doxygen/8.0/multithreading_8txt.html).
+
+지연 재측정(마커 창 전체를 GoPro로 촬영):
+
+```bash
+uv run --no-sync python examples/igris/measure_gopro_latency.py --ip-address=172.28.170.51
+```
+
+측정 창은 GUI OpenCV가 있는 `/usr/bin/python3`에서 실행하고, 카메라 수신은 LeRobot
+환경을 사용한다. 각 실행 결과는 `outputs/gopro_latency_*/summary.json`과 `samples.csv`에 저장된다.
+
+로봇 없이 GoPro만 검사(각 실행에서 연결→60프레임→종료를 두 번 반복):
+
+```bash
+cd ~/workspace/Project_Humanoid/igris/igris-lerobot/lerobot
+uv run --no-sync python examples/igris/check_gopro.py --ip_address=172.28.170.51
+uv run --no-sync python examples/igris/check_gopro.py --ip_address=172.28.170.51 --width=1920 --height=1080
+uv run --no-sync python tests/cameras/test_gopro.py
+```
+
+검증: HERO13에서 720p 출력(호스트 축소)·1080p 출력 각각 2회 연결/종료,
+매회 60프레임 RGB uint8 수신 및 30fps 확인. 단위 검사 4개는 CLI/설정,
+관측→데이터셋 feature, 해상도 호환 처리, 실패 시 종료를 검사한다.
+현재 머신에 로봇 직결 인터페이스가 없어 DDS와 함께 record하는 실기 검증은 미실시.
+
+### 기존 DDS 검증
 
 | 항목 | 결과 |
 |---|---|
