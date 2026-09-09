@@ -78,7 +78,6 @@ class ZmqTrackConfigTest(unittest.TestCase):
 
         invalid = (
             {"endpoint": ""},
-            {"hand_mapping": "mirror"},
             {"control_hz": 0.0},
             {"duration_s": -1.0},
             {"print_every_s": 0.0},

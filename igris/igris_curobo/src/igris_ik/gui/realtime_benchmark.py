@@ -41,7 +41,10 @@ class _LatestRenderWorker(Generic[_RenderValue]):
         self._thread = Thread(
             target=self._run,
             name="igris-viser-render",
-            daemon=False,
+            # daemon: this only draws. A render wedged in viser used to make close()'s join
+            # time out and then hang the *interpreter* in threading._shutdown -- a Ctrl-C
+            # printed the teleop summary and the process still needed SIGKILL (2026-09-07).
+            daemon=True,
         )
         self._thread.start()
 

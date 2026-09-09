@@ -20,15 +20,18 @@ from dataclasses import dataclass
 import json
 import math
 import time
-from typing import Literal
 
 import numpy as np
 
 from igris_ik.configuration import RobotConfiguration
 from igris_ik.geometry import Pose, UpperBodyTargets, multiply_wxyz as _multiply_wxyz
 from igris_ik.realtime.types import TrackerSample
+from igris_ik.realtime.arm_retarget import ArmObservation, parse_arm_observation
 
 EE_FRAME = "robot_base"
+# How far a sequence number may fall back before it reads as a restarted publisher rather
+# than a stale frame. A Quest app relaunch starts over at 1; live reordering is a few frames.
+SEQUENCE_RESET_GAP = 30
 
 
 @dataclass(frozen=True)
@@ -37,11 +40,14 @@ class PoseMessage:
 
     seq: int
     t_capture_s: float
-    t_capture_monotonic_ns: int
+    t_capture_monotonic_ns: int | None
     ee_frame: str
     left: Pose
     right: Pose
     hmd: Pose | None = None
+    enable: bool | None = None
+    stop: bool = False
+    arms: ArmObservation | None = None
 
 
 def _require(payload: Mapping, key: str, label: str = "message"):
@@ -97,16 +103,42 @@ def parse_pose_message(payload: bytes | str) -> PoseMessage:
     # the publisher sends "head"; "hmd" is the older name for the same pose
     head_key = "head" if "head" in decoded else "hmd"
     head = decoded.get(head_key)
+    enable, stop = None, False
+    if "buttons" in decoded:
+        buttons = decoded["buttons"]
+        if not isinstance(buttons, Mapping):
+            raise ValueError("buttons must contain left/right objects")
+        grips = []
+        for side in ("left", "right"):
+            button = _require(buttons, side, "buttons")
+            if not isinstance(button, Mapping):
+                raise ValueError("buttons must contain left/right objects")
+            grip = _finite(_require(button, "hand_trigger", side), "hand_trigger")
+            if not 0 <= grip <= 1:
+                raise ValueError("hand_trigger must be in [0, 1]")
+            grips.append(grip >= .5)
+            for key in ("b", "y"):
+                value = button.get(key, False)
+                if not isinstance(value, bool):
+                    raise ValueError(f"button {key} must be bool")
+                stop = stop or value
+        enable = all(grips)
+    monotonic = decoded.get("t_capture_monotonic_ns")
+    if monotonic is not None:
+        monotonic = _integer(monotonic, "t_capture_monotonic_ns")
+        if monotonic < 0:
+            raise ValueError("t_capture_monotonic_ns must be non-negative")
     return PoseMessage(
         seq=sequence,
         t_capture_s=_finite(_require(decoded, "t_capture"), "t_capture"),
-        t_capture_monotonic_ns=_integer(
-            _require(decoded, "t_capture_monotonic_ns"), "t_capture_monotonic_ns"
-        ),
+        t_capture_monotonic_ns=monotonic,
         ee_frame=str(ee_frame),
         left=_pose(_require(decoded, "left"), "left"),
         right=_pose(_require(decoded, "right"), "right"),
         hmd=None if head is None else _pose(head, head_key),
+        enable=enable,
+        stop=stop,
+        arms=parse_arm_observation(decoded.get("arms"), _finite(decoded["t_capture"], "t_capture")),
     )
 
 
@@ -139,7 +171,6 @@ class ZmqPoseSubscriber:
         self,
         endpoint: str,
         *,
-        hand_mapping: Literal["json", "swap"] = "json",
         tcp_offset: Pose | None = None,
         head_default: Pose,
         torso_default: Pose | None = None,
@@ -147,8 +178,6 @@ class ZmqPoseSubscriber:
     ) -> None:
         import zmq
 
-        if hand_mapping not in ("json", "swap"):
-            raise ValueError("hand_mapping must be 'json' or 'swap'")
         if tcp_offset is not None and not isinstance(tcp_offset, Pose):
             raise ValueError("tcp_offset must be a Pose or None")
         if not isinstance(head_default, Pose):
@@ -159,16 +188,18 @@ class ZmqPoseSubscriber:
         if timeout <= 0:
             raise ValueError("recv_timeout_ms must be a positive integer")
         self.endpoint = str(endpoint)
-        self.hand_mapping = hand_mapping
         self.tcp_offset = tcp_offset
         self.head_default = head_default
         self.torso_default = torso_default
         self.received_messages = 0
         self.dropped_out_of_order = 0
         self.dropped_malformed = 0
+        self.stream_resets = 0
         self.latency_estimate_s: float | None = None
+        self.last_message: PoseMessage | None = None
         self._last_sequence = -1
         self._first_capture_s: float | None = None
+        self._gap_since_accept = False
         self._closed = False
         self._context = zmq.Context()
         self._socket = self._context.socket(zmq.SUB)
@@ -192,6 +223,12 @@ class ZmqPoseSubscriber:
         The stream is a trust boundary: one corrupt or truncated frame is a reason to skip a
         tick and count it in ``dropped_malformed``, never to end a tracking session. Only a
         socket-level ``zmq.ZMQError`` propagates.
+
+        A sequence number that goes *backwards* is only stale inside a live stream. After a
+        receive timeout, or a fall of more than :data:`SEQUENCE_RESET_GAP`, it is a restarted
+        publisher (a relaunched headset app counts from 1 again): the baseline and the
+        ``motion_time_s`` origin are reset, the frame is accepted, and ``stream_resets``
+        counts it. Without that a restart would drop every frame forever.
         """
         import zmq
 
@@ -200,6 +237,7 @@ class ZmqPoseSubscriber:
         try:
             payload = self._socket.recv()
         except zmq.Again:
+            self._gap_since_accept = True
             return None
         received_at_s = time.monotonic()
         self.received_messages += 1
@@ -211,9 +249,17 @@ class ZmqPoseSubscriber:
         # Wall-clock difference: only meaningful while the HMD and this host share a clock.
         self.latency_estimate_s = time.time() - message.t_capture_s
         if message.seq <= self._last_sequence:
-            self.dropped_out_of_order += 1
-            return None
+            if not (
+                self._gap_since_accept
+                or message.seq < self._last_sequence - SEQUENCE_RESET_GAP
+            ):
+                self.dropped_out_of_order += 1
+                return None
+            self.stream_resets += 1
+            self._first_capture_s = None
         self._last_sequence = message.seq
+        self.last_message = message
+        self._gap_since_accept = False
         if self._first_capture_s is None:
             self._first_capture_s = message.t_capture_s
         return TrackerSample(
@@ -225,20 +271,28 @@ class ZmqPoseSubscriber:
         )
 
     def targets(self, message: PoseMessage) -> UpperBodyTargets:
-        """Map one message onto robot-side targets: sides, TCP offset, and head fallback.
+        """Map one message onto robot-side targets: TCP offset and the head fallback.
 
         The HMD is an orientation sensor: only its rotation is used, on top of the fixed
         default position of whichever frame it drives. With ``torso_default`` given (the
         ``third_keypoint="torso"`` setup) the same rotation is also handed to the torso
-        target, which is the one the solver reads there.
+        target, which is the one the solver reads there -- and the head target is then not a
+        goal at all, so it carries the stream's own head *position*, which is what the
+        body-relative retargeting (:class:`~igris_ik.realtime.retarget.DeltaCalibration`)
+        measures the hands against.
         """
-        left, right = (
-            (message.left, message.right)
-            if self.hand_mapping == "json"
-            else (message.right, message.left)
-        )
+        left = message.left
+        right = message.right
         wxyz = None if message.hmd is None else message.hmd.wxyz
-        head = self.head_default if wxyz is None else Pose(self.head_default.position, wxyz)
+        head = (
+            self.head_default
+            if wxyz is None
+            else Pose(
+                message.hmd.position if self.torso_default is not None
+                else self.head_default.position,
+                wxyz,
+            )
+        )
         torso = (
             None
             if self.torso_default is None

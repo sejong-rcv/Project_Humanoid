@@ -358,7 +358,12 @@ class FakeRobot:
     no gravity, and ``kd`` only rides along in the command.
 
     ``base_tilt_rpy_deg`` leans the (still perfectly rigid) base: it only changes the
-    published ``imu_quat``, which is what the monitor's gravity alignment reads.
+    published ``imu_quat``, which is what the monitor's gravity alignment reads. ``mode`` is
+    the robotstate string put in every frame, for callers that gate on it (and may be set
+    while running). ``slow_start_rad`` is the vendor SlowStartModule: a command that far from
+    the measured pose on any driven axis is ignored, so the robot sits where it is until the
+    caller commands its *current* pose. :meth:`jump` is the other half -- the controller
+    moving the joints on its own, which is what the WALK_LOW entry does.
     """
 
     def __init__(
@@ -369,6 +374,8 @@ class FakeRobot:
         tau_s: float = 0.08,
         q0: Sequence[float] | None = None,
         base_tilt_rpy_deg: Sequence[float] = (0.0, 0.0, 0.0),
+        mode: str = "FAKE",
+        slow_start_rad: float | None = None,
     ) -> None:
         import zmq
 
@@ -388,6 +395,8 @@ class FakeRobot:
         self._q_cmd: np.ndarray | None = None
         self._kp: np.ndarray | None = None
         self.imu_quat = imu_quaternion(base_tilt_rpy_deg)
+        self.mode = str(mode)
+        self.slow_start_rad = None if slow_start_rad is None else float(slow_start_rad)
         self._state = RobotState(
             seq=0,
             t_wall=time.time(),
@@ -396,7 +405,7 @@ class FakeRobot:
             q=self._q,
             dq=np.zeros(JOINT_COUNT),
             tau=np.zeros(JOINT_COUNT),
-            mode="FAKE",
+            mode=self.mode,
             imu_quat=self.imu_quat,
         )
         self._lock = threading.Lock()
@@ -442,6 +451,15 @@ class FakeRobot:
         with self._lock:
             return self._state
 
+    def jump(self, indices, delta: float) -> None:
+        """Displace ``indices`` of the measured pose, and of the pose it is holding against."""
+        with self._lock:
+            self._q = self._q.copy()
+            self._q[indices] += float(delta)
+            if self._q_cmd is not None:
+                self._q_cmd = self._q_cmd.copy()
+                self._q_cmd[indices] = self._q[indices]
+
     def _command_loop(self) -> None:
         import zmq
 
@@ -458,6 +476,13 @@ class FakeRobot:
                 self.dropped_malformed += 1
                 continue
             with self._lock:
+                driven = command.kp > 0.0
+                if (
+                    self.slow_start_rad is not None
+                    and driven.any()
+                    and np.abs(command.q - self._q)[driven].max() > self.slow_start_rad
+                ):
+                    continue   # SlowStartModule: too far from where the robot actually is
                 self._q_cmd = command.q
                 self._kp = command.kp
 
@@ -507,7 +532,7 @@ class FakeRobot:
                 q=q,
                 dq=(q - previous_q) / dt,
                 tau=tau,
-                mode="FAKE",
+                mode=self.mode,
                 imu_quat=self.imu_quat,
             )
             self._q = state.q

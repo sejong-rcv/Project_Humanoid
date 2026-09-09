@@ -120,7 +120,7 @@ body_ang_vel_b[base_link] -> root_angvel  (동일)
    아무도 안 잡아주면 로봇은 넘어져 있다. **넘어진 상태에서 HOME을 줘도 관절 보간이라
    못 일어난다.** reset은 스폰 자세로 되돌리는데, **컨트롤러가 이미 자세를 붙잡고 있을 때만**
    그대로 서 있는다. 그래서 3번 다음에 4번이고, 한 번에 안 되면 반복한다.
-5. `mode low` — 정책 인계.
+5. `mode low` — 정책 인계. `LOW_MODE=lowwalk ./bringup.sh` 로 WALK_LOW 인계(아래 `mode lowwalk` 참고).
 
 `WALK_STANDBY` 프리셋도 있지만, 서 있는 상태에서 전환하면 무너졌다(z 0.887 → 0.046).
 보행 정책용으로 보이며 현재 standstill 레퍼런스에는 필요 없다.

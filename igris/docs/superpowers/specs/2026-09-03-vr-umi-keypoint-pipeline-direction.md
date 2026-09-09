@@ -198,7 +198,7 @@ pitch 가 −1.0 ~ +6.1°(7° 폭), roll ±1.7°, 부하·자세와 상관. 0.5 
 ### 4-1. Quest 퍼블리셔 계약 (앱 쪽에서 해 줄 것)
 1. **원시 트래킹 좌표계로 보낸다.** 앱에서 "pelvis 상대" 같은 변환을 하지 말 것. 캘리브레이션은 PC 에서 한다(0902 실측에서 앱 변환이 축을 뒤섞어 손이 +y, 머리가 −x 를 보는 스트림이 왔다).
 2. 좌표 변환은 하나만: Unity(왼손, y 위) → 로봇(오른손, z 위). 위치 `(x_r, y_r, z_r) = (z_u, −x_u, y_u)`, 쿼터니언은 같은 축 치환 + 손잡이 반전(`q_r = (w, −z_u... )` 식으로 하지 말고 회전행렬을 치환한 뒤 다시 쿼터니언으로). 바닥 = z 0(가디언 floor level). 세션 중 자동 리센터 금지, 리센터가 일어나면 `recentered=true` 플래그 1 프레임.
-3. 컨트롤러 pose 는 OpenXR **grip pose** 로 통일(aim pose 아님)하고 필드명에 명시. 좌우는 물리 손 그대로(JSON left = 왼손). 교차 매핑은 우리 쪽 `--hand-mapping` 이 이미 흡수하지만 기본은 교차 없음.
+3. 컨트롤러 pose 는 OpenXR **grip pose** 로 통일(aim pose 아님)하고 필드명에 명시. 좌우는 물리 손 그대로(JSON left = 왼손), 교차 매핑은 퍼블리셔가 고친다. 왼손 EE 프레임이 자기 z축 180° 돌아 오는 건 우리 쪽 `--hand-mapping left-z180` 이 흡수하지만 기본은 회전 없음.
 4. 필드: `seq, t_capture, hmd{pos,quat}, left{pos,quat,trigger,grip}, right{...}, tracking_ok{hmd,left,right}` — 트래킹 상실 프레임은 버리지 말고 플래그로 보낸다(기록 필터용). 30 Hz 이상, xyzw 쿼터니언.
 
 ### 4-2. TCP 오프셋 (그리퍼 1대당 1회, 30분)

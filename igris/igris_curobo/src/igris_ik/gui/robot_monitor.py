@@ -32,7 +32,12 @@ import numpy as np
 
 from igris_ik.assets import load_visual_urdf, urdf_configuration, validate_urdf
 from igris_ik.configuration import RobotConfiguration
-from igris_ik.constants import ARM_SDK_INDICES, URDF_JOINT_NAMES, WAIST_SDK_INDICES
+from igris_ik.constants import (
+    ARM_SDK_INDICES,
+    UPPER_BODY_SDK_INDICES,
+    URDF_JOINT_NAMES,
+    WAIST_SDK_INDICES,
+)
 from igris_ik.geometry import Pose, UpperBodyTargets, conjugate_wxyz
 from igris_ik.gui._viser_compat import viser_urdf_with_rgba
 from igris_ik.gui.gmr_replay import _port
@@ -40,6 +45,8 @@ from igris_ik.gui.realtime_benchmark import _LatestRenderWorker
 from igris_ik.ik import UpperBodyIK
 from igris_ik.realtime.gravity import (
     pelvis_tilt_deg,
+    pelvis_tilt_deg_from_torso_imu,
+    pelvis_wxyz_from_torso_imu,
     targets_gravity_to_pelvis,
     targets_pelvis_to_gravity,
     tilt_quaternion,
@@ -53,6 +60,14 @@ from igris_ik.realtime.robot_control import (
 )
 from igris_ik.realtime.robot_io import JOINT_COUNT, RobotCommandPublisher, RobotStateSubscriber
 from igris_ik.result import SolveResult
+
+try:   # optional (``sim`` extra): without it the robot hangs at the fixed pelvis height
+    import mujoco
+
+    from igris_ik.gui.mujoco_view import _place_on_floor, floor_ids, torso_in_pelvis_wxyz
+    from igris_ik.sim.mujoco_model import load_fixed_hand_model
+except ImportError:   # pragma: no cover - depends on the venv's extras
+    mujoco = None
 
 CSV_HEADER = tuple(
     ["t_wall", "seq", "mode", "trip"]
@@ -68,11 +83,6 @@ CSV_HEADER = tuple(
     + [f"cmd_q_{index}" for index in WAIST_SDK_INDICES]
     + ["imu_qw", "imu_qx", "imu_qy", "imu_qz"]
 )
-
-
-# The torso gizmo rides this far above the torso link origin, in the pelvis frame: chest
-# height, where it is easy to grab. Only its orientation is a target.
-TORSO_GIZMO_OFFSET_M = (0.0, 0.0, 0.30)
 
 
 def _floats(values) -> list[str]:
@@ -130,11 +140,17 @@ class RobotMonitor:
     """Overlay the measured pose and the IK ghost, and command the 14 arm axes.
 
     With ``ControlConfig.command_waist`` the IK's waist solution is commanded too, instead of
-    being solved, drawn on the ghost and then held at the Arm snapshot on the robot.
+    being solved, drawn on the ghost and then held at the Arm snapshot on the robot --
+    or :meth:`set_waist_yaw_target`'s yaw in its place, for a waist driven from outside the IK.
 
     With ``gravity_align`` (the default) the gizmos are read as poses in the gravity-aligned
     frame ``G`` and turned into the pelvis frame ``P`` with the measured IMU tilt before every
     solve; without an ``imu_quat`` in the stream the two frames stay identical.
+
+    ``resolve_on_failure`` (the default) re-solves a failed frame on the global solver. That
+    global solve can land on another arm branch (measured 2026-09-07: 111 branch jumps a
+    minute), so ``branch_guard_rad`` accepts its result only when it stays within that many
+    radians of the measured upper body, and otherwise keeps the local one.
 
     The GUI buttons call the same public methods a headless caller does: :meth:`arm`,
     :meth:`follow`, :meth:`stop`, :meth:`disarm`, :meth:`sync_ik_to_robot`,
@@ -151,6 +167,9 @@ class RobotMonitor:
         control: ControlConfig = ControlConfig(),
         log_dir: Path | str = Path("~/igris_monitor_logs"),
         gravity_align: bool = True,
+        resolve_on_failure: bool = True,
+        branch_guard_rad: float | None = None,
+        allow_manual_follow: bool = True,
     ) -> None:
         import viser
         from viser.extras import ViserUrdf
@@ -162,6 +181,10 @@ class RobotMonitor:
         self.ik = ik
         self.control = control
         self.gravity_align = bool(gravity_align)
+        self.resolve_on_failure = bool(resolve_on_failure)
+        self.branch_guard_rad = None if branch_guard_rad is None else float(branch_guard_rad)
+        self.branch_guard_rejections = 0
+        self.allow_manual_follow = bool(allow_manual_follow)
         self._third_keypoint = ik.config.third_keypoint   # "torso" (default) or "head"
         self.log_dir = Path(log_dir).expanduser()
         self.csv_path: Path | None = None
@@ -173,17 +196,24 @@ class RobotMonitor:
 
         self._default = ik.default_configuration()
         self._lock = threading.Lock()
+        self._joint_target_mode = False   # set_arm_joint_targets owns the cache below
         self._ik_arm_q: np.ndarray | None = None
         self._ik_waist_q: np.ndarray | None = None
+        self._waist_target: np.ndarray | None = None   # set_waist_yaw_target owns this
         self._ik_ok = True
         self._ik_error_m = 0.0
+        self._ik_orientation_error_rad = 0.0
+        self._ik_relative_error_m = 0.0
+        self._reference_at: float | None = None
+        self._reference_active = False
         self._ik_configuration = self._default
-        self._gains = {group: value for group, value in ARM_GAIN_INIT.items()}
+        self._gains = dict(control.arm_gains or ARM_GAIN_INIT)
         self._state_hz: float | None = None
         self._loop_error: str | None = None
         self._state_at_s: float | None = None
         self._state_seq: int | None = None
         self._no_imu_warned = False
+        self._torso_in_pelvis = None   # waist angle, written by the render worker (see _render)
         self._file = None
         self._writer = None
         self._stop_event = threading.Event()
@@ -194,8 +224,21 @@ class RobotMonitor:
         # /igris is the gravity-aligned frame G (the ground grid is G too), and the gizmos
         # below are its children. The meshes hang off /igris/pelvis instead, which carries the
         # measured tilt R_GP, so the robot leans against the grid the way it really does while
-        # the targets stay upright.
-        self.server.scene.add_frame("/igris", position=(0.0, 0.0, 0.89064), show_axes=False)
+        # the targets stay upright. Its height is redone every frame from the measured legs
+        # the way the MuJoCo window does it -- in WALK_LOW the knees bend and a fixed 0.89064
+        # leaves the feet ~10 cm above the grid. Without mujoco that fixed height stands.
+        self._mj = None
+        if mujoco is not None:
+            bundle = load_fixed_hand_model()
+            self._mj = (
+                bundle.model,
+                mujoco.MjData(bundle.model),
+                np.asarray(bundle.qpos_addresses),
+                *floor_ids(bundle.model),
+            )
+        self.base = self.server.scene.add_frame(
+            "/igris", position=(0.0, 0.0, 0.89064), show_axes=False
+        )
         self.pelvis = self.server.scene.add_frame("/igris/pelvis", show_axes=False)
         self.urdf = load_visual_urdf(load_meshes=True)
         self.measured = ViserUrdf(
@@ -206,7 +249,7 @@ class RobotMonitor:
             self.server,
             self.urdf,
             root_node_name="/igris/pelvis/ghost",
-            rgba=(80, 190, 255, 0.35),
+            rgba=(80, 190, 255, 0.55),
         )
         q_urdf = urdf_configuration(self.urdf, self._default)
         self.measured.update_cfg(q_urdf)
@@ -243,8 +286,8 @@ class RobotMonitor:
                 " the robot's waist stays at the Arm snapshot",
                 disabled=True,
             )
-        sync = gui.add_button("Sync IK to robot")
-        arm = gui.add_button("Arm")
+        sync = gui.add_button("Sync IK to robot", disabled=not self.allow_manual_follow)
+        arm = gui.add_button("Arm", disabled=not self.allow_manual_follow)
         self._follow_button = gui.add_button("Follow IK", disabled=True)
         halt = gui.add_button("STOP")
         disarm = gui.add_button("Disarm")
@@ -252,7 +295,7 @@ class RobotMonitor:
         initial_slew = min(3.0, max(0.1, float(self.control.slew_rad_s)))
         self.slew = gui.add_slider("slew_rad_s", 0.1, 3.0, 0.05, initial_slew)
         self._gain_sliders = {}
-        for group, (kp, kd) in ARM_GAIN_INIT.items():
+        for group, (kp, kd) in self._gains.items():
             kp_max, kd_max = ARM_GAIN_MAX[group]
             self._gain_sliders[group] = (
                 gui.add_slider(f"{group} kp", 0.0, kp_max, kp_max / 200.0, kp),
@@ -272,7 +315,7 @@ class RobotMonitor:
             kp_slider.on_update(lambda _event, name=group: self._apply_gains(name))
             kd_slider.on_update(lambda _event, name=group: self._apply_gains(name))
         for control in (self.left, self.right, self.third):
-            control.on_update(lambda _event: self._guard("solve", self._solve))
+            control.on_update(lambda _event: self._guard("solve", self._solve_guarded))
 
     def _guard(self, name: str, action) -> None:
         """Run a GUI action; a refusal belongs in the panel, not in viser's threadpool."""
@@ -288,10 +331,6 @@ class RobotMonitor:
         with self._lock:
             self.controller.set_gains(group, kp_slider.value, kd_slider.value)
 
-    def _chest(self, torso: Pose) -> Pose:
-        """Where the torso gizmo is drawn: the torso link turned into a grabbable chest frame."""
-        return torso.translated(TORSO_GIZMO_OFFSET_M)
-
     def _apply_targets(self, targets: UpperBodyTargets) -> None:
         """Put pelvis-frame targets (FK output) on the gizmos, which live in ``G``."""
         q_imu = self._align_quat()
@@ -302,7 +341,7 @@ class RobotMonitor:
             (self.right, targets.right),
             (
                 self.third,
-                targets.head if self._third_keypoint == "head" else self._chest(targets.torso),
+                targets.head if self._third_keypoint == "head" else targets.torso,
             ),
         ):
             control.position, control.wxyz = pose.position, pose.wxyz
@@ -331,17 +370,23 @@ class RobotMonitor:
         state = self._fresh_state()
         with self._lock:
             self.controller.arm(state)
-        self._follow_button.disabled = False
+        self._follow_button.disabled = not self.allow_manual_follow
 
     def follow(self) -> None:
         """Slew the 14 arm axes towards the cached IK solution."""
         with self._lock:
             self.controller.follow()
 
-    def stop(self) -> None:
+    def stop(self, reason: str = "manual") -> None:
         """Freeze the arm targets at the last commanded values and keep holding."""
         with self._lock:
-            self.controller.stop("manual")
+            self.controller.stop(reason)
+
+    def set_reference_active(self, active: bool) -> None:
+        """Refresh the VR deadman; expiry is checked by the independent command thread."""
+        with self._lock:
+            self._reference_active = bool(active)
+            self._reference_at = time.monotonic()
 
     def disarm(self) -> None:
         """Stop sending; the bridge keeps republishing the last command."""
@@ -352,7 +397,7 @@ class RobotMonitor:
     def sync_ik_to_robot(self) -> SolveResult:
         """Reset the three transform controls to the measured pose FK and re-solve."""
         self._apply_targets(self.ik.forward(self._seed()))
-        return self._solve()
+        return self._solve_guarded()
 
     def set_hand_targets(
         self,
@@ -361,6 +406,7 @@ class RobotMonitor:
         third: Pose | None = None,
         *,
         head: Pose | None = None,
+        elbow_targets=None,
     ) -> SolveResult:
         """Move the transform controls (``None`` keeps one where it is) and re-solve.
 
@@ -378,7 +424,84 @@ class RobotMonitor:
             if not isinstance(pose, Pose):
                 raise ValueError("targets must be Pose values or None")
             control.position, control.wxyz = pose.position, pose.wxyz
-        return self._solve()
+        return self._solve_guarded(elbow_targets=elbow_targets)
+
+    def set_arm_joint_targets(self, q_arm) -> None:
+        """Drive the 14 arm axes from joint values instead of the IK, or ``None`` to stop.
+
+        The trajectory runner (:mod:`igris_ik.realtime.arm_trajectory`) replays a plan through
+        here: while it is on, a gizmo solve still runs and still draws, but it no longer feeds
+        the control thread. The ghost follows the commanded pose, so previewing a plan in
+        ``ARMED`` -- where the controller sends the hold command whatever the cache says --
+        moves the ghost alone.
+        """
+        if q_arm is None:
+            with self._lock:
+                self._joint_target_mode = False
+            return
+        arm = np.asarray(q_arm, dtype=np.float64)
+        if arm.shape != ARM_SDK_INDICES.shape or not np.isfinite(arm).all():
+            raise ValueError(f"q_arm must contain {ARM_SDK_INDICES.size} finite values")
+        with self._lock:
+            q_sdk = self._ik_configuration.q_sdk.copy()
+            q_sdk[ARM_SDK_INDICES] = arm
+            self._ik_arm_q = arm
+            self._ik_ok = True
+            self._ik_error_m = 0.0
+            self._ik_orientation_error_rad = 0.0
+            self._ik_relative_error_m = 0.0
+            self._ik_configuration = RobotConfiguration.from_sdk(q_sdk)
+            self._joint_target_mode = True
+
+    def set_waist_yaw_target(self, yaw_sdk_rad: float) -> None:
+        """Command the waist yaw from outside the IK (SDK sign: positive turns right).
+
+        For the teleop mapping, where the operator's torso turn is a *joint* command and the
+        IK keeps the waist locked -- so ``_ik_waist_q`` is never what the controller follows
+        once this has been called. Roll and pitch keep the hold snapshot: the first call reads
+        them off ``controller.q_cmd``, which nothing but this method writes, so they are still
+        the pose :meth:`arm` snapshotted.
+
+        Needs ``ControlConfig.command_waist``; without it the controller ignores the waist.
+        """
+        yaw = float(yaw_sdk_rad)
+        if not np.isfinite(yaw):
+            raise ValueError("yaw_sdk_rad must be finite")
+        with self._lock:
+            if self._waist_target is None:
+                self._waist_target = self.controller.q_cmd[WAIST_SDK_INDICES]
+            self._waist_target[0] = yaw
+
+    def _waist_q_locked(self) -> np.ndarray | None:
+        """The waist the controller is asked to follow: the external target, else the IK's."""
+        return self._ik_waist_q if self._waist_target is None else self._waist_target
+
+    def _solve_guarded(self, *, elbow_targets=None) -> SolveResult:
+        """:meth:`_solve`, with the cache left alone while joint targets are driving it."""
+        if not self._joint_target_mode:
+            return self._solve(elbow_targets=elbow_targets)
+        with self._lock:
+            cache = (
+                self._ik_arm_q,
+                self._ik_waist_q,
+                self._ik_ok,
+                self._ik_error_m,
+                self._ik_orientation_error_rad,
+                self._ik_relative_error_m,
+                self._ik_configuration,
+            )
+        result = self._solve(elbow_targets=elbow_targets)
+        with self._lock:
+            (
+                self._ik_arm_q,
+                self._ik_waist_q,
+                self._ik_ok,
+                self._ik_error_m,
+                self._ik_orientation_error_rad,
+                self._ik_relative_error_m,
+                self._ik_configuration,
+            ) = cache
+        return result
 
     def set_recording(self, enabled: bool) -> None:
         """Open or close ``<log_dir>/<YYYYmmdd_HHMMSS>.csv``; the control thread writes rows.
@@ -460,22 +583,50 @@ class RobotMonitor:
             return None
         return quaternion
 
-    def _pelvis_wxyz(self):
-        """``R_GP`` as wxyz for the ``/igris/pelvis`` frame: how the robot really leans.
+    def _pelvis_wxyz(self, q_measured):
+        """``(R_GP for /igris/pelvis, pelvis height)`` from the measured pose; height ``None``
+        without mujoco.
 
-        The inverse of the tilt the targets are turned by, since the meshes are drawn from
-        pelvis-frame FK and the frame has to carry them back into ``G``.
+        How the robot really leans: the IMU sits on the torso, so the measured waist angle is
+        taken back out of its reading -- in ``WALK_LOW`` the two differ by ~30 deg. Shown
+        whatever ``gravity_align`` says; the flag only governs the target conversion.
+
+        Render worker only. The mujoco model/data are touched on that thread alone (the
+        control thread just reads :attr:`_torso_in_pelvis` back), so there is no lock here.
         """
-        quaternion = self._align_quat()
-        if quaternion is None:
-            return (1.0, 0.0, 0.0, 0.0)
-        return conjugate_wxyz(tilt_quaternion(quaternion))
+        imu = self._imu_quat()
+        if self._mj is None:   # no mujoco: the torso tilt is the only reading left, no height
+            upright = (1.0, 0.0, 0.0, 0.0)
+            return (upright if imu is None else conjugate_wxyz(tilt_quaternion(imu))), None
+        model, data, addresses, base_id, torso_id, foot_geom_ids = self._mj
+        data.qpos[addresses] = q_measured
+        self._torso_in_pelvis = torso_in_pelvis_wxyz(model, data, torso_id, base_id)
+        wxyz = (
+            (1.0, 0.0, 0.0, 0.0)
+            if imu is None
+            else pelvis_wxyz_from_torso_imu(imu, self._torso_in_pelvis)
+        )
+        _place_on_floor(model, data, base_id, foot_geom_ids, wxyz)
+        return wxyz, float(data.xpos[base_id][2])
+
+    def _tilt_deg(self, imu) -> tuple[float, float]:
+        """``(pitch, roll)`` of the pelvis; the raw torso reading until a render has run."""
+        if self._torso_in_pelvis is None:
+            return pelvis_tilt_deg(imu)
+        return pelvis_tilt_deg_from_torso_imu(imu, self._torso_in_pelvis)
 
     def _align_quat(self):
         """The quaternion the G <-> P transforms use, or ``None`` when there is no alignment."""
         return self._imu_quat() if self.gravity_align else None
 
-    def _solve(self) -> SolveResult:
+    def _on_branch(self, result: SolveResult, seed: RobotConfiguration) -> bool:
+        """Is a global solution still the arm branch the robot is measured on?"""
+        if self.branch_guard_rad is None:
+            return True
+        indices = UPPER_BODY_SDK_INDICES if self.control.command_waist else ARM_SDK_INDICES
+        return float(np.abs(result.q_sdk[indices] - seed.q_sdk[indices]).max()) <= self.branch_guard_rad
+
+    def _solve(self, *, elbow_targets=None) -> SolveResult:
         """Solve for the current control poses and cache the result for the control thread."""
         third = Pose(self.third.position, self.third.wxyz)
         head_target = third if self._third_keypoint == "head" else None
@@ -493,26 +644,48 @@ class RobotMonitor:
             self._no_imu_warned = True
             self.action.value = "no IMU: gravity align off"
         seed = self._seed()
-        result = self.ik.solve(seed, targets)
-        if not result.success:
+        solve_options = {}
+        if elbow_targets is not None:
+            elbow_targets = np.asarray(elbow_targets, dtype=float)
+            if q_imu is not None:
+                from igris_ik.realtime.gravity import tilt_rotation
+                elbow_targets = elbow_targets @ tilt_rotation(q_imu).T
+            solve_options["elbow_targets"] = elbow_targets
+        result = self.ik.solve(seed, targets, **solve_options)
+        if not result.success and self.resolve_on_failure:
             # A warm-started local solve absorbs a drag, not a jump: one step from a target
             # moved several cm away lands short and flags self-collision, which would trip
             # the arms to hold. Pay ~12 ms for the global solver rather than command a
-            # half-converged pose.
+            # half-converged pose -- but only keep what it returns when it stays on this arm
+            # branch; the warm start goes back on when it does not.
+            warm = self.ik.warm_start()
             self.ik.reset()
-            result = self.ik.solve(seed, targets)
+            global_result = self.ik.solve(seed, targets, **solve_options)
+            if self._on_branch(global_result, seed):
+                result = global_result
+            else:
+                self.branch_guard_rejections += 1
+                self.ik.restore_warm_start(warm)
+        relative_error = 0.0
+        if self.control.ik_relative_gate_m is not None:
+            actual = self.ik.forward(result.configuration)
+            relative_error = float(np.linalg.norm(
+                (np.asarray(actual.left.position) - actual.right.position) -
+                (np.asarray(targets.left.position) - targets.right.position)))
         if self._third_keypoint == "torso":
             # The torso position is never a goal, so the gizmo is put back on the solved
-            # chest instead of being left wherever a drag pulled it -- in G, like the gizmo.
+            # torso origin instead of being left wherever a drag pulled it -- in G, like the gizmo.
             solved = self.ik.forward(result.configuration)
             if q_imu is not None:
                 solved = targets_pelvis_to_gravity(solved, q_imu)
-            self.third.position = self._chest(solved.torso).position
+            self.third.position = solved.torso.position
         with self._lock:
             self._ik_arm_q = result.q_sdk[ARM_SDK_INDICES].copy()
             self._ik_waist_q = result.q_sdk[WAIST_SDK_INDICES].copy()
             self._ik_ok = result.collision_free
             self._ik_error_m = result.diagnostics.max_hand_position_error_m
+            self._ik_orientation_error_rad = result.diagnostics.max_hand_orientation_error_rad
+            self._ik_relative_error_m = relative_error
             self._ik_configuration = result.configuration
         return result
 
@@ -544,10 +717,14 @@ class RobotMonitor:
         # empty receive is normal jitter, while real staleness is what the 0.3 s gate reads
         state = self.subscriber.last_state
         now = time.time()   # the gates compare against state.t_wall, the robot's wall clock
-        pelvis_wxyz = self._pelvis_wxyz()
         with self._lock:
+            waist_q = self._waist_q_locked()
             command = self.controller.tick(
-                now, state, self._ik_arm_q, self._ik_ok, self._ik_error_m, self._ik_waist_q
+                now, state, self._ik_arm_q, self._ik_ok, self._ik_error_m, waist_q,
+                ik_hand_orientation_error_rad=self._ik_orientation_error_rad,
+                ik_relative_error_m=self._ik_relative_error_m,
+                reference_age_s=(1e9 if self._reference_at is None else time.monotonic() - self._reference_at),
+                reference_active=self._reference_active,
             )
             if command is not None:
                 self._gains = {
@@ -565,14 +742,13 @@ class RobotMonitor:
                         self.controller.q_cmd if command is None else command.q,
                         np.zeros(JOINT_COUNT) if command is None else command.kp,
                         np.zeros(JOINT_COUNT) if command is None else command.kd,
-                        self._ik_waist_q if self.control.command_waist else None,
+                        waist_q if self.control.command_waist else None,
                     )
                 )
             value = (
                 None if state is None else state.q,
                 self._ik_configuration,
                 self._snapshot_locked(),
-                pelvis_wxyz,
             )
         if command is not None:
             self.publisher.send(command)
@@ -605,28 +781,35 @@ class RobotMonitor:
             if state is None or self._ik_arm_q is None
             else np.abs(self._ik_arm_q - np.asarray(state.q)[ARM_SDK_INDICES])
         )
+        waist_q = self._waist_q_locked()
         waist_error = (
             None
-            if state is None or self._ik_waist_q is None or not self.control.command_waist
-            else float(np.abs(self._ik_waist_q - np.asarray(state.q)[WAIST_SDK_INDICES]).max())
+            if state is None or waist_q is None or not self.control.command_waist
+            else float(np.abs(waist_q - np.asarray(state.q)[WAIST_SDK_INDICES]).max())
         )
         return {
             "mode": self.controller.mode,
             "last_trip": self.controller.last_trip,
+            "joint_target_mode": self._joint_target_mode,
             "robot_mode": None if state is None else state.mode,
             "state_hz": self._state_hz,
             "state_age_s": self.subscriber.age_s(),
             "arm_error_max_rad": None if error is None else float(error.max()),
             "arm_error_mean_rad": None if error is None else float(error.mean()),
             "waist_error_max_rad": waist_error,
+            "waist_yaw_target_rad": None if self._waist_target is None else float(self._waist_target[0]),
             "ik_q_arm": None if self._ik_arm_q is None else self._ik_arm_q.tolist(),
             "ik_hand_error_m": self._ik_error_m,
+            "ik_hand_orientation_error_rad": self._ik_orientation_error_rad,
+            "ik_relative_error_m": self._ik_relative_error_m,
             "ik_collision_free": self._ik_ok,
+            "ik_collision_skips": self.controller.collision_skips,
+            "branch_guard_rejections": self.branch_guard_rejections,
             "q_cmd_arm": self.controller.q_cmd[ARM_SDK_INDICES].tolist(),
             "slew_rad_s": self.controller.slew_rad_s,
             "gains": dict(self._gains),
             "gravity_align": self.gravity_align,
-            "pelvis_tilt_deg": None if imu is None else pelvis_tilt_deg(imu),
+            "pelvis_tilt_deg": None if imu is None else self._tilt_deg(imu),
             "recording": self._writer is not None,
             "csv_path": None if self.csv_path is None else str(self.csv_path),
             "commands_sent": self.publisher.sent_messages,
@@ -635,9 +818,11 @@ class RobotMonitor:
         }
 
     def _render(self, value) -> None:
-        q_measured, configuration, snapshot, pelvis_wxyz = value
-        self.pelvis.wxyz = pelvis_wxyz
+        q_measured, configuration, snapshot = value
         if q_measured is not None:
+            self.pelvis.wxyz, base_z = self._pelvis_wxyz(q_measured)
+            if base_z is not None:
+                self.base.position = (0.0, 0.0, base_z)
             self.measured.update_cfg(
                 urdf_configuration(self.urdf, RobotConfiguration.from_sdk(q_measured))
             )

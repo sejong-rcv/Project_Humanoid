@@ -17,6 +17,10 @@ The site sits on ``base_link`` (the pelvis) with ``quat = (0.7071068, 0, 0.70710
 Checked in sim against ``base_odom``: ``g_P`` error 0.01. ``imu_state.rpy`` is garbage in sim
 -- do not use it. The accelerometer reads about (-9.8, 0, 0) at rest (the IMU x axis is down).
 
+Measured 2026-09-07: the site actually hangs off ``torso``, *above* the waist joints, so
+``R_base`` is the torso pose -- :func:`pelvis_wxyz_from_torso_imu` takes the waist angle back
+out for the drawn pelvis (in ``WALK_LOW`` the two differ by ~30 deg).
+
 ``G`` and ``P`` differ by a yaw-free **tilt**: with ``u_P = -g_P`` ("up" in pelvis
 coordinates), :func:`tilt_rotation` is the minimal rotation taking ``(0, 0, 1)`` to ``u_P``,
 and it maps ``G`` coordinates into ``P``::
@@ -60,7 +64,7 @@ def _matrix(wxyz: Sequence[float]) -> np.ndarray:
 
 
 def base_rotation_from_imu(q_imu_wxyz: Sequence[float]) -> np.ndarray:
-    """World rotation of ``base_link`` (the pelvis): ``R(q_imu) @ R_y(-pi/2)``.
+    """World rotation of the IMU's body -- the **torso**: ``R(q_imu) @ R_y(-pi/2)``.
 
     Written as one quaternion product because ``R_y(-pi/2)`` is exactly the inverse of the
     site mount :data:`IMU_MOUNT_WXYZ`.
@@ -73,18 +77,24 @@ def gravity_in_base(q_imu_wxyz: Sequence[float]) -> np.ndarray:
     return base_rotation_from_imu(q_imu_wxyz).T @ _WORLD_GRAVITY
 
 
-def tilt_quaternion(q_imu_wxyz: Sequence[float]) -> np.ndarray:
-    """``R_PG`` as a wxyz quaternion: the minimal rotation of ``(0, 0, 1)`` onto ``-g_P``.
+def _tilt_wxyz(up: np.ndarray) -> np.ndarray:
+    """The minimal rotation taking ``(0, 0, 1)`` onto the unit vector ``up``, as wxyz.
 
-    Minimal (axis ``(0, 0, 1) x u_P``, angle ``acos(u_P . z)``) is what makes it yaw-free, so
-    ``G`` keeps the pelvis yaw and differs from ``P`` by the tilt alone.
+    Minimal (axis ``(0, 0, 1) x up``, angle ``acos(up . z)``) is what makes it yaw-free.
     """
-    up = -gravity_in_base(q_imu_wxyz)  # unit already: R_base is orthonormal
     half = 1.0 + up[2]
-    if half < 1e-9:  # pelvis upside down: 180 deg about any axis in the xy plane
+    if half < 1e-9:  # upside down: 180 deg about any axis in the xy plane
         return np.asarray([0.0, 1.0, 0.0, 0.0])
     quaternion = np.asarray([half, -up[1], up[0], 0.0])
     return quaternion / np.linalg.norm(quaternion)
+
+
+def tilt_quaternion(q_imu_wxyz: Sequence[float]) -> np.ndarray:
+    """``R_PG`` as a wxyz quaternion: the minimal rotation of ``(0, 0, 1)`` onto ``-g_P``.
+
+    Yaw-free, so ``G`` keeps the pelvis yaw and differs from ``P`` by the tilt alone.
+    """
+    return _tilt_wxyz(-gravity_in_base(q_imu_wxyz))  # unit: R_base is orthonormal
 
 
 def tilt_rotation(q_imu_wxyz: Sequence[float]) -> np.ndarray:
@@ -98,11 +108,41 @@ def pelvis_tilt_deg(q_imu_wxyz: Sequence[float]) -> tuple[float, float]:
     ``pitch = atan2(g_x, -g_z)`` and ``roll = atan2(-g_y, -g_z)``: each is positive for a
     positive rotation of the base about its own y (nose down) and x axis respectively.
     """
-    gravity = gravity_in_base(q_imu_wxyz)
+    return _tilt_deg(gravity_in_base(q_imu_wxyz))
+
+
+def _tilt_deg(gravity: np.ndarray) -> tuple[float, float]:
     return (
         math.degrees(math.atan2(gravity[0], -gravity[2])),
         math.degrees(math.atan2(-gravity[1], -gravity[2])),
     )
+
+
+def _pelvis_rotation(
+    q_imu_wxyz: Sequence[float], torso_in_pelvis_wxyz: Sequence[float]
+) -> np.ndarray:
+    """World rotation of the pelvis: the IMU's torso pose with the waist angle taken out."""
+    return base_rotation_from_imu(q_imu_wxyz) @ _matrix(torso_in_pelvis_wxyz).T
+
+
+def pelvis_wxyz_from_torso_imu(
+    q_imu_wxyz: Sequence[float], torso_in_pelvis_wxyz: Sequence[float]
+) -> np.ndarray:
+    """``R_GP`` as wxyz: the pelvis' yaw-free world tilt, the waist angle removed.
+
+    What the drawn pelvis (viser ``/igris/pelvis``, the MuJoCo base body) is oriented with.
+    ``torso_in_pelvis_wxyz`` is the torso's rotation in the pelvis frame, i.e. FK over the
+    measured waist joints; identity gives back ``conjugate(tilt_quaternion(q_imu))``.
+    """
+    up = _pelvis_rotation(q_imu_wxyz, torso_in_pelvis_wxyz).T @ -_WORLD_GRAVITY
+    return conjugate_wxyz(_tilt_wxyz(up))
+
+
+def pelvis_tilt_deg_from_torso_imu(
+    q_imu_wxyz: Sequence[float], torso_in_pelvis_wxyz: Sequence[float]
+) -> tuple[float, float]:
+    """:func:`pelvis_tilt_deg` with the waist angle taken out of the torso IMU reading."""
+    return _tilt_deg(_pelvis_rotation(q_imu_wxyz, torso_in_pelvis_wxyz).T @ _WORLD_GRAVITY)
 
 
 def _rotated(targets: UpperBodyTargets, wxyz: np.ndarray) -> UpperBodyTargets:

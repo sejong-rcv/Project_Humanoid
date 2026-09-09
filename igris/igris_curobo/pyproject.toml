@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "igris-ik"
-version = "0.4.0"
+version = "0.5.0"
 description = "cuRobo-backed upper-body inverse kinematics for the IGRIS-C humanoid"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -25,8 +25,16 @@ igris-gmr-reference-video = "igris_ik.cli:gmr_reference_video"
 igris-vr-realtime-benchmark = "igris_ik.cli:vr_realtime_benchmark"
 igris-vr-zmq-track = "igris_ik.cli:vr_zmq_track"
 igris-vr-zmq-fake-publisher = "igris_ik.cli:vr_zmq_fake_publisher"
+igris-vr-test-trajectory = "igris_ik.cli:vr_test_trajectory"
 igris-fake-robot = "igris_ik.cli:fake_robot"
 igris-robot-monitor = "igris_ik.cli:robot_monitor"
+igris-vr-teleop-sim = "igris_ik.cli:vr_teleop_sim"
+igris-vr-teleop = "igris_ik.cli:vr_teleop"
+igris-arm-trajectory = "igris_ik.cli:arm_trajectory"
+igris-live-grasp-viser = "igris_ik.cli:live_grasp_viser"
+igris-vr-virtual-bridge = "igris_ik.cli:vr_virtual_bridge"
+igris-vr-neutral-viser = "igris_ik.cli:vr_neutral_viser"
+igris-real-palm-align-viser = "igris_ik.cli:real_palm_align_viser"
 
 [project.optional-dependencies]
 sim = ["mujoco>=3,<4"]

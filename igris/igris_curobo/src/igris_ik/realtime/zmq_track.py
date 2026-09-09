@@ -10,7 +10,6 @@ import math
 from pathlib import Path
 from threading import Lock
 import time
-from typing import Literal
 
 import numpy as np
 
@@ -28,7 +27,6 @@ class ZmqTrackConfig:
     """One tracking run: where to subscribe, how to map the hands, and when to stop."""
 
     endpoint: str
-    hand_mapping: Literal["json", "swap"] = "json"
     tcp_offset: Pose | None = None
     control_hz: float = 30.0
     ik_config: IKConfig | None = None
@@ -41,8 +39,6 @@ class ZmqTrackConfig:
     def __post_init__(self) -> None:
         if not self.endpoint:
             raise ValueError("endpoint must be a non-empty ZMQ endpoint")
-        if self.hand_mapping not in ("json", "swap"):
-            raise ValueError("hand_mapping must be 'json' or 'swap'")
         if self.tcp_offset is not None and not isinstance(self.tcp_offset, Pose):
             raise ValueError("tcp_offset must be a Pose or None")
         if self.ik_config is not None and not isinstance(self.ik_config, IKConfig):
@@ -124,7 +120,6 @@ def run_zmq_tracking(
             printer(f"Viser: {viewer.url}")
         subscriber = ZmqPoseSubscriber(
             config.endpoint,
-            hand_mapping=config.hand_mapping,
             tcp_offset=config.tcp_offset,
             head_default=defaults.head,
             # the solver reads the torso target in third_keypoint="torso" mode
@@ -156,7 +151,6 @@ def run_zmq_tracking(
     residuals = recent_residuals_mm()
     summary = {
         "endpoint": config.endpoint,
-        "hand_mapping": config.hand_mapping,
         "control_hz": config.control_hz,
         "interrupted": interrupted,
         "elapsed_s": elapsed,

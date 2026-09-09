@@ -18,7 +18,7 @@ from igris_ik.geometry import Pose
 from igris_ik.ik import UpperBodyIK
 from igris_ik.result import SolveResult
 from igris_ik.sim.gmr_replay import FixedPelvisGmrSimulator
-from igris_ik.sim.mujoco_model import PELVIS_WORLD_Z, load_fixed_hand_model
+from igris_ik.sim.mujoco_model import _add_pose_frame, load_fixed_hand_model
 
 
 def foot_locked_configuration(
@@ -415,40 +415,6 @@ def _world_pose(root: Pose, local: Pose) -> Pose:
         root.position + rotation_flat.reshape(3, 3) @ local.position,
         world_quaternion,
     )
-
-
-def _add_pose_frame(
-    scene: Any,
-    pose: Pose,
-    length: float,
-    width: float,
-    *,
-    pelvis_offset: bool = True,
-) -> None:
-    rotation_flat = np.empty(9, dtype=np.float64)
-    mujoco.mju_quat2Mat(rotation_flat, pose.wxyz)
-    rotation = rotation_flat.reshape(3, 3)
-    origin = pose.position.copy()
-    if pelvis_offset:
-        origin += np.asarray([0.0, 0.0, PELVIS_WORLD_Z])
-    colors = (
-        np.asarray([0.95, 0.08, 0.08, 1.0], dtype=np.float32),
-        np.asarray([0.08, 0.95, 0.08, 1.0], dtype=np.float32),
-        np.asarray([0.08, 0.08, 0.95, 1.0], dtype=np.float32),
-    )
-    for axis in range(3):
-        if scene.ngeom >= scene.maxgeom:
-            return
-        geometry = scene.geoms[scene.ngeom]
-        mujoco.mjv_initGeom(
-            geometry, mujoco.mjtGeom.mjGEOM_LINE, np.zeros(3), np.zeros(3),
-            np.eye(3).reshape(9), colors[axis],
-        )
-        mujoco.mjv_connector(
-            geometry, mujoco.mjtGeom.mjGEOM_LINE, width,
-            origin, origin + length * rotation[:, axis],
-        )
-        scene.ngeom += 1
 
 
 def _add_foot_markers(scene: Any, data: mujoco.MjData, foot_ids: tuple[int, int]) -> None:

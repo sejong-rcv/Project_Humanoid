@@ -88,9 +88,7 @@ class ParsePoseMessageTest(unittest.TestCase):
             "missing t_capture": json.dumps(
                 {k: v for k, v in _message().items() if k != "t_capture"}
             ),
-            "missing monotonic": json.dumps(
-                {k: v for k, v in _message().items() if k != "t_capture_monotonic_ns"}
-            ),
+            "negative monotonic": json.dumps(_message(t_capture_monotonic_ns=-1)),
             "float seq": json.dumps(_message(**{"seq": 1.5})),
             "bool seq": json.dumps(_message(**{"seq": True})),
             "negative seq": json.dumps(_message(-1)),
@@ -171,17 +169,8 @@ class ZmqPoseSubscriberTest(unittest.TestCase):
         self.assertEqual(sample.motion_time_s, 0.0)
         self.assertIsNotNone(subscriber.latency_estimate_s)
 
-    def test_swap_mapping_exchanges_sides(self) -> None:
-        subscriber = self._subscriber(hand_mapping="swap")
-        self._connect(subscriber)
-        self.publisher.send_string(json.dumps(_message(2)))
-        sample = self._receive(subscriber)
-
-        np.testing.assert_allclose(sample.targets.left.position, [0.3, -0.2, 1.0])
-        np.testing.assert_allclose(sample.targets.right.position, [0.3, 0.2, 1.0])
-
     def test_tcp_offset_composes_in_the_tcp_frame(self) -> None:
-        """The offset is a child transform: T_hand_root = T_tcp * offset, in that order.
+        """The offset is a child transform: T_wrist_connector = T_tcp * offset, in that order.
 
         The offset rotates about x while the right controller is yawed about z, so the two
         rotations do not commute and the reversed product would fail: z90*x90 is
@@ -227,8 +216,9 @@ class ZmqPoseSubscriberTest(unittest.TestCase):
         quarter = [math.cos(math.pi / 4.0), 0.0, 0.0, math.sin(math.pi / 4.0)]
         np.testing.assert_allclose(sample.targets.torso.position, TORSO_DEFAULT.position)
         np.testing.assert_allclose(sample.targets.torso.wxyz, quarter)
-        # the head target is still filled in, so the viewers and the head mode keep working
-        np.testing.assert_allclose(sample.targets.head.position, HEAD_DEFAULT.position)
+        # the head target is not a goal here, so it carries the stream's own head position --
+        # what the body-relative retargeting measures the hands against
+        np.testing.assert_allclose(sample.targets.head.position, [9.0, 9.0, 9.0])
         np.testing.assert_allclose(sample.targets.head.wxyz, quarter)
 
     def test_torso_target_falls_back_to_the_default_without_a_head_field(self) -> None:
@@ -277,6 +267,39 @@ class ZmqPoseSubscriberTest(unittest.TestCase):
         self.publisher.send_string(json.dumps(_message(21)))
         self.assertEqual(self._receive(subscriber).sequence, 21)
 
+    def test_a_restarted_publisher_resets_the_sequence_baseline(self) -> None:
+        subscriber = self._subscriber()
+        self._connect(subscriber)
+        base = _message()["t_capture"]
+
+        def settled(sequence: int, **overrides):
+            """Send, let it land, then receive: no timeout can slip in between."""
+            self.publisher.send_string(json.dumps(_message(sequence, **overrides)))
+            time.sleep(0.05)
+            return subscriber.receive(_reference())
+
+        for sequence in (2, 3, 4, 5):
+            self.assertEqual(settled(sequence).sequence, sequence)
+
+        # the publisher goes away for one receive and comes back counting from 1
+        self.assertIsNone(subscriber.receive(_reference()))
+        restarted = [
+            settled(sequence, t_capture=base + 0.25 * index)
+            for index, sequence in enumerate((1, 2, 3))
+        ]
+
+        self.assertEqual([sample.sequence for sample in restarted], [1, 2, 3])
+        self.assertEqual(restarted[0].motion_time_s, 0.0)   # the timeline restarts too
+        self.assertAlmostEqual(restarted[2].motion_time_s, 0.5, places=6)
+        self.assertEqual(subscriber.stream_resets, 1)
+        self.assertEqual(subscriber.dropped_out_of_order, 0)
+
+        # inside a live stream an old frame is still an old frame
+        self.assertEqual(settled(5).sequence, 5)
+        self.assertIsNone(settled(3))
+        self.assertEqual(subscriber.dropped_out_of_order, 1)
+        self.assertEqual(subscriber.stream_resets, 1)
+
     def test_motion_time_is_relative_to_the_first_capture(self) -> None:
         subscriber = self._subscriber()
         self._connect(subscriber)
@@ -301,7 +324,6 @@ class ZmqPoseSubscriberTest(unittest.TestCase):
 
     def test_rejects_invalid_construction(self) -> None:
         for kwargs in (
-            {"hand_mapping": "mirror"},
             {"tcp_offset": [0.0, 0.0, 0.0]},
             {"recv_timeout_ms": 0},
             {"head_default": None},

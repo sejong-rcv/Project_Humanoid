@@ -146,7 +146,8 @@ class UpperBodyIKTest(unittest.TestCase):
     def test_self_collision_check_keeps_the_hand_out_of_the_torso(self) -> None:
         # The torso centre is only reachable by putting the hand inside the body, so where the
         # solver settles is set by the self-collision constraint: with checking on it stops
-        # 7.7 cm short, with it off it pushes 4.6 cm deeper (3.1 cm short). Both solvers disable mid-stream
+        # 3.8 cm short, with it off it pushes 1.0 cm deeper (2.8 cm short) -- the gap was 3.1 cm
+        # before the torso/pelvis/hip spheres were refit tight to the mesh. Both solvers disable mid-stream
         # global recovery because the 32-seed global solver is stochastic and a recovery frame
         # would make the comparison flaky; only the first (reachable) frame is global.
         def settle(ik):
@@ -163,7 +164,7 @@ class UpperBodyIKTest(unittest.TestCase):
             UpperBodyIK(IKConfig(neck_mode="ik", third_keypoint="head", recovery_after_frames=0))
         )
         self.assertFalse(checked.success)
-        self.assertGreaterEqual(checked.diagnostics.left_position_error_m, 0.07, checked.diagnostics)
+        self.assertGreaterEqual(checked.diagnostics.left_position_error_m, 0.03, checked.diagnostics)
 
         unchecked = settle(
             UpperBodyIK(
@@ -177,7 +178,7 @@ class UpperBodyIKTest(unittest.TestCase):
         )
         self.assertLessEqual(
             unchecked.diagnostics.left_position_error_m,
-            checked.diagnostics.left_position_error_m - 0.03,
+            checked.diagnostics.left_position_error_m - 0.005,
             (unchecked.diagnostics.left_position_error_m, checked.diagnostics.left_position_error_m),
         )
 

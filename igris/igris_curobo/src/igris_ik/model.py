@@ -7,12 +7,14 @@ from importlib.resources import files
 import math
 from pathlib import Path
 import tempfile
+from typing import Mapping, Sequence
 import xml.etree.ElementTree as ET
 
 import numpy as np
 import yaml
 
 from igris_ik.assets import load_default_pose
+from igris_ik.constants import URDF_JOINT_NAMES
 from igris_ik.ik_config import WAIST_JOINTS, IKConfig
 
 ARM_JOINT_PREFIXES = ("l_shoulder", "l_elbow", "l_wrist", "r_shoulder", "r_elbow", "r_wrist")
@@ -79,8 +81,19 @@ def _null_space_weights(config: IKConfig, cspace: dict) -> list[float]:
     return weights
 
 
-def build_robot_dict(config: IKConfig, urdf_path: Path) -> dict:
-    """Load the packaged cuRobo model and resolve the runtime paths and config-driven fields."""
+def build_robot_dict(
+    config: IKConfig,
+    urdf_path: Path,
+    *,
+    active_joints: Sequence[str] | None = None,
+    tool_frames: Sequence[str] | None = None,
+) -> dict:
+    """Load the packaged cuRobo model and resolve the runtime paths and config-driven fields.
+
+    ``active_joints`` names the only joints cuRobo may move; everything else is locked at the
+    package default pose, superseding the packaged leg locks and the waist/neck modes. With
+    ``tool_frames`` a caller can solve for other links than the packaged wrist connectors.
+    """
     with model_yaml().open("r", encoding="utf-8") as stream:
         doc = yaml.safe_load(stream)
     k = doc["kinematics"]
@@ -98,22 +111,34 @@ def build_robot_dict(config: IKConfig, urdf_path: Path) -> dict:
     k["cspace"]["default_joint_position"] = [
         float(default[name]) for name in k["cspace"]["joint_names"]
     ]
-    lock = dict(k.get("lock_joints") or {})
-    if config.waist_mode == "fixed":
-        for name in WAIST_JOINTS:
-            lock[name] = float(default[name])
-    if config.neck_mode == "fixed":
-        # Same deal as the legs: locked here means the SDK input value passes through untouched.
-        for name in NECK_JOINTS:
-            lock[name] = float(default[name])
+    if active_joints is not None:
+        active = set(active_joints)
+        lock = {name: float(default[name]) for name in URDF_JOINT_NAMES if name not in active}
+    else:
+        lock = dict(k.get("lock_joints") or {})
+        if config.waist_mode == "fixed":
+            for name in WAIST_JOINTS:
+                lock[name] = float(default[name])
+        if config.neck_mode == "fixed":
+            # Same deal as the legs: locked here means the SDK input value passes through untouched.
+            for name in NECK_JOINTS:
+                lock[name] = float(default[name])
     k["lock_joints"] = lock
+    if tool_frames is not None:
+        k["tool_frames"] = list(tool_frames)
     return doc
 
 
 class RobotModel:
     """Owns the patched URDF, the cuRobo robot dict, and a kinematics instance for FK."""
 
-    def __init__(self, config: IKConfig) -> None:
+    def __init__(
+        self,
+        config: IKConfig,
+        *,
+        active_joints: Sequence[str] | None = None,
+        tool_frames: Sequence[str] | None = None,
+    ) -> None:
         from curobo.kinematics import Kinematics, KinematicsCfg
         from curobo.types import DeviceCfg
 
@@ -122,7 +147,9 @@ class RobotModel:
         self.urdf_path = write_patched_urdf(
             config, Path(self._tmpdir.name) / "igris_c_rcv_hand_pelvis_ik.urdf"
         )
-        self.robot_dict = build_robot_dict(config, self.urdf_path)
+        self.robot_dict = build_robot_dict(
+            config, self.urdf_path, active_joints=active_joints, tool_frames=tool_frames
+        )
         self.device_cfg = DeviceCfg(device=config.device)
         self._kinematics = Kinematics(
             KinematicsCfg.from_robot_yaml_file(
@@ -132,26 +159,116 @@ class RobotModel:
         self.active_joint_names: tuple[str, ...] = tuple(self._kinematics.joint_names)
         self.tool_frames: tuple[str, ...] = tuple(self._kinematics.tool_frames)
         self.locked_joint_values: dict[str, float] = dict(self.robot_dict["kinematics"]["lock_joints"])
+        self._lock_origins = {}
+        from scipy.spatial.transform import Rotation
+        for joint in ET.parse(self.urdf_path).getroot().findall("joint"):
+            name = joint.get("name")
+            if name not in self.locked_joint_values:
+                continue
+            if joint.get("type") not in ("revolute", "continuous") or joint.find("mimic") is not None:
+                raise ValueError(f"IGRIS lock update requires an independent revolute joint: {name}")
+            origin, axis = joint.find("origin"), joint.find("axis")
+            transform = np.eye(4)
+            transform[:3, :3] = Rotation.from_euler("xyz", np.fromstring(origin.get("rpy", "0 0 0") if origin is not None else "0 0 0", sep=" ")).as_matrix()
+            transform[:3, 3] = np.fromstring(origin.get("xyz", "0 0 0") if origin is not None else "0 0 0", sep=" ")
+            direction = np.fromstring(axis.get("xyz") if axis is not None else "1 0 0", sep=" ")
+            self._lock_origins[name] = (joint.find("child").get("link"), transform, direction / np.linalg.norm(direction))
         limits = self._kinematics.get_joint_limits()
         self._lower = limits.position[0].detach().cpu().numpy().astype(np.float64)
         self._upper = limits.position[1].detach().cpu().numpy().astype(np.float64)
+        self._full_kinematics = None
+
+    def relock(self, values: Mapping[str, float], *, solvers=()):
+        """Move locked joints to new values and return the fresh ``KinematicsParams``.
+
+        Update the locked joints' parent-to-child transforms from the cached URDF origins.
+        Rebuilding KinematicsCfg here takes ~250 ms and trips the live reference watchdog.
+        Copy the changed transforms into all solver rollouts without rebuilding the model.
+        """
+        import torch
+        from scipy.spatial.transform import Rotation
+
+        lock = self.robot_dict["kinematics"]["lock_joints"]
+        for name in values:
+            if name not in lock:
+                raise ValueError(f"{name} is not a locked joint")
+            if not math.isfinite(float(values[name])):
+                raise ValueError(f"{name} must be finite")
+        new = self._kinematics.config.kinematics_config.clone()
+        for name, value in values.items():
+            lock[name] = float(value)
+            child, origin, axis = self._lock_origins[name]
+            transform = origin.copy()
+            transform[:3, :3] = origin[:3, :3] @ Rotation.from_rotvec(axis * value).as_matrix()
+            index = new.link_name_to_idx_map[child]
+            new.fixed_transforms[index].copy_(torch.as_tensor(transform[:3], device=new.fixed_transforms.device, dtype=new.fixed_transforms.dtype))
+        jointstate = new.lock_jointstate
+        jointstate.position.copy_(torch.as_tensor([lock[name] for name in jointstate.joint_names], device=jointstate.position.device, dtype=jointstate.position.dtype))
+        self._kinematics.update_kinematics_config(new)
+        self.locked_joint_values = dict(lock)
+        seen = set()
+        for solver in solvers:
+            for rollout in solver.get_all_rollout_instances(include_optimizer_rollouts=True):
+                robot_model = rollout.transition_model.robot_model
+                key = id(robot_model.config.kinematics_config)
+                if key not in seen:
+                    seen.add(key)
+                    robot_model.update_kinematics_config(new)
+        return new
 
     def joint_limits(self) -> tuple[np.ndarray, np.ndarray]:
         return self._lower.copy(), self._upper.copy()
 
-    def forward(self, q_active: np.ndarray) -> dict[str, tuple[np.ndarray, np.ndarray]]:
+    def _tool_poses(self, kinematics, q_row: np.ndarray) -> dict[str, tuple[np.ndarray, np.ndarray]]:
         import torch
 
         q = torch.as_tensor(
-            np.asarray(q_active, dtype=np.float32).reshape(1, -1), device=self.device_cfg.device
+            np.asarray(q_row, dtype=np.float32).reshape(1, -1), device=self.device_cfg.device
         )
-        pose = self._kinematics.get_link_poses(q, list(self.tool_frames))
+        pose = kinematics.get_link_poses(q, list(self.tool_frames))
         position = pose.position[0].detach().cpu().numpy().astype(np.float64)
         quaternion = pose.quaternion[0].detach().cpu().numpy().astype(np.float64)
         return {
             name: (position[i].copy(), quaternion[i].copy())
             for i, name in enumerate(self.tool_frames)
         }
+
+    def forward(self, q_active: np.ndarray) -> dict[str, tuple[np.ndarray, np.ndarray]]:
+        return self._tool_poses(self._kinematics, q_active)
+
+    def _all_joints_kinematics(self):
+        """Kinematics with nothing locked, so every one of the 31 body joints is active."""
+        if self._full_kinematics is None:
+            from curobo.kinematics import Kinematics, KinematicsCfg
+
+            full = copy.deepcopy(self.robot_dict)
+            full["kinematics"]["lock_joints"] = {}
+            self._full_kinematics = Kinematics(
+                KinematicsCfg.from_robot_yaml_file(full, device_cfg=self.device_cfg)
+            )
+            self._full_order = [
+                URDF_JOINT_NAMES.index(name) for name in self._full_kinematics.joint_names
+            ]
+            if len(self._full_order) != len(URDF_JOINT_NAMES):
+                raise RuntimeError(
+                    "unlocked cuRobo kinematics has "
+                    f"{len(self._full_order)} joints, expected {len(URDF_JOINT_NAMES)}"
+                )
+        return self._full_kinematics
+
+    def forward_full(self, q_sdk: Sequence[float]) -> dict[str, tuple[np.ndarray, np.ndarray]]:
+        """FK of the tool frames from the full 31-axis SDK pose, independent of the lock values."""
+        kinematics = self._all_joints_kinematics()
+        return self._tool_poses(kinematics, np.asarray(q_sdk)[self._full_order])
+
+    def full_joint_limits(self) -> tuple[np.ndarray, np.ndarray]:
+        """Position limits of all 31 body joints in SDK order (waist from the patched URDF)."""
+        limits = self._all_joints_kinematics().get_joint_limits()
+        lower = np.empty(len(URDF_JOINT_NAMES), dtype=np.float64)
+        upper = np.empty(len(URDF_JOINT_NAMES), dtype=np.float64)
+        lower[self._full_order] = limits.position[0].detach().cpu().numpy()
+        upper[self._full_order] = limits.position[1].detach().cpu().numpy()
+        return lower, upper
 
     def make_ik_solver(
         self,
