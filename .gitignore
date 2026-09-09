@@ -1,5 +1,9 @@
 # Local agent/session state and credentials.
 /.claude/
+/.agent/
+/.agents/
+/.codex/
+/AGENTS.md
 
 # Build, install, runtime logs, caches, and generated workspace metadata.
 **/build/
