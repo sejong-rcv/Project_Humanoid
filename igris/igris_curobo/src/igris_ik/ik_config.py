@@ -41,6 +41,7 @@ class IKConfig:
     # 0.05 and below let waist yaw bleed into a head-only look and break solve-to-solve continuity.
     # None resolves per neck_mode in __post_init__ (waist pitch/roll 1.0 for "ik", 0.2 for "fixed").
     null_space_weight: Mapping[str, float] | None = None
+    elbow_position_weight: float = 0.0  # optional body observation task; zero keeps the legacy model
     rest_weight: float = 5.0  # 10.0 biased hands ~7 mm off target; 3.0 broke solve-to-solve continuity
     hand_axes_weight: tuple[float, float, float, float, float, float] = (1.0, 1.0, 1.0, 1.0, 1.0, 1.0)
     # None resolves per third_keypoint/neck_mode in __post_init__; (x, y, z, roll, pitch, yaw).
@@ -65,6 +66,8 @@ class IKConfig:
     device: str = "cuda:0"
 
     def __post_init__(self) -> None:
+        if not math.isfinite(self.elbow_position_weight) or self.elbow_position_weight < 0:
+            raise ValueError("elbow_position_weight must be finite and non-negative")
         if self.waist_mode not in ("ik", "fixed"):
             raise ValueError("waist_mode must be 'ik' or 'fixed'")
         if self.neck_mode not in ("ik", "fixed"):

@@ -88,9 +88,7 @@ class ParsePoseMessageTest(unittest.TestCase):
             "missing t_capture": json.dumps(
                 {k: v for k, v in _message().items() if k != "t_capture"}
             ),
-            "missing monotonic": json.dumps(
-                {k: v for k, v in _message().items() if k != "t_capture_monotonic_ns"}
-            ),
+            "negative monotonic": json.dumps(_message(t_capture_monotonic_ns=-1)),
             "float seq": json.dumps(_message(**{"seq": 1.5})),
             "bool seq": json.dumps(_message(**{"seq": True})),
             "negative seq": json.dumps(_message(-1)),

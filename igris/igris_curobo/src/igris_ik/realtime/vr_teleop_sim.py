@@ -11,6 +11,10 @@ Between the arm and the follow it runs a countdown and then a delta calibration
 every frame after that is jump-checked, mapped and clamped to the robot's own reach, and a
 re-follow additionally waits for the goals to sit near the measured hands.
 
+The hands are always measured in the operator's *body* frame; ``--waist`` additionally
+commands the waist yaw from the torso-turn signal, outside the IK (which never solves the
+waist here) -- see :class:`~igris_ik.realtime.retarget.TorsoYawEstimator`.
+
 **Sim only.** It switches the controller's mode (``ctl.sh mode lowwalk``), which the monitor
 deliberately never does -- see README "안전 규칙" 1.
 """
@@ -26,7 +30,7 @@ import time
 import numpy as np
 
 from igris_ik.configuration import RobotConfiguration
-from igris_ik.constants import ARM_SDK_INDICES, UPPER_BODY_SDK_INDICES
+from igris_ik.constants import ARM_SDK_INDICES, UPPER_BODY_SDK_INDICES, WAIST_SDK_INDICES
 from igris_ik.geometry import UpperBodyTargets
 from igris_ik.ik import UpperBodyIK
 from igris_ik.ik_config import IKConfig
@@ -94,8 +98,9 @@ def run_vr_teleop_sim(
     the endpoints and the scripts, nothing else. The arms follow the IK on the stiff sim
     gains with the waist locked at the Arm snapshot (vendor structure, not vendor gains).
     ``mujoco_view`` opens a host MuJoCo window next to viser with the measured robot and
-    the measured-EE/VR-target frames. ``waist`` opens the three waist axes to the IK and
-    commands them, so the stream's head orientation actually turns the torso.
+    the measured-EE/VR-target frames. ``waist`` commands the waist yaw from the operator's
+    torso-turn signal (:class:`~igris_ik.realtime.retarget.TorsoYawEstimator`), outside the
+    IK -- which keeps the waist locked either way. The hands are always body-relative.
     ``calibrate_countdown_s`` is how long the operator gets to stand like the robot before
     the frame that zeroes the delta calibration is taken (0 = the next frame).
     ``delta_scale`` shrinks the operator's hand travel on the way to the robot (1.0 = 1:1).
@@ -103,10 +108,11 @@ def run_vr_teleop_sim(
     from igris_ik.gui.robot_monitor import RobotMonitor   # viser is an optional dependency
 
     endpoint = f"tcp://{address}:{port}"
-    waist_mode = "ik" if waist else "fixed"
     ik = UpperBodyIK(
         IKConfig(
-            waist_mode=waist_mode,
+            # never IK: the waist follows the operator's torso turn as a joint command, and
+            # an IK that also solves it would fight that command with the arms
+            waist_mode="fixed",
             neck_mode="fixed",
             third_keypoint="torso",
             # Orientation at 1.0 buys an unreachable wrist angle with position: dropping the
@@ -130,7 +136,15 @@ def run_vr_teleop_sim(
         # -71 deg and flipped the robot. So: stiff arm gains, hold gains on everything else.
         # collision_hold: the local solution sits on a self-collision boundary and flickers,
         # which used to trip the arms about once a second (2026-09-07)
-        control=ControlConfig(slew_rad_s=slew_rad_s, command_waist=waist, collision_hold=True),
+        control=ControlConfig(
+            slew_rad_s=slew_rad_s,
+            command_waist=waist,
+            collision_hold=True,
+            # A reach-clamped goal sits on the straight-arm singularity, where the IK stops
+            # 4-6 cm short by construction (2026-09-07 replay); the 5 cm default tripped
+            # ik_residual on every long reach. 10 cm still catches a solve that is not tracking.
+            ik_residual_gate_m=0.10,
+        ),
         # body-relative like the vendor relay: the targets are read in the robot's own pelvis
         # frame, so the IMU never enters the command path (the 2026-09-04 recording had the
         # walker's tilt moving the IK targets by 8-11 mm median, 35 mm peak, for nothing)
@@ -141,7 +155,7 @@ def run_vr_teleop_sim(
         branch_guard_rad=BRANCH_GUARD_RAD,
     )
     print(f"Viser: {monitor.url}", flush=True)
-    print(f"waist: {'IK + commanded' if waist else 'locked'}", flush=True)
+    print(f"waist: {'torso-turn command' if waist else 'locked'}", flush=True)
     view = None
     if mujoco_view:
         from igris_ik.gui.mujoco_view import MujocoTeleopView   # mujoco is optional too
@@ -154,9 +168,12 @@ def run_vr_teleop_sim(
     reference_jumps = reach_clamped = 0
     entry_arm_delta = None
     calibration_offsets = None
-    calibration = DeltaCalibration(delta_scale=delta_scale, waist_yaw=waist)
+    calibration = DeltaCalibration(delta_scale=delta_scale)
     jump_checker = ReferenceJumpChecker()
-    gate = StartGate()
+    # The IK weights hand rotation at 0.1, so the measured hands sit 50-80 deg off the goals
+    # even while tracking well (2026-09-07 live: 48/83 deg with 4 cm of position error). The
+    # default 45 deg re-follow gate then never opens after a trip; only the position matters.
+    gate = StartGate(ori_deg=120.0)
     sequence = 0
     reached_following = False
     residuals_mm: deque[float] = deque(maxlen=RESIDUAL_WINDOW)
@@ -227,6 +244,8 @@ def run_vr_teleop_sim(
             sequence = sample.sequence
             measured = ik.forward(_reference(monitor, ik))
             calibration.calibrate(sample.targets, measured)
+            # the waist the operator's turn is measured from, in SDK sign
+            waist_zero_rad = float(np.asarray(monitor.subscriber.last_state.q)[WAIST_SDK_INDICES[0]])
             jump_checker.reset()
             calibration_offsets = gate.distances(sample.targets, measured)
             calibration_offsets["head_yaw_deg"] = math.degrees(calibration.head_yaw_rad)
@@ -263,6 +282,7 @@ def run_vr_teleop_sim(
                     frames += 1
                     window_frames += 1
                     sequence = sample.sequence
+                    frame_dt = min(now - last_frame_at, FRAME_GAP_S)   # the estimator's clock
                     last_frame_at = now
                     last_targets = sample.targets
                     # while diverged the checker has no memory to compare against: the way
@@ -288,7 +308,13 @@ def run_vr_teleop_sim(
                             flush=True,
                         )
                     else:
-                        targets = calibration.map(sample.targets)
+                        targets = calibration.map(sample.targets, frame_dt)
+                        if waist:
+                            # SDK waist_yaw positive turns the robot to its own RIGHT, i.e. a
+                            # negative world yaw -- hence the minus on the operator's turn
+                            monitor.set_waist_yaw_target(
+                                waist_zero_rad - calibration.waist_yaw_delta_rad
+                            )
                         left, left_hit = clamp_reach(targets.left, SHOULDER_LEFT, REACH_M)
                         right, right_hit = clamp_reach(targets.right, SHOULDER_RIGHT, REACH_M)
                         reach_clamped += int(left_hit or right_hit)
@@ -371,6 +397,7 @@ def run_vr_teleop_sim(
                             window_frames / max(1e-9, now - window_started),
                             list(residuals_mm),
                             subscriber.stream_resets,
+                            calibration.estimator,
                         ),
                         flush=True,
                     )
@@ -542,11 +569,17 @@ def _countdown(subscriber: ZmqPoseSubscriber, monitor, ik: UpperBodyIK, seconds:
 
 
 def _status_line(
-    snapshot: dict, frames: int, sequence: int, hz: float, residuals_mm, resets: int
+    snapshot: dict, frames: int, sequence: int, hz: float, residuals_mm, resets: int, torso=None
 ) -> str:
     tilt = snapshot["pelvis_tilt_deg"]
     arm = snapshot["arm_error_max_rad"]
     waist = snapshot["waist_error_max_rad"]
+    # the torso-turn estimator: how far the operator has turned and whether that is committed
+    yaw = (
+        ""
+        if torso is None
+        else f" yaw={math.degrees(torso.delta_yaw_rad):+.0f}/{'eng' if torso.engaged else '-'}"
+    )
     return (
         f"vr={frames} ({hz:.1f} Hz) seq={sequence} resets={resets}"
         f" | hand={_percentile(residuals_mm, 50.0):.1f} mm"
@@ -555,7 +588,7 @@ def _status_line(
         + ("" if not snapshot["branch_guard_rejections"] else f" guard={snapshot['branch_guard_rejections']}")
         + f" | {snapshot['mode']}/trip={snapshot['last_trip'] or 'none'}"
         f" | arm={'--' if arm is None else f'{arm:.3f}'}"
-        f" waist={'--' if waist is None else f'{waist:.3f}'} rad"
+        f" waist={'--' if waist is None else f'{waist:.3f}'} rad{yaw}"
         f" | tilt={'--' if tilt is None else f'{tilt[0]:.1f}/{tilt[1]:.1f}°'}"
         f" | robot={snapshot['robot_mode']} sent={snapshot['commands_sent']}"
     )

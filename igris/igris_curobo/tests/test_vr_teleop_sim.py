@@ -15,6 +15,7 @@ from igris_ik.constants import ARM_SDK_INDICES, URDF_JOINT_NAMES
 from tests.cuda import CUDA_AVAILABLE
 
 ARM = np.asarray(ARM_SDK_INDICES)
+WAIST_YAW = URDF_JOINT_NAMES.index("waist_yaw")
 SHOULDERS = [URDF_JOINT_NAMES.index(f"{side}_shoulder_pitch") for side in "lr"]
 ENTRY_JUMP_RAD = -0.8   # what the controller does to the arms on the WALK_LOW entry
 
@@ -34,6 +35,32 @@ def _shifted(targets, offset_m, yaw_deg: float):
 
     def moved(pose: "Pose") -> "Pose":
         return Pose(pose.position + np.asarray(offset_m), multiply_wxyz(spin, pose.wxyz))
+
+    return UpperBodyTargets(
+        left=moved(targets.left),
+        right=moved(targets.right),
+        head=moved(targets.head),
+        torso=moved(targets.torso),
+    )
+
+
+def _turned(targets, yaw_deg: float):
+    """The operator turning his whole body: the head yaws and carries the hands with it.
+
+    Rigid about the head, so the head -> hand-midpoint bearing turns with the head -- the
+    signature :class:`~igris_ik.realtime.retarget.TorsoYawEstimator` reads as a torso turn.
+    """
+    from igris_ik.geometry import Pose, UpperBodyTargets, multiply_wxyz
+
+    angle = math.radians(yaw_deg)
+    half = angle / 2.0
+    spin = np.asarray([math.cos(half), 0.0, 0.0, math.sin(half)])
+    cos, sin = math.cos(angle), math.sin(angle)
+    turn = np.asarray([[cos, -sin, 0.0], [sin, cos, 0.0], [0.0, 0.0, 1.0]])
+    head = targets.head.position
+
+    def moved(pose: "Pose") -> "Pose":
+        return Pose(head + turn @ (pose.position - head), multiply_wxyz(spin, pose.wxyz))
 
     return UpperBodyTargets(
         left=moved(targets.left),
@@ -121,6 +148,8 @@ class _FakeVrStream:
                 if self._glitch > 0:
                     self._glitch -= 1
                     frame = self._glitch_frame
+                if frame.get("arms", {}).get("valid"):
+                    frame = {**frame, "arms": {**frame["arms"], "t_capture": time.time()}}
                 socket_.send_string(
                     json.dumps(
                         {
@@ -189,6 +218,8 @@ class VrTeleopSimTest(unittest.TestCase):
         glitch_m: float | None = None,
         park_m: float | None = None,
         calibrate_countdown_s: float = 0.0,
+        waist: bool = False,
+        turn_deg: float | None = None,
     ) -> tuple[dict, np.ndarray, np.ndarray]:
         """Start a fake robot and a fake VR stream, teleop for ``duration_s``, and report.
 
@@ -206,6 +237,8 @@ class VrTeleopSimTest(unittest.TestCase):
         With ``park_m`` it teleports that far and *stays* -- lost tracking that re-appeared
         somewhere else -- then comes back to the robot's own pose and moves 3 cm further;
         the three joint snapshots around that are left in ``self.park_q``.
+        With ``turn_deg`` the operator turns his whole body that far over 3 s after the
+        calibration instead of moving his hands; the pose he started from is in ``self.turn_q``.
         """
         from igris_ik.configuration import RobotConfiguration
         from igris_ik.realtime.robot_io import FakeRobot
@@ -261,6 +294,7 @@ class VrTeleopSimTest(unittest.TestCase):
                     duration_s=duration_s,
                     status_every_s=1.0,
                     calibrate_countdown_s=calibrate_countdown_s,
+                    waist=waist,
                 )
             except BaseException as exc:   # re-raised on the test thread below
                 result["error"] = exc
@@ -273,7 +307,14 @@ class VrTeleopSimTest(unittest.TestCase):
                 # the calibration frame is taken right after the countdown, which starts
                 # at the arm
                 time.sleep(calibrate_countdown_s + 0.5)
-                stream.set_targets(targets)
+                if turn_deg is None:
+                    stream.set_targets(targets)
+                else:
+                    self.turn_q = np.asarray(robot.snapshot().q).copy()
+                    steps = 60
+                    for index in range(steps):
+                        stream.set_targets(_turned(zero, turn_deg * (index + 1) / steps))
+                        time.sleep(3.0 / steps)
             if restart_gap_s is not None:
                 self._await_motion(robot, before)
                 stream.stop()
@@ -417,6 +458,17 @@ class VrTeleopSimTest(unittest.TestCase):
         self.assertLess(np.abs(away[ARM] - at_jump[ARM]).max(), 0.08, summary)
         # and once the hands were back near the robot's, the next 3 cm moved them again
         self.assertGreater(np.abs(after[ARM] - back[ARM]).max(), 0.005, summary)
+
+    def test_a_torso_turn_commands_the_waist_and_leaves_the_arms_alone(self) -> None:
+        """``--waist``: the operator turns his body 45 deg, the robot turns its waist."""
+        summary, _, after = self._run(duration_s=10.0, waist=True, turn_deg=45.0)
+
+        self.assertTrue(summary["reached_following"], summary)
+        # SDK waist_yaw positive turns the robot right, so a +45 deg operator turn is -45 deg
+        self.assertAlmostEqual(math.degrees(after[WAIST_YAW]), -45.0, delta=5.0, msg=summary)
+        # the hands rode the body, so the arms came back to the pose they calibrated in
+        moved_deg = math.degrees(np.abs(after[ARM] - self.turn_q[ARM]).max())
+        self.assertLess(moved_deg, 1.0, summary)
 
     def test_ctrl_c_prints_the_summary_and_exits(self) -> None:
         """SIGINT has to end the process, not just the loop (2026-09-07: needed SIGKILL)."""

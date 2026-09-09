@@ -159,33 +159,62 @@ class RobotModel:
         self.active_joint_names: tuple[str, ...] = tuple(self._kinematics.joint_names)
         self.tool_frames: tuple[str, ...] = tuple(self._kinematics.tool_frames)
         self.locked_joint_values: dict[str, float] = dict(self.robot_dict["kinematics"]["lock_joints"])
+        self._lock_origins = {}
+        from scipy.spatial.transform import Rotation
+        for joint in ET.parse(self.urdf_path).getroot().findall("joint"):
+            name = joint.get("name")
+            if name not in self.locked_joint_values:
+                continue
+            if joint.get("type") not in ("revolute", "continuous") or joint.find("mimic") is not None:
+                raise ValueError(f"IGRIS lock update requires an independent revolute joint: {name}")
+            origin, axis = joint.find("origin"), joint.find("axis")
+            transform = np.eye(4)
+            transform[:3, :3] = Rotation.from_euler("xyz", np.fromstring(origin.get("rpy", "0 0 0") if origin is not None else "0 0 0", sep=" ")).as_matrix()
+            transform[:3, 3] = np.fromstring(origin.get("xyz", "0 0 0") if origin is not None else "0 0 0", sep=" ")
+            direction = np.fromstring(axis.get("xyz") if axis is not None else "1 0 0", sep=" ")
+            self._lock_origins[name] = (joint.find("child").get("link"), transform, direction / np.linalg.norm(direction))
         limits = self._kinematics.get_joint_limits()
         self._lower = limits.position[0].detach().cpu().numpy().astype(np.float64)
         self._upper = limits.position[1].detach().cpu().numpy().astype(np.float64)
         self._full_kinematics = None
 
-    def relock(self, values: Mapping[str, float]):
+    def relock(self, values: Mapping[str, float], *, solvers=()):
         """Move locked joints to new values and return the fresh ``KinematicsParams``.
 
-        cuRobo bakes locked joint values into ``fixed_transforms``, so only regenerating the
-        config changes FK; ``update_kinematics_config`` then copies it into our kinematics
-        in place (~0.2 ms). The returned params let the caller push the same values into IK
-        solver rollouts, which hold their own kinematics.
+        Update the locked joints' parent-to-child transforms from the cached URDF origins.
+        Rebuilding KinematicsCfg here takes ~250 ms and trips the live reference watchdog.
+        Copy the changed transforms into all solver rollouts without rebuilding the model.
         """
-        from curobo.kinematics import KinematicsCfg
+        import torch
+        from scipy.spatial.transform import Rotation
 
         lock = self.robot_dict["kinematics"]["lock_joints"]
         for name in values:
             if name not in lock:
                 raise ValueError(f"{name} is not a locked joint")
+            if not math.isfinite(float(values[name])):
+                raise ValueError(f"{name} must be finite")
+        new = self._kinematics.config.kinematics_config.clone()
         for name, value in values.items():
             lock[name] = float(value)
-        new = KinematicsCfg.from_robot_yaml_file(
-            copy.deepcopy(self.robot_dict), device_cfg=self.device_cfg
-        )
-        self._kinematics.update_kinematics_config(new.kinematics_config)
+            child, origin, axis = self._lock_origins[name]
+            transform = origin.copy()
+            transform[:3, :3] = origin[:3, :3] @ Rotation.from_rotvec(axis * value).as_matrix()
+            index = new.link_name_to_idx_map[child]
+            new.fixed_transforms[index].copy_(torch.as_tensor(transform[:3], device=new.fixed_transforms.device, dtype=new.fixed_transforms.dtype))
+        jointstate = new.lock_jointstate
+        jointstate.position.copy_(torch.as_tensor([lock[name] for name in jointstate.joint_names], device=jointstate.position.device, dtype=jointstate.position.dtype))
+        self._kinematics.update_kinematics_config(new)
         self.locked_joint_values = dict(lock)
-        return new.kinematics_config
+        seen = set()
+        for solver in solvers:
+            for rollout in solver.get_all_rollout_instances(include_optimizer_rollouts=True):
+                robot_model = rollout.transition_model.robot_model
+                key = id(robot_model.config.kinematics_config)
+                if key not in seen:
+                    seen.add(key)
+                    robot_model.update_kinematics_config(new)
+        return new
 
     def joint_limits(self) -> tuple[np.ndarray, np.ndarray]:
         return self._lower.copy(), self._upper.copy()

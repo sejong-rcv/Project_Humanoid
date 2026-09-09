@@ -181,7 +181,10 @@ class UpperBodyIK:
         if iters is not None and (iters <= 0 or iters % 20 != 0):
             raise ValueError("local_num_iters must be a positive multiple of 20")
         self.config = config
-        self.model = RobotModel(config)
+        extra_frames = ["l_upper_arm", "l_elbow_bracket", "r_upper_arm", "r_elbow_bracket"]
+        frames = ["l_wrist_connector", "r_wrist_connector", "head", "torso"]
+        self.model = RobotModel(config, tool_frames=frames + extra_frames if config.elbow_position_weight else None)
+        self._elbow_active = False
         self.joint_map = ActiveJointMap.from_names(self.model.active_joint_names)
         criteria = {
             "l_wrist_connector": ToolPoseCriteria(terminal_pose_axes_weight_factor=list(config.hand_axes_weight)),
@@ -189,6 +192,9 @@ class UpperBodyIK:
             "head": ToolPoseCriteria(terminal_pose_axes_weight_factor=list(config.head_axes_weight)),
             "torso": ToolPoseCriteria(terminal_pose_axes_weight_factor=list(config.torso_axes_weight)),
         }
+        if config.elbow_position_weight:
+            criteria.update({name: ToolPoseCriteria(terminal_pose_axes_weight_factor=[0.] * 6)
+                             for name in extra_frames})
         self._global = self.model.make_ik_solver(
             num_seeds=config.global_num_seeds,
             optimizer_configs=["ik/particle_ik.yml", _optimizer_config("lbfgs_ik.yml", config.rest_weight)],
@@ -232,7 +238,7 @@ class UpperBodyIK:
         self._prev_solution = None      # torch (1, dof)
         self._prev_velocity = None      # torch (1, dof) or None
         self._local_failures = 0
-        self._tool_order = ["l_wrist_connector", "r_wrist_connector", "head", "torso"]
+        self._tool_order = list(self.model.tool_frames)
         # A locked neck (every third_keypoint="torso" config included) asks for the whole
         # orientation, so the diagnostic has to score roll too; with the neck free only the
         # forward axis is a goal.
@@ -257,6 +263,22 @@ class UpperBodyIK:
         """Opaque snapshot of the warm start, so a caller can undo a :meth:`reset`."""
         with self._lock:
             return (self._prev_solution, self._prev_velocity, self._local_failures)
+
+    def lock_to(self, q_sdk: RobotConfiguration | Sequence[float]) -> None:
+        """Bake the actual non-commanded posture into FK and both IK solvers at arming.
+
+        WALK_LOW's waist/legs need not equal the packaged neutral. Merely passing their
+        values through the returned q does not move cuRobo's locked transforms.
+        """
+        with self._lock:
+            configuration = _configuration(q_sdk)
+            named = configuration.to_dict()
+            self.model.relock({name: named[name] for name in self.model.locked_joint_values},
+                              solvers=(self._global, self._local))
+            if self.config.third_keypoint == "torso":
+                poses = self.model.forward(self.joint_map.sdk_to_active(configuration.q_sdk))
+                self._neck_lock_inverse = multiply_wxyz(conjugate_wxyz(poses["head"][1]), poses["torso"][1])
+            self.reset()
 
     def restore_warm_start(self, snapshot) -> None:
         """Put back a :meth:`warm_start` snapshot; the next solve is local again."""
@@ -306,7 +328,7 @@ class UpperBodyIK:
             _ZERO_POSE.position, multiply_wxyz(targets.head.wxyz, self._neck_lock_inverse)
         )
 
-    def _goal(self, targets: UpperBodyTargets, q_seed_active: np.ndarray):
+    def _goal(self, targets: UpperBodyTargets, q_seed_active: np.ndarray, elbow_targets=None):
         import torch
         from curobo.types import GoalToolPose, Pose as CuPose
 
@@ -330,12 +352,27 @@ class UpperBodyIK:
             else:
                 half = targets.torso_yaw / 2.0
                 torso_pose = Pose(torso_now[0], [math.cos(half), 0.0, 0.0, math.sin(half)])
+        poses = {"l_wrist_connector": cu(targets.left), "r_wrist_connector": cu(targets.right),
+                 "head": cu(head_pose), "torso": cu(torso_pose)}
+        if self.config.elbow_position_weight:
+            for name in ("l_upper_arm", "r_upper_arm"):
+                poses[name] = cu(_ZERO_POSE)
+            for i, name in enumerate(("l_elbow_bracket", "r_elbow_bracket")):
+                poses[name] = cu(_ZERO_POSE if elbow_targets is None else Pose(elbow_targets[i], [1, 0, 0, 0]))
         return GoalToolPose.from_poses(
-            {"l_wrist_connector": cu(targets.left), "r_wrist_connector": cu(targets.right), "head": cu(head_pose), "torso": cu(torso_pose)},
+            poses,
             ordered_tool_frames=self._tool_order,
         )
 
-    def solve(self, q_sdk: RobotConfiguration | Sequence[float], targets: UpperBodyTargets) -> SolveResult:
+    def arm_landmarks(self, q_sdk) -> np.ndarray:
+        """Measured shoulder/elbow/wrist link origins, shape (2, 3, 3)."""
+        with self._lock:
+            q = self.joint_map.sdk_to_active(_configuration(q_sdk).q_sdk)
+            poses = self.model.forward(q)
+            return np.asarray([[poses[f"{side}_{link}"][0] for link in
+                               ("upper_arm", "elbow_bracket", "wrist_connector")] for side in ("l", "r")])
+
+    def solve(self, q_sdk: RobotConfiguration | Sequence[float], targets: UpperBodyTargets, *, elbow_targets=None) -> SolveResult:
         with self._lock:
             from curobo.types import JointState
 
@@ -344,7 +381,20 @@ class UpperBodyIK:
             started = time.perf_counter()
             configuration = _configuration(q_sdk)
             q_seed_active = self.joint_map.sdk_to_active(configuration.q_sdk)
-            goal = self._goal(targets, q_seed_active)
+            active = elbow_targets is not None
+            if active:
+                elbow_targets = np.asarray(elbow_targets, dtype=float)
+                if not self.config.elbow_position_weight or elbow_targets.shape != (2, 3) or not np.isfinite(elbow_targets).all():
+                    raise ValueError("elbow targets require enabled cost and two finite xyz positions")
+            if active != self._elbow_active:
+                from curobo.types import ToolPoseCriteria
+                weight = self.config.elbow_position_weight if active else 0.
+                criteria = {name: ToolPoseCriteria(terminal_pose_axes_weight_factor=[weight] * 3 + [0.] * 3)
+                            for name in ("l_elbow_bracket", "r_elbow_bracket")}
+                for solver in (self._global, self._local):
+                    solver.update_tool_pose_criteria(criteria)
+                self._elbow_active = active
+            goal = self._goal(targets, q_seed_active, elbow_targets)
 
             use_global = self._prev_solution is None or (
                 self.config.recovery_after_frames > 0 and self._local_failures >= self.config.recovery_after_frames

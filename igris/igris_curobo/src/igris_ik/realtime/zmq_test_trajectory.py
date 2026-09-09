@@ -41,6 +41,23 @@ KEYFRAME_LABELS = (
     "K4 arms forward",
     "K5 home",
 )
+# "box": turn right, reach forward and close the hands on a box, carry it 80 deg to the left,
+# set it down at waist height, return. FK-measured 2026-09-07: shoulder_roll -0.35/+0.35 (l/r)
+# brings the forward hands from y = +-0.22 to 0, so +-0.16 leaves a ~0.25 m box between them;
+# shoulder_pitch -0.7 / elbow -0.4 puts them 0.34 m ahead at pelvis height.
+BOX_LABELS = (
+    "K1 torso right 50",
+    "K2 reach + grasp",
+    "K3 carry left to -30",
+    "K4 set down",
+    "K5 home",
+)
+BOX_TURN_RIGHT_DEG = 50.0
+BOX_TURN_LEFT_DEG = -30.0
+BOX_GRASP_ROLL_RAD = 0.16
+SHOULDER_PITCH_LOW_RAD = -0.7
+ELBOW_PITCH_LOW_RAD = -0.4
+SEQUENCES = {"fwd": KEYFRAME_LABELS, "box": BOX_LABELS}
 
 
 def _index(name: str) -> int:
@@ -63,6 +80,31 @@ def keyframes(q0, *, waist_yaw_deg: float = WAIST_YAW_RIGHT_DEG) -> list[np.ndar
     return [arms, turned, down, turned.copy(), home.copy()]
 
 
+def keyframes_box(q0) -> list[np.ndarray]:
+    """The five ``BOX_LABELS`` targets after ``q0``."""
+    home = RobotConfiguration.from_sdk(q0).q_sdk
+    turned = home.copy()
+    turned[_index("waist_yaw")] = math.radians(BOX_TURN_RIGHT_DEG)
+    grasp = turned.copy()
+    for side, sign in (("l", -1.0), ("r", 1.0)):
+        grasp[_index(f"{side}_shoulder_pitch")] = SHOULDER_PITCH_FORWARD_RAD
+        grasp[_index(f"{side}_elbow_pitch")] = ELBOW_PITCH_FORWARD_RAD
+        grasp[_index(f"{side}_shoulder_roll")] = sign * BOX_GRASP_ROLL_RAD
+    carry = grasp.copy()
+    carry[_index("waist_yaw")] = math.radians(BOX_TURN_LEFT_DEG)
+    down = carry.copy()
+    for side in ("l", "r"):
+        down[_index(f"{side}_shoulder_pitch")] = SHOULDER_PITCH_LOW_RAD
+        down[_index(f"{side}_elbow_pitch")] = ELBOW_PITCH_LOW_RAD
+    return [turned, grasp, carry, down, home.copy()]
+
+
+def _keyframes(q0, sequence: str, waist_yaw_deg: float) -> list[np.ndarray]:
+    if sequence == "box":
+        return keyframes_box(q0)
+    return keyframes(q0, waist_yaw_deg=waist_yaw_deg)
+
+
 def schedule(
     q0,
     *,
@@ -70,6 +112,7 @@ def schedule(
     hz: float = 30.0,
     transition_s: float = 3.0,
     hold_s: float = 2.0,
+    sequence: str = "fwd",
 ) -> list[tuple[float, np.ndarray]]:
     """Sample ``q0 -> K1 .. K5`` at ``hz``: smoothstep moves, flat holds. Pure numpy."""
     for value, label in ((hz, "hz"), (transition_s, "transition_s")):
@@ -77,13 +120,14 @@ def schedule(
             raise ValueError(f"{label} must be finite and positive")
     if not math.isfinite(hold_s) or hold_s < 0.0:
         raise ValueError("hold_s must be finite and non-negative")
-    poses = [RobotConfiguration.from_sdk(q0).q_sdk, *keyframes(q0, waist_yaw_deg=waist_yaw_deg)]
+    labels = SEQUENCES[sequence]
+    poses = [RobotConfiguration.from_sdk(q0).q_sdk, *_keyframes(q0, sequence, waist_yaw_deg)]
     segment_s = transition_s + hold_s
-    total_s = segment_s * len(KEYFRAME_LABELS)
+    total_s = segment_s * len(labels)
     samples = []
     for step in range(int(round(total_s * hz)) + 1):
         t = step / hz
-        index = min(int(t / segment_s), len(KEYFRAME_LABELS) - 1)
+        index = min(int(t / segment_s), len(labels) - 1)
         local = t - index * segment_s
         start, goal = poses[index], poses[index + 1]
         if local >= transition_s:
@@ -94,11 +138,13 @@ def schedule(
     return samples
 
 
-def boundaries(transition_s: float = 3.0, hold_s: float = 2.0) -> list[tuple[float, str]]:
+def boundaries(
+    transition_s: float = 3.0, hold_s: float = 2.0, sequence: str = "fwd"
+) -> list[tuple[float, str]]:
     """When each keyframe is reached, for the progress log."""
     return [
         (index * (transition_s + hold_s) + transition_s, label)
-        for index, label in enumerate(KEYFRAME_LABELS)
+        for index, label in enumerate(SEQUENCES[sequence])
     ]
 
 
@@ -128,6 +174,7 @@ def publish_test_trajectory(
     start_file: Path | str | None = None,
     tail_s: float = 3.0,
     ik: UpperBodyIK | None = None,
+    sequence_name: str = "fwd",
 ) -> int:
     """Play the sequence once on a PUB socket and return the message count."""
     import zmq
@@ -147,12 +194,17 @@ def publish_test_trajectory(
     def build(q):
         """The schedule and its precomputed FK frames -- the publish loop never waits on the GPU."""
         samples = schedule(
-            q, waist_yaw_deg=waist_yaw_deg, hz=hz, transition_s=transition_s, hold_s=hold_s
+            q,
+            waist_yaw_deg=waist_yaw_deg,
+            hz=hz,
+            transition_s=transition_s,
+            hold_s=hold_s,
+            sequence=sequence_name,
         )
         print(f"computing {len(samples)} frames ...", flush=True)
         frames = [solver.forward(RobotConfiguration.from_sdk(pose)) for _, pose in samples]
         reach = solver.forward(
-            RobotConfiguration.from_sdk(keyframes(q, waist_yaw_deg=waist_yaw_deg)[0])
+            RobotConfiguration.from_sdk(_keyframes(q, sequence_name, waist_yaw_deg)[0])
         )
         for label, poses in (("q0", frames[0]), ("K1", reach)):
             print(
@@ -162,7 +214,7 @@ def publish_test_trajectory(
             )
         return samples, frames
 
-    marks = boundaries(transition_s, hold_s)
+    marks = boundaries(transition_s, hold_s, sequence_name)
 
     context = zmq.Context()
     socket = context.socket(zmq.PUB)

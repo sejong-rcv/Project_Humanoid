@@ -315,17 +315,8 @@ class HandIK:
         current = np.asarray([self.model.locked_joint_values[name] for name in self._locked_names])
         if float(np.max(np.abs(wanted - current))) <= self.config.lock_tolerance_rad:
             return
-        kinematics_config = self.model.relock(dict(zip(self._locked_names, wanted.tolist(), strict=True)))
-        seen: set[int] = set()
-        for solver in (self._global, self._local):
-            for rollout in solver.get_all_rollout_instances(include_optimizer_rollouts=True):
-                robot_model = rollout.transition_model.robot_model
-                # every rollout of one solver shares a single kinematics_config buffer
-                key = id(robot_model.config.kinematics_config)
-                if key in seen:
-                    continue
-                seen.add(key)
-                robot_model.update_kinematics_config(kinematics_config)
+        self.model.relock(dict(zip(self._locked_names, wanted.tolist(), strict=True)),
+                          solvers=(self._global, self._local))
         self.reset()
 
     def _pin_rest(self, solver, rest: np.ndarray) -> None:

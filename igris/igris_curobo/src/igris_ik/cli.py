@@ -360,6 +360,7 @@ def vr_test_trajectory() -> None:
     from igris_ik.realtime.zmq_test_trajectory import (
         DEFAULT_ENDPOINT,
         STATE_ENDPOINT,
+        SEQUENCES,
         WAIST_YAW_RIGHT_DEG,
         publish_test_trajectory,
     )
@@ -367,7 +368,8 @@ def vr_test_trajectory() -> None:
     parser = argparse.ArgumentParser(
         description="Publish a scripted 관절공간 테스트 궤적 in the HMD's ZMQ pose schema",
         epilog=(
-            "측정 자세 q0 에서: 양팔 앞으로 나란히 → 허리 오른쪽 60° → 팔 내림 → 다시 나란히 → 복귀."
+            "측정 자세 q0 에서 (fwd): 양팔 앞으로 나란히 → 허리 오른쪽 60° → 팔 내림 → 다시 나란히 → 복귀."
+            " (box): 허리 오른쪽 50° → 팔 뻗어 박스 파지 → 왼쪽 −30° 까지 운반 → 허리 높이에 내려놓기 → 복귀."
             " 각 구간은 smoothstep 3 s 이동 + 2 s 홀드(총 ≈25 s).\n"
             "헤드셋 대신 이걸 켜고 `igris-vr-teleop-sim --address 127.0.0.1 --port 5557 --waist` 로 받는다."
         ),
@@ -392,6 +394,7 @@ def vr_test_trajectory() -> None:
         help="이 파일이 생길 때까지 측정 자세를 홀드하며 기다린다(없으면 1 s 뒤 바로 시작)",
     )
     parser.add_argument("--tail-s", type=float, default=3.0, help="마지막 프레임 유지 시간")
+    parser.add_argument("--sequence", choices=sorted(SEQUENCES), default="fwd")
     args = parser.parse_args()
     print(f"Publishing {args.endpoint} at {args.hz:g} Hz (Ctrl-C to stop)", flush=True)
     published = publish_test_trajectory(
@@ -403,6 +406,7 @@ def vr_test_trajectory() -> None:
         waist_yaw_deg=args.waist_yaw_deg,
         start_file=args.start_file,
         tail_s=args.tail_s,
+        sequence_name=args.sequence,
     )
     print(f"published {published} frames")
 
@@ -501,6 +505,39 @@ def robot_monitor() -> None:
         monitor.close()
 
 
+def vr_teleop() -> None:
+    from igris_ik.realtime.vr_teleop import run_vr_teleop
+
+    parser = argparse.ArgumentParser(description="Fixed-hand VR arms in WALK_LOW (native SDK bridge)")
+    parser.add_argument("--sim", action="store_true",
+                        help="SIMULATION ONLY: stiff arm gains; non-arm gains stay zero; use sim bridge endpoints")
+    parser.add_argument("--mujoco", action="store_true", help="show measured joints and targets in MuJoCo")
+    parser.add_argument("--address", required=True, help="Quest pose-only publisher IP")
+    parser.add_argument("--port", type=int, default=5557)
+    parser.add_argument("--state", required=True, help="native SDK bridge state endpoint")
+    parser.add_argument("--cmd", required=True, help="native SDK bridge command endpoint")
+    parser.add_argument("--viser-port", type=int, default=8083)
+    parser.add_argument("--slew", type=float, default=.5, help="arm joint speed limit, rad/s")
+    parser.add_argument("--delta-scale", type=float, default=.75, help="hand travel scale; with --preserve-relative only common travel scales")
+    parser.add_argument("--gain-scale", type=float, default=1., help="multiplier of masterarm soft gains")
+    parser.add_argument("--orientation-weight", type=float, default=.3)
+    parser.add_argument("--orientation-gate-deg", type=float, default=20.)
+    parser.add_argument("--arm-tracking", choices=("off", "elbow", "arm"), default="off",
+                        help="off: controller only; elbow: body elbow assist; arm: limb-direction hand targets")
+    parser.add_argument("--elbow-weight", type=float, default=.5, help="optional elbow position cost weight")
+    parser.add_argument("--preserve-relative", action=argparse.BooleanOptionalAction, default=False,
+                        help="pair reach correction, 1:1 relative travel and 2cm relative IK gate (default: off)")
+    parser.add_argument("--log-dir", default="~/igris_monitor_logs")
+    args = parser.parse_args()
+    run_vr_teleop(args.address, args.port, state_endpoint=args.state, cmd_endpoint=args.cmd,
+                  viser_port=args.viser_port, slew_rad_s=args.slew, delta_scale=args.delta_scale,
+                  gain_scale=args.gain_scale, orientation_weight=args.orientation_weight,
+                  orientation_gate_deg=args.orientation_gate_deg, preserve_relative=args.preserve_relative,
+                  arm_tracking=args.arm_tracking, elbow_weight=args.elbow_weight,
+                  simulation=args.sim, mujoco_view=args.mujoco,
+                  log_dir=args.log_dir)
+
+
 def vr_teleop_sim() -> None:
     from igris_ik.realtime.vr_teleop_sim import run_vr_teleop_sim
 
@@ -525,7 +562,7 @@ def vr_teleop_sim() -> None:
     parser.add_argument(
         "--waist",
         action="store_true",
-        help="허리 3축도 IK 로 풀어 명령한다 — 스트림 head 방향이 torso 목표(기본은 잠금)",
+        help="허리 yaw 를 IK 밖에서 몸통 회전 신호로 명령한다 — 손은 항상 몸 프레임(기본은 잠금)",
     )
     parser.add_argument(
         "--calibrate-countdown-s",

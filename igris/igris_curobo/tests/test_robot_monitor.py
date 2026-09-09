@@ -262,6 +262,56 @@ class RobotMonitorTest(unittest.TestCase):
             monitor.close()
             robot.stop()
 
+    def test_an_external_waist_yaw_target_replaces_the_ik_waist(self) -> None:
+        """The teleop path: the waist yaw is a joint command, roll and pitch hold."""
+        from igris_ik.gui.robot_monitor import RobotMonitor
+        from igris_ik.realtime.robot_control import ControlConfig
+        from igris_ik.realtime.robot_io import FakeRobot
+
+        state_port, cmd_port = _free_port(), _free_port()
+        robot = FakeRobot(
+            state_bind=f"tcp://127.0.0.1:{state_port}",
+            cmd_bind=f"tcp://127.0.0.1:{cmd_port}",
+            hz=100.0,
+            tau_s=0.05,
+        )
+        robot.start()
+        monitor = RobotMonitor(
+            self.ik,
+            f"tcp://127.0.0.1:{state_port}",
+            f"tcp://127.0.0.1:{cmd_port}",
+            port=0,
+            control=ControlConfig(command_waist=True),
+            log_dir=Path(tempfile.mkdtemp(prefix="igris_monitor_test_")),
+        )
+        try:
+            monitor.start()
+            monitor.arm()
+            hold = np.asarray(monitor.controller.q_cmd)[WAIST].copy()
+            self.assertIsNone(monitor.snapshot()["waist_yaw_target_rad"])
+
+            target = float(hold[0]) + 0.3
+            monitor.set_waist_yaw_target(target)
+            self.assertAlmostEqual(monitor.snapshot()["waist_yaw_target_rad"], target)
+            monitor.follow()
+
+            deadline = time.monotonic() + 3.0
+            while time.monotonic() < deadline:
+                if monitor.snapshot()["waist_error_max_rad"] < 0.01:
+                    break
+                time.sleep(0.05)
+            measured = np.asarray(robot.snapshot().q)[WAIST]
+            self.assertAlmostEqual(float(measured[0]), target, delta=0.02)
+            # roll and pitch kept the Arm snapshot, not whatever the IK solved for them
+            np.testing.assert_allclose(measured[1:], hold[1:], atol=0.01)
+            self.assertEqual(monitor.snapshot()["mode"], "FOLLOWING")
+
+            with self.assertRaises(ValueError):
+                monitor.set_waist_yaw_target(float("nan"))
+        finally:
+            monitor.close()
+            robot.stop()
+
     def test_a_tilted_pelvis_is_taken_out_of_the_gravity_aligned_targets(self) -> None:
         from igris_ik.configuration import RobotConfiguration
         from igris_ik.geometry import Pose

@@ -26,6 +26,7 @@ import numpy as np
 from igris_ik.configuration import RobotConfiguration
 from igris_ik.geometry import Pose, UpperBodyTargets, multiply_wxyz as _multiply_wxyz
 from igris_ik.realtime.types import TrackerSample
+from igris_ik.realtime.arm_retarget import ArmObservation, parse_arm_observation
 
 EE_FRAME = "robot_base"
 # How far a sequence number may fall back before it reads as a restarted publisher rather
@@ -39,11 +40,14 @@ class PoseMessage:
 
     seq: int
     t_capture_s: float
-    t_capture_monotonic_ns: int
+    t_capture_monotonic_ns: int | None
     ee_frame: str
     left: Pose
     right: Pose
     hmd: Pose | None = None
+    enable: bool | None = None
+    stop: bool = False
+    arms: ArmObservation | None = None
 
 
 def _require(payload: Mapping, key: str, label: str = "message"):
@@ -99,16 +103,42 @@ def parse_pose_message(payload: bytes | str) -> PoseMessage:
     # the publisher sends "head"; "hmd" is the older name for the same pose
     head_key = "head" if "head" in decoded else "hmd"
     head = decoded.get(head_key)
+    enable, stop = None, False
+    if "buttons" in decoded:
+        buttons = decoded["buttons"]
+        if not isinstance(buttons, Mapping):
+            raise ValueError("buttons must contain left/right objects")
+        grips = []
+        for side in ("left", "right"):
+            button = _require(buttons, side, "buttons")
+            if not isinstance(button, Mapping):
+                raise ValueError("buttons must contain left/right objects")
+            grip = _finite(_require(button, "hand_trigger", side), "hand_trigger")
+            if not 0 <= grip <= 1:
+                raise ValueError("hand_trigger must be in [0, 1]")
+            grips.append(grip >= .5)
+            for key in ("b", "y"):
+                value = button.get(key, False)
+                if not isinstance(value, bool):
+                    raise ValueError(f"button {key} must be bool")
+                stop = stop or value
+        enable = all(grips)
+    monotonic = decoded.get("t_capture_monotonic_ns")
+    if monotonic is not None:
+        monotonic = _integer(monotonic, "t_capture_monotonic_ns")
+        if monotonic < 0:
+            raise ValueError("t_capture_monotonic_ns must be non-negative")
     return PoseMessage(
         seq=sequence,
         t_capture_s=_finite(_require(decoded, "t_capture"), "t_capture"),
-        t_capture_monotonic_ns=_integer(
-            _require(decoded, "t_capture_monotonic_ns"), "t_capture_monotonic_ns"
-        ),
+        t_capture_monotonic_ns=monotonic,
         ee_frame=str(ee_frame),
         left=_pose(_require(decoded, "left"), "left"),
         right=_pose(_require(decoded, "right"), "right"),
         hmd=None if head is None else _pose(head, head_key),
+        enable=enable,
+        stop=stop,
+        arms=parse_arm_observation(decoded.get("arms"), _finite(decoded["t_capture"], "t_capture")),
     )
 
 
@@ -166,6 +196,7 @@ class ZmqPoseSubscriber:
         self.dropped_malformed = 0
         self.stream_resets = 0
         self.latency_estimate_s: float | None = None
+        self.last_message: PoseMessage | None = None
         self._last_sequence = -1
         self._first_capture_s: float | None = None
         self._gap_since_accept = False
@@ -227,6 +258,7 @@ class ZmqPoseSubscriber:
             self.stream_resets += 1
             self._first_capture_s = None
         self._last_sequence = message.seq
+        self.last_message = message
         self._gap_since_accept = False
         if self._first_capture_s is None:
             self._first_capture_s = message.t_capture_s

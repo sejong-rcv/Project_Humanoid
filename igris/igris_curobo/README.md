@@ -1,5 +1,9 @@
 # igris-ik
 
+Body 관측 추가: [VR publisher 작업 요청서와 Igris 적용 전략](../docs/vr_publisher_arm_tracking_request.md).
+
+자유 base가 WALK_LOW에서 균형을 유지한다는 전제 아래 고정 hand로 박스를 누르는 실기 경로: [VR 진입점과 masterarm 대체 범위](../docs/vr_fixed_hands.md).
+
 > 폴더 이름은 `igris_curobo`(cuRobo 백엔드), 파이썬 패키지·CLI 이름은 `igris_ik` 다. 원본 PyRoki 패키지 `igris/igris_pyroki` 는 그대로 두고 여기서 독립적으로 발전시킨다.
 
 
@@ -493,7 +497,7 @@ igris-robot-monitor --state tcp://172.17.0.2:5560 --cmd tcp://172.17.0.2:5561 \
    유지한다(실측: `cmd age 55.19s STALE ... lowcmd 49 Hz`). 완전 해제는 조작자가 `mode home`.
 6. **게이트(FOLLOWING → 홀드로 강등, 사유는 패널 `trip`)**: 상태 수신 끊김 > 0.3 s(`state_timeout`),
    팔 14축(`--command-waist` 면 허리 3축 포함) \|q_cmd − q_meas\| 최대 > 0.5 rad(`tracking_error`), IK `collision_free=False`(`ik_collision`),
-   IK 손 잔차 > 5 cm 가 30 프레임 연속(`ik_residual`), 제어 루프 예외(`loop_error`).
+   IK 손 잔차 > 5 cm(기본; `igris-vr-teleop-sim` 은 10 cm — 리치 클램프된 목표는 팔을 편 특이점이라 4~6 cm 를 구조적으로 못 좁힌다, 0907 실측) 가 30 프레임 연속(`ik_residual`), 제어 루프 예외(`loop_error`).
 7. **`Arm` 은 상태 수신이 0.3 s 이내일 때만 수락한다.** 낡은 프레임으로 무장하면 로봇이 이미 떠난 자세를
    홀드 목표로 잡게 되므로, 거절하고 패널 `Last action` 에 `state stale: age ... s` 를 띄운다(DISARMED 유지).
    측정 자세가 관절 한계를 0.05 rad 넘게 벗어나도 거절한다 — 클램프하면 지금 위치에서 튀는 명령이 된다.
@@ -665,13 +669,20 @@ igris-vr-teleop-sim --address 192.168.99.29 --port 5557
    (최대 45°) 흘러 세계 기준 델타가 양손을 +y 로 0.21/0.27 m 쓸어 갔고, 로봇 오른손이 프레임의 64 % 에서
    몸 중심선 12 cm 안(|y| p50 0.10 m)에 들어와 `r_forearm ↔ torso` 자기충돌 43 프레임을 냈다. 몸 프레임으로
    재면 오른손 |y| p50 0.20 m, 12 cm 안 0 %, 충돌 0 프레임이다.
-   `--waist` 면 yaw 델타(Δψ)를 **허리와 손에 같이** 되돌려 준다 — torso 목표가 Δψ 만큼 돌고, 손 타깃도
-   골반 원점을 중심으로 Δψ 만큼 회전한다(로봇이 같이 도니까). `--waist` 없이는 로봇이 돌 수 없으니 손은 몸
-   기준 그대로 둔다. 스트림에 `head` 가 없으면 예전 세계 기준 델타로 되돌아간다
+   손을 재는 그 **몸 프레임 yaw 는 HMD 의 원시 yaw 가 아니라 `TorsoYawEstimator` 가 거른 값**이다:
+   HMD 는 머리 yaw 만 주고, 몸통을 돌았는지 흘긋 봤는지는 **손이 따라왔는지**로 가른다 — 왼손→오른손 벡터의
+   방위(bearing)가 머리와 같은 쪽으로 |Δψ| 의 절반 넘게 돌면 몸통 회전(signature, |Δψ| > 5°). signature 가
+   서면 프레임 yaw 가 머리를 따라가고(EMA 0.25 s), 흘긋 보기는 손을 건드리지 않는다. (머리→양손 중점 방위는
+   팔을 내린 시작 자세에서 중점이 머리 축 2 cm 옆이라 0°/180° 로 퇴화해 세션 내내 부호가 뒤집혔다 — 0907 box 시퀀스 실측.)
+   `--waist` 면 그 신호로 **허리 yaw 를 IK 밖에서 명령**한다 — |Δψ| > 20° + signature 에서 engage,
+   10° 아래에서 release, EMA 0.5 s · 30°/s · ±60° 를 거쳐 `w0 − Δψ` 를 보낸다(SDK `waist_yaw` 양수 =
+   로봇 오른쪽 = 세계 yaw 음수). IK 는 어느 쪽이든 허리를 **잠근 채로** 두고, **손·torso 목표는 절대 안 돌린다**
+   — 회전은 로봇의 실제 허리가 세계에서 해 준다. 알려진 한계: 흘긋 보면서 양손을 같은 쪽으로 쓸면
+   몸통 회전과 구분되지 않는다(3-keypoint 스트림의 한계). 스트림에 `head` 가 없으면 예전 세계 기준 델타로 되돌아간다
    (`DeltaCalibration(body_relative=False)`, 로그 `world-delta`). `--calibrate-countdown-s 0` 이면
    바로 다음 프레임에서 잡는다.
-7. 루프: 프레임의 **손 포즈 둘**만 타깃으로 넣고 IK 를 풀어 팔 14축을 명령한다. 허리는 IK 에서 잠겨 있고
-   로봇에서도 Arm 시점 자세 그대로 둔다(HMD 방향은 쓰지 않는다). 매 프레임 두 가지를 더 거친다.
+7. 루프: 프레임의 **손 포즈 둘**만 타깃으로 넣고 IK 를 풀어 팔 14축을 명령한다. 허리는 IK 에서 항상 잠겨 있고,
+   `--waist` 가 없으면 로봇에서도 Arm 시점 자세 그대로 둔다. 매 프레임 두 가지를 더 거친다.
    - **점프 검사** — 직전에 **채택된** 프레임 대비 손이 0.10 m 또는 30° 넘게 튀면 트래킹 글리치로 보고
      `stop("reference_jump")` 후 그 프레임을 **버린다**(IK 에 안 들어간다). 요약 `reference_jumps`.
    - **리치 클램프** — 타깃이 어깨(P 프레임 `(-0.050, ±0.171, 0.332)`, 2026-09-04 MJCF 실측)에서
@@ -693,9 +704,10 @@ igris-vr-teleop-sim --address 192.168.99.29 --port 5557
   충돌 없는 명령이 계속 나간다(상태 줄 `col_skips=N`). 기본값은 `False` 라 실기 모니터는 그대로 트립한다.
 - **손 방향 가중치 0.1** (`hand_axes_weight=(1,1,1,.1,.1,.1)`). 1.0 이면 도달 불가한 손목 방향을 맞추려고
   위치를 27 cm 까지 희생한다. 0.1 로 내려 IK 잔차 p95 가 286 → 89 mm.
-- **torso 목표는 기본적으로 고정이다** — `--waist` 없이는 델타 캘리브레이션이 HMD yaw 변화량을 torso
-  목표에 넣지 않는다(`DeltaCalibration(waist_yaw=False)`). 허리가 잠긴 채로 넣으면 따라갈 축이 없어
-  `head_orientation_residual` 이 프레임의 ~95 % 에서 실패했고, 그것이 위의 전역 재해를 매 프레임 불렀다.
+- **torso 목표는 언제나 고정이다** — 델타 캘리브레이션은 HMD yaw 변화량을 torso 목표에도 손 타깃에도
+  넣지 않는다. 허리가 잠긴 채로 넣으면 따라갈 축이 없어 `head_orientation_residual` 이 프레임의 ~95 %
+  에서 실패했고, 그것이 위의 전역 재해를 매 프레임 불렀다. `--waist` 는 그 대신 허리 yaw 를 **관절
+  명령**으로 따로 보낸다(`RobotMonitor.set_waist_yaw_target`, roll/pitch 는 Arm 스냅샷 유지).
 
 **벤더 구조, 벤더 게인은 아님** — 벤더 마스터암 릴레이(`igris_c_masterarm_node.cpp`)처럼 **팔 14축만** 명령하고
 허리는 IK 에서도 잠그고 명령도 하지 않는다(`command_waist=False`). 릴레이의 게인(`softKpKd` 어깨 kp 10/kd 0.05,
@@ -732,7 +744,7 @@ pitch/roll, `robot`/`sent` 로봇 모드와 누적 송신 수. **수신 Hz 가 3
 **점프 → 홀드 → 복귀(divergence latch)** — 점프는 한 프레임짜리 글리치가 아니라 **상태**다. 컨트롤러가
 트래킹을 놓쳤다가 30 cm 떨어진 곳에서 다시 잡히면 그 자리에 계속 머문다. 그래서 점프를 만나면 홀드로
 내려간 뒤 **그 상태를 걸어 잠그고**(점프 검사의 기억은 지운다) 들어오는 모든 프레임을 매핑·클램프해서
-측정 손과의 거리만 잰다 — 시작 게이트(0.15 m·45°) 안에 들어오는 첫 프레임이 새 기준이 되면서
+측정 손과의 거리만 잰다 — 시작 게이트(0.15 m·120°; 손 회전 가중치 0.1 이라 측정 손은 목표와 50~80° 어긋난 채 잘 따라가므로 45° 는 트립 뒤 복귀를 막았다, 0907 실측) 안에 들어오는 첫 프레임이 새 기준이 되면서
 `reference back near the robot: FOLLOWING again` 으로 재개한다(요약 `refollows`). 막혀 있는 동안은
 2 초마다 `waiting for hands near the robot's: ...` 한 줄. **조작자가 할 일은 손을 로봇 손 근처로
 가져오는 것뿐이다.** (2026-09-07 이전에는 점프 프레임을 버리기만 해서 기억이 갱신되지 않았고, 한 번
@@ -742,7 +754,7 @@ pitch/roll, `robot`/`sent` 로봇 모드와 누적 송신 수. **수신 Hz 가 3
 홀드에 떨어지면, 그 조건이 모두 풀린 첫 프레임에 자동으로 `follow()` 로 돌아간다(로그 `trip <사유> cleared:
 FOLLOWING again (#n)`, 요약 `refollows`). 판정은 게이트와 같은 값 — IK 충돌 없음, 손 잔차 ≤ 5 cm,
 팔 (IK−측정) 오차 < 0.5 rad, 상태 나이 < 0.3 s — **에 시작 게이트가 하나 더 붙는다**: 매핑·클램프까지
-끝낸 타깃이 측정 손에서 0.15 m·45° 안에 있어야 한다. 조작자가 로봇에서 멀어진 채로 복귀해 긴 슬루가
+끝낸 타깃이 측정 손에서 0.15 m·120° 안에 있어야 한다. 조작자가 로봇에서 멀어진 채로 복귀해 긴 슬루가
 무인으로 나가는 것을 막는다. 막혀 있는 동안 2 초마다 한 줄 `waiting for hands near the robot's: left
 0.32 m / 38 deg, right 0.05 m / 12 deg`. 끊김 홀드(`manual`)와 `reference_jump` 는 각각 위의 프레임 재개·복귀 경로가 처리한다 — 여기서는
 손대지 않는다. 그리고 이 판정은 **버려진 프레임 이후의 낡은 solve 로는 하지 않는다**(그 짝이

@@ -100,8 +100,16 @@ class ControlConfig:
     collision_hold: bool = False
     arm_gains: Mapping[str, tuple[float, float]] | None = None
     hold_untracked: bool = True
+    required_robot_mode: str | None = None
+    ik_relative_gate_m: float | None = None
+    ik_orientation_gate_rad: float | None = None
+    reference_timeout_s: float | None = None
 
     def __post_init__(self) -> None:
+        for name in ("ik_relative_gate_m", "ik_orientation_gate_rad", "reference_timeout_s"):
+            value = getattr(self, name)
+            if value is not None and (not math.isfinite(value) or value <= 0):
+                raise ValueError(f"{name} must be finite and positive")
         for name in ("cmd_hz", "gain_ramp_s", "state_timeout_s", "max_track_error_rad", "ik_residual_gate_m"):
             value = _finite(getattr(self, name), name)
             if value <= 0.0:
@@ -179,6 +187,8 @@ class ArmController:
         """
         if not isinstance(state, RobotState):
             raise ValueError("state must be a RobotState")
+        if self.config.required_robot_mode is not None and state.mode != self.config.required_robot_mode:
+            raise ValueError(f"robot mode must be {self.config.required_robot_mode}")
         measured = np.asarray(state.q, dtype=np.float64)
         clipped = np.clip(measured, self.joint_lower, self.joint_upper)
         excess = float(np.abs(clipped - measured).max())
@@ -230,6 +240,11 @@ class ArmController:
         ik_ok: bool = True,
         ik_hand_error_m: float = 0.0,
         ik_q_waist: np.ndarray | None = None,
+        *,
+        ik_relative_error_m: float = 0.0,
+        ik_hand_orientation_error_rad: float = 0.0,
+        reference_age_s: float = 0.0,
+        reference_active: bool = True,
     ) -> RobotCommand | None:
         """Advance one command period; ``None`` while ``DISARMED``."""
         if self.mode == "DISARMED":
@@ -237,6 +252,26 @@ class ArmController:
         moment = _finite(now, "now")
         if state is not None and not isinstance(state, RobotState):
             raise ValueError("state must be a RobotState or None")
+        if self.config.required_robot_mode is not None and (
+            state is None or state.mode != self.config.required_robot_mode
+        ):
+            self.disarm()
+            self.last_trip = "robot_mode"
+            return None
+        if self.mode == "FOLLOWING":
+            if self.config.reference_timeout_s is not None:
+                if not reference_active:
+                    self.stop("reference_released")
+                elif reference_age_s > self.config.reference_timeout_s:
+                    self.stop("reference_timeout")
+            if self.config.ik_orientation_gate_rad is not None and (
+                _finite(ik_hand_orientation_error_rad, "orientation error") > self.config.ik_orientation_gate_rad
+            ):
+                self.stop("ik_orientation")
+            if self.config.ik_relative_gate_m is not None and (
+                _finite(ik_relative_error_m, "relative hand error") > self.config.ik_relative_gate_m
+            ):
+                self.stop("ik_relative")
         hold = False
         if self.mode == "FOLLOWING":
             hold = self._check_gates(
