@@ -28,15 +28,16 @@ def test_real_entrypoint_clutch_moves_only_arms_and_holds_after_release(tmp_path
     stream = _FakeVrStream(vr, zero)
 
     def send(target, enabled, *, body_valid=True):
-        stream.set_targets(target)
-        stream._frame["buttons"] = {side: {"hand_trigger": float(enabled)} for side in ("left", "right")}
+        frame = stream._build(target)
+        frame["buttons"] = {side: {"hand_trigger": float(enabled)} for side in ("left", "right")}
         if arm_tracking != "off":
             points = ik.arm_landmarks(q0)
             points[0, 2], points[1, 2] = target.left.position, target.right.position
-            stream._frame["arms"] = dict(version=1, valid=body_valid, frame="robot_base",
-                                         origin_id="test-origin", t_capture=time.time(),
-                                         **{side: dict(zip(("shoulder", "elbow", "wrist"), points[i].tolist()))
-                                            for i, side in enumerate(("left", "right"))})
+            frame["arms"] = dict(version=1, valid=body_valid, frame="robot_base",
+                                 origin_id="test-origin", t_capture=time.time(),
+                                 **{side: dict(zip(("shoulder", "elbow", "wrist"), points[i].tolist()))
+                                    for i, side in enumerate(("left", "right"))})
+        stream._frame = frame
 
     send(zero, True)  # held across startup must not enable
     result = {}
