@@ -123,6 +123,10 @@ class RobotState:
     imu_gyro: tuple[float, float, float] | None = None
     imu_acc: tuple[float, float, float] | None = None
 
+    # Optional observed output-minus-motor angles (rad); q remains SDK motor q.
+    joint_offsets: np.ndarray | None = None
+    joint_offsets_t_wall: float | None = None
+
     def __post_init__(self) -> None:
         set_ = object.__setattr__
         set_(self, "seq", _integer(self.seq, "seq"))
@@ -132,6 +136,11 @@ class RobotState:
         set_(self, "ns", str(self.ns))
         for name in ("q", "dq", "tau"):
             set_(self, name, _vector(getattr(self, name), JOINT_COUNT, name))
+        if (self.joint_offsets is None) != (self.joint_offsets_t_wall is None):
+            raise ValueError("joint_offsets and their timestamp must be provided together")
+        if self.joint_offsets is not None:
+            set_(self, "joint_offsets", _vector(self.joint_offsets, JOINT_COUNT, "joint_offsets"))
+            set_(self, "joint_offsets_t_wall", _finite(self.joint_offsets_t_wall, "joint_offsets_t_wall"))
         if self.mode is not None:
             set_(self, "mode", str(self.mode))
         for name, size in (("imu_quat", 4), ("imu_gyro", 3), ("imu_acc", 3)):
@@ -153,6 +162,8 @@ class RobotState:
                 "imu_quat": self.imu_quat,
                 "imu_gyro": self.imu_gyro,
                 "imu_acc": self.imu_acc,
+                "joint_offsets": None if self.joint_offsets is None else self.joint_offsets.tolist(),
+                "joint_offsets_t_wall": self.joint_offsets_t_wall,
             }
         ).encode()
 
@@ -174,6 +185,8 @@ class RobotState:
             imu_quat=decoded.get("imu_quat"),
             imu_gyro=decoded.get("imu_gyro"),
             imu_acc=decoded.get("imu_acc"),
+            joint_offsets=decoded.get("joint_offsets"),
+            joint_offsets_t_wall=decoded.get("joint_offsets_t_wall"),
         )
 
 

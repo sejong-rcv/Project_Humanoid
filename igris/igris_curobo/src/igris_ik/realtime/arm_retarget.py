@@ -72,5 +72,10 @@ class ArmRetargeter:
         segments = (directions @ self.rotation.T) * self.lengths
         return self.shoulders[:, None, :] + np.cumsum(segments, axis=1)
 
-    def map(self, human):
-        return self._raw(human) + self.offset
+    def map(self, human, *, shoulders=None, offset_rotation=None):
+        """Move robot shoulder anchors with the torso without rotating observations twice."""
+        offset = self.offset if offset_rotation is None else self.offset @ np.asarray(offset_rotation).T
+        result = self._raw(human) + offset
+        if shoulders is not None:
+            result += (np.asarray(shoulders) - self.shoulders)[:, None, :]
+        return result

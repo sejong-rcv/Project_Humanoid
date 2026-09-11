@@ -54,8 +54,13 @@ class DatasetConfig:
     streaming: bool = False
     # Fraction of episodes held out per task for offline evaluation (0.0 = disabled).
     eval_split: float = 0.0
+    # Shift action targets forward relative to each policy's default action chunk.
+    # UMI records current EE poses; 1 trains the first actionable target at t + 1/fps.
+    action_offset_frames: int = 0
 
     def __post_init__(self) -> None:
+        if type(self.action_offset_frames) is not int or self.action_offset_frames < 0:
+            raise ValueError("action_offset_frames must be a non-negative integer")
         if self.repo_type not in ("dataset", "bucket"):
             raise ValueError(f"repo_type must be 'dataset' or 'bucket', got {self.repo_type!r}")
         if self.repo_type == "bucket" and not self.streaming:

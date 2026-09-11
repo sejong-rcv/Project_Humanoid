@@ -373,3 +373,42 @@ class ArgumentTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_sim_wrist_experiment_keeps_other_ceilings_and_default_gate():
+    module = _load()
+    command = _command()
+    wrists = (19, 20, 21, 26, 27, 28)
+    for i in wrists:
+        command['kp'][i] = 60.
+    with unittest.TestCase().assertRaises(ValueError):
+        module.validate_command(command)
+    original = module.GAIN_CEIL_KP.copy()
+    module._configure_sim_gains(module._parse_args(['--sim-wrist-kp60']))
+    assert module.validate_command(command) is command
+    assert all(module.GAIN_CEIL_KP[i] == original[i] for i in range(31) if i not in wrists)
+    command['kd'][19] = module.GAIN_CEIL_KD[19] + .01
+    with unittest.TestCase().assertRaises(ValueError):
+        module.validate_command(command)
+    with unittest.TestCase().assertRaises(ValueError):
+        module._configure_sim_gains(module._parse_args(['--sim-wrist-kp60', '--ns', 'igris_c_IG17']))
+
+
+def test_sim_offsets_require_fresh_complete_finite_record(tmp_path):
+    import struct
+    path = tmp_path / 'offsets'
+    now = time.time()
+    offsets = [i * .001 for i in range(31)]
+    row = struct.pack('=32d', now, *offsets)
+    path.write_bytes(row + b'partial')
+    frame = bridge.read_joint_offsets(path, now + .05)
+    assert frame['joint_offsets'] == offsets
+    assert bridge.read_joint_offsets(path, now + .16) is None
+    assert bridge.read_joint_offsets(path, now - .01) is None
+    state = bridge.lowstate_to_dict(_sample(), 'igris_c_001', now, 'ROBOT_STATE_WALK_LOW')
+    state.update(frame)
+    parsed = RobotState.from_json(json.dumps(state))
+    assert list(parsed.joint_offsets) == offsets
+    assert RobotState.from_json(parsed.to_json()).joint_offsets_t_wall == now
+    path.write_bytes(struct.pack('=32d', now, float('nan'), *offsets[1:]))
+    assert bridge.read_joint_offsets(path, now + .05) is None

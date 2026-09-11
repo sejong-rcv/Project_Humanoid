@@ -42,6 +42,8 @@ class IKConfig:
     # None resolves per neck_mode in __post_init__ (waist pitch/roll 1.0 for "ik", 0.2 for "fixed").
     null_space_weight: Mapping[str, float] | None = None
     elbow_position_weight: float = 0.0  # optional body observation task; zero keeps the legacy model
+    elbow_out_weight: float = 0.0  # robot posture preference when no human elbow observations exist
+    elbow_out_offset_m: float = 0.06  # preferred elbow distance outward from its shoulder
     rest_weight: float = 5.0  # 10.0 biased hands ~7 mm off target; 3.0 broke solve-to-solve continuity
     hand_axes_weight: tuple[float, float, float, float, float, float] = (1.0, 1.0, 1.0, 1.0, 1.0, 1.0)
     # None resolves per third_keypoint/neck_mode in __post_init__; (x, y, z, roll, pitch, yaw).
@@ -49,6 +51,8 @@ class IKConfig:
     # None resolves per third_keypoint in __post_init__: orientation-only in "torso" mode,
     # the torso_yaw_weight hint in "head" mode.
     torso_axes_weight: tuple[float, float, float, float, float, float] | None = None
+    # Yaw-only HMD acceptance; pitch/roll costs can still prefer an upright torso.
+    torso_yaw_only: bool = False
     torso_yaw_weight: float = 0.0   # "head" mode only: UpperBodyTargets.torso_yaw hint weight
     max_hand_position_error_m: float = 0.008
     max_hand_orientation_error_rad: float = 0.08
@@ -59,21 +63,35 @@ class IKConfig:
     )
     global_num_seeds: int = 32
     local_num_iters: int | None = 100  # p95 8.4 ms at 90 Hz; cuRobo default 200 measures 13.7 ms
+    local_acceleration_weight: float = 0.01
+    local_joint_limit_weight: float = 10000.0
     recovery_after_frames: int = 5
     self_collision_check: bool = True
     self_collision_buffer_m: float = 0.005
+    self_collision_cost_margin_m: float = 0.0  # extra pair clearance for optimizer cost only
     scene_model: str | dict | None = None
     device: str = "cuda:0"
 
     def __post_init__(self) -> None:
+        if not math.isfinite(self.local_acceleration_weight) or self.local_acceleration_weight < 0:
+            raise ValueError("local_acceleration_weight must be finite and non-negative")
+        if not math.isfinite(self.local_joint_limit_weight) or self.local_joint_limit_weight <= 0:
+            raise ValueError("local_joint_limit_weight must be finite and positive")
+        if not math.isfinite(self.self_collision_cost_margin_m) or self.self_collision_cost_margin_m < 0:
+            raise ValueError("self_collision_cost_margin_m must be finite and non-negative")
         if not math.isfinite(self.elbow_position_weight) or self.elbow_position_weight < 0:
             raise ValueError("elbow_position_weight must be finite and non-negative")
+        for name in ("elbow_out_weight", "elbow_out_offset_m"):
+            if not math.isfinite(getattr(self, name)) or getattr(self, name) < 0:
+                raise ValueError(f"{name} must be finite and non-negative")
         if self.waist_mode not in ("ik", "fixed"):
             raise ValueError("waist_mode must be 'ik' or 'fixed'")
         if self.neck_mode not in ("ik", "fixed"):
             raise ValueError("neck_mode must be 'ik' or 'fixed'")
         if self.third_keypoint not in ("head", "torso"):
             raise ValueError("third_keypoint must be 'head' or 'torso'")
+        if type(self.torso_yaw_only) is not bool or (self.torso_yaw_only and self.third_keypoint != "torso"):
+            raise ValueError("torso_yaw_only requires a boolean and third_keypoint='torso'")
         neck_fixed = self.neck_mode == "fixed"
         if self.third_keypoint == "torso" and not neck_fixed:
             # A free neck moves the head independently of the torso, so an HMD orientation

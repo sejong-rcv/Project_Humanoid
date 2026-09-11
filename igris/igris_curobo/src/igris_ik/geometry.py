@@ -52,7 +52,7 @@ def conjugate_wxyz(wxyz: Sequence[float]) -> np.ndarray:
 
 @dataclass(frozen=True)
 class Pose:
-    """Absolute hand-root transform in the pelvis/base frame."""
+    """Absolute rigid transform in the pelvis/base frame."""
 
     position: np.ndarray
     wxyz: np.ndarray
@@ -67,7 +67,7 @@ class Pose:
 
 @dataclass(frozen=True)
 class UpperBodyTargets:
-    """Hand poses (6D) plus the third keypoint: ``torso`` or ``head``. Pelvis frame.
+    """URDF end_effector_left/right poses (6D) plus the third keypoint: ``torso`` or ``head``. Pelvis frame.
 
     Which of the two the solver reads is :attr:`IKConfig.third_keypoint`. In the default
     ``"torso"`` mode only the torso *orientation* is a goal, ``head`` is ignored, and a
@@ -134,7 +134,7 @@ class HandPoses:
 
 @dataclass(frozen=True)
 class UpperBodyPoses:
-    """Torso and hand-root transforms expressed in the pelvis frame."""
+    """Torso and end-effector transforms expressed in the pelvis frame."""
 
     torso: Pose
     left: Pose

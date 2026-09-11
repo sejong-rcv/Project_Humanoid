@@ -50,9 +50,10 @@ URI = (
 class IgrisReceiver:
     """관절 + 카메라를 백그라운드로 받아 최신값을 보관."""
 
-    def __init__(self, want_cameras: bool = True, want_tactile: bool = True):
+    def __init__(self, want_cameras: bool = True, want_tactile: bool = True, want_lowstate: bool = True):
         self.want_cameras = want_cameras
         self.want_tactile = want_tactile
+        self.want_lowstate = want_lowstate
         self._lock = threading.Lock()
         self._obs = {"ready": False, "images": {}, "tactile": {}, "tactile_stamp": {}}
         self._cam_times = {c: [] for c in CAMERAS + TACTILE}   # 최근 프레임 도착 시각(순간 fps 계산용)
@@ -115,7 +116,7 @@ class IgrisReceiver:
             time.sleep(0.001)
 
     def start(self, wait: float = 6.0):
-        """수신 시작. wait 초 안에 첫 관절값이 안 오면 에러."""
+        """수신 시작. 관절을 요청한 경우에만 첫 lowstate를 기다린다."""
         os.environ["CYCLONEDDS_URI"] = URI
         self._dp = DomainParticipant(DOMAIN)
         self._qos = Qos(Policy.Reliability.BestEffort, Policy.History.KeepLast(5))
@@ -124,8 +125,10 @@ class IgrisReceiver:
         # Topic/Reader 는 메인 스레드에서 미리 만든다.
         # (cyclonedds 의 IDL populate 가 thread-safe 하지 않아, 여러 스레드가
         #  동시에 Topic 을 만들면 초기화가 충돌한다.)
-        low = DataReader(self._sub, Topic(self._dp, f"{NS}/rt/lowstate", LowState, qos=self._qos), qos=self._qos)
-        self._threads = [threading.Thread(target=self._low_loop, args=(low,), daemon=True)]
+        self._threads = []
+        if self.want_lowstate:
+            low = DataReader(self._sub, Topic(self._dp, f"{NS}/rt/lowstate", LowState, qos=self._qos), qos=self._qos)
+            self._threads.append(threading.Thread(target=self._low_loop, args=(low,), daemon=True))
         if self.want_cameras:
             for c in CAMERAS:
                 rd = DataReader(self._sub, Topic(self._dp, f"{NS}/sensor/{c}", CompressedMessage, qos=self._qos), qos=self._qos)
@@ -136,6 +139,8 @@ class IgrisReceiver:
                 self._threads.append(threading.Thread(target=self._tactile_loop, args=(c, rd), daemon=True))
         for t in self._threads:
             t.start()
+        if not self.want_lowstate:
+            return self
         end = time.time() + wait
         while time.time() < end:
             if self.get()["ready"]:

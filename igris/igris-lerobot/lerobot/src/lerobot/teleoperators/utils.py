@@ -112,6 +112,10 @@ def make_teleoperator_from_config(config: TeleoperatorConfig) -> "Teleoperator":
 
         return BiRebot102Leader(config)
     # [wjson] Igris 코드 추가 — IGRIS-C 텔레오퍼레이터 (rt/lowcmd 를 액션으로 읽음)
+    elif config.type == "vive":
+        from .vive import ViveTeleop
+
+        return ViveTeleop(config)
     elif config.type in ("igris_c", "igris_c_upper"):
         from .igris_c import IgrisCTeleop
 

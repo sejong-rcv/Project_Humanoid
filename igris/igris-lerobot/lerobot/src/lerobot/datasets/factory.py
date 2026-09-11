@@ -36,6 +36,7 @@ def resolve_delta_timestamps(
     cfg: PreTrainedConfig | RewardModelConfig,
     ds_meta: LeRobotDatasetMetadata,
     rename_map: dict[str, str] | None = None,
+    action_offset_frames: int = 0,
 ) -> dict[str, list] | None:
     """Resolves delta_timestamps by reading from the 'delta_indices' properties of the config.
 
@@ -45,6 +46,7 @@ def resolve_delta_timestamps(
             ``{observation,action,reward}_delta_indices`` properties used below.
         ds_meta (LeRobotDatasetMetadata): The dataset from which features and fps are used to build
             delta_timestamps against.
+        action_offset_frames: Additional future frame offset for action targets only.
 
     Returns:
         dict[str, list] | None: A dictionary of delta_timestamps, e.g.:
@@ -72,7 +74,7 @@ def resolve_delta_timestamps(
         if policy_key == REWARD and cfg.reward_delta_indices is not None:
             delta_timestamps[key] = [i / ds_meta.fps for i in cfg.reward_delta_indices]
         if policy_key == ACTION and cfg.action_delta_indices is not None:
-            delta_timestamps[key] = [i / ds_meta.fps for i in cfg.action_delta_indices]
+            delta_timestamps[key] = [(i + action_offset_frames) / ds_meta.fps for i in cfg.action_delta_indices]
         # `OBS_IMAGE` matches both the `observation.image` and `observation.images.<cam>`
         # conventions; matching `OBS_IMAGES` alone would silently give singular-key
         # datasets no image history at all.
@@ -124,7 +126,9 @@ def make_dataset(cfg: TrainPipelineConfig) -> LeRobotDataset | MultiLeRobotDatas
             revision=cfg.dataset.revision,
             repo_type=cfg.dataset.repo_type,
         )
-        delta_timestamps = resolve_delta_timestamps(cfg.trainable_config, ds_meta, cfg.rename_map)
+        delta_timestamps = resolve_delta_timestamps(
+            cfg.trainable_config, ds_meta, cfg.rename_map, cfg.dataset.action_offset_frames
+        )
         episodes = resolve_episode_indices(
             cfg.dataset.episodes, ds_meta.total_episodes, cfg.dataset.exclude_episodes
         )
@@ -222,7 +226,9 @@ def make_train_eval_datasets(
         f"(eval_split={cfg.dataset.eval_split}, {len(task_to_episodes)} tasks)"
     )
 
-    delta_timestamps = resolve_delta_timestamps(cfg.trainable_config, full_dataset.meta, cfg.rename_map)
+    delta_timestamps = resolve_delta_timestamps(
+        cfg.trainable_config, full_dataset.meta, cfg.rename_map, cfg.dataset.action_offset_frames
+    )
 
     train_image_transforms = (
         ImageTransforms(cfg.dataset.image_transforms) if cfg.dataset.image_transforms.enable else None

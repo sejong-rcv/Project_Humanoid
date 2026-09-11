@@ -69,6 +69,24 @@ def test_cycle_timer_paces_ticks_to_base_fps(caplog, clock):
     assert not _timer_warnings(caplog)
 
 
+@pytest.mark.parametrize(("measured_fps", "warnings"), [(29.0, 0), (27.0, 0), (26.0, 1)])
+def test_warning_threshold_keeps_target_pacing_and_statistics(caplog, clock, measured_fps, warnings):
+    timer = CycleTimer(30.0, warning_fps=27.0)
+    _drive(timer, clock)  # Startup still paced at 30 Hz.
+    assert clock.now == pytest.approx(1 / 30)
+    with caplog.at_level(logging.WARNING, logger=_TIMER_LOGGER):
+        _drive(timer, clock, work=1 / measured_fps)
+    assert len(_timer_warnings(caplog)) == warnings
+    assert timer._window.groups_over == 1  # Statistics still compare against the 30 Hz target.
+    assert timer.cycle_interval == 1 / 30
+
+
+@pytest.mark.parametrize("threshold", [0, -1, 31, float("nan"), float("inf")])
+def test_invalid_warning_threshold(threshold):
+    with pytest.raises(ValueError):
+        CycleTimer(30, warning_fps=threshold)
+
+
 def test_cycle_timer_spaces_interpolated_commands_evenly(clock):
     # Interpolation exists to smooth motion, so every tick must be spaced by
     # 1/(fps × multiplier) — not batched at the start of each cycle.

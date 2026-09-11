@@ -1,5 +1,28 @@
 # IGRIS-C pelvis-base URDF + RCV hand (2026-08-26)
 
+## 2026-09-11 end-effector update
+
+- Refreshed from the later source revision, SHA-256
+  `f06f037e61a756b528bae73daf57f65da4462b1e525c33d511f4995b30bede6d`.
+  The packaged URDF now matches the supplied file byte-for-byte (no duplicate links).
+  EE origins remain `0 0 -0.0082`; local RPY is `(0, pi/2, +pi/2)` for left,
+  `(0, pi/2, -pi/2)` for right. This changes each old EE orientation by 120 degrees.
+  Added the source's `l_wrist_cam` fixed frame. All 31 motor joints and existing
+  mesh contents are unchanged; collision spheres therefore need no refit.
+- Historical EE pose quaternions must be converted with
+  `T_target_new = T_target_old @ inverse(T_wrist_oldEE) @ T_wrist_newEE`.
+  Joint recordings remain in the same motor convention. VR calibration must be
+  recaptured after restarting the solver with the updated model.
+- Source: `igris/igris_c_description/urdf/igris_c_rcv_hand_pelvis.urdf` supplied locally.
+- Imported `end_effector_left/right`, three camera links and four camera meshes.
+- Removed one identical duplicate `l_hand_본체1_5` link in this packaged copy;
+  the supplied source is retained unchanged. Existing joints and mesh files are unchanged.
+- IK targets, calibration, Cartesian interpolation and FK errors use the new EE frames.
+  Shoulder reach and human arm landmarks still refer to wrist connector origins.
+- Native vendor MJCF retains its free base, linkage dynamics and 0.6 kg fixed hands;
+  fixed EE/camera frames are copied by `sim_local/vr_box_eval/bake_fixed_hands.py`.
+  Camera meshes and EE markers are visual only, matching the new links' lack of collisions.
+
 ## Project import provenance
 
 - Imported: 2026-08-27

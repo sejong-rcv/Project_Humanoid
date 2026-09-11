@@ -59,6 +59,10 @@ def main():
     with patch.object(camera, "_read_from_hardware", side_effect=capture):
         camera._read_loop()
     assert [int(image[0, 0, 0]) for _, image in camera.frame_history] == [3, 4]
+    with patch.object(camera, "thread", SimpleNamespace(is_alive=lambda: True)):
+        image, stamp = camera.async_read_with_timestamp(timeout_ms=0)
+        assert image is camera.latest_frame and stamp == camera.latest_timestamp
+        assert int(image[0, 0, 0]) == 4 and not camera.new_frame_event.is_set()
     camera._cleanup_resources()
     assert not camera.frame_history
     with patch("lerobot.robots.camera_only.time.perf_counter", return_value=11.0):

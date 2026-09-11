@@ -7,7 +7,9 @@ from types import MappingProxyType
 from typing import Mapping, Sequence
 
 import numpy as np
+from igris_ik._rigid import rotate_vector
 
+from igris_ik.assets import hand_tool_transforms
 from igris_ik.geometry import Pose
 
 
@@ -54,6 +56,7 @@ class FixedWaistWorkspace:
         self.sides: Mapping[str, ArmWorkspace] = MappingProxyType(
             {"left": left, "right": right}
         )
+        self._wrist_offsets = [-t[:3, :3].T @ t[:3, 3] for t in hand_tool_transforms()]
 
     @classmethod
     def igris_default(cls) -> "FixedWaistWorkspace":
@@ -96,6 +99,9 @@ class FixedWaistWorkspace:
         return reasons, radius
 
     def check(self, left: Pose, right: Pose) -> WorkspaceResult:
+        # The calibrated bounds describe wrist origins, while callers supply EE poses.
+        left, right = [p.translated(rotate_vector(p.wxyz, offset))
+                       for p, offset in zip((left, right), self._wrist_offsets)]
         left_reasons, left_radius = self._check_side("left", left, self.sides["left"])
         right_reasons, right_radius = self._check_side("right", right, self.sides["right"])
         reasons = tuple(left_reasons + right_reasons)

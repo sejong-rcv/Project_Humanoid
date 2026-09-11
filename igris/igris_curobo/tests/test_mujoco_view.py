@@ -36,7 +36,7 @@ from igris_ik.ik_config import IKConfig
 from igris_ik.realtime.robot_io import imu_quaternion
 from igris_ik.sim.mujoco_model import PELVIS_WORLD_Z, load_fixed_hand_model
 
-HANDS = (("l_wrist_connector", "left"), ("r_wrist_connector", "right"))
+HANDS = (("end_effector_left", "left"), ("end_effector_right", "right"))
 UPRIGHT = (1.0, 0.0, 0.0, 0.0)
 # deeper than the (already crouched) default stance: hip back, knee up, ankle with it --
 # the packaged default is hip -0.4 / knee +0.64 / ankle -0.34, so the ankle delta is negative

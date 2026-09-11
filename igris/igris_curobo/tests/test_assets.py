@@ -16,8 +16,8 @@ class AssetTest(unittest.TestCase):
         self.assertEqual(len(validation.body_joint_names), 31)
         self.assertEqual(len(validation.hand_joint_names), 8)
         self.assertEqual(validation.missing_meshes, ())
-        self.assertEqual(validation.mesh_reference_count, 142)
-        self.assertEqual(validation.stl_file_count, 108)
+        self.assertEqual(validation.mesh_reference_count, 146)
+        self.assertEqual(validation.stl_file_count, 112)
 
     def test_default_pose_is_complete_and_inside_limits(self) -> None:
         pose = load_default_pose()

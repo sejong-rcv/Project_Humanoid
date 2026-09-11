@@ -207,15 +207,20 @@ class CycleTimer:
         multiplier: int = 1,
         records_data: bool = True,
         report: Callable[[str], None] | None = None,
+        warning_fps: float | None = None,
     ) -> None:
         if fps <= 0:
             raise ValueError(f"fps must be > 0, got {fps}")
         if multiplier < 1:
             raise ValueError(f"multiplier must be >= 1, got {multiplier}")
+        if warning_fps is not None and not 0 < warning_fps <= fps:
+            raise ValueError(f"warning_fps must be positive and no greater than target fps ({fps})")
         self.fps = fps
         self.multiplier = multiplier
         self.tick_interval = 1.0 / (fps * multiplier)
         self.cycle_interval = 1.0 / fps
+        # Only the warning threshold changes; pacing and summaries retain the target FPS.
+        self.warning_interval = 1.0 / warning_fps if warning_fps is not None else self.cycle_interval
         self.records_data = records_data
         self._report = report if report is not None else logger.info
         # Pacing anchor — re-anchored by ``new_cycle``.
@@ -353,9 +358,8 @@ class CycleTimer:
     def wait(self) -> None:
         """Sleep until this tick's deadline.  Call at the bottom of the loop body.
 
-        A group of ``multiplier`` ticks whose work exceeds the ``1/fps`` budget
-        means the policy/recording cadence cannot be held — the only case that
-        warns.
+        A group of ``multiplier`` ticks warns when its work exceeds the warning
+        interval (``1/fps`` by default, or ``1/warning_fps`` when supplied).
         """
         now = time.perf_counter()
         if self._cycle_start is None or self._tick_start is None:
@@ -398,6 +402,7 @@ class CycleTimer:
                 stats.group_work_worst = max(stats.group_work_worst, group_work)
                 if group_work > self.cycle_interval:
                     stats.groups_over += 1
+                if group_work > self.warning_interval:
                     warned = True
                     consequence = (
                         "Dataset frames might be dropped and robot control might be unstable."

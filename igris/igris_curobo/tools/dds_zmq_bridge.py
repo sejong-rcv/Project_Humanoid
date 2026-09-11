@@ -47,6 +47,7 @@ import json
 import math
 import os
 import signal
+import struct
 import sys
 import time
 
@@ -117,6 +118,22 @@ def lowstate_to_dict(sample, ns: str, t_wall: float, mode: str | None = None) ->
         "imu_gyro": [float(value) for value in imu.gyroscope],
         "imu_acc": [float(value) for value in imu.accelerometer],
     }
+
+
+def read_joint_offsets(path, now):
+    """Last complete read-only simulator offset record, in unchanged SDK order."""
+    try:
+        with open(path, "rb") as stream:
+            count = stream.seek(0, 2) // (32 * 8)
+            if not count:
+                return None
+            stream.seek((count - 1) * 32 * 8)
+            row = struct.unpack("=32d", stream.read(32 * 8))
+    except (OSError, struct.error):
+        return None
+    if not all(math.isfinite(v) for v in row) or not 0 <= now - row[0] < .15:
+        return None
+    return {"joint_offsets_t_wall": row[0], "joint_offsets": list(row[1:])}
 
 
 def validate_command(command: dict, last_accepted: dict | None = None,
@@ -275,13 +292,27 @@ def _parse_args(argv=None) -> argparse.Namespace:
     parser.add_argument("--watchdog-ms", type=float, default=200.0)
     parser.add_argument("--max-step-rad", type=float, default=MAX_STEP_RAD,
                         help="per-joint jump gate against the last accepted command")
+    parser.add_argument("--sim-wrist-kp60", action="store_true",
+                        help="simulation experiment: allow wrist Kp up to 60; Kd ceiling unchanged")
+    parser.add_argument("--sim-joint-offsets", default=None, help="read-only simulator backlash record; q/commands remain motor angles")
     parser.add_argument("--cyclonedds-uri", default=None, help="sets CYCLONEDDS_URI before the DDS import")
     parser.add_argument("--igris-root", default="/igris", help="repo igris/ root (container: /igris)")
     return parser.parse_args(argv)
 
 
+def _configure_sim_gains(args) -> None:
+    if args.sim_wrist_kp60:
+        if args.ns != "igris_c_001":
+            raise ValueError("wrist Kp experiment requires the igris_c_001 simulation namespace")
+        for index in (19, 20, 21, 26, 27, 28):
+            GAIN_CEIL_KP[index] = 60.0
+
+
 def main(argv=None) -> int:
     args = _parse_args(argv)
+    if args.sim_joint_offsets and args.ns != "igris_c_001":
+        raise ValueError("simulator joint offsets require namespace igris_c_001")
+    _configure_sim_gains(args)
     if args.cyclonedds_uri:
         os.environ["CYCLONEDDS_URI"] = args.cyclonedds_uri
 
@@ -346,8 +377,13 @@ def main(argv=None) -> int:
                 mark = None if sample is None else decimate(last_state_pub, now, args.state_hz)
                 if mark is not None:
                     last_state_pub = mark
-                    state_pub.send_string(json.dumps(lowstate_to_dict(sample, args.ns, time.time(), mode)))
-                    pub_n += 1
+                    frame = lowstate_to_dict(sample, args.ns, time.time(), mode)
+                    offsets = None if not args.sim_joint_offsets else read_joint_offsets(args.sim_joint_offsets, frame["t_wall"])
+                    if not args.sim_joint_offsets or offsets is not None:
+                        if offsets is not None:
+                            frame.update(offsets)
+                        state_pub.send_string(json.dumps(frame))
+                        pub_n += 1
 
                 while True:
                     try:

@@ -11,7 +11,7 @@ IGRIS-C RCV 모델의 독립적인 상지 IK 라이브러리다. 백엔드는 cu
 108개 STL, 31축 기본 자세, cuRobo robot YAML을 wheel에 포함한다. `igris_mit_sim`이나
 IGRIS DDS SDK를 import하지 않는다.
 
-한 번의 solve로 **3 keypoint — torso(HMD, 방향만) + 양 손목 6D pose**를 동시에 만족하도록
+한 번의 solve로 **3 keypoint — torso(HMD, 방향만) + 양손 end-effector 6D pose**를 동시에 만족하도록
 waist 3축과 양팔 14축을 푼다(활성 17축). 세 번째 keypoint 는 허리 바로 위의 `torso` 링크이고
 HMD 는 그 방향 센서다. 사람 몸통 길이가 로봇과 달라 **위치는 목표에 넣지 않는다**(가중치 0).
 입력과 출력은 항상 SDK 순서의 전신 31축이고, 하지 12축과 neck 2축은 cuRobo 모델에서
@@ -304,8 +304,12 @@ single-frame UTF-8 JSON), PC 가 구독해서 그대로 상체 IK 로 추종한�
 `left`/`right`/`head` 는 모두 골반(root base) 기준이다. `head`(HMD 포즈)와 `gripper`
 (파싱만 하고 무시)는 선택 필드이고, `head` 는 예전 이름 `hmd` 로도 받는다(둘 다 있으면
 `head` 우선). `ee_frame` 이 `robot_base` 가 아니면 `ValueError` 다.
-IK 타깃 링크는 손목 `l/r_wrist_connector` 이고, 이 프레임은 좌우가 같은 방향이다(기본자세
-q=0 에서 항등에 가깝고 z 가 위). 그래서 VR 손 pose 는 좌우 구분 없이 그대로 넣는다.
+IK 타깃 링크는 제공된 URDF의 `end_effector_left` / `end_effector_right`이다.
+좌우 회전축도 URDF를 그대로 따른다. 라이브 VR은 grip 시점에 각 컨트롤러를 해당 EE의
+FK에 보정하므로 동일한 초기 컨트롤러 자세를 강제하지 않는다. 절대 pose 입력과 저장된
+목표는 이 EE 기준이어야 한다. 기존 wrist 기준 목표는 `T_ee = T_wrist · T_wrist_ee`로 변환한다.
+`igris_ik.assets.hand_tool_transforms()`가 고정 손 자세를 포함한 좌우 변환을 반환한다.
+팔 도달 반경은 EE에서 역산한 wrist 위치로 검사하며, scale은 1.0이다.
 
 ```bash
 # 터미널 1: HMD 대신 GMR 녹화를 같은 스키마로 발행
@@ -315,8 +319,8 @@ igris-vr-zmq-fake-publisher /path/to/box_pickup.pkl --hz 30 --loop
 igris-vr-zmq-track tcp://127.0.0.1:5557 --control-hz 30 --duration-s 20 --viser
 ```
 
-- `--tcp-offset X Y Z QW QX QY QZ`: 컨트롤러 UMI TCP 에서 `wrist_connector` 로의 고정 변환.
-  `T_wrist_connector = T_tcp · offset` 으로 합성한다(기본값 없음 = 항등).
+- `--tcp-offset X Y Z QW QX QY QZ`: 컨트롤러 UMI TCP 에서 URDF end-effector로의 고정 변환.
+  `T_ee = T_tcp · offset` 으로 합성한다(기본값 없음 = 항등).
 - 소켓은 `zmq.CONFLATE=1` 이다. 뒤쪽 IK worker 가 이미 최신 하나만 처리하므로, 수신 큐를
   두면 순간적인 정체가 지연 누적으로 바뀌기만 한다. 정체는 지연 대신 seq 건너뜀으로 나온다.
 - `head` 필드가 오면 **방향만** 쓰고 위치는 고정값을 유지한다. 기본 `--keypoint torso`
@@ -720,7 +724,7 @@ VENDOR_SOFT_ARM_GAINS, hold_untracked=False)` 로 남아 있고 실기 검증용
 스트림의 측정 관절값으로만 움직이고(운동학만, 물리 없음), 몸체는 밝게·손은 어둡게 다시 칠한다.
 골반 기울기는 IMU 에서 허리 각을 빼서 읽고, 매 프레임 발이 바닥(z=0)에 닿도록 base 를 내려놓는다 — `WALK_LOW` 에서는
 무릎이 굽어서 고정 높이로 두면 로봇이 떠 보인다. 오도메트리가 없으니 base x/y 는 0 고정, 제자리에 선다.
-가는 RGB 축이 **측정 EE**(`wrist_connector`), 굵은 RGB 축이 **VR 손 타깃**이다.
+가는 RGB 축이 **측정 EE**(`end_effector_left/right`), 굵은 RGB 축이 **VR 손 타깃**이다.
 venv 에 `mujoco`+`glfw` 가 있어야 한다(`sim` extra). 창을 닫아도 텔레옵은 계속 돈다 — 그리기만 멈춘다.
 
 **상태 줄** — 2 s 마다 한 줄.
@@ -827,11 +831,11 @@ JSON `left` 가 로봇의 +y(왼쪽)에 있어야 한다. −y 에 있으면 퍼
 
 ## 손 기준 솔버 계열 (`HandIK`)
 
-`UpperBodyIK` 가 항상 허리 3 + 팔 14(+목 2)를 `wrist_connector` 두 개와 세 번째 keypoint 로
+`UpperBodyIK` 가 항상 허리 3 + 팔 14(+목 2)를 `end_effector_left/right`와 세 번째 keypoint 로
 푸는 반면, `HandIK` 계열은 `JOINT_SETS` 가 지정한 관절 부분집합만 `l/r_hand_root` 두 개에
 맞춘다. hand_root 는 **좌우 거울 규약**(palm 법선 +X, 손가락 +Z, palm center = hand_root +Z
 0.125 m) 위에 정의된 프레임이고, 아래 palm·접촉·grasp 파이프라인 전부가 이 규약을 쓴다.
-기존 `UpperBodyIK` 는 `wrist_connector` 그대로다 — 스트리밍 텔레옵 경로는 바뀌지 않았다.
+`UpperBodyIK`의 스트리밍 텔레옵은 2026-09-11부터 URDF의 `end_effector_left/right`를 사용한다.
 
 | 클래스 | 활성 관절 (`joint_set`) | 목표 | 툴 프레임 |
 | --- | --- | --- | --- |
@@ -1163,3 +1167,72 @@ rest 목표는 solver 마다 첫 solve 직후 한 번 고정되므로 `warmup()`
 "warmup은 선택이 아니다" 참조). local solve 의 속도 제한은 hard clamp 가 아니라
 `cur ± v_max·dt` 로 좁힌 cspace 위치 bound 에 걸리는 soft penalty(가중치 1e4)이므로,
 목표가 멀면 그 한계를 조금 넘겨서라도 계속 목표 쪽으로 움직인다.
+
+## VLA pose action chunk → joint trajectory
+
+`igris_ik.robot.action_chunk.ActionChunkIK`는 SDK 송신 없이 **chunk 전체를 검증한 관절
+궤적**을 만든다. 기존 실험용 `BimanualTrajectoryPlanner`의 자동 시간 늘리기와 달리,
+policy의 timestep을 유지하고 불가능한 요청은 `PlanFailure(sample_index, reasons)`로 거부한다.
+
+- `PoseActionChunk.left/right`: `(K, 7)`, pelvis 기준 절대 `xyz [m] + wxyz`.
+  현재 URDF의 `end_effector_left/right` 기준이며 scale은 1.0이다.
+- `waist_yaw`: `(K,)`, **SDK 모터 yaw [rad]**. HMD의 기하학적 yaw를 그대로 넣는 값이 아니다.
+  두 EE와 함께 같은 policy가 예측하되 팔 IK의 최적화 변수에서는 제외한다.
+- 기본 `dt_s=0.05`, K=16이면 0.8초의 미래. 첫 target은 현재가 아닌 **t=0.05초**다.
+- `q_start/dq_start`: 각각 SDK 순서 31개 모터 위치·속도. 새 궤적을 붙일 시점의 명령값이다.
+  압착 중이면 measured q로 대체하지 않는다. 처음 정지한 상태에서만 속도를 0으로 준다.
+- `joint_offsets`: 현재 motor → 물리 output angle 보정 31개. FK/충돌에 적용하며 모터 제한은 유지한다.
+
+알고리즘은 **이전 해로 초기화한 cuRobo IK → horizon 전체의 가속도 최적화 → 원래 EE
+목표에 대한 FK/제약 재검사**다. 시간 구간마다 일정한 가속도를 적분하므로 q와 dq가
+연속인 C1 궤적이 된다. 기본 속도 0.5 rad/s, 가속도 2 rad/s²를 지키며, waist yaw는 각
+action 시점에서 정확히 보존한다. 팔 후보와의 거리 및 가속도 크기를 최소화하는 convex
+문제를 풀고, URDF·벤더 손목/허리 polygon 제한과 자기충돌 및 8 mm/0.08 rad EE gate를
+재검사한다. 관절/polygon 극값은 구간 내부에서도 검사하고, FK/자기충돌은 최대 20 ms 및
+최대 0.01 rad 이동 간격으로 샘플링한다. 박스 접촉은 자기충돌에 포함하지 않는다.
+
+```python
+import numpy as np
+from igris_ik import IKConfig
+from igris_ik.realtime.separated_waist import SeparatedWaistIK
+from igris_ik.robot.action_chunk import ActionChunkIK, PoseActionChunk
+
+# 별도 solver를 사용한다. 검증에 사용한 controller-off cost 전체는
+# tools/benchmark_action_chunk.py의 IKConfig에 있다.
+ik = SeparatedWaistIK(IKConfig(waist_mode="fixed", torso_yaw_only=True,
+                              control_dt_s=.05, recovery_after_frames=0))
+ik.lock_to(q_start, joint_offsets=offsets)
+ik.warmup(q_start)
+planner = ActionChunkIK(ik)
+chunk = PoseActionChunk(left_xyz_wxyz, right_xyz_wxyz, waist_yaw_sdk, dt_s=.05)
+plan = planner.plan(q_start, dq_start, chunk, joint_offsets=offsets)
+q, dq, ddq = plan.sample(np.arange(0., .8, .02))  # 50 Hz 평가; SDK 송신은 하지 않는다.
+
+# 다음 chunk를 0.4초 시점에 붙이는 경우. plan 계산 완료시각과는 별개다.
+q_splice, dq_splice, _ = plan.sample(.4)
+next_plan = planner.plan(q_splice, dq_splice, next_chunk, joint_offsets=offsets)
+```
+
+`plan.q_sdk/dq_sdk`는 초기 상태 포함 `(K+1,31)`, `ddq_sdk`는 `(K,31)`이다.
+중간 명령은 반드시 `sample(t)`로 계산한다. 선형 q 보간은 이 궤적의 속도/가속도 계약을
+보존하지 않는다. 하체·목 열은 FK를 위한 snapshot이며 **송신 대상이 아니다**.
+실행 연결 시 상체 17축만 기존 guarded command 경로에 전달하고, free-base WALK_LOW는
+계속 하체를 제어해야 한다. waist roll/pitch 모터는 시작값을 유지한다.
+
+한계: 전체 pose를 동시에 최적화하는 비선형 trajectory optimizer는 아니다. cuRobo가
+선택한 branch 주변에서 시간 방향으로 다듬고, 실패하면 chunk 전체를 반환하지 않는다.
+가속도는 구간 경계에서 바뀔 수 있으며 jerk 제한·연속 swept collision 보장은 없다.
+양손 상대 자세 강제 제약이나 파지 힘 보장은 추가하지 않는다. 끝 속도를 강제로 0으로
+만들지 않으므로 실행기는 다음 chunk 또는 검증된 감속 궤적을 준비해야 한다.
+
+오프라인 재현 (기존 cuRobo venv의 SciPy 사용):
+
+```bash
+/home/rcv/workspace/curobo/.venv/bin/python igris/igris_curobo/tools/benchmark_action_chunk.py \
+  --output outputs/action_chunk_check
+```
+
+이 명령은 GPU FK/IK/제약 검증과 JSON·NPZ 저장만 한다. MuJoCo/실기 송신은 하지 않는다.
+실시간 policy 연결에는 observation/action 시각과 실제 splice deadline, 최신 base/관절
+상태·backlash 재검사, 늦은 chunk 폐기, 감속 처리가 별도로 필요하다. 오프라인의 C1
+연결 통과는 VLA 지연이나 SDK clipping 이후 실제 모터 궤적까지 검증한 결과가 아니다.

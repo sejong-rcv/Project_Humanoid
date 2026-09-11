@@ -287,7 +287,7 @@ def vr_zmq_track() -> None:
         type=float,
         nargs=7,
         metavar=("X", "Y", "Z", "QW", "QX", "QY", "QZ"),
-        help="fixed controller TCP -> wrist_connector transform, applied as T_tcp * offset",
+        help="fixed controller TCP -> URDF end-effector transform, applied as T_tcp * offset",
     )
     parser.add_argument("--control-hz", type=float, default=30.0)
     parser.add_argument("--neck-mode", choices=("fixed", "ik"), default="fixed")
@@ -508,22 +508,27 @@ def robot_monitor() -> None:
 def vr_teleop() -> None:
     from igris_ik.realtime.vr_teleop import run_vr_teleop
 
-    parser = argparse.ArgumentParser(description="Fixed-hand VR arms in WALK_LOW (native SDK bridge)")
+    parser = argparse.ArgumentParser(description="Fixed-hand VR hands + HMD yaw coupled IK in WALK_LOW (native SDK bridge)")
     parser.add_argument("--sim", action="store_true",
-                        help="SIMULATION ONLY: stiff arm gains; non-arm gains stay zero; use sim bridge endpoints")
+                        help="SIMULATION ONLY: stiff arm gains; legs remain with WALK_LOW; use sim bridge endpoints")
     parser.add_argument("--mujoco", action="store_true", help="show measured joints and targets in MuJoCo")
     parser.add_argument("--address", required=True, help="Quest pose-only publisher IP")
     parser.add_argument("--port", type=int, default=5557)
     parser.add_argument("--state", required=True, help="native SDK bridge state endpoint")
     parser.add_argument("--cmd", required=True, help="native SDK bridge command endpoint")
     parser.add_argument("--viser-port", type=int, default=8083)
+    parser.add_argument("--vr-feedback", default="tcp://127.0.0.1:5558", help="read-only Vuer feedback PUB endpoint")
+    parser.add_argument("--vr-guide", help="exported native simulator contact guide JSON (requires --sim)")
     parser.add_argument("--slew", type=float, default=.5, help="arm joint speed limit, rad/s")
-    parser.add_argument("--delta-scale", type=float, default=.75, help="hand travel scale; with --preserve-relative only common travel scales")
+    parser.add_argument("--delta-scale", type=float, choices=(1.0,), default=1.0, help="fixed 1:1 controller displacement")
     parser.add_argument("--gain-scale", type=float, default=1., help="multiplier of masterarm soft gains")
-    parser.add_argument("--orientation-weight", type=float, default=.3)
+    parser.add_argument("--orientation-weight", type=float, default=None,
+                        help="hand orientation axes weight (default: 0.5 for off, 0.3 for body tracking)")
     parser.add_argument("--orientation-gate-deg", type=float, default=20.)
     parser.add_argument("--arm-tracking", choices=("off", "elbow", "arm"), default="off",
                         help="off: controller only; elbow: body elbow assist; arm: limb-direction hand targets")
+    parser.add_argument("--hold-waist", action="store_true", help="disable default HMD yaw tracking and hold the arming waist pose; legs remain with WALK_LOW")
+    parser.add_argument("--separate-waist", action="store_true", help="prescribe HMD waist yaw and clutched roll/pitch; solve arms only (tracking off)")
     parser.add_argument("--elbow-weight", type=float, default=.5, help="optional elbow position cost weight")
     parser.add_argument("--preserve-relative", action=argparse.BooleanOptionalAction, default=False,
                         help="pair reach correction, 1:1 relative travel and 2cm relative IK gate (default: off)")
@@ -534,8 +539,9 @@ def vr_teleop() -> None:
                   gain_scale=args.gain_scale, orientation_weight=args.orientation_weight,
                   orientation_gate_deg=args.orientation_gate_deg, preserve_relative=args.preserve_relative,
                   arm_tracking=args.arm_tracking, elbow_weight=args.elbow_weight,
-                  simulation=args.sim, mujoco_view=args.mujoco,
-                  log_dir=args.log_dir)
+                  simulation=args.sim, mujoco_view=args.mujoco, hold_waist=args.hold_waist,
+                  separate_waist=args.separate_waist, log_dir=args.log_dir,
+                  feedback_endpoint=args.vr_feedback, feedback_guide=args.vr_guide)
 
 
 def vr_teleop_sim() -> None:

@@ -110,7 +110,187 @@ uv run --no-sync lerobot-record \
 
 - lowcmd 없이 파이프라인만 점검: `--teleop.require_lowcmd=false` (액션 전부 0 기록됨).
 
-### 양팔만 수집·학습: `igris_c_upper`
+### Vive UMI pose action 수집
+
+`lerobot/` 디렉터리에서 실행한다. ZMQ PUB의 JSON 단일 프레임 또는
+`[topic, JSON]` multipart를 SUB로 수신한다. `pyzmq`가 없으면 저장소의
+선택 의존성을 설치한다: `uv pip install --python .venv/bin/python 'pyzmq>=26.2.1,<28'`.
+
+```bash
+uv run --no-sync lerobot-record \
+  --robot.type=igris_c_umi \
+  --teleop.type=vive \
+  --teleop.endpoint=tcp://223.195.39.197:5555 \
+  --teleop.timeout_s=1.0 \
+  --dataset.repo_id=local/vive_umi \
+  --dataset.fps=30 \
+  --dataset.num_episodes=5 \
+  --dataset.single_task="UMI demonstration" \
+  --dataset.push_to_hub=false
+```
+
+이 모드는 `igris_c_umi`와 `vive`를 함께 지정한다. robot은 이미지/tactile을,
+teleop은 현재 Vive pose를 제공한다. `LeftUMI`/`RightUMI`는 각각
+`left_ee`/`right_ee`로 매핑하며 기존 `role=left_ee/right_ee`도 지원한다. 이 두 role을 각각
+`observation.left_ee/right_ee` float32 `(7,)`에
+매핑한다. 각 벡터 순서는 `[x,y,z,qx,qy,qz,qw]`, 위치 단위는 m이며, 좌표는
+송신측 OpenVR `standing` 프레임 그대로다. 로봇 좌표 변환이나 tracker→tool
+오프셋 적용은 수행하지 않는다. 기록 시 미래 pose를 기다리지 않는다.
+
+`action`은 observation과 동일한 샘플의 `[left_ee pose, right_ee pose]` float32 `(14,)`다.
+**관절 `observation.state`는 없으며 `rt/lowstate`, `rt/lowcmd` 모두 구독하지 않는다.**
+UMI의 기본 DDS 채널은 모두 꺼져 있다. 카메라는 `--robot.cameras=...`, 로컬 USB
+tactile은 `--robot.tactile=...`로 지정한다. 원격 DDS 센서를 의도적으로 사용할
+때만 `cam_channels`/`tactile_channels`를 지정한다.
+기존 관절 action 데이터셋과
+벡터 길이가 같아도 의미와 feature names가 다르므로 별도 데이터셋으로 기록한다.
+
+최초 연결에서는 `teleop.timeout_s` 동안 양손의 첫 정상 pose를 기다리며, 확보하지
+못하면 기록을 시작하지 않는다. 이후 disconnected/invalid/non-OK tracking이나
+role 누락은 해당 손의 마지막 정상 pose를 복사해 observation과 action에 기록한다.
+정상인 손은 계속 갱신하며, ZMQ 메시지가 끊겨도 양손의 마지막 값을 유지한다.
+트래킹이 복구되면 새 pose로 자동 복귀한다. 끊김·복구 로그는 상태가 바뀔 때만 남기며,
+새 sequence가 `teleop.timeout_s` 동안 없으면 끊김으로 알린다. 이 시간은 로컬
+수신 기준이며 두 PC 간 시계 동기화나 이미지·DDS와의 timestamp 정렬은 아니다.
+`Unassigned`는 무시한다. 잘못된 메시지 형식, role 중복, 정상이라고 표시된 pose의
+잘못된 수치/quaternion은 여전히 오류로 중단한다.
+Vive pose로 실제 로봇을 구동하는 IK/제어 발행은 포함하지 않는다.
+
+학습 loader에는 `--dataset.action_offset_frames=1`을 지정할 수 있다. 기본값 0은
+기존 정책의 action chunk 시점을 유지하며, 1은 각 action 시점을 `1 / dataset.fps`초
+앞으로 이동한다. 예를 들어 ACT `chunk_size=3`, 30 FPS에서 observation(t)에 대응하는
+정답은 `[pose(t+1/30), pose(t+2/30), pose(t+3/30)]`이다. Diffusion처럼 과거 action도
+포함하는 정책은 그 정책의 기존 인덱스 전체에 offset을 더한다. 길이는 정책의
+`chunk_size`/`horizon` 설정을 따른다. Episode 경계를 넘는 위치는 기존 loader가
+마지막 값을 반복하고 `action_is_pad`로 표시한다. 학습 시 이 mask를 처리해야 한다.
+
+이 변경은 수집 및 시간축 샘플링 인터페이스다. 현재 EE 기준 상대 SE(3) 변환,
+rotation-6D 변환, 선택한 정책용 EE observation 결합은 자동으로 수행하지 않는다.
+특히 `observation.state`만 읽는 정책에는 EE feature를 전달하는 학습 전처리가
+별도로 필요하다. 원본 UMI 설정의 상대 pose 표현과 proprioception 옵션은
+[공식 task 설정](https://github.com/real-stanford/universal_manipulation_interface/blob/main/diffusion_policy/config/task/umi.yaml)을 참고한다.
+
+이전 `--robot.vive_endpoint` 옵션은 제거했다. 위의 `--teleop.endpoint`를 사용한다.
+
+### 로컬 USB tactile + 카메라 + 원격 Vive
+
+첨부 `Tactile 2.zip`의 `multi_thread_contact.py` 수신/보정 계산을
+`lerobot/src/lerobot/robots/igris_c/tactile.py`에 GUI 없이 옮겼다.
+로컬 카메라는 기존 GoPro/OpenCV 어댑터를 그대로 쓴다. DDS publisher는 필요 없다.
+
+`lerobot/examples/igris/record_umi_local.yaml`에 두 tactile 보드의 USB 물리 경로를
+설정했다. 2026-09-10 실제 눌림 측정에서 신호가 큰 USB 위치 `1-1.1`을 왼손,
+`1-1.2`를 오른손에 매핑했다. 당시 장치 번호는 각각 ttyUSB1/ttyUSB0이었다.
+양쪽이 USB serial `A50285BI`, FTDI chip ID `7f9ccfdd`를 동일하게 보고하므로
+`/dev/serial/by-id`는 구분에 사용할 수 없다. `by-path`는 ttyUSB 번호 변경을
+견디지만 허브 소켓을 바꾸면 역할을 다시 확인해야 한다. 다른 보드로 교체할 때
+실제로 고유한 USB serial이 있으면 해당 `by-id` 경로를 사용할 수 있다.
+카메라 경로/IP도 확인한 뒤 실행한다.
+카메라는 2026-09-10 확인한 허브 안쪽 3번을 left_cam, 4번을 right_cam으로 임시 지정했다.
+17:15에 허브의 PC 연결 위치가 바뀌어 현재 경로는 `7.1/7.2`(tactile), `7.3/7.4`(카메라)다.
+허브를 다른 PC USB 포트로 옮기면 by-path 설정도 다시 확인해야 한다.
+보드가 하나면 사용하지 않는 tactile 항목을 지운다. 여러 손가락 보드는
+`tactile_left_index` 등 고유 이름으로 항목을 추가하면 된다.
+
+```bash
+cd lerobot
+uv run --no-sync lerobot-record --config_path=examples/igris/record_umi_local.yaml
+```
+
+카메라 3대·tactile 2대·Vive 양손을 Rerun으로 보며 120초 한 episode를 기록하려면:
+
+```bash
+cd /home/rcv/workspace/Project_Humanoid/igris/igris-lerobot/lerobot
+umi_run="/home/rcv/workspace/Project_Humanoid/outputs/UMI_test_v0_$(date +%Y%m%d_%H%M%S)"
+uv run --no-sync lerobot-record \
+  --config_path=examples/igris/record_umi_local.yaml \
+  --dataset.root="$umi_run" \
+  --dataset.repo_id=kimyg119/UMI_test_v0 \
+  --dataset.private=false \
+  --dataset.push_to_hub=true \
+  --dataset.fps=30 \
+  --dataset.episode_time_s=120 \
+  --dataset.num_episodes=1 \
+  --dataset.reset_time_s=0 \
+  --display_data=true \
+  --display_mode=rerun \
+  --warning_fps=27
+```
+
+기본 날짜 접미사로 새 public repo를 만든다. `kimyg119/UMI_test_v0` 자체에는 기존
+데이터가 있으므로 `--dataset.no_stamp=true`를 추가하면 같은 이름의 원격 파일을 덮어쓸 수 있다.
+`--warning_fps=27`은 느린 루프의 WARNING 기준만 바꾼다. 기록 목표와 종료 시 통계 기준은
+30 Hz이며, 27 Hz 이상에서는 해당 속도 경고가 없고 27 Hz 미만이면 경고한다.
+추적 불량·센서 단절 오류는 계속 검사한다. 트래커 pose는 Rerun observation 그래프의
+left_ee/right_ee와 action 그래프로, 카메라·heatmap은 각각 영상 뷰로 표시된다.
+
+기존 명령에 직접 지정할 수도 있다:
+
+```bash
+--robot.tactile='{tactile_left: {port: /dev/serial/by-path/pci-0000:00:14.0-usb-0:7.1:1.0-port0}, tactile_right: {port: /dev/serial/by-path/pci-0000:00:14.0-usb-0:7.2:1.0-port0}}'
+```
+
+연결마다 **처음 30프레임 동안 센서에 힘을 가하지 않는다.** 시리얼 접근에는
+`dialout` 그룹 권한 등이 필요하다. 현재 장치에
+부여한 임시 ACL은 재연결 시 사라질 수 있다. 지속 접근을 설정하려면 관리자가
+`sudo usermod -aG dialout rcv` 실행 후 사용자가 다시 로그인한다.
+각 보드가 독립적인 median baseline을 만들고, 다음 보정 프레임이 수신되어야 기록을 시작한다.
+보드에는 첨부 sketch와 같은 펌웨어가 필요하다. 원본 `.ino`는
+`lerobot/examples/igris/tactile_firmware/sketch_nov27a/sketch_nov27a.ino`에 보존했으며
+자동 업로드/플래시는 하지 않는다. 원본 GUI 프로그램과 recorder가 같은 포트를
+동시에 열면 안 된다.
+
+선로 형식은 2,000,000 baud, `AA 55` + little-endian uint16 `12×33`이다.
+앞 32열은 ADC, 마지막 열은 16회 ALL-HIGH ADC 합이다. 수신 후 합을 16으로 나누고
+`denom=max(1023-raw_all,2)`, denominator EMA α=0.3,
+`g=raw/denom`, `norm=clip((g-baseline-0.05)/3,0,1)`을 계산한다.
+
+| 저장 키 (`tactile_left` 예시) | 내용 |
+|---|---|
+| `observation.tactile_left_raw` | 원본 코드의 `contact_data_norm`, float32 `(384,)`, 행 우선 12×32. ADC 정수 원본은 아님 |
+| `observation.images.tactile_left_heatmap` | 화면용 EMA α=0.2 후 VIRIDIS RGB uint8 `(120,320,3)` |
+
+화면용 EMA는 GUI의 반복 출력 시점 대신 **새 센서 프레임마다 한 번** 적용한다.
+`*_raw`에는 화면용 EMA를 적용하지 않는다. 원본에서 호출되지 않던 Gaussian blur도
+적용하지 않는다. heatmap은 nearest 보간으로 10배 확대한다.
+
+포트별 `baud`, `init_frames`, `denom_min`, `denom_alpha`, `threshold_g`, `g_scale`,
+`heatmap_alpha`, `timeout_s`(기본 1초), `startup_timeout_s`(기본 10초)를 설정할 수 있다.
+첫 보정 프레임 미수신, 시리얼 오류, stale timeout은 오류로 중단하여 누락/과거 데이터를
+계속 기록하지 않는다. 원본 프로토콜에는 checksum이 없으므로 ADC 범위 검사를
+통과하는 모든 전송 오류까지 탐지할 수 있는 것은 아니다.
+
+검사: `uv run --no-sync python tests/robots/test_serial_tactile.py`.
+
+Vive 없이 카메라 3대와 tactile 2대의 30 Hz 기록을 검사하려면:
+
+```bash
+cd /home/rcv/workspace/Project_Humanoid/igris/igris-lerobot/lerobot
+sensor_run="/home/rcv/workspace/Project_Humanoid/outputs/sensors_$(date +%Y%m%d_%H%M%S)"
+uv run --no-sync lerobot-record \
+  --config_path=examples/igris/record_sensors_30hz.yaml \
+  --dataset.root="$sensor_run"
+uv run --no-sync python examples/igris/check_sensor_timing.py "$sensor_run"
+```
+
+이 설정은 `record_vive: false`로 EE pose/state/action을 제외하고 `teleop`도 생략한다.
+640×480 카메라 3대, tactile raw 2개와 heatmap 영상 2개를 60초 1 episode로 저장한다.
+카메라는 현재 연결 위치에 따라 video0(허브 7.3)를 왼쪽, video2(허브 7.4)를 오른쪽으로
+임시 지정했다. 시작 시 tactile 기준값을 잡는 동안 두 센서에서 손을 뗀다.
+
+`record_timing: true`는 각 센서의 `observation.<name>_receive_time_s`와
+`observation.sensor_bundle_time_s`를 동일한 host `perf_counter` 기준 상대 초로 저장한다.
+카메라는 RGB 디코딩 완료, tactile은 한 프레임 보정 완료 시각이며, 데이터와 같은 lock에서
+읽는다. 검사기는 저장 행의 실제 기록 Hz, 반복 샘플 수, 수신 시각 차이와 sample age를 출력한다.
+데이터셋 기본 `timestamp=frame_index/fps`나 영상 FPS만으로 실제 취득 속도를 판정하지 않는다.
+수신 시각 차이는 GoPro/USB 전달·디코딩 지연과 tactile 스캔·필터 지연을 보정하지 않으므로
+**물리적인 동시 촬영/측정의 증거가 아니다**. 실제 시점 정합에는 공통 사건을 이용한 지연 측정이
+추가로 필요하며, 이 검증 모드는 프레임 지연 보정이나 하드웨어 동기화를 수행하지 않는다.
+Linux 가상 시리얼(PTY)로 첨부 펌웨어 형식의 프레임을 보내 검증한다.
+
+검사: `uv run --no-sync python tests/robots/test_vive_umi.py`.
+
+### MasterArm 양팔 관절 action 수집: `igris_c_upper`
 
 위 기록 명령에서 **두 옵션 모두** 다음과 같이 바꾼다:
 

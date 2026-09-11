@@ -60,6 +60,16 @@ def _wrap(angle: float) -> float:
     return (float(angle) + math.pi) % (2.0 * math.pi) - math.pi
 
 
+def hmd_waist_yaw(head: Pose, head_zero_yaw: float, waist_zero: float, limits) -> float:
+    """Clutched HMD yaw in SDK sign; positive SDK yaw turns right.
+
+    Used to construct the torso FK goal for coupled IK, not a separate joint command.
+    HMD translation, roll and pitch do not drive the waist.
+    """
+    delta = _wrap(_yaw_rad(head.wxyz) - head_zero_yaw)
+    return float(np.clip(waist_zero - delta, *limits))
+
+
 def hand_pair_bearing(operator: UpperBodyTargets) -> float:
     """Yaw of the left-hand -> right-hand vector in the xy plane, in the stream's own frame.
 
@@ -131,7 +141,8 @@ def clamp_reach(pose: Pose, shoulder: Sequence[float], radius_m: float) -> tuple
 
 
 def clamp_bimanual_reach(left: Pose, right: Pose, shoulder_left, shoulder_right,
-                         radius_m: float, *, preserve_relative: bool = True) -> tuple[Pose, Pose, bool]:
+                         radius_m: float, *, preserve_relative: bool = True,
+                         wrist_offsets=None) -> tuple[Pose, Pose, bool]:
     """Clamp independently when disabled, otherwise move the pair together into reach.
 
     Inspired by cyclo_control's wrist-distance priority. Here the relative vector is
@@ -139,6 +150,14 @@ def clamp_bimanual_reach(left: Pose, right: Pose, shoulder_left, shoulder_right,
     """
     if not math.isfinite(radius_m) or radius_m <= 0:
         raise ValueError("reach radius must be finite and positive")
+    if wrist_offsets is not None:
+        offsets = np.asarray(wrist_offsets, dtype=float)
+        if offsets.shape != (2, 3) or not np.isfinite(offsets).all():
+            raise ValueError("wrist offsets must be two finite tool-frame 3-vectors")
+        # The arm's reach ends at the wrist. Shift each sphere into tool-position
+        # space at the requested orientation, retaining the EE pair constraint.
+        shoulder_left = np.asarray(shoulder_left) - _matrix(left.wxyz) @ offsets[0]
+        shoulder_right = np.asarray(shoulder_right) - _matrix(right.wxyz) @ offsets[1]
     if not preserve_relative:
         left, left_hit = clamp_reach(left, shoulder_left, radius_m)
         right, right_hit = clamp_reach(right, shoulder_right, radius_m)

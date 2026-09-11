@@ -3,8 +3,8 @@
 Run inside the cuRobo venv (GPU required):
     python tools/build_curobo_model.py --output src/igris_ik/data/curobo/igris_c_rcv_hand_pelvis.yml
 
-The default sphere density is the highest one that keeps the model inside the 250-sphere
-budget (0.08 gives ~210 spheres, 0.10 already reaches 251).
+Unchanged links use density 0.08. The torso and upper arms receive a conservative CAD
+cover afterward; the packaged model has 1005 spheres, within the 1100-sphere budget.
 
 ``--dense-links a,b,c`` refits just those links and splices them into the existing ``--output``
 yaml, leaving every other link and the collision matrix untouched (the MorphIt fit is not seeded,
@@ -30,13 +30,15 @@ from igris_ik.constants import URDF_JOINT_NAMES
 
 PACKAGE_DATA = Path(__file__).resolve().parents[1] / "src" / "igris_ik" / "data"
 URDF = PACKAGE_DATA / "igris_c_description" / "urdf" / "igris_c_rcv_hand_pelvis.urdf"
-TOOL_FRAMES = ["l_wrist_connector", "r_wrist_connector", "head", "torso"]
+from igris_ik.assets import HAND_TOOL_FRAMES
+
+TOOL_FRAMES = [*HAND_TOOL_FRAMES, "head", "torso"]
 LEG_JOINTS = [name for name in URDF_JOINT_NAMES if name.split("_", 1)[1].startswith(("hip", "knee", "ankle"))]
 HAND_SPHERE_COUNT = 6
 HAND_SPHERE_MAX_RADIUS = 0.035
 SELF_COLLISION_BUFFER = 0.005
 SPHERE_DENSITY = 0.08
-SPHERE_BUDGET = 250
+SPHERE_BUDGET = 1100
 DENSE_DENSITY = 0.1
 DENSE_PROTRUSION_WEIGHT = 500.0  # MorphIt default is 10.0, which lets the big links bulge 2-3 cm
 HAND_JOINT_EFFORT = 10.0
@@ -176,6 +178,9 @@ def main() -> None:
                     {"center": [float(v) for v in s["center"]], "radius": float(s["radius"])}
                     for s in fitted
                 ]
+        if set(dense) & {"torso", "l_upper_arm", "r_upper_arm"}:
+            from refit_upper_body_collision import refit_upper_body
+            refit_upper_body(doc["kinematics"])
         _write(doc, args.output)
         return
 
@@ -207,17 +212,10 @@ def main() -> None:
     k["tool_frames"] = TOOL_FRAMES
     k["urdf_path"] = "igris_c_description/urdf/igris_c_rcv_hand_pelvis.urdf"
     k["asset_root_path"] = "."
-    # Pairs the builder cannot rule out. The hand_root spheres are added after its matrix, so
-    # the forearm/wrist links next to them have to be ignored by hand. The torso/pelvis pairs
-    # are a workaround: at sphere_density 0.08 the bracket links fit degenerate ~2 mm spheres
-    # that overlap their parent body in every pose, so every solve would report a collision.
-    # Blast radius: arm-into-torso contact is then only detected from the forearm/wrist/hand
-    # spheres onward -- a shoulder bracket or upper arm pressed into the torso is invisible to
-    # the self-collision check (the hip pairs are inert, the legs being frozen by lock_joints).
-    # Follow-up: refit the bracket and arm links at a higher density with a fixed seed and drop
-    # the torso/pelvis entries here.
+    # Mechanism-adjacent pairs share attachment geometry. The moving upper-arm shaft
+    # is covered below and checked against the torso, unlike the shoulder bracket.
     always_touching = {
-        "torso": ["l_shoulder_bracket", "l_upper_arm", "r_shoulder_bracket", "r_upper_arm"],
+        "torso": ["l_shoulder_bracket", "r_shoulder_bracket"],
         "pelvis": ["l_hip_bracket", "r_hip_bracket"],
     }
     for side in ("l", "r"):
@@ -228,6 +226,9 @@ def main() -> None:
         ignore.setdefault(link, [])
         ignore[link] += [other for other in others if other not in ignore[link]]
 
+    # Regeneration must not restore the old torso/upper-arm blind spot.
+    from refit_upper_body_collision import refit_upper_body
+    refit_upper_body(k)
     _write(doc, args.output)
 
 

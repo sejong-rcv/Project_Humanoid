@@ -327,6 +327,10 @@ class RobotMonitorTest(unittest.TestCase):
             hz=100.0,
             tau_s=0.05,
             base_tilt_rpy_deg=(0.0, 5.0, 0.0),   # walker leans the pelvis 5 deg nose-down
+            # Fixed bent hands collide with the thighs in the hanging neutral.
+            # Isolate gravity alignment using the collision-free teleop ready arms.
+            q0=np.array([-.5 if i in (15,22) else -1.7 if i in (18,25) else q
+                         for i,q in enumerate(self.ik.default_configuration().q_sdk)]),
         )
         robot.start()
         monitor = RobotMonitor(

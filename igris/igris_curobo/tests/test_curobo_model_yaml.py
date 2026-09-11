@@ -49,7 +49,7 @@ class CuroboModelYamlTest(unittest.TestCase):
     def test_tool_frames_and_base(self) -> None:
         k = _load()
         self.assertEqual(k["base_link"], "base_link")
-        self.assertEqual(k["tool_frames"], ["l_wrist_connector", "r_wrist_connector", "head", "torso"])
+        self.assertEqual(k["tool_frames"], ["end_effector_left", "end_effector_right", "head", "torso"])
 
     def test_collision_links_cover_body_and_hands(self) -> None:
         k = _load()

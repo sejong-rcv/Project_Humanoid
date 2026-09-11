@@ -36,7 +36,7 @@ class PatchedUrdfTest(unittest.TestCase):
             self.assertAlmostEqual(float(joints["l_elbow_pitch"].get("velocity")), 4.0)
             self.assertAlmostEqual(float(joints["waist_roll"].get("velocity")), 1.5)
             self.assertAlmostEqual(float(joints["neck_yaw"].get("velocity")), 3.0)
-            # untouched
+            # Single-axis arm ROM stays at the URDF range; vendor coupling is separate.
             self.assertAlmostEqual(float(joints["l_elbow_pitch"].get("lower")), -2.0943951, places=5)
 
 
@@ -50,7 +50,7 @@ class RobotDictTest(unittest.TestCase):
             self.assertTrue(Path(d["asset_root_path"], "igris_c_description", "package.xml").exists())
             self.assertNotIn("waist_yaw", d["lock_joints"])
             self.assertNotIn("neck_yaw", d["lock_joints"])
-            self.assertEqual(len(d["lock_joints"]), 12)   # legs only; finger joints are pruned by cuRobo (tool frames end at the wrist)
+            self.assertEqual(len(d["lock_joints"]), 12)   # legs only; finger joints are baked into fixed URDF transforms
             self.assertEqual(set(d["self_collision_buffer"].values()), {0.005})
             fixed = build_robot_dict(IKConfig(waist_mode="fixed", neck_mode="ik", third_keypoint="head"), urdf)["kinematics"]
             self.assertEqual(len(fixed["lock_joints"]), 15)
@@ -65,7 +65,8 @@ class RobotDictTest(unittest.TestCase):
 class RobotModelTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls.model = RobotModel(IKConfig(neck_mode="ik", third_keypoint="head"))
+        cls.model = RobotModel(IKConfig(neck_mode="ik", third_keypoint="head"),
+                               tool_frames=["l_wrist_connector", "r_wrist_connector", "head", "torso"])
 
     def test_active_joints_are_upper_body_19(self) -> None:
         names = set(self.model.active_joint_names)
@@ -165,3 +166,40 @@ class SubsetModelTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_output_offsets_preserve_motor_coordinates_and_solver_graph():
+    from igris_ik import UpperBodyIK
+    ik = UpperBodyIK(IKConfig(rest_weight=5./64, local_num_iters=40, local_joint_limit_weight=100000.))
+    from igris_ik.configuration import RobotConfiguration
+    q_sdk = ik.default_configuration().q_sdk.copy()
+    q_sdk[15:29] = [-.65, .48, -.10, -1.84, .49, .11, .40,
+                     -.65, -.48, .09, -1.85, -.48, -.11, .41]
+    q = RobotConfiguration.from_sdk(q_sdk)
+    ik.warmup(q)
+    limits = ik.model.joint_limits()
+    offsets = .01 * np.sin(np.arange(31))
+    # Reference rigid FK at output angles, including the locked neck and legs.
+    output_q = q.q_sdk + offsets
+    ik.lock_to(output_q)
+    expected = ik.forward(output_q)
+    ik.lock_to(q, joint_offsets=offsets)
+    actual = ik.forward(q)
+    for name in ('left', 'right', 'head', 'torso'):
+        np.testing.assert_allclose(getattr(actual, name).position, getattr(expected, name).position, atol=2e-6)
+        assert abs(np.dot(getattr(actual, name).wxyz, getattr(expected, name).wxyz)) > .999999
+    for a, b in zip(limits, ik.model.joint_limits()):
+        np.testing.assert_array_equal(a, b)
+    assert ik.check_configuration(q, actual, update_warm_start=True).success
+    result = ik.solve(q, actual)
+    assert result.success, result.reasons
+    # Offset updates after captured solver warmup must reach every rollout.
+    ik.lock_to(q, joint_offsets=-offsets, preserve_warm_start=True)
+    target = ik.forward(q)
+    for solver in (ik._global, ik._local):
+        for rollout in solver.get_all_rollout_instances(include_optimizer_rollouts=True):
+            torch.testing.assert_close(rollout.transition_model.robot_model.config.kinematics_config.joint_offset_map, ik.model._kinematics.config.kinematics_config.joint_offset_map)
+    assert ik.check_configuration(q, target, update_warm_start=True).success
+    result = ik.solve(q, target)
+    assert result.success, result.reasons
+    assert np.max(np.abs(result.q_sdk - q.q_sdk)) < .02

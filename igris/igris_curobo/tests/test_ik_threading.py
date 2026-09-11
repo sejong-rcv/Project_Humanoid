@@ -4,6 +4,7 @@ from __future__ import annotations
 import threading
 import time
 import unittest
+from types import SimpleNamespace
 
 import numpy as np
 
@@ -23,7 +24,7 @@ class _SlowModel:
         self.events.append("enter")
         time.sleep(0.01)
         self.events.append("exit")
-        return {name: _POSE for name in ("l_wrist_connector", "r_wrist_connector", "head", "torso")}
+        return {name: _POSE for name in ("end_effector_left", "end_effector_right", "head", "torso")}
 
 
 class _PassThroughJointMap:
@@ -32,6 +33,19 @@ class _PassThroughJointMap:
 
 
 class ForwardIsSerialisedTest(unittest.TestCase):
+    def test_failed_global_warmup_still_compiles_local(self) -> None:
+        ik = object.__new__(UpperBodyIK)
+        ik._lock = threading.RLock()
+        ik.model = _SlowModel()
+        ik.model.device_cfg = SimpleNamespace(device="cpu")
+        ik.joint_map = _PassThroughJointMap()
+        calls = []
+        # A failed global solve leaves _prev_solution unset.
+        ik.solve = lambda *args: calls.append(ik._prev_solution is not None)
+        ik.warmup(load_default_pose())
+        self.assertEqual(calls, [False, True])
+        self.assertIsNone(ik._prev_solution)
+
     def test_two_threads_never_overlap_in_the_model(self) -> None:
         # The benchmark hands one solver to the tracker thread (forward) and to the IK worker
         # (solve); both walk cuRobo's preallocated FK buffers, so they must not interleave.

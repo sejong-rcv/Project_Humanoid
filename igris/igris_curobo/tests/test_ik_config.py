@@ -8,6 +8,7 @@ from igris_ik.ik_config import IKConfig
 class IKConfigTest(unittest.TestCase):
     def test_defaults(self) -> None:
         cfg = IKConfig()
+        self.assertFalse(cfg.torso_yaw_only)
         self.assertEqual(cfg.waist_mode, "ik")
         self.assertEqual(cfg.neck_mode, "fixed")
         self.assertEqual(cfg.third_keypoint, "torso")
@@ -59,6 +60,8 @@ class IKConfigTest(unittest.TestCase):
         self.assertEqual(cfg.null_space_weight["waist_pitch"], 0.4)
 
     def test_invalid_limits_rejected(self) -> None:
+        with self.assertRaises(ValueError):
+            IKConfig(third_keypoint="head", torso_yaw_only=True)
         with self.assertRaises(ValueError):
             IKConfig(waist_limits_deg={"waist_yaw": (10.0, -10.0), "waist_pitch": (-20.0, 10.0), "waist_roll": (-8.0, 8.0)})
         with self.assertRaises(ValueError):

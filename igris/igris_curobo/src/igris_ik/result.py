@@ -137,12 +137,18 @@ class SolveResult:
     collision_free: bool
     reasons: tuple[str, ...]
     diagnostics: IKDiagnostics | HandIKDiagnostics
+    constraints_satisfied: bool = True
+
+    @property
+    def feasible(self) -> bool:
+        """All hard constraints; distinct from pose convergence and collision alone."""
+        return self.collision_free and self.constraints_satisfied
 
     def __post_init__(self) -> None:
         if not isinstance(self.configuration, RobotConfiguration):
             raise ValueError("configuration must be a RobotConfiguration")
-        if type(self.success) is not bool or type(self.collision_free) is not bool:
-            raise ValueError("success and collision_free must be bool")
+        if any(type(v) is not bool for v in (self.success, self.collision_free, self.constraints_satisfied)):
+            raise ValueError("success, collision_free and constraints_satisfied must be bool")
         reasons = tuple(str(reason) for reason in self.reasons)
         if any(not reason for reason in reasons):
             raise ValueError("reasons must be non-empty strings")

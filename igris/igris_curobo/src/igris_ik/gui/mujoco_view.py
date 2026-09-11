@@ -2,7 +2,7 @@
 
 Additive next to the viser monitor and read-only -- kinematics alone (``mj_kinematics``, no
 physics, no actuators), the joints written straight from the robot state stream. Thin RGB
-triads are the measured wrist_connector (the IK tool frame), thick ones the VR hand targets.
+triads are the measured URDF end effector (the IK tool frame), thick ones the VR hand targets.
 
 The robot is drawn standing in the gravity-aligned frame ``G``: the base carries the pelvis
 tilt (the sim IMU sits on the torso, so the measured waist angle comes back out of it before
@@ -21,6 +21,7 @@ import mujoco
 import mujoco.viewer
 import numpy as np
 
+from igris_ik.assets import HAND_TOOL_FRAMES
 from igris_ik.geometry import Pose, conjugate_wxyz, multiply_wxyz
 from igris_ik.realtime.gravity import pelvis_wxyz_from_torso_imu
 from igris_ik.sim.mujoco_model import (
@@ -30,7 +31,7 @@ from igris_ik.sim.mujoco_model import (
 )
 
 SYNC_PERIOD_S = 1.0 / 30.0
-HAND_BODIES = ("l_wrist_connector", "r_wrist_connector")
+HAND_BODIES = HAND_TOOL_FRAMES
 FOOT_BODIES = ("l_foot_original", "r_foot_original")
 # the eight +-1 corners of a geom AABB, as rows
 _CORNER_SIGNS = np.asarray(list(itertools.product((-1.0, 1.0), repeat=3)))

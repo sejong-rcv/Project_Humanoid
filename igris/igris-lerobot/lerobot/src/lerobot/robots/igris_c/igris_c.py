@@ -69,12 +69,12 @@ def joint_names() -> list[str]:
     return names
 
 
-def _tactile_heatmap(arr: np.ndarray) -> np.ndarray:
+def _tactile_heatmap(arr: np.ndarray, colormap: int | None = None) -> np.ndarray:
     """(12,32) float [0,1] → TURBO 히트맵 RGB uint8, ×10 업스케일."""
     import cv2
 
     u8 = (np.clip(arr, 0.0, 1.0) * 255).astype(np.uint8)
-    bgr = cv2.applyColorMap(u8, cv2.COLORMAP_TURBO)
+    bgr = cv2.applyColorMap(u8, cv2.COLORMAP_TURBO if colormap is None else colormap)
     s = TACTILE_HEATMAP_SCALE
     bgr = cv2.resize(bgr, (arr.shape[1] * s, arr.shape[0] * s), interpolation=cv2.INTER_NEAREST)
     return bgr[:, :, ::-1].copy()  # BGR → RGB
@@ -140,21 +140,23 @@ class IgrisC(Robot):
     def connect(self, calibrate: bool = True) -> None:
         if self.name == "igris_c_upper" and self.config.allow_control:
             raise NotImplementedError("IGRIS command publishing is not implemented; use allow_control=False for recording.")
-        # 관측 수신 시작 (igris_io 는 /work 에 있는 우리 모듈)
-        from igris_io import IgrisReceiver
+        # UMI has no joint subscription; local-camera-only UMI needs no DDS at all.
+        if self._joint_indices or self.config.cam_channels or self.config.tactile_channels:
+            from igris_io import IgrisReceiver
 
-        self._rx = IgrisReceiver(
-            want_cameras=bool(self.config.cam_channels),
-            want_tactile=bool(self.config.tactile_channels),
-        )
-        self._rx.start()
+            self._rx = IgrisReceiver(
+                want_cameras=bool(self.config.cam_channels),
+                want_tactile=bool(self.config.tactile_channels),
+                want_lowstate=bool(self._joint_indices),
+            )
+            self._rx.start()
 
         # 관절만 오면 start() 는 끝난다. 하지만 observation_features 에 카메라/tactile 을
         # 선언했으므로, 첫 프레임이 오기 전에 관측을 주면 항목이 빠진다.
         # record 가 데이터셋을 쓸 때 깨지므로 여기서 채워질 때까지 기다린다.
         end = time.time() + 10
         while time.time() < end:
-            o = self._rx.get()
+            o = self._rx.get() if self._rx else {"images": {}, "tactile": {}}
             if all(c in o["images"] for c in self.config.cam_channels) and \
                all(c in o["tactile"] for c in self.config.tactile_channels):
                 break
@@ -194,7 +196,7 @@ class IgrisC(Robot):
 
     # ---- 관측 -----------------------------------------------------------
     def get_observation(self) -> dict:
-        obs = self._rx.get()
+        obs = self._rx.get() if self._rx else {}
         out: dict = {}
 
         jp = obs.get("joint_pos")   # PJS 관절 위치 (검증 기준 좌표계)

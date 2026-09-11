@@ -1,0 +1,49 @@
+# Tactile roles measured on 2026-09-10: pressed board at USB location 1-1.1 is left.
+# Both FTDI adapters report serial A50285BI and chip ID 7f9ccfdd; keep hub sockets fixed.
+# by-path survives ttyUSB numbering changes but cannot follow a swap of hub sockets.
+# Hub moved from upstream USB 1 to 7; keep the same downstream sockets for left/right.
+# Camera roles are provisional: video0 at hub 7.3=left, video2 at hub 7.4=right.
+robot:
+  type: igris_c_umi
+  record_timing: true
+  tactile:
+    tactile_left:
+      port: /dev/serial/by-path/pci-0000:00:14.0-usb-0:7.1:1.0-port0
+    tactile_right:
+      port: /dev/serial/by-path/pci-0000:00:14.0-usb-0:7.2:1.0-port0
+  cameras:
+    head_cam:
+      type: gopro
+      ip_address: 172.28.170.51
+      width: 640
+      height: 480
+      fps: 30
+    left_cam:
+      type: opencv
+      index_or_path: /dev/v4l/by-path/pci-0000:00:14.0-usb-0:7.3:1.0-video-index0
+      width: 640
+      height: 480
+      fps: 30
+      fourcc: MJPG
+    right_cam:
+      type: opencv
+      index_or_path: /dev/v4l/by-path/pci-0000:00:14.0-usb-0:7.4:1.0-video-index0
+      width: 640
+      height: 480
+      fps: 30
+      fourcc: MJPG
+teleop:
+  type: vive
+  endpoint: tcp://223.195.39.197:5555
+dataset:
+  repo_id: local/umi_local
+  single_task: UMI demonstration with local cameras and tactile
+  fps: 30
+  num_episodes: 5
+  episode_time_s: 30
+  reset_time_s: 10
+  push_to_hub: false
+  rgb_encoder:
+    vcodec: h264
+display_data: false
+play_sounds: false

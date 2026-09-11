@@ -23,6 +23,7 @@ with the measured pelvis tilt -- see :mod:`igris_ik.realtime.gravity`. ``gravity
 from __future__ import annotations
 
 import csv
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 import threading
@@ -30,7 +31,7 @@ import time
 
 import numpy as np
 
-from igris_ik.assets import load_visual_urdf, urdf_configuration, validate_urdf
+from igris_ik.assets import load_visual_urdf, urdf_configuration
 from igris_ik.configuration import RobotConfiguration
 from igris_ik.constants import (
     ARM_SDK_INDICES,
@@ -60,6 +61,7 @@ from igris_ik.realtime.robot_control import (
 )
 from igris_ik.realtime.robot_io import JOINT_COUNT, RobotCommandPublisher, RobotStateSubscriber
 from igris_ik.result import SolveResult
+from igris_ik.vendor_limits import coupled_halfspaces
 
 try:   # optional (``sim`` extra): without it the robot hangs at the fixed pelvis height
     import mujoco
@@ -125,17 +127,6 @@ def csv_row(
     )
 
 
-def _sdk_joint_limits() -> tuple[np.ndarray, np.ndarray]:
-    """31-axis URDF limits in SDK order -- the whole-body clamp ``ArmController`` asks for.
-
-    The IK model only knows its active joints, and the controller clamps all 31 (the held
-    legs included), so the URDF is the simplest source that covers the full command vector.
-    """
-    limits = validate_urdf().joint_limits
-    bounds = np.asarray([limits[name] for name in URDF_JOINT_NAMES], dtype=np.float64)
-    return bounds[:, 0].copy(), bounds[:, 1].copy()
-
-
 class RobotMonitor:
     """Overlay the measured pose and the IK ghost, and command the 14 arm axes.
 
@@ -190,7 +181,8 @@ class RobotMonitor:
         self.csv_path: Path | None = None
         self.port = _port(port)
         self.url = f"http://localhost:{self.port}"
-        self.controller = ArmController(control, *_sdk_joint_limits())
+        self.controller = ArmController(control, *ik.model.full_joint_limits(),
+                                       joint_halfspaces=coupled_halfspaces(list(URDF_JOINT_NAMES)))
         self.subscriber = RobotStateSubscriber(state_endpoint, recv_timeout_ms=20)
         self.publisher = RobotCommandPublisher(cmd_endpoint)
 
@@ -296,7 +288,7 @@ class RobotMonitor:
         self.slew = gui.add_slider("slew_rad_s", 0.1, 3.0, 0.05, initial_slew)
         self._gain_sliders = {}
         for group, (kp, kd) in self._gains.items():
-            kp_max, kd_max = ARM_GAIN_MAX[group]
+            kp_max, kd_max = np.maximum(ARM_GAIN_MAX[group], (kp, kd))
             self._gain_sliders[group] = (
                 gui.add_slider(f"{group} kp", 0.0, kp_max, kp_max / 200.0, kp),
                 gui.add_slider(f"{group} kd", 0.0, kd_max, kd_max / 200.0, kd),
@@ -407,6 +399,8 @@ class RobotMonitor:
         *,
         head: Pose | None = None,
         elbow_targets=None,
+        reject_invalid: bool = False,
+        cartesian_step: bool = False,
     ) -> SolveResult:
         """Move the transform controls (``None`` keeps one where it is) and re-solve.
 
@@ -424,7 +418,32 @@ class RobotMonitor:
             if not isinstance(pose, Pose):
                 raise ValueError("targets must be Pose values or None")
             control.position, control.wxyz = pose.position, pose.wxyz
+        if reject_invalid:
+            if self._joint_target_mode:
+                raise RuntimeError("candidate targets cannot replace joint-target control")
+            return self._solve(elbow_targets=elbow_targets, reject_invalid=True, cartesian_step=cartesian_step)
         return self._solve_guarded(elbow_targets=elbow_targets)
+
+    def begin_cartesian(self, held: RobotConfiguration) -> SolveResult:
+        """Start from the already-held command, retaining contact preload across clutch."""
+        target = self.ik.forward(held)
+        result = self.ik.check_configuration(held, target, update_warm_start=True)
+        if result.success:
+            self._apply_targets(target)
+            self._cache_ik(result)
+        return result
+
+    def check_cartesian_hold(self) -> SolveResult:
+        """Revalidate the cached waypoint against the current locked balance posture."""
+        with self._lock:
+            q = self._ik_configuration.q_sdk.copy()
+        held_waist = q[WAIST_SDK_INDICES].copy()
+        current = self._seed().q_sdk
+        active = self.ik.joint_map.sdk_to_active(q)
+        q = self.ik.joint_map.active_to_sdk(active, current)
+        if self.control.command_waist:
+            q[WAIST_SDK_INDICES] = held_waist
+        return self.ik.check_configuration(q, self.ik.forward(q))
 
     def set_arm_joint_targets(self, q_arm) -> None:
         """Drive the 14 arm axes from joint values instead of the IK, or ``None`` to stop.
@@ -532,6 +551,12 @@ class RobotMonitor:
         with self._lock:
             return self._snapshot_locked()
 
+    def visual_feedback_state(self):
+        """Copy command/IK state for a read-only renderer; no IK under the control lock."""
+        with self._lock:
+            return (self.subscriber.last_state, self._ik_configuration.q_sdk.copy(),
+                    self.controller.q_cmd.copy(), self._snapshot_locked())
+
     def close(self) -> None:
         """Stop the threads and release the sockets; the controller is left as it is.
 
@@ -620,13 +645,42 @@ class RobotMonitor:
         return self._imu_quat() if self.gravity_align else None
 
     def _on_branch(self, result: SolveResult, seed: RobotConfiguration) -> bool:
-        """Is a global solution still the arm branch the robot is measured on?"""
+        """Stay on the accepted target branch during contact preload."""
         if self.branch_guard_rad is None:
             return True
+        # Contact intentionally separates q_target from q_measured. Compare recovery
+        # with the preceding target while following; arming still uses measurement.
+        # The independent controller tracking-error gate continues to bound preload.
+        with self._lock:
+            reference = self._ik_configuration if self.controller.mode == "FOLLOWING" and self._ik_ok else seed
         indices = UPPER_BODY_SDK_INDICES if self.control.command_waist else ARM_SDK_INDICES
-        return float(np.abs(result.q_sdk[indices] - seed.q_sdk[indices]).max()) <= self.branch_guard_rad
+        return float(np.abs(result.q_sdk[indices] - reference.q_sdk[indices]).max()) <= self.branch_guard_rad
 
-    def _solve(self, *, elbow_targets=None) -> SolveResult:
+    def _continue_recovery(self, result, seed, targets):
+        """Connect a valid global solution with checked, branch-limited waypoints."""
+        if self.controller.mode != "FOLLOWING" or not result.success or self.branch_guard_rad is None:
+            return None
+        with self._lock:
+            reference = self._ik_configuration if self._ik_ok else seed
+        indices = UPPER_BODY_SDK_INDICES if self.control.command_waist else ARM_SDK_INDICES
+        delta = result.q_sdk[indices] - reference.q_sdk[indices]
+        distance = float(np.max(np.abs(delta)))
+        if distance <= self.branch_guard_rad:
+            return None
+        delta *= .9 * self.branch_guard_rad / distance
+        # ponytail: sampled static corridor (<=0.02 rad); continuous swept-volume checking
+        # would be needed for a collision guarantee between samples or against moving obstacles.
+        samples = max(1, int(np.ceil(np.max(np.abs(delta)) / .02)))
+        q = result.q_sdk.copy()
+        for alpha in np.linspace(0., 1., samples + 1):
+            q[indices] = reference.q_sdk[indices] + alpha * delta
+            if not self.ik.check_configuration(q, targets).feasible:
+                return None
+        # Only the endpoint is commanded; it must also meet the original pose gates.
+        checked = self.ik.check_configuration(q, targets, update_warm_start=True)
+        return checked if checked.success else None
+
+    def _solve(self, *, elbow_targets=None, reject_invalid=False, cartesian_step=False) -> SolveResult:
         """Solve for the current control poses and cache the result for the control thread."""
         third = Pose(self.third.position, self.third.wxyz)
         head_target = third if self._third_keypoint == "head" else None
@@ -651,27 +705,52 @@ class RobotMonitor:
                 from igris_ik.realtime.gravity import tilt_rotation
                 elbow_targets = elbow_targets @ tilt_rotation(q_imu).T
             solve_options["elbow_targets"] = elbow_targets
+        previous_warm = self.ik.warm_start()
         result = self.ik.solve(seed, targets, **solve_options)
-        if not result.success and self.resolve_on_failure:
-            # A warm-started local solve absorbs a drag, not a jump: one step from a target
-            # moved several cm away lands short and flags self-collision, which would trip
-            # the arms to hold. Pay ~12 ms for the global solver rather than command a
-            # half-converged pose -- but only keep what it returns when it stays on this arm
-            # branch; the warm start goes back on when it does not.
-            warm = self.ik.warm_start()
+        on_branch = self.controller.mode != "FOLLOWING" or self._on_branch(result, seed)
+        if (not result.success or not on_branch) and self.resolve_on_failure and not cartesian_step:
+            # Retry globally while preserving target continuity. A distant valid solution
+            # may supply a checked intermediate pose; failed recovery restores the warm start.
+            warm = self.ik.warm_start() if on_branch else previous_warm
             self.ik.reset()
             global_result = self.ik.solve(seed, targets, **solve_options)
             if self._on_branch(global_result, seed):
                 result = global_result
             else:
-                self.branch_guard_rejections += 1
-                self.ik.restore_warm_start(warm)
+                continuation = self._continue_recovery(global_result, seed, targets)
+                if continuation is not None:
+                    result = continuation
+                else:
+                    self.branch_guard_rejections += 1
+                    self.ik.restore_warm_start(warm)
+        if self.controller.mode == "FOLLOWING" and not self._on_branch(result, seed):
+            self.branch_guard_rejections += 1
+            self.ik.restore_warm_start(previous_warm)
+            # Never publish a discontinuous local, reset, or recovery solution.
+            # Keep the last command and require a fresh clutch after this refusal.
+            if not reject_invalid:
+                self.stop("ik_branch_jump")
+            return replace(result, success=False, reasons=(*result.reasons, "ik_branch_jump"))
+        if cartesian_step and result.success:
+            with self._lock:
+                previous = self._ik_configuration if self.controller.mode == "FOLLOWING" and self._ik_ok else seed
+            motion = self.ik.check_motion(previous, result.configuration, targets)
+            result = replace(motion, diagnostics=result.diagnostics)
         relative_error = 0.0
         if self.control.ik_relative_gate_m is not None:
             actual = self.ik.forward(result.configuration)
             relative_error = float(np.linalg.norm(
                 (np.asarray(actual.left.position) - actual.right.position) -
                 (np.asarray(targets.left.position) - targets.right.position)))
+        if reject_invalid and (not result.success or
+                result.diagnostics.max_hand_position_error_m > self.control.ik_residual_gate_m or
+                (self.control.ik_orientation_gate_rad is not None and
+                 result.diagnostics.max_hand_orientation_error_rad > self.control.ik_orientation_gate_rad) or
+                (self.control.ik_relative_gate_m is not None and relative_error > self.control.ik_relative_gate_m)):
+            # Candidate generation may back off, but an invalid q never reaches the
+            # independently running command thread, even for one tick.
+            self.ik.restore_warm_start(previous_warm)
+            return replace(result, success=False, reasons=result.reasons or ("relative_pose_residual",))
         if self._third_keypoint == "torso":
             # The torso position is never a goal, so the gizmo is put back on the solved
             # torso origin instead of being left wherever a drag pulled it -- in G, like the gizmo.
@@ -679,15 +758,18 @@ class RobotMonitor:
             if q_imu is not None:
                 solved = targets_pelvis_to_gravity(solved, q_imu)
             self.third.position = solved.torso.position
+        self._cache_ik(result, relative_error)
+        return result
+
+    def _cache_ik(self, result, relative_error=0.):
         with self._lock:
             self._ik_arm_q = result.q_sdk[ARM_SDK_INDICES].copy()
             self._ik_waist_q = result.q_sdk[WAIST_SDK_INDICES].copy()
-            self._ik_ok = result.collision_free
+            self._ik_ok = result.feasible
             self._ik_error_m = result.diagnostics.max_hand_position_error_m
             self._ik_orientation_error_rad = result.diagnostics.max_hand_orientation_error_rad
             self._ik_relative_error_m = relative_error
             self._ik_configuration = result.configuration
-        return result
 
     def _control_loop(self) -> None:
         period_s = 1.0 / self.control.cmd_hz

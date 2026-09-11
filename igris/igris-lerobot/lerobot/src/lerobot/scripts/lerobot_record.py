@@ -154,6 +154,7 @@ from lerobot.teleoperators import (  # noqa: F401
     unitree_g1,
 )
 from lerobot.teleoperators.keyboard import KeyboardTeleop
+from lerobot.teleoperators.vive import ViveTeleop
 from lerobot.utils.constants import ACTION, OBS_STR
 from lerobot.utils.cycle_timer import CycleTimer
 from lerobot.utils.feature_utils import build_dataset_frame, combine_feature_dicts
@@ -191,8 +192,19 @@ class RecordConfig:
     play_sounds: bool = True
     # Resume recording on an existing dataset.
     resume: bool = False
+    # Warn only below this loop work rate; recording still targets dataset.fps.
+    # None uses dataset.fps. Other warnings/errors are unaffected.
+    warning_fps: float | None = None
 
     def __post_init__(self):
+        if self.robot.type == "igris_c_umi" and not self.robot.record_vive:
+            if self.teleop is not None:
+                raise ValueError("record_vive=false records sensors without a teleoperator; remove --teleop")
+            return
+        if self.robot.type == "igris_c_umi" or (self.teleop is not None and self.teleop.type == "vive"):
+            if self.robot.type != "igris_c_umi" or self.teleop is None or self.teleop.type != "vive":
+                raise ValueError("UMI recording requires --robot.type=igris_c_umi --teleop.type=vive")
+            return
         if self.robot.type == "camera_only":
             if self.teleop is not None:
                 raise ValueError("camera_only records observations without a teleoperator")
@@ -309,6 +321,12 @@ def record_loop(
         with timer.section("observe"):
             # Get robot observation
             obs = robot.get_observation()
+            vive_action = None
+            if robot.name == "igris_c_umi" and robot.config.record_vive:
+                if not isinstance(teleop, ViveTeleop):
+                    raise ValueError("igris_c_umi requires the Vive teleoperator")
+                vive_action = teleop.get_action()
+                obs.update(teleop.observation_from_action(vive_action))
 
         with timer.section("process_obs"):
             # Applies a pipeline to the raw robot observation, default is IdentityProcessor
@@ -320,7 +338,7 @@ def record_loop(
         with timer.section("teleop"):
             # Get action from teleop
             if isinstance(teleop, Teleoperator):
-                act = teleop.get_action()
+                act = vive_action if vive_action is not None else teleop.get_action()
                 if robot.name == "unitree_g1":
                     teleop.send_feedback(obs)
 
@@ -338,7 +356,7 @@ def record_loop(
                 act_processed_teleop = teleop_action_processor((act, obs))
                 action_values = act_processed_teleop
                 robot_action_to_send = robot_action_processor((act_processed_teleop, obs))
-            elif robot.name == "camera_only":
+            elif robot.name == "camera_only" or (robot.name == "igris_c_umi" and not robot.config.record_vive):
                 action_values = {}
                 robot_action_to_send = {}
             else:
@@ -444,7 +462,7 @@ def record(
     # than one episode's slice of it.  The reset phases below deliberately run on their
     # own private timers: they write no frames, so folding their ticks in would dilute
     # every number that answers "did I record at `fps`?".
-    timer = CycleTimer(cfg.dataset.fps)
+    timer = CycleTimer(cfg.dataset.fps, warning_fps=cfg.warning_fps)
 
     try:
         if cfg.resume:
@@ -544,6 +562,7 @@ def record(
                         single_task=cfg.dataset.single_task,
                         display_data=cfg.display_data,
                         display_mode=cfg.display_mode,
+                        timer=CycleTimer(cfg.dataset.fps, records_data=False, warning_fps=cfg.warning_fps),
                     )
 
                 if events["rerecord_episode"]:

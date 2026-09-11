@@ -567,6 +567,10 @@ class OpenCVCamera(Camera):
             RuntimeError: If an unexpected error occurs.
         """
 
+        return self.async_read_with_timestamp(timeout_ms)[0]
+
+    def async_read_with_timestamp(self, timeout_ms: float = 200) -> tuple[NDArray[Any], float]:
+        """Return one atomic frame/timestamp pair; time is host RGB readiness, not exposure."""
         if self.thread is None or not self.thread.is_alive():
             raise RuntimeError(f"{self} read thread is not running.")
 
@@ -578,12 +582,13 @@ class OpenCVCamera(Camera):
 
         with self.frame_lock:
             frame = self.latest_frame
+            timestamp = self.latest_timestamp
             self.new_frame_event.clear()
 
-        if frame is None:
+        if frame is None or timestamp is None:
             raise RuntimeError(f"Internal error: Event set but no frame available for {self}.")
 
-        return frame
+        return frame, timestamp
 
     @check_if_not_connected
     def read_latest(self, max_age_ms: int = 500) -> NDArray[Any]:

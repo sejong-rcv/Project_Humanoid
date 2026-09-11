@@ -83,6 +83,10 @@ def make_robot_from_config(config: RobotConfig) -> Robot:
 
         return BiRebotB601Follower(config)
     # [wjson] Igris 코드 추가 — IGRIS-C (31 DOF 휴머노이드, DDS 통신)
+    elif config.type == "igris_c_umi":
+        from .igris_c import IgrisCUmi
+
+        return IgrisCUmi(config)
     elif config.type in ("igris_c", "igris_c_upper"):
         from .igris_c import IgrisC
 

@@ -11,7 +11,7 @@ import xml.etree.ElementTree as ET
 import mujoco
 import numpy as np
 
-from igris_ik.assets import HAND_JOINT_NAMES, PACKAGE_PREFIX, description_root
+from igris_ik.assets import PACKAGE_PREFIX, description_root, freeze_hand_joints
 from igris_ik.constants import URDF_JOINT_NAMES
 from igris_ik.geometry import Pose
 
@@ -52,12 +52,7 @@ def _fixed_hand_urdf(package_root: Path, output: Path) -> None:
                 "filename",
                 str((package_root / filename.removeprefix(PACKAGE_PREFIX)).resolve()),
             )
-    for joint in robot.findall("joint"):
-        if joint.attrib.get("name") in HAND_JOINT_NAMES:
-            joint.set("type", "fixed")
-            limit = joint.find("limit")
-            if limit is not None:
-                joint.remove(limit)
+    freeze_hand_joints(robot)
     extension = ET.SubElement(robot, "mujoco")
     ET.SubElement(
         extension, "compiler", {"discardvisual": "false", "fusestatic": "false"}

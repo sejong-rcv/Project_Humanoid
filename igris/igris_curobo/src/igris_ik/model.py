@@ -13,9 +13,10 @@ import xml.etree.ElementTree as ET
 import numpy as np
 import yaml
 
-from igris_ik.assets import load_default_pose
+from igris_ik.assets import load_default_pose, freeze_hand_joints
 from igris_ik.constants import URDF_JOINT_NAMES
 from igris_ik.ik_config import WAIST_JOINTS, IKConfig
+from igris_ik.vendor_limits import add_coupled_limits
 
 ARM_JOINT_PREFIXES = ("l_shoulder", "l_elbow", "l_wrist", "r_shoulder", "r_elbow", "r_wrist")
 NECK_JOINTS = ("neck_yaw", "neck_pitch")
@@ -44,8 +45,9 @@ def _joint_group(name: str) -> str | None:
 
 
 def write_patched_urdf(config: IKConfig, out_path: Path) -> Path:
-    """Copy the packaged URDF with waist limits and upper-body velocity limits from config."""
+    """Copy URDF joint bounds, intersecting the configured waist operating range."""
     tree = ET.parse(source_urdf())
+    freeze_hand_joints(tree.getroot())
     for joint in tree.getroot().findall("joint"):
         name = joint.get("name")
         limit = joint.find("limit")
@@ -53,8 +55,12 @@ def write_patched_urdf(config: IKConfig, out_path: Path) -> Path:
             continue
         if name in config.waist_limits_deg:
             lower, upper = config.waist_limits_deg[name]
-            limit.set("lower", repr(math.radians(lower)))
-            limit.set("upper", repr(math.radians(upper)))
+            lower = max(math.radians(lower), float(limit.get('lower')))
+            upper = min(math.radians(upper), float(limit.get('upper')))
+            if lower >= upper:
+                raise ValueError(f'{name}: configured and URDF joint limits do not overlap')
+            limit.set('lower', repr(lower))
+            limit.set('upper', repr(upper))
         group = _joint_group(name)
         if group is not None:
             limit.set("velocity", repr(float(config.velocity_limit_rad_s[group])))
@@ -160,9 +166,14 @@ class RobotModel:
         self.tool_frames: tuple[str, ...] = tuple(self._kinematics.tool_frames)
         self.locked_joint_values: dict[str, float] = dict(self.robot_dict["kinematics"]["lock_joints"])
         self._lock_origins = {}
+        self._joint_offsets = np.zeros(len(URDF_JOINT_NAMES))
+        self._active_offset_links = {}
+        self._base_joint_offset_map = self._kinematics.config.kinematics_config.joint_offset_map.clone()
         from scipy.spatial.transform import Rotation
         for joint in ET.parse(self.urdf_path).getroot().findall("joint"):
             name = joint.get("name")
+            if name in self.active_joint_names:
+                self._active_offset_links[name] = self._kinematics.config.kinematics_config.link_name_to_idx_map[joint.find("child").get("link")]
             if name not in self.locked_joint_values:
                 continue
             if joint.get("type") not in ("revolute", "continuous") or joint.find("mimic") is not None:
@@ -178,7 +189,7 @@ class RobotModel:
         self._upper = limits.position[1].detach().cpu().numpy().astype(np.float64)
         self._full_kinematics = None
 
-    def relock(self, values: Mapping[str, float], *, solvers=()):
+    def relock(self, values: Mapping[str, float], *, solvers=(), joint_offsets=None):
         """Move locked joints to new values and return the fresh ``KinematicsParams``.
 
         Update the locked joints' parent-to-child transforms from the cached URDF origins.
@@ -194,12 +205,21 @@ class RobotModel:
                 raise ValueError(f"{name} is not a locked joint")
             if not math.isfinite(float(values[name])):
                 raise ValueError(f"{name} must be finite")
+        if joint_offsets is not None:
+            offsets = np.asarray(joint_offsets, dtype=np.float64)
+            if offsets.shape != (len(URDF_JOINT_NAMES),) or not np.isfinite(offsets).all():
+                raise ValueError("joint_offsets must contain 31 finite angles in SDK order")
+            self._joint_offsets = offsets.copy()
         new = self._kinematics.config.kinematics_config.clone()
+        offset_map = self._base_joint_offset_map.clone()
+        for name, index in self._active_offset_links.items():
+            offset_map[2*index+1] += offset_map[2*index] * self._joint_offsets[URDF_JOINT_NAMES.index(name)]
+        new.joint_offset_map.copy_(offset_map)
         for name, value in values.items():
             lock[name] = float(value)
             child, origin, axis = self._lock_origins[name]
             transform = origin.copy()
-            transform[:3, :3] = origin[:3, :3] @ Rotation.from_rotvec(axis * value).as_matrix()
+            transform[:3, :3] = origin[:3, :3] @ Rotation.from_rotvec(axis * (value + self._joint_offsets[URDF_JOINT_NAMES.index(name)])).as_matrix()
             index = new.link_name_to_idx_map[child]
             new.fixed_transforms[index].copy_(torch.as_tensor(transform[:3], device=new.fixed_transforms.device, dtype=new.fixed_transforms.dtype))
         jointstate = new.lock_jointstate
@@ -259,7 +279,7 @@ class RobotModel:
     def forward_full(self, q_sdk: Sequence[float]) -> dict[str, tuple[np.ndarray, np.ndarray]]:
         """FK of the tool frames from the full 31-axis SDK pose, independent of the lock values."""
         kinematics = self._all_joints_kinematics()
-        return self._tool_poses(kinematics, np.asarray(q_sdk)[self._full_order])
+        return self._tool_poses(kinematics, (np.asarray(q_sdk) + self._joint_offsets)[self._full_order])
 
     def full_joint_limits(self) -> tuple[np.ndarray, np.ndarray]:
         """Position limits of all 31 body joints in SDK order (waist from the patched URDF)."""
@@ -301,4 +321,6 @@ class RobotModel:
         # so they must be set on cfg before construction.
         cfg.use_lm_seed = use_lm_seed
         cfg.exit_early = exit_early
-        return InverseKinematics(cfg)
+        solver = InverseKinematics(cfg)
+        add_coupled_limits(solver)
+        return solver

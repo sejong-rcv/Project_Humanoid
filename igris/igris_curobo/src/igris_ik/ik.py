@@ -10,7 +10,7 @@ from typing import Sequence
 import numpy as np
 import yaml
 
-from igris_ik.assets import load_default_pose
+from igris_ik.assets import HAND_TOOL_FRAMES, WRIST_FRAMES, load_default_pose
 from igris_ik.configuration import RobotConfiguration
 from igris_ik.geometry import Pose, UpperBodyTargets, conjugate_wxyz, multiply_wxyz
 from igris_ik.ik_config import IKConfig
@@ -31,6 +31,14 @@ def _configuration(value: RobotConfiguration | Sequence[float]) -> RobotConfigur
 def _orientation_error(actual: np.ndarray, target: np.ndarray) -> float:
     dot = float(np.clip(abs(np.dot(actual, target)), -1.0, 1.0))
     return 2.0 * math.acos(dot)
+
+
+def _yaw_error(actual: np.ndarray, target: np.ndarray) -> float:
+    """Heading error in the pelvis frame, independent of torso lean."""
+    def yaw(q):
+        w, x, y, z = q
+        return math.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z))
+    return abs((yaw(actual) - yaw(target) + math.pi) % (2 * math.pi) - math.pi)
 
 
 def _yaw_pitch_error(actual_wxyz: np.ndarray, target_wxyz: np.ndarray) -> float:
@@ -77,6 +85,21 @@ def _cspace_costs(solver) -> list:
             "(RolloutRobot.get_cost_component_by_name): cannot apply the rest posture"
         )
     return costs
+
+
+def _set_collision_cost_margin(solver, margin: float) -> None:
+    """Steer away before the hard self-collision boundary; never inflate metrics geometry."""
+    from copy import copy
+    from dataclasses import replace
+
+    for rollout in solver.core.optimizer_rollouts:
+        for cost in rollout.get_cost_component_by_name("self_collision"):
+            # Rollouts share kinematics/padding. Detach both config and tensor so the
+            # metrics gate retains the physical buffer, including after a balance relock.
+            cost.config = copy(cost.config)
+            kinematics = cost.config.self_collision_kin_config
+            cost.config.self_collision_kin_config = replace(
+                kinematics, sphere_padding=kinematics.sphere_padding + margin / 2.)
 
 
 def _enable_rest_cost(solver, dof_weights: Sequence[float]) -> None:
@@ -181,18 +204,19 @@ class UpperBodyIK:
         if iters is not None and (iters <= 0 or iters % 20 != 0):
             raise ValueError("local_num_iters must be a positive multiple of 20")
         self.config = config
-        extra_frames = ["l_upper_arm", "l_elbow_bracket", "r_upper_arm", "r_elbow_bracket"]
-        frames = ["l_wrist_connector", "r_wrist_connector", "head", "torso"]
-        self.model = RobotModel(config, tool_frames=frames + extra_frames if config.elbow_position_weight else None)
-        self._elbow_active = False
+        extra_frames = ["l_upper_arm", "l_elbow_bracket", "r_upper_arm", "r_elbow_bracket", *WRIST_FRAMES]
+        frames = [*HAND_TOOL_FRAMES, "head", "torso"]
+        self._elbow_frames = bool(config.elbow_position_weight or config.elbow_out_weight)
+        self.model = RobotModel(config, tool_frames=frames + extra_frames if self._elbow_frames else None)
+        self._elbow_active = 0.
         self.joint_map = ActiveJointMap.from_names(self.model.active_joint_names)
         criteria = {
-            "l_wrist_connector": ToolPoseCriteria(terminal_pose_axes_weight_factor=list(config.hand_axes_weight)),
-            "r_wrist_connector": ToolPoseCriteria(terminal_pose_axes_weight_factor=list(config.hand_axes_weight)),
+            HAND_TOOL_FRAMES[0]: ToolPoseCriteria(terminal_pose_axes_weight_factor=list(config.hand_axes_weight)),
+            HAND_TOOL_FRAMES[1]: ToolPoseCriteria(terminal_pose_axes_weight_factor=list(config.hand_axes_weight)),
             "head": ToolPoseCriteria(terminal_pose_axes_weight_factor=list(config.head_axes_weight)),
             "torso": ToolPoseCriteria(terminal_pose_axes_weight_factor=list(config.torso_axes_weight)),
         }
-        if config.elbow_position_weight:
+        if self._elbow_frames:
             criteria.update({name: ToolPoseCriteria(terminal_pose_axes_weight_factor=[0.] * 6)
                              for name in extra_frames})
         self._global = self.model.make_ik_solver(
@@ -207,15 +231,21 @@ class UpperBodyIK:
             # the best seed is collision-free, which is true on essentially every frame.
             exit_early=False,
         )
+        local_optimizer = _optimizer_config("lbfgs_retarget_ik.yml", config.rest_weight)
+        local_cspace = local_optimizer["rollout"]["cost_cfg"]["cspace_cfg"]
+        local_cspace["squared_l2_regularization_weight"][1] = config.local_acceleration_weight
+        local_cspace["weight"][0] = config.local_joint_limit_weight
         self._local = self.model.make_ik_solver(
             num_seeds=1,
-            optimizer_configs=[_optimizer_config("lbfgs_retarget_ik.yml", config.rest_weight)],
+            optimizer_configs=[local_optimizer],
             optimization_dt=config.control_dt_s,
             override_optimizer_num_iters={"lbfgs": config.local_num_iters},
             velocity_regularization_weight=None,
             use_lm_seed=False,
             exit_early=False,
         )
+        if config.self_collision_check and config.self_collision_cost_margin_m:
+            _set_collision_cost_margin(self._local, config.self_collision_cost_margin_m)
         cspace = self.model.robot_dict["kinematics"]["cspace"]
         null_space_weight = dict(zip(cspace["joint_names"], cspace["null_space_weight"], strict=True))
         rest_dof_weights = [null_space_weight[name] for name in self.model.active_joint_names]
@@ -239,10 +269,11 @@ class UpperBodyIK:
         self._prev_velocity = None      # torch (1, dof) or None
         self._local_failures = 0
         self._tool_order = list(self.model.tool_frames)
-        # A locked neck (every third_keypoint="torso" config included) asks for the whole
-        # orientation, so the diagnostic has to score roll too; with the neck free only the
-        # forward axis is a goal.
+        # Score only the requested torso task. A yaw-only HMD must not reject the
+        # pitch/roll that the redundant waist uses to reach a hand target.
         self._head_error = _orientation_error if config.neck_mode == "fixed" else _yaw_pitch_error
+        if config.torso_yaw_only:
+            self._head_error = _yaw_error
         self._rest_pointers: dict[int, tuple] = {}
         self._rest_repins = 0
         self._lock = threading.RLock()   # re-entrant: warmup() calls forward()/solve()/reset()
@@ -264,21 +295,24 @@ class UpperBodyIK:
         with self._lock:
             return (self._prev_solution, self._prev_velocity, self._local_failures)
 
-    def lock_to(self, q_sdk: RobotConfiguration | Sequence[float]) -> None:
+    def lock_to(self, q_sdk: RobotConfiguration | Sequence[float], *, preserve_warm_start: bool = False, joint_offsets=None) -> None:
         """Bake the actual non-commanded posture into FK and both IK solvers at arming.
 
         WALK_LOW's waist/legs need not equal the packaged neutral. Merely passing their
         values through the returned q does not move cuRobo's locked transforms.
+        Balance updates preserve the active-joint seed; explicit arming still resets it.
+        Optional output-angle offsets affect FK, not motor-space variables or limits.
         """
         with self._lock:
             configuration = _configuration(q_sdk)
             named = configuration.to_dict()
             self.model.relock({name: named[name] for name in self.model.locked_joint_values},
-                              solvers=(self._global, self._local))
+                              solvers=(self._global, self._local), joint_offsets=joint_offsets)
             if self.config.third_keypoint == "torso":
                 poses = self.model.forward(self.joint_map.sdk_to_active(configuration.q_sdk))
                 self._neck_lock_inverse = multiply_wxyz(conjugate_wxyz(poses["head"][1]), poses["torso"][1])
-            self.reset()
+            if not preserve_warm_start:
+                self.reset()
 
     def restore_warm_start(self, snapshot) -> None:
         """Put back a :meth:`warm_start` snapshot; the next solve is local again."""
@@ -290,19 +324,26 @@ class UpperBodyIK:
             q_active = self.joint_map.sdk_to_active(_configuration(q_sdk).q_sdk)
             poses = self.model.forward(q_active)
         return UpperBodyTargets(
-            left=Pose(*poses["l_wrist_connector"]),
-            right=Pose(*poses["r_wrist_connector"]),
+            left=Pose(*poses[HAND_TOOL_FRAMES[0]]),
+            right=Pose(*poses[HAND_TOOL_FRAMES[1]]),
             head=Pose(*poses["head"]),
             torso=Pose(*poses["torso"]),
         )
 
     def warmup(self, q_sdk: RobotConfiguration | Sequence[float]) -> None:
         """Compile both solvers' CUDA graphs and pin their rest-posture target."""
+        import torch
+
         with self._lock:
             configuration = _configuration(q_sdk)
             targets = self.forward(configuration)
             self.reset()
             self.solve(configuration, targets)   # global
+            # Global feasibility is not guaranteed. Always compile local IK from
+            # the supplied pose, rather than accidentally running global twice.
+            self._prev_solution = torch.tensor(self.joint_map.sdk_to_active(configuration.q_sdk),
+                                                  dtype=torch.float32, device=self.model.device_cfg.device).view(1, -1)
+            self._prev_velocity = None
             self.solve(configuration, targets)   # local
             self.reset()
 
@@ -352,10 +393,10 @@ class UpperBodyIK:
             else:
                 half = targets.torso_yaw / 2.0
                 torso_pose = Pose(torso_now[0], [math.cos(half), 0.0, 0.0, math.sin(half)])
-        poses = {"l_wrist_connector": cu(targets.left), "r_wrist_connector": cu(targets.right),
+        poses = {HAND_TOOL_FRAMES[0]: cu(targets.left), HAND_TOOL_FRAMES[1]: cu(targets.right),
                  "head": cu(head_pose), "torso": cu(torso_pose)}
-        if self.config.elbow_position_weight:
-            for name in ("l_upper_arm", "r_upper_arm"):
+        if self._elbow_frames:
+            for name in ("l_upper_arm", "r_upper_arm", *WRIST_FRAMES):
                 poses[name] = cu(_ZERO_POSE)
             for i, name in enumerate(("l_elbow_bracket", "r_elbow_bracket")):
                 poses[name] = cu(_ZERO_POSE if elbow_targets is None else Pose(elbow_targets[i], [1, 0, 0, 0]))
@@ -372,6 +413,25 @@ class UpperBodyIK:
             return np.asarray([[poses[f"{side}_{link}"][0] for link in
                                ("upper_arm", "elbow_bracket", "wrist_connector")] for side in ("l", "r")])
 
+    def _outward_elbows(self, q_active):
+        """Soft, independent elbow hints in the measured torso frame; wrist goals stay exact.
+
+        Only the missing lateral clearance is requested. An already open elbow keeps its
+        current position, so this does not prescribe a human arm pose or a hand separation.
+        """
+        from scipy.spatial.transform import Rotation
+
+        poses = self.model.forward(q_active)
+        lateral = Rotation.from_quat(np.asarray(poses["torso"][1])[[1, 2, 3, 0]]).as_matrix()[:, 1]
+        goals = []
+        for side, sign in (("l", 1.), ("r", -1.)):
+            shoulder = poses[f"{side}_upper_arm"][0]
+            elbow = poses[f"{side}_elbow_bracket"][0]
+            outward = sign * lateral
+            missing = max(0., self.config.elbow_out_offset_m - float((elbow - shoulder) @ outward))
+            goals.append(elbow + missing * outward)
+        return np.asarray(goals)
+
     def solve(self, q_sdk: RobotConfiguration | Sequence[float], targets: UpperBodyTargets, *, elbow_targets=None) -> SolveResult:
         with self._lock:
             from curobo.types import JointState
@@ -381,19 +441,22 @@ class UpperBodyIK:
             started = time.perf_counter()
             configuration = _configuration(q_sdk)
             q_seed_active = self.joint_map.sdk_to_active(configuration.q_sdk)
-            active = elbow_targets is not None
-            if active:
+            weight = 0.
+            if elbow_targets is not None:
                 elbow_targets = np.asarray(elbow_targets, dtype=float)
                 if not self.config.elbow_position_weight or elbow_targets.shape != (2, 3) or not np.isfinite(elbow_targets).all():
                     raise ValueError("elbow targets require enabled cost and two finite xyz positions")
-            if active != self._elbow_active:
+                weight = self.config.elbow_position_weight
+            elif self.config.elbow_out_weight:
+                elbow_targets = self._outward_elbows(q_seed_active)
+                weight = self.config.elbow_out_weight
+            if weight != self._elbow_active:
                 from curobo.types import ToolPoseCriteria
-                weight = self.config.elbow_position_weight if active else 0.
                 criteria = {name: ToolPoseCriteria(terminal_pose_axes_weight_factor=[weight] * 3 + [0.] * 3)
                             for name in ("l_elbow_bracket", "r_elbow_bracket")}
                 for solver in (self._global, self._local):
                     solver.update_tool_pose_criteria(criteria)
-                self._elbow_active = active
+                self._elbow_active = weight
             goal = self._goal(targets, q_seed_active, elbow_targets)
 
             use_global = self._prev_solution is None or (
@@ -421,41 +484,125 @@ class UpperBodyIK:
             dof = len(self._joint_names)
             active_solution = solver.get_active_js(result.js_solution)
             solution = active_solution.position.view(1, dof)
-            self._prev_solution = solution.clone()
-            velocity = active_solution.velocity
-            self._prev_velocity = velocity.view(1, dof).clone() if velocity is not None else None
-            collision_free = bool(result.success.view(-1)[0].item())
-
-            lower, upper = self.model.joint_limits()
-            q_active = np.clip(solution[0].detach().cpu().numpy().astype(np.float64), lower, upper)
+            q_active = solution[0].detach().cpu().numpy().astype(np.float64)
+            projected = False
+            if not use_global:
+                previous = self._prev_solution[0].detach().cpu().numpy().astype(np.float64)
+                delta = q_active - previous
+                fraction = min(1., float(np.min(self._step_bounds() / np.maximum(np.abs(delta), 1e-12))))
+                if fraction < 1.:
+                    # The optimizer's soft step penalty can overshoot. Shorten along
+                    # the same joint segment, then recheck collision and original FK gates.
+                    q_active = previous + delta * fraction * (1. - 1e-4)
+                    solution = solution.new_tensor(q_active).view(1, dof)
+                    q_active = solution[0].detach().cpu().numpy().astype(np.float64)
+                    projected = True
             q_out = self.joint_map.active_to_sdk(q_active, configuration.q_sdk)
+            # cuRobo success/feasible includes cspace's current-state step bounds.
+            # Recheck static constraints only on failure to identify the actual cause.
+            constraints = ()
+            if projected or not bool(result.feasible.view(-1)[0].item()):
+                constraints = self._static_constraints(q_out)
+                if not constraints and not projected:
+                    step_exceeded = (not use_global and np.any(np.abs(q_active -
+                        self._prev_solution[0].detach().cpu().numpy()) > self._step_bounds()))
+                    constraints = ("joint_step_limit" if step_exceeded else "solver_constraint",)
+            checked = self._configuration_result(q_out, targets, constraints, started, use_global)
+            # An invalid optimizer output must never become the next current_state.
+            if checked.feasible:
+                velocity = (solution - self._prev_solution) / self.config.control_dt_s if projected else active_solution.velocity
+                self._prev_solution = solution.clone()
+                self._prev_velocity = velocity.view(1, dof).clone() if velocity is not None else None
+            self._local_failures = 0 if checked.success or use_global else self._local_failures + 1
+            return checked
 
-            poses = self.model.forward(q_active)
-            left_p = float(np.linalg.norm(poses["l_wrist_connector"][0] - targets.left.position))
-            right_p = float(np.linalg.norm(poses["r_wrist_connector"][0] - targets.right.position))
-            left_o = _orientation_error(poses["l_wrist_connector"][1], targets.left.wxyz)
-            right_o = _orientation_error(poses["r_wrist_connector"][1], targets.right.wxyz)
-            frame, third = self._third_goal(targets)
-            head_o = self._head_error(poses[frame][1], third.wxyz)
+    def _static_constraints(self, q_sdk) -> tuple[str, ...]:
+        import torch
+        from curobo.types import JointState
+        from curobo._src.state.state_robot import RobotState
 
-            reasons: list[str] = []
-            if max(left_p, right_p) > self.config.max_hand_position_error_m:
-                reasons.append("hand_position_residual")
-            if max(left_o, right_o) > self.config.max_hand_orientation_error_rad:
-                reasons.append("hand_orientation_residual")
-            if head_o > self.config.max_head_orientation_error_rad:
-                reasons.append("head_orientation_residual")
-            if not collision_free:
-                reasons.append("self_collision")
-            self._local_failures = 0 if not reasons or use_global else self._local_failures + 1
+        active = torch.as_tensor(self.joint_map.sdk_to_active(q_sdk), dtype=torch.float32,
+                                 device=self.model.device_cfg.device).view(1, 1, -1)
+        state = JointState.from_position(active, joint_names=self._joint_names)
+        robot = RobotState(joint_state=state, cuda_robot_model_state=self._local.compute_kinematics(state))
+        costs = self._local.metrics_rollout.metrics_constraint_manager.compute_costs(robot, goal=None)
+        return tuple("joint_limits" if name == "cspace" else name
+                     for name, value in zip(costs.names, costs.values)
+                     if not bool((torch.isfinite(value) & (value <= 0)).all().item()))
 
-            diagnostics = IKDiagnostics(
-                solve_time_s=time.perf_counter() - started,
-                left_position_error_m=left_p, right_position_error_m=right_p,
-                left_orientation_error_rad=left_o, right_orientation_error_rad=right_o,
-                head_orientation_error_rad=head_o, used_global=use_global,
-            )
-            return SolveResult(
-                configuration=RobotConfiguration.from_sdk(q_out), success=not reasons,
-                collision_free=collision_free, reasons=tuple(reasons), diagnostics=diagnostics,
-            )
+    def check_configuration(self, q_sdk, targets: UpperBodyTargets, *, update_warm_start=False) -> SolveResult:
+        """Static joint/collision and original pose gates for a recovery waypoint."""
+        import torch
+
+        with self._lock:
+            started = time.perf_counter()
+            q = _configuration(q_sdk).q_sdk
+            checked = self._configuration_result(q, targets, self._static_constraints(q), started, True)
+            if update_warm_start and checked.success:
+                self._prev_solution = torch.as_tensor(self.joint_map.sdk_to_active(q), dtype=torch.float32,
+                                                       device=self.model.device_cfg.device).view(1, -1).clone()
+                self._prev_velocity = None
+                self._local_failures = 0
+            return checked
+
+    def _step_bounds(self) -> np.ndarray:
+        return np.array([self.config.velocity_limit_rad_s[
+            "waist" if n.startswith("waist") else "neck" if n.startswith("neck") else "arm"]
+            for n in self._joint_names]) * self.config.control_dt_s
+
+    def check_motion(self, previous, candidate, targets) -> SolveResult:
+        """Check one IK timestep plus sampled static clearance; no goal residual relaxation."""
+        from dataclasses import replace
+
+        with self._lock:
+            q = _configuration(candidate).q_sdk
+            start = _configuration(previous).q_sdk
+            active = self.joint_map.sdk_to_active(q)
+            old = self.joint_map.sdk_to_active(start)
+            bounds = self._step_bounds()
+            result = self.check_configuration(q, targets)
+            if np.any(np.abs(active - old) > bounds):
+                return replace(result, success=False, constraints_satisfied=False,
+                               reasons=(*result.reasons, "joint_step_limit"))
+            # ponytail: sampled joint corridor, not continuous swept collision certification.
+            samples = max(1, int(np.ceil(np.max(np.abs(active - old)) / .01)))
+            for alpha in np.linspace(0., 1., samples + 1):
+                point = self.joint_map.active_to_sdk(old + alpha * (active - old), q)
+                constraints = self._static_constraints(point)
+                if constraints:
+                    return replace(result, success=False, constraints_satisfied=False,
+                                   collision_free=not any("collision" in n for n in constraints),
+                                   reasons=(*result.reasons, *constraints, "motion_path"))
+            return result
+
+    def _configuration_result(self, q_out, targets, constraints, started, use_global):
+        q_active = self.joint_map.sdk_to_active(q_out)
+        poses = self.model.forward(q_active)
+        left_p = float(np.linalg.norm(poses[HAND_TOOL_FRAMES[0]][0] - targets.left.position))
+        right_p = float(np.linalg.norm(poses[HAND_TOOL_FRAMES[1]][0] - targets.right.position))
+        left_o = _orientation_error(poses[HAND_TOOL_FRAMES[0]][1], targets.left.wxyz)
+        right_o = _orientation_error(poses[HAND_TOOL_FRAMES[1]][1], targets.right.wxyz)
+        frame, third = self._third_goal(targets)
+        head_o = self._head_error(poses[frame][1], third.wxyz)
+
+        reasons: list[str] = []
+        if max(left_p, right_p) > self.config.max_hand_position_error_m:
+            reasons.append("hand_position_residual")
+        if max(left_o, right_o) > self.config.max_hand_orientation_error_rad:
+            reasons.append("hand_orientation_residual")
+        if head_o > self.config.max_head_orientation_error_rad:
+            reasons.append("head_orientation_residual")
+        reasons.extend(constraints)
+        collision_free = not any("collision" in name for name in constraints)
+
+        diagnostics = IKDiagnostics(
+            solve_time_s=time.perf_counter() - started,
+            left_position_error_m=left_p, right_position_error_m=right_p,
+            left_orientation_error_rad=left_o, right_orientation_error_rad=right_o,
+            head_orientation_error_rad=head_o, used_global=use_global,
+        )
+        return SolveResult(
+            configuration=RobotConfiguration.from_sdk(q_out), success=not reasons,
+            collision_free=collision_free, reasons=tuple(reasons), diagnostics=diagnostics,
+            constraints_satisfied=not constraints,
+        )

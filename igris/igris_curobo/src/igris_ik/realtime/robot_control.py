@@ -15,7 +15,7 @@ from types import MappingProxyType
 
 import numpy as np
 
-from igris_ik.constants import ARM_SDK_INDICES, UPPER_BODY_SDK_INDICES, WAIST_SDK_INDICES
+from igris_ik.constants import ARM_SDK_INDICES, UPPER_BODY_SDK_INDICES, WAIST_SDK_INDICES, URDF_JOINT_NAMES
 from igris_ik.realtime.robot_io import (
     JOINT_COUNT,
     KINEMATIC_MODE_COUNT,
@@ -85,6 +85,7 @@ class ControlConfig:
 
     cmd_hz: float = 50.0
     slew_rad_s: float = 1.0
+    accel_rad_s2: float | None = None
     gain_ramp_s: float = 0.5
     state_timeout_s: float = 0.3
     max_track_error_rad: float = 0.5
@@ -106,7 +107,7 @@ class ControlConfig:
     reference_timeout_s: float | None = None
 
     def __post_init__(self) -> None:
-        for name in ("ik_relative_gate_m", "ik_orientation_gate_rad", "reference_timeout_s"):
+        for name in ("ik_relative_gate_m", "ik_orientation_gate_rad", "reference_timeout_s", "accel_rad_s2"):
             value = getattr(self, name)
             if value is not None and (not math.isfinite(value) or value <= 0):
                 raise ValueError(f"{name} must be finite and positive")
@@ -145,7 +146,7 @@ class ArmController:
     slew limit and inside the same tracking-error gate.
     """
 
-    def __init__(self, config: ControlConfig, joint_lower, joint_upper) -> None:
+    def __init__(self, config: ControlConfig, joint_lower, joint_upper, *, joint_halfspaces=None) -> None:
         if not isinstance(config, ControlConfig):
             raise ValueError("config must be a ControlConfig")
         lower = _vector(joint_lower, JOINT_COUNT, "joint_lower")
@@ -163,6 +164,9 @@ class ArmController:
         self.slew_rad_s = config.slew_rad_s
         self._tracked = UPPER_BODY_SDK_INDICES if config.command_waist else ARM_SDK_INDICES
         self._q_cmd = np.zeros(JOINT_COUNT)
+        self._joint_halfspaces = joint_halfspaces
+        self.coupled_limit_steps = 0
+        self._cmd_velocity = np.zeros(JOINT_COUNT)
         self._gain = {
             group: np.asarray(value, dtype=np.float64)
             for group, value in (config.arm_gains or ARM_GAIN_INIT).items()
@@ -193,13 +197,22 @@ class ArmController:
         clipped = np.clip(measured, self.joint_lower, self.joint_upper)
         excess = float(np.abs(clipped - measured).max())
         if excess > ARM_LIMIT_TOLERANCE_RAD:
-            raise ValueError(f"measured pose outside joint limits by {excess:.4f} rad")
+            index = int(np.argmax(np.abs(clipped - measured)))
+            raise ValueError(f"measured pose outside joint limits by {excess:.4f} rad: "
+                             f"{URDF_JOINT_NAMES[index]}={measured[index]:.4f}, "
+                             f"range=[{self.joint_lower[index]:.4f}, {self.joint_upper[index]:.4f}]")
+        if self._joint_halfspaces is not None:
+            a, b = self._joint_halfspaces
+            if np.any(a @ clipped > b + 1e-6):
+                raise ValueError('measured pose outside coupled joint limits')
         self._q_cmd = clipped
+        self._cmd_velocity.fill(0.)
         self.mode = "ARMED"
         self.last_trip = None
         self._residual_frames = 0
 
     def disarm(self) -> None:
+        self._cmd_velocity.fill(0.)
         self.mode = "DISARMED"
         self._residual_frames = 0
 
@@ -214,6 +227,7 @@ class ArmController:
         """Freeze the arm targets where they were last commanded and keep holding."""
         if self.mode != "DISARMED":
             self.mode = "ARMED"
+        self._cmd_velocity.fill(0.)
         self.last_trip = str(reason)
         self._residual_frames = 0
 
@@ -223,7 +237,8 @@ class ArmController:
         target = np.asarray([_finite(kp, "kp"), _finite(kd, "kd")])
         if (target < 0.0).any():
             raise ValueError("kp and kd must be non-negative")
-        self._gain_target[group] = np.minimum(target, ARM_GAIN_MAX[group])
+        initial = (self.config.arm_gains or ARM_GAIN_INIT)[group]
+        self._gain_target[group] = np.minimum(target, np.maximum(ARM_GAIN_MAX[group], initial))
         self._gain_ramp[group] = (self._gain[group].copy(), None)
 
     def set_slew(self, rad_s: float) -> None:
@@ -278,11 +293,13 @@ class ArmController:
                 moment, state, bool(ik_ok), _finite(ik_hand_error_m, "ik_hand_error_m")
             )
         if self.mode == "FOLLOWING" and not hold:
-            step = self.slew_rad_s * self._tick_dt(moment)
+            dt = self._tick_dt(moment)
             if ik_q_arm is not None:
-                self._slew(ARM_SDK_INDICES, ik_q_arm, "ik_q_arm", step)
+                self._slew(ARM_SDK_INDICES, ik_q_arm, "ik_q_arm", dt)
             if self.config.command_waist and ik_q_waist is not None:
-                self._slew(WAIST_SDK_INDICES, ik_q_waist, "ik_q_waist", step)
+                self._slew(WAIST_SDK_INDICES, ik_q_waist, "ik_q_waist", dt)
+        if hold:
+            self._cmd_velocity.fill(0.)
         self._advance_gains(moment)
         self._last_tick_s = moment
         self._seq += 1
@@ -319,11 +336,41 @@ class ArmController:
         self._residual_frames = 0
         return False
 
-    def _slew(self, indices, values, label: str, step: float) -> None:
-        target = _vector(values, len(indices), label)
+    def _slew(self, indices, values, label: str, dt: float) -> None:
+        previous = self._q_cmd.copy()
+        target = np.clip(_vector(values, len(indices), label), self.joint_lower[indices], self.joint_upper[indices])
         current = self._q_cmd[indices]
-        self._q_cmd[indices] = current + np.clip(target - current, -step, step)
+        if self.config.accel_rad_s2 is None:
+            step = self.slew_rad_s * dt
+            self._q_cmd[indices] = current + np.clip(target - current, -step, step)
+        else:
+            error = target - current
+            dv = self.config.accel_rad_s2 * dt
+            # Brake before a stationary goal; reversals decelerate rather than snap.
+            braking_speed = np.sqrt(dv * dv + 2. * self.config.accel_rad_s2 * np.abs(error)) - dv
+            desired = np.sign(error) * np.minimum(self.slew_rad_s, braking_speed)
+            velocity = self._cmd_velocity[indices]
+            velocity = velocity + np.clip(desired - velocity, -dv, dv)
+            self._q_cmd[indices] = current + velocity * dt
+            self._cmd_velocity[indices] = velocity
         np.clip(self._q_cmd, self.joint_lower, self.joint_upper, out=self._q_cmd)
+        if self._joint_halfspaces is not None:
+            # Independent axis acceleration can leave a slanted safe set even when
+            # both endpoints are inside. Fall back to the straight joint segment
+            # toward the accepted target, with no larger step magnitude.
+            a, b = self._joint_halfspaces
+            delta = self._q_cmd - previous
+            if np.any(a @ self._q_cmd > b + 1e-9):
+                max_step = np.max(np.abs(delta))
+                delta[:] = 0.; delta[indices] = target - current
+                fraction = min(1., max_step / max(np.max(np.abs(delta)), 1e-12))
+                outward = a @ delta
+                positive = outward > 1e-12
+                if np.any(positive):
+                    fraction = min(fraction, max(0., np.min((b - a @ previous)[positive] / outward[positive])))
+                self._q_cmd[:] = previous + fraction * delta
+                self._cmd_velocity[indices] = (self._q_cmd[indices] - previous[indices]) / dt
+                self.coupled_limit_steps += 1
 
     def _tick_dt(self, now: float) -> float:
         period = 1.0 / self.config.cmd_hz

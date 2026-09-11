@@ -17,6 +17,8 @@ from igris_ik.constants import URDF_JOINT_NAMES
 
 
 PACKAGE_PREFIX = "package://igris_c_description/"
+HAND_TOOL_FRAMES = ("end_effector_left", "end_effector_right")
+WRIST_FRAMES = ("l_wrist_connector", "r_wrist_connector")
 HAND_JOINT_NAMES = (
     "l_hand_dof_joint_cmc",
     "l_hand_dof_joint_mcp_thumb",
@@ -27,6 +29,33 @@ HAND_JOINT_NAMES = (
     "r_hand_dof_joint_mcp",
     "r_hand_dof_joint_dip",
 )
+
+# Fixed box-contact posture: 10-degree MCP bend; retract the thumb.
+FIXED_HAND_JOINT_VALUES = {
+    f"{side}_hand_dof_joint_{joint}": math.radians(degrees)
+    for side in ("l", "r")
+    for joint, degrees in (("mcp", 10), ("dip", 0), ("cmc", -60), ("mcp_thumb", -60))
+}
+
+
+def freeze_hand_joints(robot: ET.Element) -> None:
+    """Bake the fixed finger angles into URDF origins, retaining 31 command axes."""
+    import numpy as np
+    from scipy.spatial.transform import Rotation
+
+    for joint in robot.findall("joint"):
+        if joint.get("name") not in FIXED_HAND_JOINT_VALUES:
+            continue
+        origin = joint.find("origin")
+        rotation = Rotation.from_euler("xyz", np.fromstring(origin.get("rpy", "0 0 0"), sep=" "))
+        axis = np.fromstring(joint.find("axis").get("xyz"), sep=" ")
+        rotation *= Rotation.from_rotvec(axis * FIXED_HAND_JOINT_VALUES[joint.get("name")])
+        origin.set("rpy", " ".join(map(str, rotation.as_euler("xyz"))))
+        joint.set("type", "fixed")
+        for tag in ("limit", "mimic"):
+            element = joint.find(tag)
+            if element is not None:
+                joint.remove(element)
 
 
 @dataclass(frozen=True)
@@ -59,6 +88,10 @@ def validate_urdf() -> UrdfValidation:
     with description_root() as package_root:
         path = package_root / "urdf" / "igris_c_rcv_hand_pelvis.urdf"
         root = ET.parse(path).getroot()
+        for tag in ("link", "joint"):
+            names = [element.get("name") for element in root.findall(tag)]
+            if len(names) != len(set(names)):
+                raise ValueError(f"URDF contains duplicate {tag} names")
         actuated = tuple(
             joint.attrib["name"]
             for joint in root.findall("joint")
@@ -140,9 +173,17 @@ def load_visual_urdf(*, load_meshes: bool = False):
 
 
 def urdf_configuration(urdf, configuration: RobotConfiguration) -> list[float]:
-    """Order a 31-axis configuration for ``urdf``, with zero for the finger joints."""
-    values = configuration.to_dict()
+    """Order a 31-axis configuration with the shared fixed finger posture."""
+    values = {**FIXED_HAND_JOINT_VALUES, **configuration.to_dict()}
     return [float(values.get(name, 0.0)) for name in urdf.actuated_joint_names]
+
+
+def hand_tool_transforms():
+    """Wrist -> URDF end-effector transforms with the shared fixed hand posture."""
+    urdf = load_visual_urdf()
+    urdf.update_cfg(FIXED_HAND_JOINT_VALUES)
+    return tuple(urdf.get_transform(tool, wrist).copy()
+                 for tool, wrist in zip(HAND_TOOL_FRAMES, WRIST_FRAMES, strict=True))
 
 
 def load_default_pose() -> RobotConfiguration:

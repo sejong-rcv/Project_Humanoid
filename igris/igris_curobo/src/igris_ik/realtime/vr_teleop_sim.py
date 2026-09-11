@@ -477,7 +477,7 @@ def _trip_cleared(result, snapshot: dict, control, distances, gate: StartGate) -
         distances is not None
         and gate.ok(distances)
         and result is not None
-        and result.collision_free
+        and result.feasible
         and result.diagnostics.max_hand_position_error_m <= control.ik_residual_gate_m
         and snapshot["arm_error_max_rad"] is not None
         and snapshot["arm_error_max_rad"] < control.max_track_error_rad
