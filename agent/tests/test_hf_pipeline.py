@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+import venv
 
 import pytest
 
@@ -187,3 +188,29 @@ def test_shell_help_and_syntax():
     )
     assert help_result.returncode == 0
     assert "--check-only" in help_result.stdout
+
+
+def test_selected_virtualenv_python_keeps_venv_prefix_and_command_path(tmp_path):
+    environment = tmp_path / "isolated environment"
+    venv.EnvBuilder(with_pip=False, symlinks=True).create(environment)
+    selected = environment / "bin/python"
+    assert selected.is_symlink()
+
+    snapshot = tmp_path / "frozen dataset"
+    output = tmp_path / "checked run"
+    _frozen(snapshot)
+    exit_code = pipeline.main([
+        "owner/data", "--local-dataset", str(snapshot), "--mode", "replay",
+        "--check-only", "--python", str(selected), "--out", str(output),
+    ])
+    assert exit_code == 0
+    report = json.loads((output / "run.json").read_text())
+    assert report["python"] == str(selected.absolute())
+    command, _ = pipeline.replay_command(report["python"], tmp_path, snapshot, tmp_path / "stages")
+    assert command[0] == str(selected.absolute())
+
+    child = subprocess.run(
+        [report["python"], "-c", "import sys; print(sys.prefix)"],
+        text=True, capture_output=True, check=True,
+    )
+    assert Path(child.stdout.strip()) == environment

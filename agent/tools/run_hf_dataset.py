@@ -430,7 +430,9 @@ def main(argv=None) -> int:
     if python_path is None:
         print(f"ERROR: Python executable not found: {args.python}", file=sys.stderr)
         return 2
-    python_executable = str(Path(python_path).resolve())
+    # Keep a virtual environment's interpreter path intact. Resolving its symlink
+    # to the base interpreter changes Python's prefix and can hide venv packages.
+    python_executable = os.path.abspath(python_path)
     output = (args.out or default_output(repo_id)).expanduser().resolve()
     if output.exists():
         print(f"ERROR: output directory already exists: {output}", file=sys.stderr)
