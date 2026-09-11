@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Offline saved-state planning only; no live robot command path.
+set -euo pipefail
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+cd "$SCRIPT_DIR"
+PYTHON_BIN="${IGRIS_GPU_PYTHON:-/tmp/igris-jax-gpu-20260909.nGRgrI/bin/python}"
+exec env -u LD_LIBRARY_PATH PYTHONPATH="$SCRIPT_DIR/src" \
+  JAX_PLATFORMS=cuda,cpu XLA_PYTHON_CLIENT_PREALLOCATE=false PYTHONHASHSEED=0 \
+  "$PYTHON_BIN" experiments/benchmark_minimal_collision.py "$@"

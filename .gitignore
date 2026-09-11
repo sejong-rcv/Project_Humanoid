@@ -1,5 +1,6 @@
 # Local agent/session state and credentials.
 /.claude/
+/.worktrees/
 /.agent/
 /.agents/
 /.codex/
@@ -58,6 +59,13 @@
 # Backup copies of configuration files.
 /igris/configs/**/*.bak*
 
+# igris_pyroki local documentation and generated deliverables.
+/igris/igris_pyroki/docs/
+/igris/igris_pyroki/dist/
+/igris/igris_pyroki/videos/
+/igris/igris_pyroki/benchmarks/
+/igris/igris_pyroki/.codex/
+/igris/igris_pyroki/igris_experiments/
 # S0 페어 코퍼스 중간 산출물 (심링크·리타게팅 pkl·로그). 계수표만 커밋한다.
 /igris/retargeting/phi/src/
 /igris/retargeting/phi/igris/

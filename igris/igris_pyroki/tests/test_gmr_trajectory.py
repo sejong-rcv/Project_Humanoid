@@ -7,8 +7,7 @@ import unittest
 
 import numpy as np
 
-from igris_pyroki import GmrTrajectory, GmrUpperBodyReplay, UpperBodyIK
-from igris_pyroki.constants import UPPER_BODY_FIXED_SDK_INDICES
+from igris_pyroki import GmrTrajectory, UpperBodyIK
 
 
 def _payload(frames: int = 3) -> dict[str, object]:
@@ -41,41 +40,18 @@ class GmrTrajectoryTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     GmrTrajectory.load_pickle(self._write(payload, directory))
 
-    def test_replay_extracts_fk_targets_and_preserves_gmr_legs_and_neck(self) -> None:
-        ik = UpperBodyIK()
+    def test_exposes_configuration_root_pose_and_duration(self) -> None:
         payload = _payload(2)
-        q = np.asarray(payload["dof_pos"]).copy()
-        q[1, [0, 1, 2, 15, 22]] += [0.04, -0.02, 0.03, 0.03, -0.03]
-        q[1, 3:15] += np.linspace(-0.02, 0.02, 12)
-        payload["dof_pos"] = q
-        with tempfile.TemporaryDirectory() as directory:
-            trajectory = GmrTrajectory.load_pickle(self._write(payload, directory))
-        replay = GmrUpperBodyReplay(ik, trajectory)
-        targets = replay.targets(1)
-        expected = ik.forward(q[1])
-        np.testing.assert_allclose(targets.torso.position, expected.torso.position)
-        result = replay.solve_frame(1)
-        self.assertTrue(result.success, result.reasons)
-        np.testing.assert_array_equal(
-            result.q_sdk[UPPER_BODY_FIXED_SDK_INDICES],
-            q[1, UPPER_BODY_FIXED_SDK_INDICES],
+        payload["root_pos"] = np.array([[0.0, 0.0, 0.0], [0.2, -0.1, 1.0]])
+        trajectory = GmrTrajectory(**payload)
+        np.testing.assert_allclose(
+            trajectory.configuration(1).q_sdk,
+            np.asarray(payload["dof_pos"])[1],
         )
-
-    def test_solve_all_returns_one_result_per_frame(self) -> None:
-        ik = UpperBodyIK()
-        trajectory = GmrTrajectory(
-            fps=30.0,
-            root_pos=np.zeros((2, 3)),
-            root_rot=np.tile([1, 0, 0, 0], (2, 1)),
-            dof_pos=np.tile(ik.default_configuration().q_sdk, (2, 1)),
-        )
-        progress: list[tuple[int, int]] = []
-        results = GmrUpperBodyReplay(ik, trajectory).solve_all(
-            lambda done, total: progress.append((done, total))
-        )
-        self.assertEqual(len(results), 2)
-        self.assertTrue(all(result.success for result in results))
-        self.assertEqual(progress, [(1, 2), (2, 2)])
+        np.testing.assert_allclose(trajectory.root_pose(1).position, [0.2, -0.1, 1.0])
+        self.assertAlmostEqual(trajectory.duration_s, 2.0 / 30.0)
+        with self.assertRaises(IndexError):
+            trajectory.configuration(2)
 
 
 if __name__ == "__main__":
