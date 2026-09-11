@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "dataset_id": "kimyg119/UMI_test_v1_20260910_173715",
+  "dataset_revision_sha": "a93878fbd7f3f4ca2c7028da88be51a10b49ffba",
+  "source": {
+    "fps": 30,
+    "width": 640,
+    "height": 480,
+    "episode_index": 0,
+    "parquet": "data/chunk-000/file-000.parquet",
+    "head_video": "videos/observation.images.head_cam/chunk-000/file-000.mp4"
+  },
+  "tactile": {
+    "calibration_end": 120
+  },
+  "references": [
+    {"zone": "PALLET", "frame": 210, "box_pixel": [360, 210]},
+    {"zone": "ROLLTAINER", "frame": 510, "box_pixel": [315, 245]}
+  ],
+  "assets": {
+    "dart_dir": null,
+    "sam3_checkpoint": null,
+    "tapnet_dir": null,
+    "bootstap_checkpoint": null
+  }
+}

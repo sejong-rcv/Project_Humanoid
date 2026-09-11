@@ -12,6 +12,7 @@ dependencies = ["Pillow>=12.3,<13"]
 [project.optional-dependencies]
 test = ["pytest>=8"]
 replay = ["numpy>=1.26", "opencv-python-headless>=4.10"]
+hf = ["huggingface-hub>=0.36,<2"]
 
 [project.scripts]
 robot-agent-monitor = "robot_agent_monitor.__main__:main"

@@ -1,4 +1,4 @@
-"""Render and audit ordered operational task cycles over the frozen 970-frame replay."""
+"""Render and audit ordered operational task cycles over a compatible frozen replay."""
 import argparse,hashlib,json,shutil,subprocess,sys
 from collections import Counter
 from pathlib import Path
@@ -14,7 +14,7 @@ def main():
     cmd=[sys.executable,str(renderer),'--data-root',str(a.data_root.resolve()),'--out',str(base)]
     if a.zone_baseline:cmd[4:4]=['--baseline-report',str(a.zone_baseline.resolve())]
     subprocess.run(cmd,check=True)
-    report=json.loads((base/'render/report.json').read_text());previous=json.loads(a.release_baseline.read_text()) if a.release_baseline else None;frames=report['frames'];assert len(frames)==970
+    report=json.loads((base/'render/report.json').read_text());previous=json.loads(a.release_baseline.read_text()) if a.release_baseline else None;frames=report['frames'];total=len(frames);assert total
     cycles=[];forbidden=[]
     for cycle_id in sorted({x.get('cycle_id') for x in frames if x.get('cycle_id') is not None}):
         rows=[x for x in frames if x.get('cycle_id')==cycle_id];segments=[]
@@ -34,18 +34,24 @@ def main():
     for x,y in zip(raw,frames):
         if any(x.get(k)!=y.get(k) for k in raw_fields) or x.get('phase')!=y.get('raw_phase'):raw_mismatch.append(x['frame'])
     assert not forbidden and not contradictions and not unknown and not raw_mismatch
-    full=out/'cycle_sequence_full_97s.mp4';shutil.copy2(base/'motion_transport_full_97s.mp4',full)
-    clip=out/'cycle_sequence_first_14_25s.mp4';ff=['ffmpeg','-v','error','-n','-ss','14','-i',str(full),'-t','11','-c:v','libx264','-pix_fmt','yuv420p','-movflags','+faststart','-threads','4',str(clip)];subprocess.run(ff,check=True)
+    motion_name='motion_transport_full_97s.mp4' if total==970 else 'motion_transport_full.mp4'
+    full=out/('cycle_sequence_full_97s.mp4' if total==970 else 'cycle_sequence_full.mp4');shutil.copy2(base/motion_name,full)
+    outputs=[full];commands=[dict(command=' '.join(cmd),exit_code=0)]
+    duration=max(float(x.get('video_seconds',0)) for x in frames)+.1
+    if duration>14:
+        clip=out/('cycle_sequence_first_14_25s.mp4' if total==970 else 'cycle_sequence_first_14s.mp4')
+        ff=['ffmpeg','-v','error','-n','-ss','14','-i',str(full),'-t',str(min(11,duration-14)),'-c:v','libx264','-pix_fmt','yuv420p','-movflags','+faststart','-threads','4',str(clip)];subprocess.run(ff,check=True)
+        outputs.append(clip);commands.append(dict(command=' '.join(ff),exit_code=0))
     metadata={}
-    for p in [full,clip]:
+    for p in outputs:
         q=subprocess.run(['ffprobe','-v','error','-select_streams','v:0','-show_entries','stream=codec_name,width,height,pix_fmt,r_frame_rate,nb_frames,duration','-of','json',str(p)],check=True,text=True,capture_output=True)
         metadata[p.name]=json.loads(q.stdout)['streams'][0]
-    result=dict(status='DONE',records=dict(total=970,excluded=0),task_state_counts=report['task_state_counts'],previous_task_state_counts=(previous or {}).get('task_state_counts'),assigned_zone_counts=report['assigned_zone_counts'],
+    result=dict(status='DONE',records=dict(total=total,excluded=0),task_state_counts=report['task_state_counts'],previous_task_state_counts=(previous or {}).get('task_state_counts'),assigned_zone_counts=report['assigned_zone_counts'],
         operational_stage_counts=dict(Counter(x.get('operational_stage') or 'NONE' for x in frames)),cycles=cycles,completed_cycles=sum(x['completed'] for x in cycles),
-        first_chain=cycles[0],second_chain=cycles[1],forbidden_back_transitions=forbidden,release_stage_contradictions=contradictions,unknown_assigned_zone_frames=unknown,raw_field_mismatches=raw_mismatch,
-        outputs={p.name:dict(path=str(p),sha256=sha(p)) for p in [full,clip]},video_metadata=metadata,
-        commands=[dict(command=' '.join(cmd),exit_code=0),dict(command=' '.join(ff),exit_code=0)],
+        first_chain=cycles[0] if cycles else None,second_chain=cycles[1] if len(cycles)>1 else None,forbidden_back_transitions=forbidden,release_stage_contradictions=contradictions,unknown_assigned_zone_frames=unknown,raw_field_mismatches=raw_mismatch,
+        outputs={p.name:dict(path=str(p),sha256=sha(p)) for p in outputs},video_metadata=metadata,
+        commands=commands,
         provenance=[dict(path=str(p),sha256=sha(p)) for p in [Path(__file__),renderer,Path(__file__).with_name('task_transport_inference.py'),Path(__file__).with_name('task_state_labels.py'),Path(__file__).with_name('task_state_replay.py')]],
-        limitations=['Operational stages are causal task labels; raw lift and release confirmation and hardware authority remain unchanged.','The final recorded cycle may be incomplete at the 97-second recording cutoff.'])
+        limitations=['Operational stages are causal task labels; raw lift and release confirmation and hardware authority remain unchanged.','A cycle that reaches the recording cutoff may remain incomplete.'])
     (out/'execution-report.json').write_text(json.dumps(result,ensure_ascii=False,indent=2));print(json.dumps(result,ensure_ascii=False,indent=2))
 if __name__=='__main__':main()

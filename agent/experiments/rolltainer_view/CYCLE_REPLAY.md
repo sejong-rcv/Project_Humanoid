@@ -8,7 +8,17 @@ python render_cycle_sequence_video.py \
   --out artifacts/cycle-sequence-run
 ```
 
-`--data-root` must contain `logistics_cycle_v5/report.json`, `tactile_visual_fusion_v3/report.json`, `tactile_visual_fusion_v3/preview.mp4`, and `zone_tactile_v2/report.json`. The command writes a 970-frame JSON report, an H.264 full replay, a 14–25 second clip, reconstructed raw-observer records, hashes, and stage-transition evidence below `--out`. The output directory must be new.
+`--data-root` must contain `logistics_cycle_v5/report.json`, `tactile_visual_fusion_v3/report.json`, `tactile_visual_fusion_v3/preview.mp4`, and `zone_tactile_v2/report.json`. The command writes one result per input record, an H.264 full replay, a clip starting at 14 seconds when available, reconstructed raw-observer records, hashes, and stage-transition evidence below `--out`. Inputs retain the 30 FPS source / stride-3 observation contract. The output directory must be new.
+
+The historical 970-record dataset retains its existing 97-second filenames.
+Other compatible lengths use `cycle_sequence_full.mp4`; read actual output paths
+from `execution-report.json`. A recording without grasp/transport events may
+validly produce zero completed cycles.
+
+To download a compatible Hugging Face dataset and run this workflow, use
+`sh run_dataset.sh OWNER/DATASET --mode replay` from the project root. See
+[HF_DATASET_PIPELINE.md](../../docs/HF_DATASET_PIPELINE.md) for raw-data processing,
+dependencies and configuration.
 
 Optional `--zone-baseline` and `--release-baseline` paths add prior task-count comparisons. They do not affect current inference or rendering.
 
