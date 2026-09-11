@@ -14,7 +14,18 @@
 
 최신 물류 작업 판정은 LLM 호출 없이 인식·촉각 기록을 사용하는 상태 전이입니다.
 `파지 확인 → 이송 → 릴리즈 → 홈복귀 → 접근`을 처리하며 원본 관측과 운영상 판정을
-분리합니다. 기능별 호출 가능한 스킬 구성과 재사용성 분석은 다음 작업입니다.
+분리합니다. [기능별 스킬과 재사용 경계](docs/SKILL_CATALOG.md)에 호출 단위,
+입출력과 도메인 의존성을 정리했습니다. `skills/`에는 재호출 절차가 있으며,
+`tools/run_logistics_skill.py`는 기존 물류 계산을 JSON 기록으로 호출합니다.
+
+```bash
+python tools/run_logistics_skill.py --list-operations
+python tools/run_logistics_skill.py --input ordered-records.json --output new-result.json
+```
+
+JSON 입력 예시는 `skills/robot-logistics-observe/references/json-interface.md`와
+`skills/robot-logistics-cycle/references/json-interface.md`에 있습니다.
+한 호출 안에서는 시간순 기록을 따라 상태가 유지되고, 새 호출은 독립적으로 시작합니다.
 
 Python 3.13 이상에서 모니터와 테스트 의존성을 설치할 수 있습니다.
 

@@ -1,0 +1,3 @@
+interface:
+  display_name: "Robot Monitor Check"
+  short_description: "Diagnose trace and Stage-A transition evidence"
