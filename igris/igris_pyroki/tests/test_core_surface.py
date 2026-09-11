@@ -7,6 +7,7 @@ import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
 EXPECTED_SCRIPTS = {
+    "igris-box-skills-viser",
     "igris-collision-editor-viser",
     "igris-live-grasp-viser",
     "igris-real-preflight",

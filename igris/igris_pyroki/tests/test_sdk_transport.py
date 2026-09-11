@@ -3,6 +3,7 @@ from __future__ import annotations
 import importlib
 import math
 import unittest
+import weakref
 from unittest import mock
 
 import numpy as np
@@ -329,6 +330,28 @@ class SdkTransportTest(unittest.TestCase):
         ):
             with self.assertRaisesRegex(RuntimeError, "Python 3.12"):
                 module.IgrisSdkTransport(0, "igris_c_IG17")
+
+    def test_close_destroys_entities_before_releasing_participant(self) -> None:
+        from igris_pyroki.robot.sdk_transport import IgrisSdkTransport
+
+        sdk = FakeSdkModule()
+        transport = IgrisSdkTransport(0, "igris_c_IG17", sdk_module=sdk)
+        transport.start(lambda value: None, lambda value: None)
+        transport.start_stream(frame(), command_timeout_s=0.25)
+        refs = [weakref.ref(value) for value in (
+            *sdk.lowcmd_subscribers, *sdk.lowstate_subscribers, *sdk.streamers)]
+        sdk.lowcmd_subscribers.clear()
+        sdk.lowstate_subscribers.clear()
+        sdk.streamers.clear()
+        release = sdk.channel.Release
+
+        def release_after_entities():
+            self.assertTrue(all(ref() is None for ref in refs),
+                            "DDS entities still owned when participant released")
+            release()
+
+        sdk.channel.Release = release_after_entities
+        transport.close()
 
     def test_stop_capture_and_close_are_idempotent(self) -> None:
         from igris_pyroki.robot.sdk_transport import IgrisSdkTransport

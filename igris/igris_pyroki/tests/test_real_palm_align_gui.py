@@ -28,9 +28,11 @@ class FakeMonitor:
 class RecordingGhost:
     def __init__(self) -> None:
         self.configuration = None
+        self.update_count = 0
 
     def update_cfg(self, configuration) -> None:
         self.configuration = np.asarray(configuration).copy()
+        self.update_count += 1
 
 
 class FakeClock:
@@ -54,6 +56,59 @@ class RealPalmAlignmentViewerTest(unittest.TestCase):
         cls.facing_ik = WristOrientationIK()
         cls.approach_ik = BimanualIK()
         cls.q0 = cls.ik.default_configuration()
+
+    def test_mesh_coverage_tracks_pending_edits_without_applying_to_ik(self):
+        from igris_pyroki.gui import RealPalmAlignmentViewer
+        from igris_pyroki.gui.collision_review import MeshCoverageOverlay
+        from igris_pyroki.collision_editor import CollisionEnvelope
+        state = LowStateSnapshot(self.q0.q_sdk, 1.0, imu_wxyz=[1, 0, 0, 0])
+        viewer = RealPalmAlignmentViewer(self.ik, self.facing_ik, self.approach_ik,
+            FakeMonitor(state), port=0, clock=lambda: 1.0, view_mode='collision_editor')
+        try:
+            overlay = MeshCoverageOverlay(viewer)
+            viewer.tick()
+            overlay.refresh(self.q0)
+            self.assertGreater(overlay.stats['torso']['uncovered'], 0)
+            active = viewer.approach_ik.collision_spheres
+            viewer.collision_envelope = CollisionEnvelope.from_pyroki({
+                link: {'centers': [[0, 0, 0]], 'radii': [1.]}
+                for link in ('torso', 'l_upper_arm', 'r_upper_arm')})
+            viewer._rebuild_collision_sphere_handles()
+            overlay.refresh(self.q0)
+            self.assertEqual(overlay.stats['torso']['uncovered'], 0)
+            self.assertEqual(viewer.approach_ik.collision_spheres, active)
+            for sid in viewer.collision_envelope.sphere_ids('torso'):
+                viewer.collision_envelope.delete_sphere(sid)
+            viewer._rebuild_collision_sphere_handles()
+            overlay.refresh(self.q0)
+            self.assertGreater(overlay.stats['torso']['uncovered'], 0)
+        finally:
+            viewer.close()
+
+    def test_unchanged_ticks_do_not_resubmit_robot_configurations(self) -> None:
+        from igris_pyroki.gui import RealPalmAlignmentViewer
+        monitor = FakeMonitor(LowStateSnapshot(self.q0.q_sdk, 1.0,
+                              imu_wxyz=[1, 0, 0, 0]))
+        viewer = RealPalmAlignmentViewer(self.ik, self.facing_ik, self.approach_ik,
+            monitor, port=0, clock=lambda: monitor.state.received_at_s)
+        try:
+            viewer.tick()
+            for name in ('actual', 'ground_ghost', 'ghost'):
+                setattr(viewer, name, RecordingGhost())
+            viewer.tick()
+            viewer.tick()
+            for name in ('actual', 'ground_ghost', 'ghost'):
+                self.assertEqual(getattr(viewer, name).update_count, 1, name)
+            # New measured joints must still render; the frozen ghost stays fixed.
+            measured = self.q0.q_sdk.copy()
+            measured[18] += 0.01
+            monitor.state = LowStateSnapshot(measured, 2.0, imu_wxyz=[1, 0, 0, 0])
+            viewer.tick()
+            self.assertEqual(viewer.actual.update_count, 2)
+            np.testing.assert_array_equal(viewer.actual.configuration, self.ik.to_pyroki(measured))
+            self.assertEqual(viewer.ghost.update_count, 1)
+        finally:
+            viewer.close()
 
     def test_tick_shows_ground_parallel_edges_without_command_controls(self) -> None:
         state = LowStateSnapshot(
@@ -407,8 +462,8 @@ class RealPalmAlignmentViewerTest(unittest.TestCase):
         finally:
             viewer.close()
 
-    def test_approach_is_recomputed_after_slider_or_lowstate_changes(self) -> None:
-        """Catches downstream candidates that retain an older LowState input."""
+    def test_approach_recomputes_on_slider_or_capture_not_new_packets(self) -> None:
+        """Both synchronous and background modes use explicit capture boundaries."""
 
         state = LowStateSnapshot(
             self.q0.q_sdk,
@@ -460,6 +515,9 @@ class RealPalmAlignmentViewerTest(unittest.TestCase):
                 imu_wxyz=[1.0, 0.0, 0.0, 0.0],
                 imu_rpy=[0.0, 0.0, 0.0],
             )
+            viewer.tick()
+            self.assertIs(viewer.last_approach_solution, closed)
+            viewer.request_plan_capture()
             viewer.tick()
             self.assertIsNot(viewer.last_approach_solution, closed)
             self.assertIs(
@@ -691,8 +749,8 @@ class RealPalmAlignmentViewerTest(unittest.TestCase):
         finally:
             viewer.close()
 
-    def test_new_or_recovered_lowstate_rebuilds_background_trajectory(self) -> None:
-        """Background paths must always stay anchored to the newest joints."""
+    def test_packets_do_not_rebuild_or_rebase_captured_background_plan(self) -> None:
+        """Fresh packets update measured only; explicit capture changes the plan."""
 
         from igris_pyroki.background_approach import BackgroundApproachSnapshot
         from igris_pyroki.gui import RealPalmAlignmentViewer
@@ -760,20 +818,44 @@ class RealPalmAlignmentViewerTest(unittest.TestCase):
         try:
             viewer.tick()
             self.assertEqual(planner.rebuild_count, 1)
+            facing = viewer.last_facing_solution
+            measured_display = RecordingGhost()
+            viewer.actual = measured_display
 
             clock.now_s = 1.05
+            changed_q = self.q0.q_sdk.copy()
+            changed_q[15] += 0.05
             monitor.state = LowStateSnapshot(
-                self.q0.q_sdk,
+                changed_q,
                 1.05,
-                imu_wxyz=[1.0, 0.0, 0.0, 0.0],
-                imu_rpy=[0.0, 0.0, 0.0],
+                imu_wxyz=[math.cos(0.1), 0.0, 0.0, math.sin(0.1)],
+                imu_rpy=[0.0, 0.0, 0.2],
             )
             viewer.tick()
+            self.assertEqual(planner.rebuild_count, 1)
+            self.assertIs(viewer.last_facing_solution, facing)
+            np.testing.assert_allclose(measured_display.configuration, self.ik.to_pyroki(changed_q))
+            np.testing.assert_allclose(viewer.measured_root.wxyz, monitor.state.imu_wxyz)
+            np.testing.assert_allclose(viewer.root.wxyz, [1, 0, 0, 0])
+
+            # Slider edits replan against the captured source, not new telemetry.
+            viewer.left_elbow_seed_deg.value = -75
+            viewer.tick()
             self.assertEqual(planner.rebuild_count, 2)
+            np.testing.assert_array_equal(viewer._planning_state.q_joint, self.q0.q_sdk)
+            self.assertAlmostEqual(viewer.last_facing_solution.q_sdk[18], math.radians(-75))
+            np.testing.assert_allclose(viewer.root.wxyz, [1, 0, 0, 0])
+
+            viewer.request_plan_capture()
+            viewer.tick()
+            self.assertEqual(planner.rebuild_count, 3)
+            np.testing.assert_array_equal(viewer._planning_state.q_joint, changed_q)
+            np.testing.assert_allclose(viewer.root.wxyz, monitor.state.imu_wxyz)
 
             clock.now_s = 1.2
             viewer.tick()
             self.assertEqual(viewer.diagnostics.value, "reasons=lowstate_stale")
+            captured = viewer._planning_state
 
             monitor.state = LowStateSnapshot(
                 self.q0.q_sdk,
@@ -782,7 +864,9 @@ class RealPalmAlignmentViewerTest(unittest.TestCase):
                 imu_rpy=[0.0, 0.0, 0.0],
             )
             viewer.tick()
-            self.assertEqual(planner.rebuild_count, 3)
+            self.assertEqual(planner.rebuild_count, 4)
+            self.assertIs(viewer._planning_state, captured)
+            np.testing.assert_allclose(viewer.root.wxyz, captured.imu_wxyz)
         finally:
             viewer.close()
 

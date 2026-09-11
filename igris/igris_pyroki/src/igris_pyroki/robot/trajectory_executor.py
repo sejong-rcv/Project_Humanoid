@@ -26,6 +26,20 @@ class ExecutorStatus:
     max_lateness_s: float
     effective_update_rate_hz: float | None
     error: str | None
+    max_original_lateness_s: float = 0.0
+    max_submit_duration_s: float = 0.0
+
+
+@dataclass(frozen=True)
+class ExecutorTiming:
+    next_index: int
+    target_index: int
+    original_deadline_s: float
+    selected_deadline_s: float
+    wake_s: float
+    submit_started_s: float
+    submit_finished_s: float
+    accepted: bool
 
 
 class TrajectoryExecutor:
@@ -51,6 +65,9 @@ class TrajectoryExecutor:
         self._submitted_samples = 0
         self._skipped_samples = 0
         self._max_lateness_s = 0.0
+        self._max_original_lateness_s = 0.0
+        self._max_submit_duration_s = 0.0
+        self._timings: list[ExecutorTiming] = []
         self._first_submit_s: float | None = None
         self._last_submit_s: float | None = None
         self._error: str | None = None
@@ -111,7 +128,14 @@ class TrajectoryExecutor:
                 max_lateness_s=self._max_lateness_s,
                 effective_update_rate_hz=effective_rate,
                 error=self._error,
+                max_original_lateness_s=self._max_original_lateness_s,
+                max_submit_duration_s=self._max_submit_duration_s,
             )
+
+    def timing_samples(self) -> tuple[ExecutorTiming, ...]:
+        """Completed submit attempts; unfinished callbacks are not represented."""
+        with self._lock:
+            return tuple(self._timings)
 
     def _run(self, plan: ArmJointTrajectory, submit: SubmitFrame) -> None:
         started_s = float(self._clock())
@@ -136,17 +160,30 @@ class TrajectoryExecutor:
                 skipped = target_index - next_index
                 deadline = started_s + target_index / plan.rate_hz
                 lateness = max(0.0, now - deadline)
+                original_deadline = started_s + next_index / plan.rate_hz
                 with self._lock:
                     if self._freeze_requested:
                         self._aborted = True
                         break
                     self._skipped_samples += skipped
                     self._max_lateness_s = max(self._max_lateness_s, lateness)
+                    self._max_original_lateness_s = max(
+                        self._max_original_lateness_s, max(0.0, now-original_deadline))
+                accepted = False
+                submit_started_s = float(self._clock())
                 try:
                     accepted = submit(plan.full_q[target_index], target_index)
                 except Exception as exc:
                     self._abort(f"submit_exception: {exc}")
                     break
+                finally:
+                    submit_finished_s = float(self._clock())
+                    with self._lock:
+                        self._max_submit_duration_s = max(self._max_submit_duration_s,
+                            max(0.0, submit_finished_s-submit_started_s))
+                        self._timings.append(ExecutorTiming(next_index, target_index,
+                            original_deadline, deadline, now, submit_started_s,
+                            submit_finished_s, accepted is True))
                 if accepted is not True:
                     self._abort("submit_rejected")
                     break

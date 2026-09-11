@@ -7,6 +7,87 @@ import math
 import time
 
 
+def box_skills_viser() -> None:
+    """Inspect skills offline or alongside read-only SDK telemetry; no commands."""
+    parser = argparse.ArgumentParser(description="Box-skill Viser preview + optional read-only robot (no commands)")
+    parser.add_argument("--q-json", help="31-value array or palm snapshot JSON with q_sdk")
+    parser.add_argument("--robot-source", choices=("offline", "sdk"), default="offline")
+    parser.add_argument("--domain-id", type=int, default=0)
+    parser.add_argument("--namespace", default="igris_c_IG17")
+    parser.add_argument("--lowcmd-topic", default="rt/lowcmd", help="passive subscription only")
+    parser.add_argument("--lowstate-topic", default="rt/lowstate")
+    parser.add_argument("--imu-mount-rpy-deg", type=float, nargs=3, default=(0, 90, 0))
+    parser.add_argument("--lowstate-timeout-s", type=float, default=0.25)
+    parser.add_argument("--port", type=int, default=8093)
+    parser.add_argument("--no-browser", action="store_true")
+    args = parser.parse_args()
+    if not all(math.isfinite(v) for v in args.imu_mount_rpy_deg):
+        parser.error("--imu-mount-rpy-deg must be finite")
+    if not math.isfinite(args.lowstate_timeout_s) or args.lowstate_timeout_s <= 0:
+        parser.error("--lowstate-timeout-s must be finite and positive")
+
+    import json
+    from pathlib import Path
+    from igris_pyroki import BimanualIK, RobotConfiguration
+    from igris_pyroki.gui.box_skills import BoxSkillsViewer
+
+    ik = BimanualIK()
+    configuration = ik.default_configuration()
+    return_configuration = configuration
+    orientation = (1, 0, 0, 0)
+    if args.q_json:
+        payload = json.loads(Path(args.q_json).read_text())
+        if isinstance(payload, dict):
+            configuration = RobotConfiguration(payload["q_sdk"])
+            return_configuration = RobotConfiguration(payload.get("return_q_sdk", payload["q_sdk"]))
+            orientation = payload.get("imu_wxyz") or orientation
+            if "collision_spheres" in payload:
+                ik.replace_collision_spheres(payload["collision_spheres"])
+        else:
+            configuration = return_configuration = RobotConfiguration(payload)
+    print("Warming up box-skill IK (planning only; no commands)...", flush=True)
+    ik.warmup(configuration)
+    monitor = viewer = None
+    try:
+        if args.robot_source == "sdk":
+            from igris_pyroki.robot.sdk_transport import IgrisSdkTransport
+            from igris_pyroki.robot.state_monitor import ReadOnlyRobotStateMonitor
+            from igris_pyroki._rigid import quaternion_multiply
+            roll, pitch, yaw = (math.radians(v) / 2 for v in args.imu_mount_rpy_deg)
+            mount = quaternion_multiply(
+                quaternion_multiply([math.cos(yaw), 0, 0, math.sin(yaw)],
+                                    [math.cos(pitch), 0, math.sin(pitch), 0]),
+                [math.cos(roll), math.sin(roll), 0, 0],
+            )
+            monitor = ReadOnlyRobotStateMonitor(IgrisSdkTransport(
+                args.domain_id, args.namespace, lowcmd_topic=args.lowcmd_topic,
+                lowstate_topic=args.lowstate_topic, imu_mount_wxyz=mount,
+            ))
+            monitor.start()
+        viewer = BoxSkillsViewer(ik, configuration, return_configuration=return_configuration,
+                                 pelvis_wxyz=orientation, port=args.port, monitor=monitor,
+                                 lowstate_timeout_s=args.lowstate_timeout_s)
+        source = "SDK read-only LowState/IMU" if monitor is not None else "offline / no DDS"
+        print(f"Box skills: {viewer.url} | {source} | no LowCmd publisher / no MuJoCo", flush=True)
+        if not args.q_json:
+            print("Default preview posture. Capture measured posture or import a prepared palm snapshot before planning.", flush=True)
+        if not args.no_browser:
+            import webbrowser
+            webbrowser.open(viewer.url)
+        while True:
+            viewer.update_once()
+            time.sleep(0.02)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        try:
+            if viewer is not None:
+                viewer.close()
+        finally:
+            if monitor is not None:
+                monitor.close()
+
+
 def live_grasp_viser() -> None:
     """Run the DDS-free live hand-to-object grasp-lock simulation."""
 
@@ -358,6 +439,9 @@ def _real_palm_viser(view_mode: str, *, default_port: int) -> None:
         default=(0.0, 90.0, 0.0),
     )
     parser.add_argument("--port", type=int, default=default_port, help="Viser HTTP port")
+    parser.add_argument("--approach-backend", choices=("cpu", "hybrid"), default="cpu")
+    parser.add_argument("--detour-candidates", type=int, default=16,
+                        help="hybrid GPU candidates within the existing 1–8 cm range (2–64)")
     parser.add_argument(
         "--minimum-palm-gap-m",
         type=float,
@@ -411,6 +495,17 @@ def _real_palm_viser(view_mode: str, *, default_port: int) -> None:
             "--approach-planning-deadline-s must be finite and positive"
         )
 
+    if not 2 <= args.detour_candidates <= 64:
+        parser.error("--detour-candidates must be within [2, 64]")
+    # Keep every GUI/CPU worker array on CPU; hybrid explicitly selects GPU.
+    if args.approach_backend == "hybrid":
+        import jax
+        try:
+            gpu = jax.devices("gpu")[0]
+        except RuntimeError as exc:
+            parser.error(f"hybrid requires a CUDA JAX environment: {exc}")
+        jax.config.update("jax_default_device", jax.devices("cpu")[0])
+        print(f"Hybrid planner: CPU direct, {gpu} detours, {args.detour_candidates} candidates", flush=True)
     # Parse --help before importing JAX/PyRoki, Viser, or the native SDK.
     from igris_pyroki.gui import RealPalmAlignmentViewer
     from igris_pyroki.collision_editor import CollisionEnvelope
@@ -484,6 +579,8 @@ def _real_palm_viser(view_mode: str, *, default_port: int) -> None:
                 args.approach_precompute_lookahead_percent / 100.0
             ),
             approach_planning_deadline_s=args.approach_planning_deadline_s,
+            approach_backend=args.approach_backend,
+            detour_candidate_count=args.detour_candidates,
             view_mode=view_mode,
         )
         print(f"Viser: {viewer.url}", flush=True)
@@ -618,6 +715,8 @@ def real_robot_viser() -> None:
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
     parser.add_argument("--domain-id", type=int, default=0)
+    parser.add_argument("--saved-alignment-dir", default=None,
+        help="Use the frozen 2026-09-10 alignment experiment: 25%%, 5 s move + 2 s hold")
     parser.add_argument("--namespace", default="igris_c_IG17")
     parser.add_argument("--lowcmd-topic", default="rt/lowcmd")
     parser.add_argument("--lowstate-topic", default="rt/lowstate")
@@ -725,8 +824,22 @@ def real_robot_viser() -> None:
         deadline_miss_window_s=args.deadline_miss_window_s,
     )
     ik = BimanualIK()
-    print("Warming up fixed-waist IK...", flush=True)
-    ik.warmup(ik.default_configuration())
+    saved_capture = saved_result = None
+    if args.saved_alignment_dir:
+        import json
+        from igris_pyroki.collision_editor import CollisionEnvelope
+        folder = Path(args.saved_alignment_dir).expanduser().resolve()
+        saved_capture = json.loads((folder / "live_capture_1788981091.json").read_text())
+        saved_result = json.loads((folder / "live_alignment_1788981091.json").read_text())
+        if (saved_capture.get("capture_process_exit_code") != 0
+                or saved_result.get("success") is not True
+                or saved_result.get("source") != "live_capture_1788981091.json"):
+            raise ValueError("saved alignment source is not a successful capture/solve")
+        ik.replace_collision_spheres(CollisionEnvelope.load_json(folder / "baseline.json").to_pyroki())
+        ik.replace_collision_primitives(json.loads((folder / "minimal_primitives_v2.json").read_text())["links"])
+    if saved_capture is None:
+        print("Warming up fixed-waist IK...", flush=True)
+        ik.warmup(ik.default_configuration())
 
     roll, pitch, yaw = (
         math.radians(value) / 2.0 for value in args.imu_mount_rpy_deg
@@ -753,6 +866,10 @@ def real_robot_viser() -> None:
         transport, config=config, enable_lowcmd=args.enable_lowcmd
     )
     planner = BimanualTrajectoryPlanner(ik, FixedWaistWorkspace.igris_default())
+    if saved_capture is not None:
+        from igris_pyroki.robot.saved_alignment import SavedAlignmentPlanner
+        planner = SavedAlignmentPlanner(ik, saved_capture["command_q"], saved_result["q_sdk"],
+            saved_capture["imu_wxyz"], session.latest_lowstate)
     log_directory = Path(args.experiment_log_dir).expanduser().resolve()
     motion = BimanualMotionController(
         session,
@@ -775,6 +892,19 @@ def real_robot_viser() -> None:
             plan_position_residual_m=args.plan_position_residual_m,
             plan_orientation_residual_rad=args.plan_orientation_residual_rad,
         )
+        if saved_capture is not None:
+            viewer.server.gui.add_markdown(
+                "## Saved alignment: 25% / 5 s + 2 s hold\n"
+                "Plan rechecks captured start, measured joints, gravity and collision. "
+                "No automatic Execute or return. FK residuals are zero by construction, not IK accuracy. "
+                "After the 2 s observation, ACTIVE continues holding; this is not release or E-stop.")
+            viewer.duration_s.value = 7.0
+            viewer.velocity_stage.value = "0.20"
+            for control in (viewer.profile, viewer.translation_amplitude_mm,
+                    viewer.orientation_amplitude_deg, viewer.duration_s, viewer.cycles,
+                    viewer.velocity_stage):
+                control.visible = False
+            viewer._invalidate_motion_settings()
         print(f"Viser: {viewer.url}", flush=True)
         print(
             "Mode: LOWCMD ENABLED — Capture while the original writer is active, "

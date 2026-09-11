@@ -177,6 +177,13 @@ class PalmApproachSolveTest(unittest.TestCase):
         self.assertIsNone(route.waypoint_configuration)
         self.assertEqual(route.elbow_outward_offset_m, 0.0)
         self.assertGreaterEqual(route.min_collision_distance_m, 0.005)
+        self.assertGreater(route.timing.ik_s, 0.0)
+        self.assertGreater(route.timing.collision_s, 0.0)
+        self.assertEqual(route.timing.detour_s, 0.0)
+        self.assertEqual(route.timing.ik_calls, 1)
+        self.assertEqual(route.timing.path_checks, 1)
+        self.assertGreaterEqual(route.timing.total_s,
+                                route.timing.ik_s + route.timing.collision_s)
 
     def test_collision_aware_route_selects_smallest_motion_valid_detour(self) -> None:
         """Catches accepting a larger elbow offset when a shorter route exists."""

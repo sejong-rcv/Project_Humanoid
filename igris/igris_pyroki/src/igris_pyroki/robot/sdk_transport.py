@@ -353,6 +353,10 @@ class IgrisSdkTransport:
         for entity in (streamer, lowcmd_subscriber, lowstate_subscriber):
             if entity is not None:
                 entity.stop()
+        # Native entity destructors must run while the participant is alive.
+        # stop() alone leaves SDK wrapper resources owned by these locals;
+        # releasing the participant first can assert in prevent_callbacks().
+        del entity, streamer, lowcmd_subscriber, lowstate_subscriber
         if channel is not None and channel.IsInitialized():
             channel.Release()
 

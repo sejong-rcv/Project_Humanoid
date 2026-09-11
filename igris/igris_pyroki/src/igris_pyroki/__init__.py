@@ -14,6 +14,9 @@ from igris_pyroki.result import (
     WaistAssistIKResult,
 )
 from igris_pyroki.workspace import FixedWaistWorkspace
+from igris_pyroki.box_skills import (
+    BoxSkillPhase, BoxSkillPlan, BoxSkillSession, VirtualBoxGrasp,
+)
 
 if TYPE_CHECKING:
     from igris_pyroki.background_approach import (
@@ -120,6 +123,10 @@ if TYPE_CHECKING:
     )
 
 __all__ = [
+    "BoxSkillPhase",
+    "BoxSkillPlan",
+    "BoxSkillSession",
+    "VirtualBoxGrasp",
     "BackgroundApproachPlanner",
     "BackgroundApproachSnapshot",
     "CertifiedApproachSegment",

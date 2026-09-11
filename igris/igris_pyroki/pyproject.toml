@@ -15,6 +15,7 @@ dependencies = [
 ]
 
 [project.scripts]
+igris-box-skills-viser = "igris_pyroki.cli:box_skills_viser"
 igris-real-viser = "igris_pyroki.cli:real_robot_viser"
 igris-real-preflight = "igris_pyroki.cli:real_robot_preflight"
 igris-real-palm-align-viser = "igris_pyroki.cli:real_palm_align_viser"

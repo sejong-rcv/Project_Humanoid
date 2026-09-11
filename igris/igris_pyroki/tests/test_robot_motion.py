@@ -149,7 +149,9 @@ class FakeRecorder:
         return None
 
     def record_event(self, *args, **kwargs):  # type: ignore[no-untyped-def]
-        return None
+        if not hasattr(self, 'events'):
+            self.events = []
+        self.events.append((args, kwargs))
 
     def finish(self, result):  # type: ignore[no-untyped-def]
         self.finished = result
@@ -192,6 +194,65 @@ class RobotMotionTest(unittest.TestCase):
 
         self.assertEqual(session.submission_count, 0)
         self.assertEqual(controller.status().progress, 1.0)
+        controller.close()
+
+    def test_submit_stage_timing_is_logged_with_trajectory_index(self) -> None:
+        from unittest.mock import patch
+        recorder = FakeRecorder()
+        controller, _, _, executors = self.make_controller(recorder_factory=lambda: recorder)
+        controller.set_spec(SPEC, LIMITS)
+        controller.start_plan()
+        wait_for_state(controller, MotionState.PREVIEW_READY)
+        controller.execute()
+        with patch('igris_pyroki.robot.motion.time.perf_counter', side_effect=[1., 1.003, 1.007, 1.009]):
+            self.assertTrue(executors[0].submit(np.zeros(31), 4))
+        args, _ = recorder.events[-1]
+        self.assertEqual(args[0], 'submit_stages')
+        self.assertEqual(args[2]['target_index'], 4)
+        self.assertAlmostEqual(args[2]['command_s'], .003)
+        self.assertAlmostEqual(args[2]['state_s'], .004)
+        self.assertAlmostEqual(args[2]['record_s'], .002)
+        controller.close()
+
+    def test_timing_rows_are_persisted_in_real_experiment_artifact(self) -> None:
+        import json
+        import tempfile
+        from pathlib import Path
+        from igris_pyroki.robot.experiment_log import ExperimentRecorder
+        from igris_pyroki.robot.trajectory_executor import TrajectoryExecutor
+        with tempfile.TemporaryDirectory() as folder:
+            controller = BimanualMotionController(FakeSession(), FakeIK(), FakePlanner(),
+                recorder_factory=lambda: ExperimentRecorder(folder),
+                executor_factory=TrajectoryExecutor)
+            controller.set_spec(SPEC, LIMITS)
+            controller.start_plan()
+            wait_for_state(controller, MotionState.PREVIEW_READY)
+            controller.execute()
+            controller._executor.join(timeout=1.)
+            controller.poll()
+            data = json.loads(next(Path(folder).glob('*/metadata.json')).read_text())
+            events = data['events']
+            stages = [e['details'] for e in events if e['name'] == 'submit_stages']
+            timings = next(e['details']['samples'] for e in events if e['name'] == 'executor_timing')
+            self.assertEqual(len(stages), data['sample_count'])
+            self.assertEqual([r['target_index'] for r in stages], [r['target_index'] for r in timings])
+            self.assertEqual(timings[-1]['target_index'], 10)
+            self.assertTrue(all(r['submit_finished_s'] >= r['submit_started_s'] for r in timings))
+            controller.close()
+
+    def test_saved_plan_validator_blocks_before_executor_starts(self) -> None:
+        planner = FakePlanner()
+        def reject(*args):
+            raise RuntimeError("saved_start_changed")
+        planner.validate_execution = reject
+        controller, session, _, executors = self.make_controller(planner=planner)
+        controller.set_spec(SPEC, LIMITS)
+        controller.start_plan()
+        wait_for_state(controller, MotionState.PREVIEW_READY)
+        with self.assertRaisesRegex(RuntimeError, "saved_start_changed"):
+            controller.execute()
+        self.assertEqual(session.submission_count, 0)
+        self.assertEqual(executors, [])
         controller.close()
 
     def test_changed_spec_invalidates_preview(self) -> None:

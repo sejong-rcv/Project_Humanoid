@@ -71,6 +71,8 @@ class RealPalmAlignCliTest(unittest.TestCase):
         self.assertIn("--collision-output", output.getvalue())
         self.assertIn("--approach-precompute-max-percent", output.getvalue())
         self.assertIn("--approach-planning-deadline-s", output.getvalue())
+        self.assertIn("--approach-backend", output.getvalue())
+        self.assertIn("--detour-candidates", output.getvalue())
         self.assertNotIn("igris_c_sdk", sys.modules)
 
     def test_collision_editor_help_uses_its_own_default_port(self) -> None:
@@ -127,6 +129,8 @@ class RealPalmAlignCliTest(unittest.TestCase):
             2.0,
         )
         self.assertEqual(Viewer.instances[0].kwargs["view_mode"], "alignment")
+        self.assertEqual(Viewer.instances[0].kwargs["approach_backend"], "cpu")
+        self.assertEqual(Viewer.instances[0].kwargs["detour_candidate_count"], 16)
 
     def test_collision_editor_runtime_uses_separate_read_only_view(self) -> None:
         from igris_pyroki import cli

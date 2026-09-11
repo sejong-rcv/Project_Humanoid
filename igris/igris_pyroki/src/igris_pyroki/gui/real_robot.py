@@ -461,7 +461,9 @@ class RealRobotViewer:
                 rate = "--" if executor.effective_update_rate_hz is None else f"{executor.effective_update_rate_hz:.1f}"
                 self.executor_diagnostics.value = (
                     f"update={rate} Hz | skipped={executor.skipped_samples}"
-                    f" | max late={executor.max_lateness_s * 1000.0:.1f} ms"
+                    f" | selected late={executor.max_lateness_s * 1000.0:.1f} ms"
+                    f" | original late={executor.max_original_lateness_s * 1000.0:.1f} ms"
+                    f" | submit={executor.max_submit_duration_s * 1000.0:.1f} ms"
                 )
             plan = self.motion.planned_trajectory()
             if plan is not None and self._preview_started_s is not None:

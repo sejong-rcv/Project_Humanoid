@@ -120,6 +120,8 @@ class SolverConfig:
     collision_margin_m: jdc.Static[float] = 0.005
     collision_weight: jdc.Static[float] = 2.0
     elbow_outward_weight: jdc.Static[float] = 10.0
+    # Only the elbow-detour optimizer; direct and realtime budgets are unchanged.
+    elbow_max_iterations: jdc.Static[int] = 100
     max_position_error_m: jdc.Static[float] = 0.008
     max_orientation_error_rad: jdc.Static[float] = 0.08
 
@@ -174,6 +176,19 @@ def _collision_model(
 
 
 @jdc.jit
+def _batch_collision_minima(
+    robot: pk.Robot,
+    collision: pk.collision.RobotCollision,
+    q: jax.Array,
+) -> jax.Array:
+    def minimum(row):
+        distances = collision.compute_self_collision_distance(robot, row)
+        return jnp.min(distances, initial=jnp.inf)
+
+    return jax.vmap(minimum)(q)
+
+
+@jdc.jit
 def _solve_jax(
     robot: pk.Robot,
     collision: pk.collision.RobotCollision,
@@ -183,6 +198,7 @@ def _solve_jax(
     rest_pose: jax.Array,
     rest_weights: jax.Array,
     config: SolverConfig,
+    initial_pose: jax.Array | None = None,
 ) -> jax.Array:
     JointVar = robot.joint_var_cls
     joint_var = JointVar(0)
@@ -212,7 +228,8 @@ def _solve_jax(
         jaxls.LeastSquaresProblem(costs=costs, variables=[joint_var])
         .analyze()
         .solve(
-            initial_vals=jaxls.VarValues.make([joint_var.with_value(rest_pose)]),
+            initial_vals=jaxls.VarValues.make([joint_var.with_value(
+                rest_pose if initial_pose is None else initial_pose)]),
             verbose=False,
             linear_solver="dense_cholesky",
             trust_region=jaxls.TrustRegionConfig(lambda_initial=10.0),
@@ -228,12 +245,16 @@ def _elbow_outward_residual(
     elbow_link_indices,
     target_outward_coordinates,
     weight,
+    projection_axes=None,
 ):
     joint_cfg = values[joint_var]
     positions = robot.forward_kinematics(joint_cfg)[elbow_link_indices, 4:]
-    outward_axes = jnp.asarray([[0.0, 1.0, 0.0], [0.0, -1.0, 0.0]])
-    actual = jnp.sum(positions * outward_axes, axis=-1)
-    return (actual - target_outward_coordinates) * weight
+    if projection_axes is None:
+        outward_axes = jnp.asarray([[0.0, 1.0, 0.0], [0.0, -1.0, 0.0]])
+        actual = jnp.sum(positions * outward_axes, axis=-1)
+    else:
+        actual = jnp.sum(positions[:, None, :] * projection_axes, axis=-1)
+    return ((actual - target_outward_coordinates) * weight).flatten()
 
 
 _elbow_outward_cost = jaxls.Cost.factory(
@@ -254,6 +275,7 @@ def _solve_elbow_outward_jax(
     rest_pose: jax.Array,
     rest_weights: jax.Array,
     config: SolverConfig,
+    projection_axes=None,
 ) -> jax.Array:
     JointVar = robot.joint_var_cls
     joint_var = JointVar(0)
@@ -275,6 +297,7 @@ def _solve_elbow_outward_jax(
             elbow_link_indices,
             target_outward_coordinates,
             config.elbow_outward_weight,
+            projection_axes,
         ),
         pk.costs.rest_cost(joint_var, rest_pose=rest_pose, weight=rest_weights),
         pk.costs.limit_constraint(robot, joint_var),
@@ -294,6 +317,7 @@ def _solve_elbow_outward_jax(
             verbose=False,
             linear_solver="dense_cholesky",
             trust_region=jaxls.TrustRegionConfig(lambda_initial=10.0),
+            termination=jaxls.TerminationConfig(max_iterations=config.elbow_max_iterations),
         )
     )
     return solution[joint_var]
@@ -388,6 +412,7 @@ class BimanualIK:
             COLLISION_SPHERES
         ).to_pyroki()
         self.collision = _collision_model(self.urdf, self._collision_spheres)
+        self._collision_primitives = None
         self._target_indices = np.asarray(
             [
                 self.robot.links.names.index("l_hand_root"),
@@ -447,6 +472,9 @@ class BimanualIK:
         configuration = _configuration(q_sdk)
         hands = self.forward(configuration)
         self.solve(configuration, hands.left, hands.right)
+        self._minimum_collision_distances_batch(
+            np.tile(configuration.q_sdk, (32, 1))
+        )
 
     def forward(
         self, q_sdk: RobotConfiguration | Sequence[float]
@@ -490,7 +518,7 @@ class BimanualIK:
         self,
         q_sdk: RobotConfiguration | Sequence[float],
     ) -> float:
-        """Return the minimum signed sphere clearance for one configuration."""
+        """Return minimum signed clearance using the active collision geometry."""
 
         distances = np.asarray(
             self.collision.compute_self_collision_distance(
@@ -499,6 +527,14 @@ class BimanualIK:
             )
         )
         return float(np.min(distances)) if distances.size else math.inf
+
+    def _minimum_collision_distances_batch(self, q_sdk: np.ndarray) -> np.ndarray:
+        """Evaluate a fixed-size path chunk; the active geometry is an input."""
+
+        q = np.stack([self.to_pyroki(row) for row in q_sdk])
+        return np.asarray(_batch_collision_minima(
+            self.robot, self.collision, jnp.asarray(q)
+        ))
 
     @property
     def collision_spheres(self) -> dict[str, dict[str, list]]:
@@ -513,8 +549,27 @@ class BimanualIK:
         """Validate and activate an edited sphere decomposition."""
 
         validated = CollisionEnvelope.from_pyroki(decomposition).to_pyroki()
-        collision = _collision_model(self.urdf, validated)
+        collision = self._make_collision(validated, self._collision_primitives)
         self._collision_spheres = validated
+        self.collision = collision
+
+    @property
+    def collision_primitives(self):
+        """Detached opt-in overrides; None means the original sphere model."""
+        return deepcopy(self._collision_primitives)
+
+    def _make_collision(self, spheres, primitives):
+        if primitives is None:
+            return _collision_model(self.urdf, spheres)
+        from igris_pyroki.primitive_collision import build_mixed_collision
+        return build_mixed_collision(self.urdf, self.robot.links.names, spheres,
+                                     primitives, COLLISION_IGNORE_PAIRS)
+
+    def replace_collision_primitives(self, primitives):
+        """Replace torso/upper-arm spheres by native primitives, or restore with None."""
+        copied = deepcopy(primitives)
+        collision = self._make_collision(self._collision_spheres, copied)
+        self._collision_primitives = copied
         self.collision = collision
 
     def check_self_collision_path(
@@ -543,22 +598,32 @@ class BimanualIK:
         segment_count = max(1, int(math.ceil(np.max(np.abs(delta)) / step)))
         last_safe = start
         min_distance = math.inf
-        for index in range(segment_count + 1):
-            fraction = index / segment_count
-            configuration = RobotConfiguration.from_sdk(
-                start.q_sdk + fraction * delta
-            )
-            distance = self.minimum_self_collision_distance(configuration)
-            min_distance = min(min_distance, distance)
-            if distance < clearance:
-                return CollisionPathCheck(
-                    collision_free=False,
-                    min_collision_distance_m=min_distance,
-                    checked_samples=index + 1,
-                    first_blocked_fraction=fraction,
-                    last_safe_configuration=last_safe,
-                )
-            last_safe = configuration
+        # Fixed chunks avoid recompilation for every path length. Padding is
+        # never counted; results after the first violation are never reported.
+        for base in range(0, segment_count + 1, 32):
+            indices = np.arange(base, min(base + 32, segment_count + 1))
+            rows = start.q_sdk + (indices / segment_count)[:, None] * delta
+            padded = np.concatenate((rows, np.repeat(rows[-1:], 32-len(rows), axis=0)))
+            distances = self._minimum_collision_distances_batch(padded)[:len(rows)]
+            for index, row, distance in zip(indices, rows, distances):
+                configuration = RobotConfiguration.from_sdk(row)
+                distance = float(distance)
+                # Preserve the scalar threshold decision near float32 rounding
+                # boundaries; do not relax the configured clearance.
+                if abs(distance - clearance) < 1e-6:
+                    distance = self.minimum_self_collision_distance(configuration)
+                if not math.isfinite(distance) and distance != math.inf:
+                    raise ValueError("non-finite collision distance")
+                min_distance = min(min_distance, distance)
+                if distance < clearance:
+                    return CollisionPathCheck(
+                        collision_free=False,
+                        min_collision_distance_m=min_distance,
+                        checked_samples=int(index) + 1,
+                        first_blocked_fraction=float(index / segment_count),
+                        last_safe_configuration=last_safe,
+                    )
+                last_safe = configuration
         return CollisionPathCheck(
             collision_free=True,
             min_collision_distance_m=min_distance,

@@ -19,7 +19,7 @@ export PYTHONPATH="$SCRIPT_DIR/src${PYTHONPATH:+:$PYTHONPATH}"
 if [[ -f "$SDK_ROOT/cyclonedds.xml" ]]; then
   export CYCLONEDDS_URI="${CYCLONEDDS_URI:-file://$SDK_ROOT/cyclonedds.xml}"
 fi
-if [[ -d "$SDK_ROOT/python/.pixi/envs/default/lib" ]]; then
+if [[ "${IGRIS_SKIP_SDK_LIBRARY_PATH:-0}" != 1 && -d "$SDK_ROOT/python/.pixi/envs/default/lib" ]]; then
   export LD_LIBRARY_PATH="$SDK_ROOT/python/.pixi/envs/default/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 fi
 

@@ -20,6 +20,10 @@ class PublicApiTest(unittest.TestCase):
         import igris_pyroki
 
         expected = {
+            "BoxSkillPhase",
+            "BoxSkillPlan",
+            "BoxSkillSession",
+            "VirtualBoxGrasp",
             "BackgroundApproachPlanner",
             "BackgroundApproachSnapshot",
             "CertifiedApproachSegment",

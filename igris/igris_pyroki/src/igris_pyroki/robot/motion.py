@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from enum import Enum
 import math
 import threading
@@ -170,9 +170,14 @@ class BimanualMotionController:
             if session_status.recent_deadline_miss_count:
                 raise RuntimeError("recent DDS deadline misses block Execute")
             plan = self._plan
+            validator = getattr(self.planner, "validate_execution", None)
+            if validator is not None:
+                command = self.session.latest_command_frame()
+                validator(plan, None if command is None else RobotConfiguration(command.q))
             recorder = self._recorder_factory()
             recorder.start_run(
-                self._spec.kind.value if self._spec is not None else "trajectory",
+                getattr(self.planner, "profile_label",
+                        self._spec.kind.value if self._spec is not None else "trajectory"),
                 plan,
                 metadata={"plan_generation": self._generation},
             )
@@ -185,23 +190,37 @@ class BimanualMotionController:
             self._reasons = ()
 
         def submit(q: np.ndarray, index: int) -> bool:
-            del index
+            began = time.perf_counter()
             accepted = self.session.submit_arm_configuration(
                 RobotConfiguration.from_sdk(q)
             )
+            command_done = time.perf_counter()
             if not accepted:
                 return False
             lowstate = self.session.latest_lowstate()
             command = self.session.latest_command_frame()
             if lowstate is None or command is None:
                 return False
+            session_status = self.session.status()
+            executor_status = executor.status()
+            state_done = time.perf_counter()
+            timestamp = float(self._clock())
             recorder.record_sample(
-                float(self._clock()),
+                timestamp,
                 command.q,
                 lowstate.q_joint,
-                self.session.status(),
-                executor.status(),
+                session_status,
+                executor_status,
             )
+            record_done = time.perf_counter()
+            # In-memory only. Timing-event overhead is included in the outer
+            # executor submit duration, but not in these three stage durations.
+            recorder.record_event("submit_stages", timestamp, {
+                "target_index": index,
+                "command_s": command_done-began,
+                "state_s": state_done-command_done,
+                "record_s": record_done-state_done,
+            })
             return True
 
         try:
@@ -245,6 +264,9 @@ class BimanualMotionController:
             if capture is None or current is None or self._limits is None:
                 raise RuntimeError("capture, command, and limits are required to Return")
             command = self._return_trajectory(current.q, capture.q_sdk, self._limits)
+            validator = getattr(self.planner, "validate_return", None)
+            if validator is not None:
+                validator(current.q, capture.q_sdk)
             executor = self._executor_factory()
             self._executor = executor
             self._return_completed = False
@@ -429,6 +451,12 @@ class BimanualMotionController:
         if recorder is None:
             return
         try:
+            timing_samples = getattr(self._executor, "timing_samples", None)
+            if timing_samples is not None:
+                recorder.record_event("executor_timing", float(self._clock()), {
+                    "samples": [asdict(row) for row in timing_samples()],
+                    "complete_attempts_only": True,
+                })
             recorder.finish(result)
         except Exception as exc:
             with self._lock:

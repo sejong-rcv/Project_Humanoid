@@ -75,6 +75,8 @@ class RealPalmAlignmentViewer:
         enable_background_planning: bool = False,
         approach_precompute_lookahead_ratio: float = 0.20,
         approach_planning_deadline_s: float = 2.0,
+        approach_backend: str = "cpu",
+        detour_candidate_count: int = 16,
         view_mode: str = "combined",
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
@@ -124,8 +126,13 @@ class RealPalmAlignmentViewer:
         self.ik = ground_ik
         self.facing_ik = facing_ik
         self.approach_ik = approach_ik
+        self._rendered_robot_configurations: dict[int, tuple[Any, np.ndarray]] = {}
         self._background_approach_ik = None
         self._owns_background_planner = False
+        if approach_backend not in ("cpu", "hybrid"):
+            raise ValueError("approach_backend must be cpu or hybrid")
+        self.approach_backend = approach_backend
+        self.detour_candidate_count = detour_candidate_count
         if background_planner is not None:
             required = ("rebuild", "request", "snapshot", "close")
             if any(not hasattr(background_planner, name) for name in required):
@@ -140,6 +147,12 @@ class RealPalmAlignmentViewer:
             worker_ik.replace_collision_spheres(initial_collision_spheres)
             worker_ik.warmup(worker_ik.default_configuration())
             active_model = [initial_collision_spheres]
+            hybrid = None
+            if approach_backend == "hybrid":
+                from igris_pyroki.hybrid_approach import HybridPalmApproach
+                hybrid = HybridPalmApproach(worker_ik, candidate_count=detour_candidate_count,
+                                            deadline_s=planning_deadline)
+                hybrid.warmup()
 
             def _solve_background_route(
                 anchor: _BackgroundApproachAnchor,
@@ -151,6 +164,12 @@ class RealPalmAlignmentViewer:
                         anchor.collision_spheres
                     )
                     active_model[0] = anchor.collision_spheres
+                if hybrid is not None:
+                    return hybrid.solve(
+                        anchor.facing, approach_ratio=ratio,
+                        minimum_gap_m=self.minimum_palm_gap_m,
+                        start_configuration=start_configuration,
+                    )
                 return solve_collision_aware_palm_approach(
                     worker_ik,
                     anchor.facing,
@@ -185,6 +204,9 @@ class RealPalmAlignmentViewer:
         self.last_approach_route = None
         self.last_twist_solution = None
         self._last_state = None
+        self._planning_state = None
+        self._capture_requested = False
+        self._alignment_key = None
         self._candidates_visible = True
         self._approach_dirty = True
         self._twist_dirty = True
@@ -209,9 +231,12 @@ class RealPalmAlignmentViewer:
         self.root = self.server.scene.add_frame(
             "/igris", position=(0.0, 0.0, 0.89064), show_axes=False
         )
+        self.measured_root = self.server.scene.add_frame(
+            "/igris_measured", position=(0.0, 0.0, 0.89064), show_axes=False
+        )
         visual_urdf = load_pyroki_urdf(load_meshes=True)
         self.actual = ViserUrdf(
-            self.server, visual_urdf, root_node_name="/igris/measured"
+            self.server, visual_urdf, root_node_name="/igris_measured/robot"
         )
         self.ground_ghost = viser_urdf_with_rgba(
             ViserUrdf,
@@ -310,8 +335,7 @@ class RealPalmAlignmentViewer:
 
         @self.rebuild_approach_button.on_click
         def _request_approach_rebuild(_event) -> None:
-            self._background_rebuild_requested = True
-            self._approach_dirty = True
+            self.request_plan_capture()
 
         @self.palm_rotation_deg.on_update
         def _request_rotation(_event) -> None:
@@ -419,13 +443,30 @@ class RealPalmAlignmentViewer:
         def _close(_event) -> None:
             self.close_requested = True
 
+        @self.export_box_snapshot_button.on_click
+        def _export_box_snapshot(_event) -> None:
+            try:
+                path = self.export_box_skill_snapshot()
+                self.export_box_snapshot_status.value = str(path)
+            except ValueError as exc:
+                self.export_box_snapshot_status.value = f"BLOCKED | {exc}"
+
         @self.collision_close_button.on_click
         def _close_editor(_event) -> None:
             self.close_requested = True
 
     def _add_alignment_controls(self) -> None:
+        self.export_box_snapshot_button = self.server.gui.add_button(
+            "Export box skill snapshot"
+        )
+        self.export_box_snapshot_status = self.server.gui.add_text(
+            "Box skill snapshot", "Exports successful preview + measured return posture", disabled=True
+        )
         self.mode = self.server.gui.add_text(
             "Mode", "read-only | no LowCmd publisher", disabled=True
+        )
+        self.planning_reference = self.server.gui.add_text(
+            "Planning reference", "Waiting for first valid LowState/IMU capture", disabled=True
         )
         self.frame_legend = self.server.gui.add_text(
             "Frames",
@@ -488,8 +529,17 @@ class RealPalmAlignmentViewer:
             ),
             disabled=True,
         )
+        self.approach_timing_status = self.server.gui.add_text(
+            "Approach timings", "waiting", disabled=True,
+        )
+        self.approach_backend_status = self.server.gui.add_text(
+            "Planning backend",
+            (f"CPU direct + GPU detour | {self.detour_candidate_count} candidates | 1–8 cm | CPU revalidated"
+             if self.approach_backend == "hybrid" else "CPU direct + sequential detour"),
+            disabled=True,
+        )
         self.rebuild_approach_button = self.server.gui.add_button(
-            "Rebuild approach from measured"
+            "Capture state & IMU / rebuild"
         )
         self.palm_rotation_deg = self.server.gui.add_slider(
             "Palm rotation (deg)",
@@ -511,8 +561,9 @@ class RealPalmAlignmentViewer:
         handle.wxyz = pose.wxyz
 
     def _add_role_frame(self, role: str) -> Any:
+        parent = "/igris_measured" if role.startswith("hand_root_") else "/igris"
         return self.server.scene.add_frame(
-            f"/igris/frames/{role}",
+            f"{parent}/frames/{role}",
             axes_length=0.075,
             axes_radius=0.0035,
             origin_radius=0.008,
@@ -998,6 +1049,29 @@ class RealPalmAlignmentViewer:
             except ValueError as exc:
                 self.collision_editor_status.value = f"invalid | {exc}"
 
+    def export_box_skill_snapshot(self) -> Path:
+        """Export the current successful candidate, not a physical grasp claim."""
+        import json
+
+        state = self.monitor.latest_lowstate()
+        if state is None or float(self._clock()) - state.received_at_s > self.lowstate_timeout_s:
+            raise ValueError("fresh_lowstate_required_for_snapshot")
+        # Never silently substitute an earlier stage for a failed requested twist.
+        solution = self.last_twist_solution
+        if solution is None or not solution.success:
+            raise ValueError("successful_final_palm_preview_required")
+        path = self.collision_output_path.parent / "palm_skill_snapshot.json"
+        reference = getattr(self, "_planning_state", None) or state
+        payload = {
+            "source": "offline_palm_preview_not_physical_grasp",
+            "q_sdk": solution.configuration.q_sdk.tolist(),
+            "return_q_sdk": np.asarray(reference.q_joint).tolist(),
+            "imu_wxyz": None if reference.imu_wxyz is None else np.asarray(reference.imu_wxyz).tolist(),
+            "collision_spheres": self.approach_ik.collision_spheres,
+        }
+        path.write_text(json.dumps(payload, indent=2) + "\n")
+        return path
+
     @staticmethod
     def _state_label_and_reasons(solution: Any) -> tuple[str, str]:
         if solution.success:
@@ -1039,6 +1113,7 @@ class RealPalmAlignmentViewer:
         self._set_collision_sphere_visibility()
 
     def _invalidate_candidates(self, reason: str) -> None:
+        self._capture_requested = False
         self.last_result = None
         self.last_solution = None
         self.last_facing_solution = None
@@ -1051,9 +1126,19 @@ class RealPalmAlignmentViewer:
         self._background_anchor_ready = False
         self._background_rebuild_requested = True
         self._set_candidate_visibility(False)
+        self.rebuild_approach_button.disabled = True
         self.approach_status.value = f"unavailable | reasons={reason}"
         self.palm_rotation_status.value = f"unavailable | reasons={reason}"
         self.elbow_status.value = f"unavailable | reasons={reason}"
+
+    def _update_robot_configuration(self, robot: Any, q: Any) -> None:
+        """Skip identical URDF submissions, without rounding measured motion."""
+        values = np.asarray(q)
+        cached = self._rendered_robot_configurations.get(id(robot))
+        if cached is not None and cached[0] is robot and np.array_equal(cached[1], values):
+            return
+        robot.update_cfg(values)
+        self._rendered_robot_configurations[id(robot)] = (robot, values.copy())
 
     def _show_approach_route(
         self,
@@ -1098,7 +1183,7 @@ class RealPalmAlignmentViewer:
         if not route.success:
             self.last_approach_solution = None
             self.last_twist_solution = None
-            self.approach_ghost.update_cfg(
+            self._update_robot_configuration(self.approach_ghost,
                 self.approach_ik.to_pyroki(route.last_safe_configuration)
             )
             self.approach_ghost.show_visual = True
@@ -1136,11 +1221,11 @@ class RealPalmAlignmentViewer:
         if route.waypoint_configuration is None:
             self.detour_ghost.show_visual = False
         else:
-            self.detour_ghost.update_cfg(
+            self._update_robot_configuration(self.detour_ghost,
                 self.approach_ik.to_pyroki(route.waypoint_configuration)
             )
             self.detour_ghost.show_visual = True
-        self.approach_ghost.update_cfg(
+        self._update_robot_configuration(self.approach_ghost,
             self.approach_ik.to_pyroki(approach.configuration)
         )
         self.approach_ghost.show_visual = True
@@ -1185,6 +1270,19 @@ class RealPalmAlignmentViewer:
                 self.last_twist_solution = None
             self.approach_planner.request(requested)
             snapshot = self.approach_planner.snapshot()
+            timing = getattr(snapshot, "timing_totals", {})
+            self.approach_timing_status.value = (
+                "generation totals | "
+                f"IK+FK={timing.get('ik_s', 0)*1000:.1f} ms "
+                f"({timing.get('ik_calls', 0):.0f} calls) | "
+                f"path collision={timing.get('collision_s', 0)*1000:.1f} ms "
+                f"({timing.get('path_checks', 0):.0f} checks) | "
+                f"detour inclusive={timing.get('detour_s', 0)*1000:.1f} ms | "
+                f"returned-route compute={timing.get('total_s', 0)*1000:.1f} ms | "
+                f"worker wall={timing.get('worker_wall_s', 0)*1000:.1f} ms "
+                f"({timing.get('worker_calls', 0):.0f} attempts) | "
+                f"failed attempts={timing.get('failed_wall_s', 0)*1000:.1f} ms"
+            )
             background = "running" if snapshot.planning else "ready"
             planned = (
                 "none"
@@ -1208,7 +1306,8 @@ class RealPalmAlignmentViewer:
                 f"completed={snapshot.completed_count} | "
                 f"pending={snapshot.pending_count} | "
                 f"elapsed={snapshot.planning_elapsed_s:.3f}s | "
-                f"deadline={'exceeded' if snapshot.deadline_exceeded else 'ok'}"
+                f"deadline={'exceeded' if snapshot.deadline_exceeded else 'ok'} | "
+                f"error={snapshot.last_error or 'none'}"
             )
             if snapshot.preview_route is None:
                 self.last_approach_solution = None
@@ -1288,7 +1387,7 @@ class RealPalmAlignmentViewer:
             )
             if not path.collision_free:
                 self.last_twist_solution = None
-                self.rotation_ghost.update_cfg(
+                self._update_robot_configuration(self.rotation_ghost,
                     self.approach_ik.to_pyroki(
                         path.last_safe_configuration
                     )
@@ -1310,7 +1409,7 @@ class RealPalmAlignmentViewer:
                 self._twist_dirty = False
                 return
             self.last_twist_solution = twist
-            self.rotation_ghost.update_cfg(
+            self._update_robot_configuration(self.rotation_ghost,
                 self.approach_ik.to_pyroki(twist.configuration)
             )
             self.rotation_ghost.show_visual = True
@@ -1400,6 +1499,10 @@ class RealPalmAlignmentViewer:
             f"delta L/R={delta_deg[0]:+.1f}/{delta_deg[1]:+.1f} deg"
         )
 
+    def request_plan_capture(self) -> None:
+        """Queue an explicit recapture on the GUI tick, never command hardware."""
+        self._capture_requested = True
+
     def tick(self) -> None:
         state = self.monitor.latest_lowstate()
         if state is None:
@@ -1415,21 +1518,17 @@ class RealPalmAlignmentViewer:
             return
         if self.view_mode == "collision_editor":
             measured = state.q_joint
-            self.actual.update_cfg(self.ik.to_pyroki(measured))
+            self._update_robot_configuration(self.actual, self.ik.to_pyroki(measured))
             if state.imu_wxyz is not None:
                 self.root.wxyz = state.imu_wxyz
+                self.measured_root.wxyz = state.imu_wxyz
             self._candidates_visible = True
             self._update_collision_spheres(measured)
             return
         self._set_candidate_visibility(True)
-        if state is not self._last_state:
-            self._last_state = state
-            self._approach_dirty = True
-            self._twist_dirty = True
-            if self.approach_planner is not None:
-                self._background_rebuild_requested = True
+        self._last_state = state
         measured = state.q_joint
-        self.actual.update_cfg(self.ik.to_pyroki(measured))
+        self._update_robot_configuration(self.actual, self.ik.to_pyroki(measured))
         measured_hands = self.ik.forward(measured)
         self._set_frame(self.hand_root_left, measured_hands.left)
         self._set_frame(self.hand_root_right, measured_hands.right)
@@ -1439,39 +1538,57 @@ class RealPalmAlignmentViewer:
             self.diagnostics.value = "reasons=imu_unavailable"
             return
 
-        self.root.wxyz = state.imu_wxyz
-        try:
-            facing = solve_ground_aligned_facing_palms(
-                self.ik,
-                self.facing_ik,
-                measured,
-                state.imu_wxyz,
-                elbow_pitch_rad=(
-                    np.radians(
-                        (
-                            float(self.left_elbow_seed_deg.value),
-                            float(self.right_elbow_seed_deg.value),
+        self.measured_root.wxyz = state.imu_wxyz
+        self.rebuild_approach_button.disabled = False
+        if self._planning_state is None or self._capture_requested:
+            self._planning_state = state
+            self._capture_requested = False
+        reference = self._planning_state
+        self.root.wxyz = reference.imu_wxyz
+        self.planning_reference.value = (
+            f"FROZEN | captured={reference.received_at_s:.3f}s | "
+            "joints + pelvis IMU | Capture to recapture; solid joints/IMU remain live"
+        )
+        key = (id(reference), bool(self.force_elbow_seed.value),
+               float(self.left_elbow_seed_deg.value), float(self.right_elbow_seed_deg.value))
+        facing = self.last_facing_solution
+        if facing is None or key != self._alignment_key:
+            try:
+                facing = solve_ground_aligned_facing_palms(
+                    self.ik,
+                    self.facing_ik,
+                    reference.q_joint,
+                    reference.imu_wxyz,
+                    elbow_pitch_rad=(
+                        np.radians(
+                            (
+                                float(self.left_elbow_seed_deg.value),
+                                float(self.right_elbow_seed_deg.value),
+                            )
                         )
-                    )
-                    if self.force_elbow_seed.value
-                    else None
-                ),
-            )
-        except ValueError as exc:
-            self._invalidate_candidates("alignment_invalid")
-            self.imu_status.value = "valid"
-            self.diagnostics.value = f"reasons=alignment_invalid | {exc}"
-            return
+                        if self.force_elbow_seed.value
+                        else None
+                    ),
+                )
+            except ValueError as exc:
+                self._invalidate_candidates("alignment_invalid")
+                self.imu_status.value = "valid"
+                self.diagnostics.value = f"reasons=alignment_invalid | {exc}"
+                return
+            self._alignment_key = key
+            self._background_rebuild_requested = True
+            self._approach_dirty = True
+            self._twist_dirty = True
         solution = facing.ground_solution
         self.last_solution = solution
-        self.ground_ghost.update_cfg(
+        self._update_robot_configuration(self.ground_ghost,
             self.ik.to_pyroki(solution.configuration)
         )
         self.last_facing_solution = facing
         result = facing.ik_result
         self.last_result = result
         self._set_palm_frames(facing.target_hands, facing.solved_hands)
-        self.ghost.update_cfg(self.facing_ik.to_pyroki(facing.configuration))
+        self._update_robot_configuration(self.ghost, self.facing_ik.to_pyroki(facing.configuration))
         self._refresh_approach(facing)
         self._refresh_twist()
         if self.last_twist_solution is not None:

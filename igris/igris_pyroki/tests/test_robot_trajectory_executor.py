@@ -58,6 +58,24 @@ class TrajectoryExecutorTest(unittest.TestCase):
         self.assertEqual(submitted[-1], 5)
         self.assertEqual(executor.status().skipped_samples, 2)
         self.assertAlmostEqual(executor.status().max_lateness_s, 0.005)
+        self.assertAlmostEqual(executor.status().max_original_lateness_s, 0.025)
+        timing = executor.timing_samples()[1]
+        self.assertEqual(timing.next_index, 1)
+        self.assertEqual(timing.target_index, 3)
+        self.assertAlmostEqual(timing.original_deadline_s, .01)
+        self.assertAlmostEqual(timing.wake_s, .035)
+
+    def test_submit_duration_includes_slow_rejected_callback(self) -> None:
+        clock = JumpClock(.01)
+        executor = TrajectoryExecutor(clock=clock, wait=clock.wait)
+        def reject(q, index):
+            clock.now += .027
+            return False
+        executor.start(plan(), reject)
+        executor.join(timeout=1.)
+        self.assertAlmostEqual(executor.status().max_submit_duration_s, .027)
+        self.assertFalse(executor.timing_samples()[0].accepted)
+        self.assertTrue(executor.status().aborted)
 
     def test_freeze_stops_without_submitting_future_samples(self) -> None:
         submitted: list[int] = []

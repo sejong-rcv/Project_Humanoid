@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from bisect import bisect_left
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import math
 import threading
 import time
@@ -177,6 +177,7 @@ class BackgroundApproachSnapshot:
     planning_elapsed_s: float = 0.0
     deadline_exceeded: bool = False
     lookahead_ratio: float = 1.0
+    timing_totals: dict[str, float] = field(default_factory=dict)
 
 
 class BackgroundApproachPlanner:
@@ -224,6 +225,7 @@ class BackgroundApproachPlanner:
         self._segments: list[CertifiedApproachSegment] = []
         self._blocked_ratio: float | None = None
         self._errors: dict[float, str] = {}
+        self._timing_totals: dict[str, float] = {}
         self._planning_started_s: float | None = None
         self._planning_elapsed_s = 0.0
         self._deadline_exceeded = False
@@ -288,6 +290,7 @@ class BackgroundApproachPlanner:
             self._segments.clear()
             self._blocked_ratio = None
             self._errors.clear()
+            self._timing_totals.clear()
             self._planning_started_s = self._clock()
             self._planning_elapsed_s = 0.0
             self._deadline_exceeded = False
@@ -344,6 +347,10 @@ class BackgroundApproachPlanner:
                 if trajectory is not None and planned is not None
                 else None
             )
+            # The start is covered by the first certified segment. Retain its
+            # route metadata for downstream Twist while sampling exactly q(0).
+            if planned == 0.0 and trajectory is not None and trajectory.segments:
+                segment = trajectory.segments[0]
             current_inflight = (
                 self._inflight is not None
                 and self._inflight[0] == self._generation
@@ -379,6 +386,7 @@ class BackgroundApproachPlanner:
                 full_range_max_ratio=self._full_range_max_ratio,
                 planning_elapsed_s=elapsed,
                 deadline_exceeded=self._deadline_exceeded,
+                timing_totals=dict(self._timing_totals),
                 lookahead_ratio=self._lookahead_ratio,
             )
 
@@ -411,6 +419,7 @@ class BackgroundApproachPlanner:
 
             route = None
             error = None
+            route_started_s = self._clock()
             try:
                 route = self._solve_route(anchor, start_configuration, ratio)
                 if bool(getattr(route, "success", False)):
@@ -434,9 +443,21 @@ class BackgroundApproachPlanner:
             except Exception as exc:  # Keep the UI alive; expose the failure.
                 error = f"{type(exc).__name__}: {exc}"
                 segment = None
+            route_wall_s = max(0.0, self._clock() - route_started_s)
 
             with self._condition:
                 if generation == self._generation and not self._closed:
+                    for name, value in (("worker_wall_s", route_wall_s),
+                                        ("worker_calls", 1),
+                                        ("failed_wall_s", route_wall_s if error else 0.0)):
+                        self._timing_totals[name] = self._timing_totals.get(name, 0) + value
+                    timing = getattr(route, "timing", None)
+                    if timing is not None:
+                        for name in ("total_s", "ik_s", "collision_s", "detour_s",
+                                     "ik_calls", "path_checks"):
+                            self._timing_totals[name] = (
+                                self._timing_totals.get(name, 0) + getattr(timing, name)
+                            )
                     elapsed = (
                         0.0
                         if planning_started_s is None

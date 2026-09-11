@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import math
+import time
 from typing import Literal
 
 import numpy as np
@@ -63,6 +64,21 @@ class PalmApproachSolution:
 
 
 @dataclass(frozen=True)
+class ApproachPlanningTiming:
+    """Wall times; detour_s includes its IK/path work, not an additive bucket.
+
+    ik_s includes target construction and FK for the direct solve.
+    """
+
+    total_s: float
+    ik_s: float
+    collision_s: float
+    detour_s: float
+    ik_calls: int
+    path_checks: int
+
+
+@dataclass(frozen=True)
 class PalmApproachRoute:
     """Direct or elbow-out collision-aware route to a palm approach target."""
 
@@ -73,6 +89,7 @@ class PalmApproachRoute:
     min_collision_distance_m: float
     total_arm_motion_rad: float
     last_safe_configuration: RobotConfiguration
+    timing: ApproachPlanningTiming | None = None
 
     @property
     def success(self) -> bool:
@@ -217,6 +234,28 @@ def solve_collision_aware_palm_approach(
     both the elbow-out waypoint and the final approach configuration.
     """
 
+    started = time.perf_counter()
+    elapsed = {"ik": 0.0, "collision": 0.0}
+    calls = {"ik": 0, "collision": 0}
+    detour_started = None
+
+    def timed(kind, fn, *args, **kwargs):
+        begin = time.perf_counter()
+        try:
+            return fn(*args, **kwargs)
+        finally:
+            elapsed[kind] += time.perf_counter() - begin
+            calls[kind] += 1
+
+    def finish(route):
+        end = time.perf_counter()
+        return replace(route, timing=ApproachPlanningTiming(
+            total_s=end-started,
+            ik_s=elapsed["ik"], collision_s=elapsed["collision"],
+            detour_s=0.0 if detour_started is None else end-detour_started,
+            ik_calls=calls["ik"], path_checks=calls["collision"],
+        ))
+
     start = (
         facing_solution.configuration
         if start_configuration is None
@@ -224,14 +263,14 @@ def solve_collision_aware_palm_approach(
     )
     if not isinstance(start, RobotConfiguration):
         raise ValueError("start_configuration must be a RobotConfiguration")
-    direct = solve_minimum_motion_palm_approach(
+    direct = timed("ik", solve_minimum_motion_palm_approach,
         ik,
         facing_solution,
         approach_ratio=approach_ratio,
         minimum_gap_m=minimum_gap_m,
         start_configuration=start,
     )
-    direct_path = ik.check_self_collision_path(
+    direct_path = timed("collision", ik.check_self_collision_path,
         start,
         direct.configuration,
     )
@@ -241,7 +280,7 @@ def solve_collision_aware_palm_approach(
         direct.configuration,
     )
     if direct.success and direct_path.collision_free:
-        return PalmApproachRoute(
+        return finish(PalmApproachRoute(
             approach_solution=direct,
             mode="direct",
             waypoint_configuration=None,
@@ -249,8 +288,9 @@ def solve_collision_aware_palm_approach(
             min_collision_distance_m=direct_path.min_collision_distance_m,
             total_arm_motion_rad=direct_motion,
             last_safe_configuration=direct.configuration,
-        )
+        ))
 
+    detour_started = time.perf_counter()
     offsets = tuple(
         _finite_float(value, "elbow_outward_offsets_m")
         for value in elbow_outward_offsets_m
@@ -263,7 +303,7 @@ def solve_collision_aware_palm_approach(
     for offset in offsets:
         target_outward = base_outward + offset
         ik.reset(start)
-        waypoint_result = ik.solve_with_elbow_outward_targets(
+        waypoint_result = timed("ik", ik.solve_with_elbow_outward_targets,
             start,
             start_hands.left,
             start_hands.right,
@@ -271,7 +311,7 @@ def solve_collision_aware_palm_approach(
         )
         if not waypoint_result.success:
             continue
-        first_path = ik.check_self_collision_path(
+        first_path = timed("collision", ik.check_self_collision_path,
             start,
             waypoint_result.configuration,
         )
@@ -279,7 +319,7 @@ def solve_collision_aware_palm_approach(
             continue
 
         ik.reset(waypoint_result.configuration)
-        final_result = ik.solve_with_elbow_outward_targets(
+        final_result = timed("ik", ik.solve_with_elbow_outward_targets,
             waypoint_result.configuration,
             direct.target_hands.left,
             direct.target_hands.right,
@@ -287,7 +327,7 @@ def solve_collision_aware_palm_approach(
         )
         if not final_result.success:
             continue
-        second_path = ik.check_self_collision_path(
+        second_path = timed("collision", ik.check_self_collision_path,
             waypoint_result.configuration,
             final_result.configuration,
         )
@@ -324,14 +364,14 @@ def solve_collision_aware_palm_approach(
         )
 
     if candidates:
-        return min(
+        return finish(min(
             candidates,
             key=lambda route: (
                 route.total_arm_motion_rad,
                 route.elbow_outward_offset_m,
             ),
-        )
-    return PalmApproachRoute(
+        ))
+    return finish(PalmApproachRoute(
         approach_solution=direct,
         mode="blocked",
         waypoint_configuration=None,
@@ -339,4 +379,4 @@ def solve_collision_aware_palm_approach(
         min_collision_distance_m=direct_path.min_collision_distance_m,
         total_arm_motion_rad=direct_motion,
         last_safe_configuration=direct_path.last_safe_configuration,
-    )
+    ))

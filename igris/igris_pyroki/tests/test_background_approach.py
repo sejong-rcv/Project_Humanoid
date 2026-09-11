@@ -23,6 +23,7 @@ class RouteStub:
     waypoint_configuration: RobotConfiguration | None = None
     min_collision_distance_m: float = 0.01
     mode: str = "direct"
+    timing: object | None = None
 
     @property
     def success(self) -> bool:
@@ -37,6 +38,73 @@ def _wait_for(predicate, timeout_s: float = 1.0):
             return value
         time.sleep(0.005)
     raise AssertionError("background planner did not reach the expected state")
+
+
+def test_timing_totals_include_blocked_attempt_and_reset_on_rebuild():
+    from igris_pyroki.background_approach import BackgroundApproachPlanner
+    from igris_pyroki.palm_approach import ApproachPlanningTiming
+
+    def solve(anchor, start, ratio):
+        return RouteStub(anchor, ratio, _configuration(ratio),
+                         mode="direct" if ratio <= 0.1 else "blocked",
+                         timing=ApproachPlanningTiming(0.4, 0.2, 0.1, 0.15, 2, 1))
+
+    planner = BackgroundApproachPlanner(solve, coarse_step=0.1, lookahead_ratio=0.2)
+    try:
+        for _ in range(2):
+            planner.rebuild("captured", initial_configuration=_configuration(0), requested_ratio=0)
+            snap = _wait_for(lambda: (s if not (s := planner.snapshot()).planning else None))
+            assert snap.blocked_ratio == 0.2
+            assert snap.timing_totals["ik_s"] == 0.4
+            assert snap.timing_totals["collision_s"] == 0.2
+            assert snap.timing_totals["ik_calls"] == 4
+            assert snap.timing_totals["total_s"] == 0.8
+    finally:
+        planner.close()
+
+
+def test_failed_solve_wall_time_is_visible_without_a_route_result():
+    from igris_pyroki.background_approach import BackgroundApproachPlanner
+    now = [0.0]
+    def solve(anchor, start, ratio):
+        now[0] += 2.5
+        raise TimeoutError('hybrid_approach_deadline_exceeded')
+    planner = BackgroundApproachPlanner(solve, lookahead_ratio=.05, clock=lambda: now[0])
+    try:
+        planner.rebuild('captured', initial_configuration=_configuration(0))
+        snap = _wait_for(lambda: (s if not (s := planner.snapshot()).planning else None))
+        assert snap.timing_totals['worker_wall_s'] == 2.5
+        assert snap.timing_totals['failed_wall_s'] == 2.5
+        assert snap.timing_totals['worker_calls'] == 1
+        assert snap.last_error == 'TimeoutError: hybrid_approach_deadline_exceeded'
+    finally:
+        planner.close()
+
+
+def test_zero_percent_has_route_only_after_first_segment_is_certified():
+    """Zero is a usable Twist input, but not before a checked route exists."""
+    from igris_pyroki.background_approach import BackgroundApproachPlanner
+
+    release = threading.Event()
+
+    def solve(anchor, start, ratio):
+        release.wait(2)
+        return RouteStub(anchor, ratio, _configuration(ratio))
+
+    planner = BackgroundApproachPlanner(solve, coarse_step=0.1, lookahead_ratio=0.1)
+    try:
+        planner.rebuild("captured", initial_configuration=_configuration(0), requested_ratio=0)
+        assert planner.snapshot().preview_route is None
+        release.set()
+        snapshot = _wait_for(lambda: (s if not (s := planner.snapshot()).planning else None))
+        assert snapshot.preview_route is not None
+        assert snapshot.preview_route.success
+        assert snapshot.previewed_ratio == 0
+        np.testing.assert_array_equal(snapshot.preview_configuration.q_sdk, np.zeros(31))
+        assert snapshot.safe_max_ratio == 0.1
+    finally:
+        release.set()
+        planner.close()
 
 
 def test_planner_builds_one_contiguous_trajectory_from_previous_endpoint() -> None:
