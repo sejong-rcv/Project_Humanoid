@@ -1,0 +1,70 @@
+{
+  "verdict": "FAIL",
+  "gates": {
+    "no_fall": false,
+    "z_in_band_hold_ge": false,
+    "action_hz_ok": true,
+    "physics_hz_ok": true
+  },
+  "params": {
+    "z_target": 0.88,
+    "band": 0.03,
+    "hold_required_s": 30.0,
+    "fall_z": 0.6,
+    "settle_s": 3.0
+  },
+  "duration_s": 39.980122967011994,
+  "n_samples": 2000,
+  "survival_time_s": 4.379997937998269,
+  "fell": true,
+  "base_z": {
+    "min": 0.054068476971924025,
+    "max": 0.8867727087667227,
+    "mean": 0.0925757607321555,
+    "std": 0.1513440024132257,
+    "start": 0.883984945097311,
+    "end": 0.059787302063704986
+  },
+  "z_in_band_longest_s": 0.9000070839829277,
+  "z_in_band_fraction": 0.024864864864864864,
+  "base_lean_deg": {
+    "mean": 88.17104893754353,
+    "max": 93.0346584383914,
+    "end": 91.88288850913717,
+    "azimuth_end_deg": -17.136335746472053,
+    "azimuth_mean_deg": -18.713139351226957
+  },
+  "tracking_rms_rad": {
+    "overall": 0.10974054047364697,
+    "max_drift": 0.9223506536731844,
+    "window_s": 3.6400156549934763,
+    "worst5": [
+      {
+        "joint": "Joint_Knee_Pitch_Right",
+        "rms": 0.3225429603972737
+      },
+      {
+        "joint": "Joint_Knee_Pitch_Left",
+        "rms": 0.2619366662508614
+      },
+      {
+        "joint": "Joint_Ankle_Pitch_Right",
+        "rms": 0.132696125793966
+      },
+      {
+        "joint": "Joint_Ankle_Pitch_Left",
+        "rms": 0.130488487416386
+      },
+      {
+        "joint": "Joint_Hip_Yaw_Right",
+        "rms": 0.11501204153252345
+      }
+    ]
+  },
+  "action_hz": 50.0,
+  "physics_hz": 299.994965,
+  "align_rot": "identity (np.eye(3))",
+  "action_hz_source": "sim.log LowCmd counter",
+  "note": "G1 FAIL. Signature: HOLD 0-2.5s (joints static <0.01 rad, z=0.884, lean 2.9deg -> sonic holds the correct static standing pose; obs correct, G0-excluded) -> TIP onset ~3s (unstable standing equilibrium under IGRIS dynamics) -> doomed BALANCE-CATCH 3-4.4s (sonic commands knee flex 0->1.6 rad + ankle dorsiflex, but corrections too weak/late for IGRIS 1.6x mass) -> COLLAPSE ~4.5s. Bounded ALIGN_ROT pitch sweep {-0.0805,-0.04,0,+0.04,+0.0805} rad all collapse in 2-4s; fall direction inconsistent even at fixed ALIGN_ROT (marginal instability, NOT a fixed frame bias) so ALIGN_ROT does not rescue standing; identity (spec default) retained. tracking_rms 0.11 rad is dominated by the failed balance-catch (knees/ankles/hips), not pose error while stable (<0.01 rad for first 2.5s). Diagnosis: raw dynamics/gain gap dominates (spec section 6 primary risk). physics 300 Hz, action 50 Hz both nominal.",
+  "recording": "logs/s2_standing.npz"
+}

@@ -1,0 +1,12 @@
+**/.runtime/
+**/__pycache__/
+**/.pytest_cache/
+**/*.egg-info/
+**/.venv/
+**/vendor/
+/igris_c_description_public/
+**/*.log
+**/*.pcap
+**/*.pcapng
+**/*.tar.gz
+**/*.whl

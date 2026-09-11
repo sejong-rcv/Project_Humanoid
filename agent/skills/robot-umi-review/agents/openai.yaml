@@ -1,0 +1,3 @@
+interface:
+  display_name: "Robot UMI Review"
+  short_description: "Inspect progress candidates and review coverage"

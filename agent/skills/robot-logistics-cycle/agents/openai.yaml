@@ -1,0 +1,4 @@
+interface:
+  display_name: "Robot Logistics Cycle"
+  short_description: "Run causal logistics cycle inference"
+  default_prompt: "Use $robot-logistics-cycle to evaluate my ordered logistics records with the existing inference modules."

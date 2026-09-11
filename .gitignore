@@ -1,6 +1,10 @@
 # Local agent/session state and credentials.
 /.claude/
 /.worktrees/
+/.agent/
+/.agents/
+/.codex/
+/AGENTS.md
 
 # Build, install, runtime logs, caches, and generated workspace metadata.
 **/build/
@@ -62,3 +66,41 @@
 /igris/igris_pyroki/benchmarks/
 /igris/igris_pyroki/.codex/
 /igris/igris_pyroki/igris_experiments/
+# S0 페어 코퍼스 중간 산출물 (심링크·리타게팅 pkl·로그). 계수표만 커밋한다.
+/igris/retargeting/phi/src/
+/igris/retargeting/phi/igris/
+/igris/retargeting/phi/g1/
+/igris/retargeting/phi/*.log
+
+# 서드파티 클론·로컬 환경 (자체 git 리포, 각자 원격에서 복원).
+/igris/GR00T-WholeBodyControl/
+/igris/holosoma/
+/igris/igris_c_description_public/
+/igris/igris_c_gmt_public/
+/igris/igris_c_isaacsim_public/
+/igris/igris_c_pixi_env/
+/igris/igris_c_sdk_public/
+/igris/retargeting/GMR/
+/igris/robros_lab_public/
+/igris/sonic-x2/
+
+# 결과물: 아카이브·휠·영상·모션 데이터 (소스 아님).
+**/*.zip
+**/*.tar.gz
+**/*.whl
+**/*.mp4
+**/*.avi
+**/*.webm
+**/*.pkl
+**/*.npz
+/bones_pair_data/
+/pair_10/
+
+# igris_ik local documentation and generated deliverables.
+/igris/igris_curobo/docs/
+/igris/igris_curobo/dist/
+/igris/igris_curobo/videos/
+/igris/igris_curobo/benchmarks/
+
+# Include the IGRIS SDK distributed with the LeRobot integration.
+!/igris/igris-lerobot/igris_c_sdk-2.1.0.post2-py3-none-any.whl

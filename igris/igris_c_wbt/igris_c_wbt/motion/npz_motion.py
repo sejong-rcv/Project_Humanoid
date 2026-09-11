@@ -14,7 +14,12 @@ from . import quat as Q
 
 class MultiClipMotion:
     def __init__(self, npz_path, robot_joint_names, robot_body_names, track_body_names,
-                 anchor_body_name="base_link", device="cpu", expected_fps=50.0):
+                 anchor_body_name="base_link", device="cpu", expected_fps=50.0,
+                 joint_name_map=None, body_name_map=None, reset_root_body_name=None):
+        """joint_name_map / body_name_map: NPZ(계약) 이름 → 로봇 articulation 이름 (다른 USD 자산용, 기본 항등).
+        reset_root_body_name: 리셋 때 articulation root 에 쓸 NPZ 바디 (기본 = 앵커; 루트≠앵커인 골반 루트 USD 용)."""
+        jm = dict(joint_name_map or {}); bm = dict(body_name_map or {})
+        rj = lambda n: jm.get(n, n); rb = lambda n: bm.get(n, n)  # noqa: E731
         d = np.load(npz_path, allow_pickle=False)
         self.path = str(npz_path)
         self.fps = float(np.asarray(d["fps"]).reshape(-1)[0])
@@ -23,10 +28,11 @@ class MultiClipMotion:
         joint_names = [str(x) for x in d["joint_names"]]
         body_names = [str(x) for x in d["body_names"]]
         robot_joint_names, robot_body_names = list(robot_joint_names), list(robot_body_names)
-        missing = [n for n in joint_names if n not in robot_joint_names] + [n for n in track_body_names if n not in robot_body_names]
+        missing = [rj(n) for n in joint_names if rj(n) not in robot_joint_names] + [rb(n) for n in track_body_names if rb(n) not in robot_body_names]
         if missing:
             raise ValueError(f"로봇에 없는 이름: {missing}")
-        missing = [n for n in track_body_names if n not in body_names]
+        root_name = reset_root_body_name or anchor_body_name
+        missing = [n for n in list(track_body_names) + [root_name] if n not in body_names]
         if missing:
             raise ValueError(f"NPZ 에 없는 추적 바디: {missing}")
         f32 = lambda a: torch.as_tensor(np.asarray(a, dtype=np.float32), device=device)  # noqa: E731
@@ -34,8 +40,8 @@ class MultiClipMotion:
         self.device = device
         self.joint_names = joint_names
         self.track_body_names = list(track_body_names)
-        self.joint_ids = torch.tensor([robot_joint_names.index(n) for n in joint_names], dtype=torch.long, device=device)
-        self.body_ids = torch.tensor([robot_body_names.index(n) for n in track_body_names], dtype=torch.long, device=device)
+        self.joint_ids = torch.tensor([robot_joint_names.index(rj(n)) for n in joint_names], dtype=torch.long, device=device)
+        self.body_ids = torch.tensor([robot_body_names.index(rb(n)) for n in track_body_names], dtype=torch.long, device=device)
         self.anchor_idx = self.track_body_names.index(anchor_body_name)
         sel = [body_names.index(n) for n in track_body_names]
 
@@ -45,6 +51,11 @@ class MultiClipMotion:
         self.body_quat_w = Q.wxyz_to_xyzw(f32(d["body_quat_w"][:, sel]))
         self.body_lin_vel_w = f32(d["body_lin_vel_w"][:, sel])
         self.body_ang_vel_w = f32(d["body_ang_vel_w"][:, sel])
+        ri = body_names.index(root_name)   # 리셋용 루트 바디 포즈/속도 (앵커와 같으면 body_*[:, anchor_idx] 와 동일)
+        self.root_pos_w = f32(d["body_pos_w"][:, ri])
+        self.root_quat_w = Q.wxyz_to_xyzw(f32(d["body_quat_w"][:, ri]))
+        self.root_lin_vel_w = f32(d["body_lin_vel_w"][:, ri])
+        self.root_ang_vel_w = f32(d["body_ang_vel_w"][:, ri])
         self.num_frames = int(self.joint_pos.shape[0])
 
         qa = self.body_quat_w[:, self.anchor_idx]

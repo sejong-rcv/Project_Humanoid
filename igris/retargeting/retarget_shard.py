@@ -11,6 +11,7 @@ A clip counts as pending until its .pkl exists AND unpickles; a shard that dies
 mid-write therefore leaves nothing a later pass will skip.
 """
 import argparse
+import functools
 import os
 import pickle
 import sys
@@ -21,7 +22,7 @@ from natsort import natsorted
 GMR = Path(__file__).resolve().parent / "GMR"
 sys.path.insert(0, str(GMR / "scripts"))
 
-from smplx_to_robot_dataset import process_file  # noqa: E402
+import smplx_to_robot_dataset as s2r  # noqa: E402
 
 SMPLX_FOLDER = GMR / "assets" / "body_models"
 HARD = GMR / "assets" / "hard_motions"
@@ -86,6 +87,7 @@ def main():
     ap.add_argument("--tgt_folder", required=True)
     ap.add_argument("--shard", type=int, default=0)
     ap.add_argument("--nshards", type=int, default=1)
+    ap.add_argument("--restarts", type=int, default=0, help="첫 프레임 IK 무작위 재시작 수 (G1 은 16)")
     ap.add_argument("--count_only", action="store_true", help="남은 clip 수만 출력하고 종료")
     a = ap.parse_args()
 
@@ -95,10 +97,15 @@ def main():
         print(f"PENDING {n}")   # GMR import 배너가 stdout 에 섞이므로 마커 필요
         return
 
+    if a.restarts:
+        # process_file 은 retarget_frames 를 모듈 전역 이름으로 부르므로, 여기서 갈아끼우면
+        # 그대로 전달된다. GMR/ 은 vendored 트리라 손대지 않는다.
+        s2r.retarget_frames = functools.partial(s2r.retarget_frames, first_frame_restarts=a.restarts)
+
     mine = [(s, t) for s, t in clips[a.shard :: a.nshards] if needs_work(t)]
     for s, t in mine:
         try:
-            process_file(s, t, a.robot, SMPLX_FOLDER, a.tgt_folder, len(mine), False)
+            s2r.process_file(s, t, a.robot, SMPLX_FOLDER, a.tgt_folder, len(mine), False)
         except Exception as e:  # one bad clip must not take out the shard
             print(f"[shard {a.shard}] FAILED {s}: {type(e).__name__}: {e}", flush=True)
             continue

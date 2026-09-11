@@ -1,0 +1,526 @@
+<title>SONIC × IGRIS-C 코덱·LoRA 구조</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@300;400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap">
+<style>
+  :root{
+    --bg:#e9edf1; --surface:#ffffff; --surface-2:#f3f6f9; --sunk:#eef2f6;
+    --ink:#141b23; --muted:#556472; --faint:#7d8a97; --line:#d3dbe3; --line-2:#e3e9ef;
+    --accent:#31558a;                /* 구조/링크 — 청람 */
+    --frozen:#6b7c8f;                /* 얼린 SONIC */
+    --codec:#0e857b;                 /* 코덱 Φ */
+    --lora:#bb6526;                  /* LoRA 어댑터 */
+    --critic:#7350a6;                /* 새 critic */
+    --alert:#b3453b;                 /* 문제/저하 */
+    --frozen-bg:#eef1f4; --codec-bg:#e2f2f0; --lora-bg:#f6ece2; --critic-bg:#efeaf6; --alert-bg:#f7e9e7;
+    --shadow:0 1px 2px rgba(20,27,35,.05),0 8px 28px -14px rgba(20,27,35,.22);
+    --mono:"IBM Plex Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
+    --sans:"IBM Plex Sans KR","IBM Plex Sans",system-ui,sans-serif;
+  }
+  @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+    --bg:#0e141a; --surface:#151d26; --surface-2:#111922; --sunk:#0d141b;
+    --ink:#dde5ed; --muted:#8496a6; --faint:#657585; --line:#28323d; --line-2:#1e262f;
+    --accent:#7ea3d8; --frozen:#8ea2b6; --codec:#3fbcae; --lora:#df9450; --critic:#ab8ddb; --alert:#e0776a;
+    --frozen-bg:#1a232d; --codec-bg:#12262a; --lora-bg:#241d17; --critic-bg:#1e1a29; --alert-bg:#271817;
+    --shadow:0 1px 2px rgba(0,0,0,.3),0 10px 30px -16px rgba(0,0,0,.6);
+  }}
+  :root[data-theme="dark"]{
+    --bg:#0e141a; --surface:#151d26; --surface-2:#111922; --sunk:#0d141b;
+    --ink:#dde5ed; --muted:#8496a6; --faint:#657585; --line:#28323d; --line-2:#1e262f;
+    --accent:#7ea3d8; --frozen:#8ea2b6; --codec:#3fbcae; --lora:#df9450; --critic:#ab8ddb; --alert:#e0776a;
+    --frozen-bg:#1a232d; --codec-bg:#12262a; --lora-bg:#241d17; --critic-bg:#1e1a29; --alert-bg:#271817;
+    --shadow:0 1px 2px rgba(0,0,0,.3),0 10px 30px -16px rgba(0,0,0,.6);
+  }
+  *{box-sizing:border-box}
+  html{-webkit-text-size-adjust:100%}
+  body{
+    margin:0; background:var(--bg); color:var(--ink); font-family:var(--sans);
+    font-size:17px; line-height:1.65; font-weight:400;
+    -webkit-font-smoothing:antialiased; letter-spacing:-.003em;
+  }
+  .wrap{max-width:940px; margin:0 auto; padding:0 24px}
+  .prose{max-width:680px}
+  p{margin:0 0 1.05em}
+  a{color:var(--accent); text-decoration-thickness:1px; text-underline-offset:2px}
+  code,.mono{font-family:var(--mono); font-size:.86em; letter-spacing:0}
+  h1,h2,h3{text-wrap:balance; letter-spacing:-.02em; line-height:1.12; margin:0}
+  .eyebrow{font-family:var(--mono); font-size:.7rem; font-weight:500; text-transform:uppercase;
+    letter-spacing:.16em; color:var(--muted)}
+
+  /* ---------- header ---------- */
+  header.hero{padding:64px 0 40px; border-bottom:1px solid var(--line)}
+  .kicker{display:flex; gap:8px; flex-wrap:wrap; margin-bottom:26px}
+  .kicker .tag{font-family:var(--mono); font-size:.72rem; letter-spacing:.04em; padding:4px 9px;
+    border:1px solid var(--line); border-radius:100px; color:var(--muted); background:var(--surface)}
+  h1{font-size:clamp(2.1rem,5.4vw,3.35rem); font-weight:700; margin-bottom:.42em}
+  h1 .a{color:var(--frozen)} h1 .b{color:var(--lora)}
+  .lede{font-size:clamp(1.05rem,2.3vw,1.28rem); color:var(--muted); font-weight:400; max-width:640px;
+    line-height:1.5}
+  .lede b{color:var(--ink); font-weight:600}
+
+  /* ---------- legend ---------- */
+  .legend{margin:34px 0 0; display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:1px;
+    background:var(--line); border:1px solid var(--line); border-radius:12px; overflow:hidden}
+  .legend .li{background:var(--surface); padding:13px 15px}
+  .legend .sw{display:inline-flex; align-items:center; gap:8px; font-weight:600; font-size:.92rem}
+  .legend .dot{width:11px; height:11px; border-radius:3px; flex:none}
+  .legend .desc{display:block; font-size:.78rem; color:var(--muted); margin-top:3px; line-height:1.4}
+
+  /* ---------- sections ---------- */
+  section{padding:52px 0; border-bottom:1px solid var(--line-2)}
+  .shead{display:flex; align-items:baseline; gap:14px; margin-bottom:26px}
+  .snum{font-family:var(--mono); font-size:.82rem; font-weight:600; color:var(--accent);
+    padding-top:.35em; flex:none}
+  h2{font-size:clamp(1.5rem,3.4vw,2rem); font-weight:700}
+  h2 + .sub{color:var(--muted); margin-top:.5em; font-size:1.02rem}
+  h3{font-size:1.12rem; font-weight:600; margin:30px 0 12px}
+  .prose b{font-weight:600}
+
+  /* ---------- node diagram ---------- */
+  .diagram{margin:26px 0; padding:22px; background:var(--surface-2); border:1px solid var(--line);
+    border-radius:14px}
+  .diagram .cap{font-family:var(--mono); font-size:.72rem; color:var(--faint); margin-top:14px;
+    letter-spacing:.02em}
+  .flow{display:flex; align-items:stretch; gap:0; overflow-x:auto; padding-bottom:6px}
+  .flow.wrap{flex-wrap:wrap; gap:10px 0}
+  .node{flex:none; min-width:112px; background:var(--surface); border:1px solid var(--line);
+    border-top:3px solid var(--frozen); border-radius:9px; padding:11px 13px; box-shadow:var(--shadow)}
+  .node .nl{font-family:var(--mono); font-size:.66rem; text-transform:uppercase; letter-spacing:.08em;
+    color:var(--faint)}
+  .node .nt{font-family:var(--mono); font-weight:600; font-size:.92rem; margin-top:3px; color:var(--ink)}
+  .node .nd{font-size:.74rem; color:var(--muted); margin-top:4px; line-height:1.35}
+  .node.frozen{border-top-color:var(--frozen)} .node.frozen .nl{color:var(--frozen)}
+  .node.codec{border-top-color:var(--codec); background:var(--codec-bg)} .node.codec .nl{color:var(--codec)}
+  .node.lora{border-top-color:var(--lora); background:var(--lora-bg)} .node.lora .nl{color:var(--lora)}
+  .node.critic{border-top-color:var(--critic); background:var(--critic-bg)} .node.critic .nl{color:var(--critic)}
+  .node.io{border-top-color:var(--line); box-shadow:none; background:var(--sunk)} .node.io .nl{color:var(--faint)}
+  .arrow{flex:none; align-self:center; padding:0 8px; color:var(--faint); font-family:var(--mono);
+    font-size:1.05rem; font-weight:600}
+
+  /* sandwich (vertical) */
+  .sandwich{display:flex; flex-direction:column; align-items:stretch; gap:0; max-width:560px; margin:0 auto}
+  .lane{display:grid; grid-template-columns:1fr auto 1fr; align-items:center; gap:12px}
+  .band{padding:13px 16px; border-radius:10px; border:1px solid var(--line); box-shadow:var(--shadow);
+    background:var(--surface)}
+  .band.robot{background:var(--sunk); box-shadow:none; text-align:center; border-style:dashed}
+  .band.core{background:var(--frozen-bg); border-top:3px solid var(--frozen); text-align:center}
+  .band .bt{font-family:var(--mono); font-weight:600; font-size:.92rem}
+  .band .bd{font-size:.76rem; color:var(--muted); margin-top:3px}
+  .band.codec{background:var(--codec-bg); border-color:color-mix(in srgb,var(--codec) 40%,var(--line))}
+  .band.codec .bt{color:var(--codec)}
+  .vconn{display:flex; justify-content:center; color:var(--faint); font-family:var(--mono); padding:5px 0;
+    font-size:.95rem; letter-spacing:.3em}
+
+  /* ---------- stack (lora layers) ---------- */
+  .lstack{display:flex; flex-direction:column; gap:5px; margin-top:6px}
+  .layer{display:grid; grid-template-columns:1fr auto; align-items:center; gap:12px; padding:9px 13px;
+    background:var(--surface); border:1px solid var(--line); border-radius:8px}
+  .layer .lw{font-family:var(--mono); font-size:.82rem}
+  .layer .badge{font-family:var(--mono); font-size:.68rem; padding:2px 7px; border-radius:5px; white-space:nowrap}
+  .badge.frz{background:var(--frozen-bg); color:var(--frozen)}
+  .badge.lra{background:var(--lora-bg); color:var(--lora)}
+  .formula{font-family:var(--mono); font-size:.95rem; text-align:center; padding:14px; margin:12px 0 0;
+    background:var(--sunk); border-radius:10px; color:var(--ink); overflow-x:auto}
+  .formula .frz{color:var(--frozen)} .formula .lra{color:var(--lora)}
+
+  /* ---------- tables ---------- */
+  .tbl{width:100%; border-collapse:collapse; margin:16px 0; font-size:.9rem;
+    font-variant-numeric:tabular-nums}
+  .tbl th,.tbl td{text-align:left; padding:9px 12px; border-bottom:1px solid var(--line-2); vertical-align:top}
+  .tbl th{font-family:var(--mono); font-size:.68rem; text-transform:uppercase; letter-spacing:.07em;
+    color:var(--muted); font-weight:600; border-bottom:1px solid var(--line)}
+  .tbl td.m{font-family:var(--mono); font-size:.84rem; white-space:nowrap}
+  .tbl tr td:first-child{font-weight:500}
+  .pill{display:inline-block; font-family:var(--mono); font-size:.7rem; padding:2px 8px; border-radius:100px}
+  .pill.yes{background:var(--codec-bg); color:var(--codec)}
+  .pill.no{background:var(--sunk); color:var(--faint)}
+
+  /* ---------- callouts ---------- */
+  .note{display:grid; grid-template-columns:auto 1fr; gap:14px; padding:16px 18px; border-radius:12px;
+    margin:22px 0; background:var(--surface-2); border:1px solid var(--line); align-items:start}
+  .note .mk{font-family:var(--mono); font-weight:600; font-size:.72rem; letter-spacing:.04em;
+    padding:3px 8px; border-radius:6px; white-space:nowrap; align-self:start}
+  .note.problem{background:var(--alert-bg); border-color:color-mix(in srgb,var(--alert) 35%,var(--line))}
+  .note.problem .mk{background:var(--alert); color:#fff}
+  .note.key{background:var(--codec-bg); border-color:color-mix(in srgb,var(--codec) 35%,var(--line))}
+  .note.key .mk{background:var(--codec); color:#fff}
+  .note p{margin:0; font-size:.95rem}
+  .note p + p{margin-top:.5em}
+
+  /* diagnosis steps */
+  .steps{display:flex; flex-direction:column; gap:12px; margin:20px 0}
+  .step{display:grid; grid-template-columns:auto 1fr; gap:16px; padding:16px 18px; background:var(--surface);
+    border:1px solid var(--line); border-radius:12px; box-shadow:var(--shadow)}
+  .step .si{font-family:var(--mono); font-weight:600; font-size:1.4rem; color:var(--faint); line-height:1}
+  .step h4{margin:0 0 4px; font-size:1rem; font-weight:600}
+  .step h4 .fix{font-family:var(--mono); font-size:.68rem; color:var(--codec); background:var(--codec-bg);
+    padding:2px 7px; border-radius:5px; margin-left:8px; letter-spacing:.03em; vertical-align:middle}
+  .step p{margin:0; font-size:.9rem; color:var(--muted)}
+  .step p .mono{color:var(--ink)}
+
+  /* chart */
+  .chart-card{margin:24px 0; padding:22px; background:var(--surface); border:1px solid var(--line);
+    border-radius:14px; box-shadow:var(--shadow)}
+  .chart-head{display:flex; justify-content:space-between; align-items:baseline; flex-wrap:wrap; gap:8px;
+    margin-bottom:6px}
+  .chart-head .ct{font-weight:600; font-size:1rem}
+  .chart-head .cu{font-family:var(--mono); font-size:.72rem; color:var(--muted)}
+  svg.chart{width:100%; height:auto; display:block}
+  .clegend{display:flex; gap:18px; flex-wrap:wrap; margin-top:10px; font-size:.78rem; color:var(--muted)}
+  .clegend span{display:inline-flex; align-items:center; gap:6px}
+  .clegend i{width:16px; height:0; border-top:2px solid; display:inline-block}
+
+  .kpis{display:grid; grid-template-columns:repeat(auto-fit,minmax(130px,1fr)); gap:12px; margin:20px 0}
+  .kpi{background:var(--surface); border:1px solid var(--line); border-radius:12px; padding:15px 16px}
+  .kpi .kn{font-family:var(--mono); font-size:1.5rem; font-weight:600; letter-spacing:-.02em}
+  .kpi .kl{font-size:.76rem; color:var(--muted); margin-top:3px; line-height:1.35}
+  .kpi.good .kn{color:var(--codec)} .kpi.bad .kn{color:var(--alert)} .kpi.neut .kn{color:var(--ink)}
+
+  ul.clean{margin:.4em 0 1.1em; padding-left:1.15em}
+  ul.clean li{margin:.3em 0}
+  ul.clean li::marker{color:var(--faint)}
+
+  footer{padding:44px 0 60px; color:var(--muted); font-size:.86rem}
+  footer .fpath{font-family:var(--mono); font-size:.76rem; color:var(--faint); margin-top:8px;
+    word-break:break-all}
+  .hr-lead{color:var(--muted); font-size:.98rem; max-width:680px}
+  @media (max-width:560px){
+    body{font-size:16px}
+    .note,.step{grid-template-columns:1fr}
+    .lane{grid-template-columns:1fr}
+    .note .mk{justify-self:start}
+  }
+  @media (prefers-reduced-motion:no-preference){
+    .draw{stroke-dasharray:var(--len); stroke-dashoffset:var(--len); animation:draw 1.4s .2s ease-out forwards}
+    @keyframes draw{to{stroke-dashoffset:0}}
+  }
+</style>
+
+<div class="wrap">
+<header class="hero">
+  <div class="kicker">
+    <span class="tag">NVIDIA SONIC → IGRIS-C</span>
+    <span class="tag">Any2Any · LoRA</span>
+    <span class="tag">gear_sonic · Isaac Lab</span>
+    <span class="tag">2026-08-28</span>
+  </div>
+  <h1><span class="a">얼린 SONIC</span>을 코덱으로 감싸고<br><span class="b">LoRA</span>로 IGRIS-C에 이식하기</h1>
+  <p class="lede">NVIDIA의 휴먼노이드 전신제어 정책 SONIC은 <b>G1 로봇</b> 전용으로 학습됐다.
+    이걸 <b>거의 재학습 없이</b> IGRIS-C로 옮기기 위해, 정책 본체는 그대로 얼리고 관절 좌표만
+    번역하는 <b>코덱(아핀 변환)</b>으로 감싼 뒤, 동역학 디코더에만 <b>LoRA</b>를 붙여 강화학습으로
+    미세조정한다. 아래는 그 구조가 실제로 어떻게 맞물리는지, 그리고 학습에서 무엇이 문제였는지의 정리다.</p>
+
+  <div class="legend" aria-label="색상 범례">
+    <div class="li"><span class="sw"><span class="dot" style="background:var(--frozen)"></span>얼림 (Frozen)</span>
+      <span class="desc">SONIC 사전학습 가중치. 건드리지 않음.</span></div>
+    <div class="li"><span class="sw"><span class="dot" style="background:var(--codec)"></span>코덱 Φ</span>
+      <span class="desc">IGRIS↔G1 관절 아핀 변환. 학습 파라미터 0.</span></div>
+    <div class="li"><span class="sw"><span class="dot" style="background:var(--lora)"></span>LoRA</span>
+      <span class="desc">동역학 디코더에 붙인 학습형 어댑터.</span></div>
+    <div class="li"><span class="sw"><span class="dot" style="background:var(--critic)"></span>새 critic</span>
+      <span class="desc">IGRIS용으로 새로 학습하는 가치함수.</span></div>
+    <div class="li"><span class="sw"><span class="dot" style="background:var(--alert)"></span>문제</span>
+      <span class="desc">학습 저하·발산이 나타난 지점.</span></div>
+  </div>
+</header>
+
+<!-- 1 -->
+<section>
+  <div class="shead"><span class="snum">01</span><div>
+    <h2>SONIC 원본은 어떻게 작동하나</h2>
+    <p class="sub">인코더 → 이산 토큰(FSQ) → 동역학 디코더. 균형은 마지막 디코더가 잡는다.</p>
+  </div></div>
+  <div class="prose">
+    <p>SONIC 트래커는 <b>인코더–디코더</b> 구조다. 인코더는 "따라가야 할 레퍼런스 모션"을 받아 아주 작은
+      <b>이산 토큰</b>으로 압축하고(FSQ 양자화, 2토큰·32레벨 = 64차원), 디코더는 그 토큰과 로봇의
+      <b>고유감각(proprioception)</b>을 함께 받아 <b>29개 관절의 목표각(action)</b>을 낸다.</p>
+    <p>핵심은 <b><span style="color:var(--frozen)">g1_dyn</span> 동역학 디코더</b>다. 이게 실제로 로봇을
+      세우고 균형을 잡는 정책이며 — 입력 <code>994</code>차원, 출력 <code>29</code>차원, 그 사이에
+      <code>2048·2048·1024·1024·512·512</code> 폭의 <b>Linear 7개(SiLU)</b>가 들어간다. teleop·smpl
+      인코더와 운동학 디코더 <code>g1_kin</code>은 보조 경로다.</p>
+  </div>
+
+  <div class="diagram">
+    <div class="flow">
+      <div class="node io"><span class="nl">reference</span><span class="nt">모션 레퍼런스</span><span class="nd">따라갈 동작 (미래 프레임)</span></div>
+      <span class="arrow">→</span>
+      <div class="node frozen"><span class="nl">encoder</span><span class="nt">g1 encoder</span><span class="nd">MLP → 잠재</span></div>
+      <span class="arrow">→</span>
+      <div class="node frozen"><span class="nl">quantize</span><span class="nt">FSQ</span><span class="nd">2 토큰 · 64d</span></div>
+      <span class="arrow">→</span>
+      <div class="node frozen"><span class="nl">decoder · 균형정책</span><span class="nt">g1_dyn</span><span class="nd">994 → 29 · Linear×7</span></div>
+      <span class="arrow">→</span>
+      <div class="node io"><span class="nl">action</span><span class="nt">관절 목표각 ×29</span><span class="nd">PD 타깃</span></div>
+    </div>
+    <div class="flow" style="margin-top:14px">
+      <div class="node io"><span class="nl">proprioception</span><span class="nt">고유감각 930d</span><span class="nd">관절각·각속도·직전행동(×10 이력) + 각속도·중력</span></div>
+      <span class="arrow">↗</span>
+      <div class="node frozen" style="opacity:.85"><span class="nl">→ decoder 입력</span><span class="nt">930 + 토큰 64 = 994</span></div>
+    </div>
+    <p class="cap">배포 ONNX 기준: encoder(obs 1762→토큰 64), decoder(obs 994→action 29). teleop/smpl 인코더·g1_kin은 생략.</p>
+  </div>
+</section>
+
+<!-- 2 -->
+<section>
+  <div class="shead"><span class="snum">02</span><div>
+    <h2>코덱이 감싼 곳</h2>
+    <p class="sub">얼린 SONIC은 G1 관절만 안다. 그 앞뒤에서 IGRIS↔G1을 번역한다.</p>
+  </div></div>
+  <div class="prose">
+    <p>IGRIS-C와 G1은 <b>둘 다 29-DOF</b>다(IGRIS는 정책 23 + 손목 6). 그래서 코덱은 차원을 바꾸지 않는
+      <b>관절별 아핀 변환</b>이다 — 관절마다 <code>q_g1 = a·q_igris + b</code> 한 쌍의 계수. 학습 파라미터는
+      <b>0개</b>이고, G1 상수(기본자세·액션스케일)는 S2에서 검증된 배포 코드에서 그대로 가져와 <b>학습과
+      배포가 같은 코덱</b>을 쓰도록 했다.</p>
+    <p>코덱은 얼린 정책의 <b>입력(관측)과 출력(행동) 경계</b>에만 끼어든다. 정책 본체는 자기가 G1을 돌리고
+      있다고 "착각"한 채 그대로 동작한다.</p>
+  </div>
+
+  <div class="diagram">
+    <div class="sandwich">
+      <div class="band robot"><span class="bt">IGRIS-C 로봇 (Isaac Lab)</span><span class="bd">관절 상태 29 · 레퍼런스 모션</span></div>
+      <div class="vconn">↑ 관측 &nbsp;&nbsp;&nbsp; 행동 ↓</div>
+      <div class="lane">
+        <div class="band codec"><span class="bt">Φ_enc</span><span class="bd">IGRIS 관절 → G1 배치<br>절대각 → G1 기본자세 상대</span></div>
+        <div class="arrow" style="padding:0">·</div>
+        <div class="band codec"><span class="bt">Φ_dec</span><span class="bd">G1 행동 → IGRIS 목표각<br>절대 위치 타깃</span></div>
+      </div>
+      <div class="vconn" style="letter-spacing:.2em">↓ &nbsp; 얼린 G1 정책이 이 안에서 돈다 &nbsp; ↑</div>
+      <div class="band core"><span class="bt" style="color:var(--frozen)">SONIC core &nbsp;<span style="font-weight:400;color:var(--muted)">encoder · FSQ · g1_dyn</span></span><span class="bd">코덱이 먹여준 G1 관측을 받아 G1 행동을 냄</span></div>
+    </div>
+    <p class="cap">보상·종료 판정은 코덱을 거치지 않는다 — 이들은 관절이 아니라 카티지안 바디 위치(이름 기반)로 계산되므로 IGRIS 네이티브로 그대로.</p>
+  </div>
+
+  <h3>정확히 어디에 코덱이 붙나</h3>
+  <div style="overflow-x:auto">
+  <table class="tbl">
+    <thead><tr><th>경로</th><th>gear_sonic 항목</th><th>변환</th><th>코덱</th></tr></thead>
+    <tbody>
+      <tr><td>관측 · 관절각</td><td class="m">joint_pos_codec</td><td>IGRIS 절대각 → G1 상대각</td><td><span class="pill yes">Φ_enc</span></td></tr>
+      <tr><td>관측 · 관절 각속도</td><td class="m">joint_vel_codec</td><td>스케일만 (bias 없음)</td><td><span class="pill yes">Φ_enc</span></td></tr>
+      <tr><td>관측 · 레퍼런스 모션</td><td class="m">command_multi_future_codec</td><td>미래 프레임 DOF pos+vel</td><td><span class="pill yes">Φ_enc</span></td></tr>
+      <tr><td>행동 · PD 타깃</td><td class="m">CodecJointPositionAction</td><td>G1 raw → IGRIS 절대 타깃</td><td><span class="pill yes">Φ_dec</span></td></tr>
+      <tr><td>관측 · 직전 행동</td><td class="m">last_action</td><td>정책 출력이 이미 G1 배치</td><td><span class="pill no">불필요</span></td></tr>
+      <tr><td>보상 · 종료</td><td class="m">rewards / terminations</td><td>카티지안 바디(이름 기반)</td><td><span class="pill no">없음</span></td></tr>
+    </tbody>
+  </table>
+  </div>
+</section>
+
+<!-- 3 -->
+<section>
+  <div class="shead"><span class="snum">03</span><div>
+    <h2>LoRA가 붙은 곳</h2>
+    <p class="sub">동역학 디코더 g1_dyn의 Linear 7개에만. 나머지는 전부 얼림.</p>
+  </div></div>
+  <div class="prose">
+    <p>코덱만으로는 IGRIS의 <b>다른 동역학</b>(1.6배 질량, PD 게인)을 못 메운다. 그래서 Any2Any 레시피대로
+      균형을 담당하는 <b>g1_dyn 디코더에만 LoRA 어댑터</b>를 붙인다. 각 Linear를 저랭크 두 행렬 <code>A,B</code>로
+      감싸 <code>W' = W + (α/r)·B·A</code>로 만들고, <b>B를 0으로 초기화</b>해 학습 시작 시점에는 원본 정책과
+      비트 단위로 동일하다 — 즉 zero-shot에서 출발한다.</p>
+  </div>
+
+  <div class="diagram">
+    <div class="lstack">
+      <div class="layer"><span class="lw">Linear 994 → 2048</span><span class="badge frz">W 얼림</span></div>
+      <div class="layer"><span class="lw">Linear 2048 → 2048</span><span class="badge frz">W 얼림</span></div>
+      <div class="layer" style="border-color:color-mix(in srgb,var(--lora) 45%,var(--line)); background:var(--lora-bg)">
+        <span class="lw"><b>+ 각 층마다</b> &nbsp; B·A &nbsp;<span style="color:var(--muted)">(r=16)</span></span><span class="badge lra">LoRA 학습</span></div>
+      <div class="layer"><span class="lw">Linear 1024 → 1024</span><span class="badge frz">W 얼림</span></div>
+      <div class="layer"><span class="lw" style="color:var(--muted)">… 512 · 512 …</span><span class="badge frz">W 얼림</span></div>
+      <div class="layer"><span class="lw">Linear 512 → 29</span><span class="badge frz">W 얼림</span></div>
+    </div>
+    <div class="formula"><span class="frz">W</span> ′ = <span class="frz">W</span> + (α/r)·<span class="lra">B·A</span> &nbsp;&nbsp;·&nbsp;&nbsp; r=16, α=16, B←0</div>
+    <p class="cap">g1_dyn의 Linear 7개 전부를 감싼다. 인코더·FSQ·g1_kin·그리고 각 W 본체는 requires_grad=False.</p>
+  </div>
+
+  <div class="kpis">
+    <div class="kpi neut"><div class="kn">245,744</div><div class="kl">학습되는 LoRA 파라미터 (A/B 14개)</div></div>
+    <div class="kpi neut"><div class="kn">2.41%</div><div class="kl">g1_dyn 대비 LoRA 비중</div></div>
+    <div class="kpi neut"><div class="kn">~11.5M</div><div class="kl">새 critic 파라미터 (별도 학습)</div></div>
+    <div class="kpi neut"><div class="kn">0.0</div><div class="kl">LoRA-off 시 원본 대비 오차 (bit-exact)</div></div>
+  </div>
+  <div class="note key"><span class="mk">학습 대상</span>
+    <p>실제로 경사하강되는 것은 <b style="color:var(--lora)">LoRA A/B (24.5만)</b> + <b style="color:var(--critic)">새 critic (약 1150만)</b> 둘뿐이다.
+      얼린 SONIC 본체(인코더·FSQ·디코더 W)와 무파라미터 코덱은 그대로 유지된다.</p>
+  </div>
+</section>
+
+<!-- 4 -->
+<section>
+  <div class="shead"><span class="snum">04</span><div>
+    <h2>학습은 어떻게 진행되나</h2>
+    <p class="sub">Isaac Lab 병렬 시뮬 512개 위에서 PPO. 보상은 SONIC의 추종 보상 그대로.</p>
+  </div></div>
+  <div class="prose">
+    <p>강화학습(PPO)이다. IGRIS 로봇 <b>512개</b>를 병렬로 굴리며, 각 스텝에서 코덱이 관측을 G1로 번역 →
+      얼린 정책+LoRA가 G1 행동을 출력 → 코덱이 IGRIS 목표각으로 되돌려 물리에 적용 → SONIC의
+      <b>추종 보상</b>(앵커·바디 위치/자세/속도 + 페널티)을 받아 <b>LoRA와 critic만</b> 업데이트한다.</p>
+  </div>
+
+  <div class="diagram">
+    <div class="flow wrap">
+      <div class="node io"><span class="nl">env</span><span class="nt">IGRIS ×512</span></div>
+      <span class="arrow">→</span>
+      <div class="node codec"><span class="nl">Φ_enc</span><span class="nt">관측 번역</span></div>
+      <span class="arrow">→</span>
+      <div class="node frozen"><span class="nl">frozen + </span><span class="nt" style="color:var(--lora)">LoRA</span><span class="nd">정책</span></div>
+      <span class="arrow">→</span>
+      <div class="node codec"><span class="nl">Φ_dec</span><span class="nt">행동 번역</span></div>
+      <span class="arrow">→</span>
+      <div class="node io"><span class="nl">reward</span><span class="nt">추종 보상</span></div>
+      <span class="arrow">→</span>
+      <div class="node critic"><span class="nl">PPO 업데이트</span><span class="nt">LoRA + critic</span></div>
+    </div>
+    <p class="cap">보상·도메인 랜덤화·관측은 SONIC 원본 설정을 상속. 손목 6관절은 zero-pad/고정.</p>
+  </div>
+
+  <div class="note"><span class="mk" style="background:var(--frozen);color:#fff">기대</span>
+    <p>zero-shot(코덱만)은 IGRIS 자세는 잡지만 <b>~4초</b> 뒤 균형을 잃고 넘어진다(S2 측정). LoRA+RL로 그
+      동역학 갭을 메워 <b>더 오래 서 있게</b> 만드는 것이 목표였다.</p>
+  </div>
+</section>
+
+<!-- 5 -->
+<section>
+  <div class="shead"><span class="snum">05</span><div>
+    <h2>결과와 문제</h2>
+    <p class="sub">파이프라인은 완전히 작동한다. 그러나 학습이 정책을 개선하지 못하고 오히려 저하시켰다.</p>
+  </div></div>
+  <div class="prose">
+    <p>가장 먼저 발견한 것: 순진하게 학습을 돌리면 정책이 <b>점점 나빠진다</b>. 생존 시간이 짧아지고 추종
+      오차가 커졌다. 원인을 세 단계로 규명하고 두 개를 수정했다.</p>
+  </div>
+
+  <div class="steps">
+    <div class="step"><div class="si">1</div><div>
+      <h4>단일 학습률 → cold critic<span class="fix">수정 · per-group LR</span></h4>
+      <p>트레이너가 actor와 critic에 <span class="mono">같은 LR(2e-5)</span>을 썼다. 새 critic이 너무 느리게
+        학습돼 <b>부정확한 advantage</b>를 주고, 그게 좋은 zero-shot 정책을 잘못 밀었다. →
+        <span class="mono">create_optimizer</span>를 오버라이드해 actor 2e-5 / critic 1e-3로 분리. 발산이 크게 완화됐다.</p>
+    </div></div>
+    <div class="step"><div class="si">2</div><div>
+      <h4>공격적 액션 → 로봇 떨림<span class="fix">수정 · action smoothness</span></h4>
+      <p>보상별 분해에서 <span class="mono">action_rate</span> 페널티가 <b>11배</b>로 튀었다. LoRA가 순간
+        추종을 높이려 <b>급격한 액션</b>을 학습 → 로봇이 떨리다 조기 낙상. 스무스니스 페널티를
+        <span class="mono">-0.1 → -0.5</span>로 강화하니 액션이 10배 부드러워지고 <b>저하가 멈췄다</b>.</p>
+    </div></div>
+    <div class="step"><div class="si">3</div><div>
+      <h4>장기 학습에서 결국 다시 저하<span style="font-family:var(--mono);font-size:.68rem;color:var(--alert);background:var(--alert-bg);padding:2px 7px;border-radius:5px;margin-left:8px">미해결</span></h4>
+      <p>10,000-iter 장기 런에서 생존이 잠깐 올랐다가(≈4.6s, 노이즈 대역) 다시 <b>2.4초</b>까지 떨어졌다.
+        고정 스무스니스 페널티조차 시간이 지나면 <b>압도</b>된다. 종료의 87%가 여전히 낙상(ee_body_pos)이었다.</p>
+    </div></div>
+  </div>
+
+  <div class="chart-card">
+    <div class="chart-head"><span class="ct">생존 시간 — 10,000-iter 안정 런</span><span class="cu">Mean episode length (s) · 512 envs</span></div>
+    <svg class="chart" viewBox="0 0 720 300" role="img" aria-label="학습 진행에 따른 생존 시간이 4.2초에서 잠깐 4.6초로 올랐다가 2.4초로 하락하는 곡선">
+      <g id="chart-body"></g>
+    </svg>
+    <div class="clegend">
+      <span><i style="border-color:var(--alert)"></i>학습 생존 곡선</span>
+      <span><i style="border-color:var(--frozen);border-top-style:dashed"></i>zero-shot 기준 ≈ 4.2s</span>
+      <span><i style="border-color:var(--codec)"></i>초기 피크 (미저장)</span>
+    </div>
+  </div>
+
+  <div class="kpis">
+    <div class="kpi good"><div class="kn">✓</div><div class="kl">파이프라인 end-to-end 검증 (코덱·LoRA·PPO)</div></div>
+    <div class="kpi good"><div class="kn">발산 제거</div><div class="kl">per-group LR + 스무스니스 두 수정</div></div>
+    <div class="kpi bad"><div class="kn">4.2→2.4s</div><div class="kl">장기 학습 생존 (개선 아닌 저하)</div></div>
+    <div class="kpi neut"><div class="kn">zero-shot</div><div class="kl">현시점 여전히 최선의 균형</div></div>
+  </div>
+
+  <div class="note problem"><span class="mk">핵심 tension</span>
+    <p>IGRIS의 <b>동역학 갭</b>(1.6배 질량 등) 때문에 G1 레퍼런스를 따라가려면 공격적 액션이 필요한데,
+      <b>보상 경사가 안정보다 순간 추종을 선호</b>한다. 그래서 고정된 정규화(스무스니스)는 학습이
+      길어질수록 압도된다. 즉 이건 학습률 문제가 아니라 <b>보상·과제 설계</b>의 문제다.</p>
+  </div>
+</section>
+
+<!-- 6 -->
+<section style="border-bottom:none">
+  <div class="shead"><span class="snum">06</span><div>
+    <h2>정리 — 무엇이 남았나</h2>
+  </div></div>
+  <div class="prose">
+    <p><b>완성된 것:</b> Any2Any 이식 인프라 전체가 검증됐다. 코덱이 얼린 SONIC을 정확히 감싸고, LoRA가
+      g1_dyn에 붙어 학습되며, PPO가 안정적으로(발산 없이) 돈다. 학습 저하의 원인도 세 단계로 규명해 둘을
+      고쳤다.</p>
+    <p><b>남은 것:</b> zero-shot을 <b>실제로 넘어서는 균형 개선</b>. 이건 짧은 하이퍼파라미터 튜닝으로는
+      수확이 체감돼, 더 근본적인 접근이 필요하다:</p>
+    <ul class="clean">
+      <li><b>Curriculum</b> — 초기 종료(ee_body_pos) 완화, 기립·단순 모션부터 → recovery를 탐색할 여유.</li>
+      <li><b>보상 재설계</b> — survival 보너스, 시간에 따라 강해지는 adaptive 스무스니스.</li>
+      <li><b>빈번 저장 / early-stop</b> — 초기 transient 개선 지점을 놓치지 않게.</li>
+      <li><b>데이터 스케일</b> — 85 clip → full AMASS 리타게팅.</li>
+      <li><b>규모</b> — 참고로 Any2Any 원 논문은 4×A100 · 90 GPU-h. 이번 실험 총합은 그 대비 소량.</li>
+    </ul>
+    <p class="hr-lead">한 줄 요약 — <b>이식 파이프라인과 안정 학습은 완성·검증됐고, 남은 것은 균형을 실제로
+      끌어올리는 보상/커리큘럼 튜닝이다.</b></p>
+  </div>
+</section>
+
+<footer>
+  <div>SONIC(NVIDIA GR00T-WholeBodyControl) → IGRIS-C · gear_sonic + Isaac Lab · S3 P2 요약.
+    수치는 세션 내 실측(512 envs, RTX 4090).</div>
+  <div class="fpath">정본 리포트 · docs/superpowers/specs/2026-08-27-s3-p2-report.md</div>
+</footer>
+</div>
+
+<script>
+(function(){
+  // 10,000-iter 실측 생존 곡선 (iter, mean_length)
+  var data=[[1,4.20],[351,3.92],[701,4.58],[1051,4.19],[1401,3.65],[1751,3.33],[2101,3.30],
+    [2451,3.63],[2801,3.48],[3151,2.96],[3501,2.81],[3851,2.69],[4201,2.55],[4551,2.36],
+    [4901,2.20],[5251,2.51],[5601,2.49],[5951,2.63],[6301,2.71],[6651,2.61],[7001,2.66],
+    [7351,2.41],[7701,2.60],[8051,2.69],[8401,2.55],[8751,2.43],[9101,2.40],[9451,2.58],[9801,2.35]];
+  var W=720,H=300,L=44,R=16,T=18,B=34;
+  var xmin=0,xmax=10000,ymin=1.5,ymax=5;
+  function X(v){return L+(v-xmin)/(xmax-xmin)*(W-L-R);}
+  function Y(v){return T+(1-(v-ymin)/(ymax-ymin))*(H-T-B);}
+  var g=document.getElementById('chart-body');
+  var NS='http://www.w3.org/2000/svg';
+  function el(n,a){var e=document.createElementNS(NS,n);for(var k in a)e.setAttribute(k,a[k]);return e;}
+  var cs=getComputedStyle(document.documentElement);
+  var cLine=cs.getPropertyValue('--line').trim(), cMut=cs.getPropertyValue('--faint').trim(),
+      cAlert=cs.getPropertyValue('--alert').trim(), cFrz=cs.getPropertyValue('--frozen').trim(),
+      cCodec=cs.getPropertyValue('--codec').trim(), cInk=cs.getPropertyValue('--muted').trim();
+  // y gridlines + labels
+  [2,3,4,5].forEach(function(v){
+    g.appendChild(el('line',{x1:L,y1:Y(v),x2:W-R,y2:Y(v),stroke:cLine,'stroke-width':1}));
+    var t=el('text',{x:L-8,y:Y(v)+4,'text-anchor':'end',fill:cMut});
+    t.textContent=v+'s'; t.setAttribute('font-size','11'); t.setAttribute('font-family','IBM Plex Mono, monospace'); g.appendChild(t);
+  });
+  // zero-shot baseline
+  g.appendChild(el('line',{x1:L,y1:Y(4.2),x2:W-R,y2:Y(4.2),stroke:cFrz,'stroke-width':1.4,'stroke-dasharray':'5 4',opacity:.8}));
+  // area
+  var dArea='M '+X(data[0][0])+' '+Y(data[0][0]===1?data[0][1]:data[0][1]);
+  var dLine='';
+  data.forEach(function(p,i){var x=X(p[0]),y=Y(p[1]);dLine+=(i?' L ':'M ')+x+' '+y;});
+  var areaPath=dLine+' L '+X(data[data.length-1][0])+' '+Y(ymin)+' L '+X(data[0][0])+' '+Y(ymin)+' Z';
+  var grad=el('linearGradient',{id:'g1',x1:0,y1:0,x2:0,y2:1});
+  grad.appendChild(el('stop',{offset:'0%','stop-color':cAlert,'stop-opacity':.18}));
+  grad.appendChild(el('stop',{offset:'100%','stop-color':cAlert,'stop-opacity':0}));
+  var defs=el('defs',{}); defs.appendChild(grad); g.appendChild(defs);
+  g.appendChild(el('path',{d:areaPath,fill:'url(#g1)',stroke:'none'}));
+  // line
+  var len=0; (function(){var pts=data.map(function(p){return[X(p[0]),Y(p[1])];});
+    for(var i=1;i<pts.length;i++){len+=Math.hypot(pts[i][0]-pts[i-1][0],pts[i][1]-pts[i-1][1]);}})();
+  var path=el('path',{d:dLine,fill:'none',stroke:cAlert,'stroke-width':2.4,'stroke-linejoin':'round','stroke-linecap':'round'});
+  path.setAttribute('class','draw'); path.style.setProperty('--len',len); g.appendChild(path);
+  // peak marker (701, 4.58)
+  g.appendChild(el('circle',{cx:X(701),cy:Y(4.58),r:4,fill:cCodec,stroke:cs.getPropertyValue('--surface').trim(),'stroke-width':1.5}));
+  var pk=el('text',{x:X(701)+8,y:Y(4.58)-6,fill:cCodec}); pk.textContent='피크 4.58s'; pk.setAttribute('font-size','11'); pk.setAttribute('font-family','IBM Plex Mono, monospace'); pk.setAttribute('font-weight','600'); g.appendChild(pk);
+  // end marker
+  var last=data[data.length-1];
+  g.appendChild(el('circle',{cx:X(last[0]),cy:Y(last[1]),r:3.5,fill:cAlert}));
+  // x labels
+  [0,2500,5000,7500,10000].forEach(function(v){
+    var t=el('text',{x:X(v),y:H-8,'text-anchor':'middle',fill:cMut}); t.textContent=(v/1000)+'k';
+    t.setAttribute('font-size','11'); t.setAttribute('font-family','IBM Plex Mono, monospace'); g.appendChild(t);
+  });
+  var xl=el('text',{x:(L+W-R)/2,y:H+2,'text-anchor':'middle',fill:cMut});
+})();
+</script>

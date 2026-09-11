@@ -72,3 +72,32 @@ RUN apt-get update && apt-get install -y --no-install-recommends redis-server py
 RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg xvfb \
  && rm -rf /var/lib/apt/lists/* \
  && pip3 install --no-cache-dir --break-system-packages mujoco==3.2.7
+
+# ---- cyclonedds-python (S2 SONIC command-path: Python -> lowcmd) -------------
+# Task-5 spike: a Python node publishes igris_c::msg::dds::LowCmd to the native
+# topic igris_c_001/rt/lowcmd (best_effort), driving the SDK controller directly.
+#
+# VERSION IS LOAD-BEARING: it MUST match the SDK/ROS CycloneDDS 0.10.5. A newer
+# wheel (e.g. cyclonedds 11.x) advertises an XTypes type object that the 0.10.5
+# rmw_cyclonedds cannot parse ("ddsi_xt_type_init_impl with invalid type object")
+# and SEGFAULTS the ROS nodes (igris_c_gmt_public) on discovery. So build the
+# 0.10.5 python binding against this image's own ROS jazzy CycloneDDS 0.10.5.
+#
+# The IDL types are hand-written to match igris_c_msgs.hpp exactly (@final +
+# @autoid("sequential"); Header.frame_id is char[256]; kinematic_modes is the
+# 32-bit enum KinematicMode) — see tools/sonic/lowcmd_pub.py.
+#
+# FALLBACK if cyclonedds-python ever cannot publish an accepted lowcmd: add a C++
+# policy_source:external mode to igris_c_gmt_public (plain ROS2 topic
+# /sonic/policy_action -> action_builder -> lowcmd) and route the tracker through it.
+# Build the binding against a synthetic prefix that points at ROS jazzy's own
+# CycloneDDS 0.10.5 (headers + libddsc + libcycloneddsidl + idlc + cmake). At
+# runtime libddsc.so.0 is found via the sourced ROS setup (LD_LIBRARY_PATH).
+RUN mkdir -p /opt/cyclonedds/bin /opt/cyclonedds/lib \
+ && ln -s /opt/ros/jazzy/include/CycloneDDS /opt/cyclonedds/include \
+ && ln -s /opt/ros/jazzy/bin/idlc /opt/cyclonedds/bin/idlc \
+ && ln -sf /opt/ros/jazzy/lib/x86_64-linux-gnu/libddsc.so*         /opt/cyclonedds/lib/ \
+ && ln -sf /opt/ros/jazzy/lib/x86_64-linux-gnu/libcycloneddsidl.so* /opt/cyclonedds/lib/ \
+ && ln -s /opt/ros/jazzy/lib/x86_64-linux-gnu/cmake/CycloneDDS      /opt/cyclonedds/lib/cmake \
+ && CYCLONEDDS_HOME=/opt/cyclonedds \
+    pip3 install --no-cache-dir --break-system-packages "cyclonedds==0.10.5"

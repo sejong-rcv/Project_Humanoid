@@ -1,0 +1,38 @@
+# Python caches, builds and local environments
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.venv/
+venv/
+*_venv/
+build/
+dist/
+
+# Local execution evidence, recordings and generated experiment directories
+/artifacts/
+/experiments/rolltainer_view/*/
+/experiments/rolltainer_view/capture_rgb
+/experiments/rolltainer_view/capture_rgbd
+/experiments/rolltainer_view/enable_depth
+/experiments/rolltainer_view/*.o
+/experiments/rolltainer_view/*.pt
+/experiments/rolltainer_view/*.jpg
+/experiments/rolltainer_view/*.png
+/experiments/umi_progress/data/
+/experiments/umi_progress/outputs/
+/experiments/umi_progress/weights/
+/experiments/umi_progress/upstream/
+/experiments/umi_progress/provenance.json
+/experiments/umi_progress/review_annotations.json
+/experiments/umi_progress/detail_requests.json
+
+# Machine-local credentials and environment overrides
+.env
+.env.*
+!.env.example
+
+# Local coding-agent configuration (kept on this machine)
+/.codex/
+/.agents/
+/AGENTS.md

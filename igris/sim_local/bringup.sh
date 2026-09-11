@@ -9,11 +9,12 @@
 #                   붙잡고 있어야 그대로 서 있는다. 아무도 안 잡고 있으면 바로 넘어진다.
 #                   (넘어진 상태에서 HOME을 줘도 관절 보간이라 못 일어난다.)
 #                   한 번에 안 되면 반복한다.
-#   5) mode low   - 정책에 인계.
+#   5) mode low   - 정책에 인계. LOW_MODE=lowwalk 이면 WALK_LOW(컨트롤러 내부 기립 + 외부 lowcmd 통과).
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 STAND_MIN="${STAND_MIN:-0.7}"
 RESET_TRIES="${RESET_TRIES:-8}"
+LOW_MODE="${LOW_MODE:-low}"          # low | lowwalk
 
 run(){ docker exec igris-sim bash -lc "
   source /opt/ros/jazzy/setup.bash
@@ -30,6 +31,7 @@ base_z(){ docker exec igris-sim bash -lc '
 stand(){ awk -v v="${1:-0}" -v m="$STAND_MIN" 'BEGIN{exit !(v>m)}'; }
 
 echo "[1/5] MuJoCo 물리 재개"; run "sim resume"; sleep 2
+"$HERE/rt_physics.sh" || true   # 물리 스레드 RT 승격 (300 Hz 루프는 이 스레드에 종속)
 echo "[2/5] 토크 ON";          run "torque on";  sleep 2
 echo "[3/5] HOME 자세 붙잡기"; run "mode home";  sleep 4
 
@@ -46,11 +48,13 @@ if [ "$ok" -ne 1 ]; then
   exit 1
 fi
 
-echo "[5/5] LOW_LEVEL - 정책 인계"; run "mode low"; sleep 5
+if [ "${SKIP_LOW:-0}" = "1" ]; then echo "[5/5] 건너뜀 (SKIP_LOW=1): HIGH 스탠바이 기립 상태로 종료"; exit 0; fi
+echo "[5/5] LOW_LEVEL($LOW_MODE) - 정책 인계"; run "mode $LOW_MODE"; sleep 5
 z=$(base_z); printf "      인계 후 z=%.3f\n" "${z:-0}"
 stand "${z:-0}" || echo "      경고: 인계 후 무너짐. 모션 소스가 유효한지 확인하세요(action_hz)."
 echo
-echo "터미널 2 확인: robot_state=ROBOT_STATE_LOW, low_command_mode=true, action_hz=50"
+[ "$LOW_MODE" = lowwalk ] && rs=ROBOT_STATE_WALK_LOW || rs=ROBOT_STATE_LOW
+echo "터미널 2 확인: robot_state=$rs, low_command_mode=true, action_hz=50"
 echo "  motion_mode=live       -> ROS2 텔레옵 프레임 수신 중"
 echo "  motion_mode=onnx_replay-> 녹화 리플레이 모드"
 echo "  action_hz=0            -> 모션 프레임이 없거나 무효 (keybody_pos_local 확인)"

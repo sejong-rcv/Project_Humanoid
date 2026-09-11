@@ -26,7 +26,7 @@ import numpy as np
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
-DEFAULT_XML = ROOT / "GMR" / "assets" / "robros_igris_c_v2" / "igris_c_v2.xml"
+DEFAULT_XML = ROOT / "GMR" / "assets" / "robros_igris_c_v2_pelvis" / "igris_c_v2_pelvis.xml"
 DEFAULT_SRC = ROOT / "retargeted"
 DEFAULT_OUT = ROOT / "qc"
 

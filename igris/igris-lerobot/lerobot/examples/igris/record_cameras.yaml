@@ -1,0 +1,37 @@
+robot:
+  type: camera_only
+  cameras:
+    head_cam:
+      type: gopro
+      ip_address: 172.28.170.51
+      width: 640
+      height: 480
+      fps: 30
+    left_cam:
+      type: opencv
+      index_or_path: /dev/v4l/by-path/pci-0000:00:14.0-usb-0:7.3:1.0-video-index0
+      width: 640
+      height: 480
+      fps: 30
+      fourcc: MJPG
+    right_cam:
+      type: opencv
+      index_or_path: /dev/v4l/by-path/pci-0000:00:14.0-usb-0:7.2:1.0-video-index0
+      width: 640
+      height: 480
+      fps: 30
+      fourcc: MJPG
+dataset:
+  repo_id: local/igris_cameras
+  single_task: Three-camera acquisition
+  fps: 30
+  num_episodes: 5
+  episode_time_s: 30
+  reset_time_s: 10
+  push_to_hub: false
+  private: true
+  rgb_encoder:
+    vcodec: h264
+display_data: true
+display_compressed_images: true
+play_sounds: false

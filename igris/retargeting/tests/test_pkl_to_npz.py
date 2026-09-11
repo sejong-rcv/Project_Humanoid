@@ -20,7 +20,7 @@ def synth_pkl(model, data, path, n=61, fps=30.0):
     t = np.arange(n) / fps
     rp = rp0[None] + np.stack([0.1 * t, np.zeros(n), np.zeros(n)], 1)
     rq = mc.quat_mul(mc.quat_from_yaw(0.3 * t), np.tile(rq0, (n, 1)))
-    dof = np.tile(dof0, (n, 1)); dof[:, 3] += 0.2 * np.sin(2 * np.pi * t)    # Joint_Hip_Pitch_Left
+    dof = np.tile(dof0, (n, 1)); dof[:, mc.mjcf_joint_names(model).index("Joint_Hip_Pitch_Left")] += 0.2 * np.sin(2 * np.pi * t)
     with open(path, "wb") as f:
         pickle.dump({"fps": fps, "root_pos": rp, "root_rot": rq[:, [1, 2, 3, 0]], "dof_pos": dof,
                      "local_body_pos": np.zeros((n, 34, 3)), "link_body_list": mc.mjcf_body_names(model)}, f)
