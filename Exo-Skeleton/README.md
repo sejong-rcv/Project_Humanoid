@@ -9,6 +9,11 @@ TOW3 명령을 Target Sim 또는 실로봇에 중계하고, 오른쪽 버튼으�
 - [TOW3 없는 Mock 개발](sim_local/MOCK_TOW3.md)
 - [실로봇 실행 경계](sim_local/REAL_ROBOT.md)
 
+## TOW3 데이터 녹화
+
+[녹화·재생 실행 방법](tow3_recording/README.md): 오른쪽 B로 시작/저장하는
+CycloneDDS MasterArmState 녹화 및 정면·사선 오프라인 영상 도구.
+
 ## 포함 범위
 
 `sim_local/tow3_relay/`의 Python 소스와 회귀 테스트, 단일/dual/실기 launcher,
