@@ -172,6 +172,25 @@ rotation-6D 변환, 선택한 정책용 EE observation 결합은 자동으로 �
 
 이전 `--robot.vive_endpoint` 옵션은 제거했다. 위의 `--teleop.endpoint`를 사용한다.
 
+#### Quest `igris_ee_pose_v1` 입력
+
+같은 `teleop.type=vive`에서 `schema: igris_ee_pose_v1` 메시지도 자동 판별한다.
+이 형식은 `ee_frame: robot_base`, 증가하는 정수 `seq`, 그리고
+`left/right` 각각의 `pos: [x,y,z]`, `quat: [qx,qy,qz,qw]`를 요구한다.
+양손 모두 유한한 위치와 단위 quaternion이어야 하며, `head`와 `seed_qpos`는 무시한다.
+양손은 기존 `observation.left_ee/right_ee` 및 14차원 action으로 저장된다.
+
+**좌표 변환 없이 송신값을 보존한다.** Quest의 `robot_base`를 Vive의 `standing`으로
+재명명하지 않으며, 연결 중 두 좌표계가 섞이면 오류로 중단한다. 선택된 좌표계는
+시작 로그에 출력된다. 기존 데이터셋 feature 이름에는 좌표계가 포함되지 않으므로
+`robot_base` 수집은 별도 repo_id를 사용하고 작업 설명에도 좌표계를 명시한다.
+실제 원점/축이 올바르게 보정되었는지는 송신기에서 확인해야 한다.
+
+Quest 형식에는 추적 유효성 플래그와 stream_id가 없으므로 숫자 검사만 수행하며,
+숫자가 정상인 오래된 pose의 재발행은 식별할 수 없다. 같은/작은 seq는 무시한다.
+송신기를 재시작해 seq가 초기화되면 recorder도 다시 연결한다.
+메시지가 끊길 때 마지막 정상 pose를 유지하는 동작은 기존과 같다.
+
 ### 로컬 USB tactile + 카메라 + 원격 Vive
 
 첨부 `Tactile 2.zip`의 `multi_thread_contact.py` 수신/보정 계산을

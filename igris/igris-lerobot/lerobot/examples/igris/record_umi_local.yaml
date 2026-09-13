@@ -8,9 +8,9 @@ robot:
   record_timing: true
   tactile:
     tactile_left:
-      port: /dev/serial/by-path/pci-0000:00:14.0-usb-0:7.1:1.0-port0
+      port: /dev/serial/by-path/pci-0000:07:00.3-usb-0:1.1:1.0-port0 
     tactile_right:
-      port: /dev/serial/by-path/pci-0000:00:14.0-usb-0:7.2:1.0-port0
+      port: /dev/serial/by-path/pci-0000:07:00.3-usb-0:1.2:1.0-port0
   cameras:
     head_cam:
       type: gopro
@@ -20,21 +20,21 @@ robot:
       fps: 30
     left_cam:
       type: opencv
-      index_or_path: /dev/v4l/by-path/pci-0000:00:14.0-usb-0:7.3:1.0-video-index0
+      index_or_path: /dev/v4l/by-path/pci-0000:07:00.3-usb-0:1.3:1.0-video-index0
       width: 640
       height: 480
       fps: 30
       fourcc: MJPG
     right_cam:
       type: opencv
-      index_or_path: /dev/v4l/by-path/pci-0000:00:14.0-usb-0:7.4:1.0-video-index0
+      index_or_path: /dev/v4l/by-path/pci-0000:07:00.3-usb-0:1.4:1.0-video-index0
       width: 640
       height: 480
       fps: 30
       fourcc: MJPG
 teleop:
   type: vive
-  endpoint: tcp://223.195.39.197:5555
+  endpoint: tcp://localhost:5555
 dataset:
   repo_id: local/umi_local
   single_task: UMI demonstration with local cameras and tactile

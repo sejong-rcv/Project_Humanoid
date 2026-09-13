@@ -1,4 +1,4 @@
-"""Vive standing-frame poses. Socket is owned by the recording thread."""
+"""Vive standing or Quest robot-base poses, preserved without coordinate conversion."""
 import json
 import logging
 import time
@@ -13,9 +13,26 @@ POSE_FIELDS = ("x", "y", "z", "qx", "qy", "qz", "qw")
 ACTION_FEATURES = {f"{role}.{field}": float for role in ROLES for field in POSE_FIELDS}
 
 
+def _pose(position, quaternion, role):
+    p = np.asarray(position, dtype=np.float64)
+    q = np.asarray(quaternion, dtype=np.float64)
+    if p.shape != (3,) or q.shape != (4,) or not np.isfinite(p).all() or not np.isfinite(q).all():
+        raise ValueError(f"Invalid pose for {role}")
+    if not np.isclose(np.linalg.norm(q), 1, atol=0.01):
+        raise ValueError(f"Non-unit quaternion for {role}")
+    return np.concatenate((p, q)).astype(np.float32)
+
+
 def parse_poses(message: dict) -> dict[str, np.ndarray]:
     """Return valid tracked roles; never guess from serial/device order."""
     try:
+        if message.get("schema") == "igris_ee_pose_v1":
+            if message["ee_frame"] != "robot_base":
+                raise ValueError("Quest igris_ee_pose_v1 requires ee_frame=robot_base")
+            # This schema has no tracking-validity flags: validate both numeric poses.
+            # Extra head/seed_qpos fields are not recorded as hand actions.
+            return {role: _pose(message[side]["pos"], message[side]["quat"], role)
+                    for side, role in zip(("left", "right"), ROLES)}
         if message["schema_version"] != 1 or message["origin"] != "standing":
             raise ValueError("Expected schema_version=1 and origin=standing")
         poses = {}
@@ -29,13 +46,7 @@ def parse_poses(message: dict) -> dict[str, np.ndarray]:
             seen.add(role)
             if tracker["connected"] is not True or tracker["pose_valid"] is not True or tracker["tracking_state"] != "OK":
                 continue
-            p = np.asarray(tracker["position_m"], dtype=np.float64)
-            q = np.asarray(tracker["quaternion_xyzw"], dtype=np.float64)
-            if p.shape != (3,) or q.shape != (4,) or not np.isfinite(p).all() or not np.isfinite(q).all():
-                raise ValueError(f"Invalid pose for {role}")
-            if not np.isclose(np.linalg.norm(q), 1, atol=0.01):
-                raise ValueError(f"Non-unit quaternion for {role}")
-            poses[role] = np.concatenate((p, q)).astype(np.float32)
+            poses[role] = _pose(tracker["position_m"], tracker["quaternion_xyzw"], role)
         return {role: poses[role] for role in ROLES if role in poses}
     except (KeyError, TypeError, AttributeError, OverflowError) as exc:
         raise ValueError(f"Malformed Vive packet: {exc}") from exc
@@ -53,6 +64,7 @@ class ViveSubscriber:
         self._received = 0.0
         self._stream = None
         self._sequence = -1
+        self.coordinate_frame = None
 
     def connect(self):
         require_package("pyzmq", extra="pyzmq-dep", import_name="zmq")
@@ -84,9 +96,19 @@ class ViveSubscriber:
                 try:
                     message = json.loads(packet)
                     poses = parse_poses(message)
-                    stream, sequence = message["stream_id"], message["sequence"]
+                    quest = message.get("schema") == "igris_ee_pose_v1"
+                    frame = "robot_base" if quest else "standing"
+                    if self.coordinate_frame is not None and frame != self.coordinate_frame:
+                        raise ValueError("Pose coordinate frame changed during recording; reconnect to switch sources")
+                    # Quest has no stream identifier. Its seq must increase during a connection;
+                    # reconnect the recorder after restarting that publisher.
+                    stream, sequence = ("igris_ee_pose_v1", message["seq"]) if quest else (
+                        message["stream_id"], message["sequence"])
                     if not isinstance(stream, str) or not stream or type(sequence) is not int or sequence < 0:
                         raise ValueError("Invalid Vive stream_id/sequence")
+                    if self.coordinate_frame is None:
+                        self.coordinate_frame = frame
+                        logging.info("Pose source coordinate frame: %s (no coordinate conversion)", frame)
                     if stream != self._stream or sequence > self._sequence:
                         self._poses.update(poses)
                         self._received = time.monotonic()
@@ -116,3 +138,4 @@ class ViveSubscriber:
         self._held = set()
         self._received = 0.0
         self._stream, self._sequence = None, -1
+        self.coordinate_frame = None
