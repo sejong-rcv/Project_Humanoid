@@ -1,0 +1,87 @@
+# Runtime settings for the manufacturer's Python SDK.
+# Keep the CycloneDDS file supplied by the robot workspace unchanged.
+
+[robot]
+namespace = "igris_c_IG17"
+domain_id = 0
+# Resolved relative to this TOML file, so the checked-in profile survives a
+# clone. Edit vendor/cyclonedds.xml for the host's network interface/peer.
+cyclonedds_xml = "../vendor/cyclonedds.xml"
+# The controller WebSocket is read-only and supplies torque/E-stop/final-command
+# fields that are not present in the public SDK messages.
+status_url = "ws://192.168.99.17:18765"
+service_timeout_ms = 5000
+stale_after_s = 0.25
+writer_quiet_s = 3.0
+
+[motion]
+duration_unit = "s"
+# Keep every axis not listed below on the manufacturer's deployed profile.
+gain_profile = "manufacturer"
+
+# Stable bimanual arm preset selected from the right-arm settled-error trial.
+# Wrist trial values: yaw/roll Kp=90/Kd=3, pitch Kp=400/Kd=3.
+# Neck manufacturer default: Kp=200, Kd=3.
+[motion.gains.left_shoulder_pitch]
+kp = 200.0
+kd = 5.0
+
+[motion.gains.left_shoulder_roll]
+kp = 150.0
+kd = 5.0
+
+[motion.gains.left_shoulder_yaw]
+kp = 150.0
+kd = 5.0
+
+[motion.gains.left_elbow_pitch]
+kp = 250.0
+kd = 5.0
+
+[motion.gains.left_wrist_yaw]
+kp = 90.0
+kd = 3.0
+
+[motion.gains.left_wrist_roll]
+kp = 90.0
+kd = 3.0
+
+[motion.gains.left_wrist_pitch]
+kp = 400.0
+kd = 3.0
+
+[motion.gains.right_shoulder_pitch]
+kp = 200.0
+kd = 5.0
+
+[motion.gains.right_shoulder_roll]
+kp = 150.0
+kd = 5.0
+
+[motion.gains.right_shoulder_yaw]
+kp = 150.0
+kd = 5.0
+
+[motion.gains.right_elbow_pitch]
+kp = 250.0
+kd = 5.0
+
+[motion.gains.right_wrist_yaw]
+kp = 90.0
+kd = 3.0
+
+[motion.gains.right_wrist_roll]
+kp = 90.0
+kd = 3.0
+
+[motion.gains.right_wrist_pitch]
+kp = 400.0
+kd = 3.0
+
+[motion.gains.neck_yaw]
+kp = 200.0
+kd = 3.0
+
+[motion.gains.neck_pitch]
+kp = 200.0
+kd = 3.0

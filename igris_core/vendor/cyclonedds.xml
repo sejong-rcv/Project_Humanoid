@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  IGRIS-C SDK - CycloneDDS configuration (example)
+
+  Before running any SDK example, point CYCLONEDDS_URI at this file:
+      export CYCLONEDDS_URI=file://$(pwd)/cyclonedds.xml
+
+  IMPORTANT: set the NetworkInterface "name" below to the interface on THIS
+  machine that reaches the robot (e.g. eth0, enp3s0, wlan0, wlo1).
+    - list interfaces with:  ip link   (or  ifconfig )
+    - or set autodetermine="true" to let CycloneDDS pick the interface itself.
+
+  The domain id and robot namespace are NOT set here - pass them to the example
+  / ChannelFactory::Init(domain_id, namespace) instead (see manual b.3).
+-->
+<CycloneDDS>
+    <Domain>
+        <General>
+            <Interfaces>
+                <!-- USB Ethernet: host 192.168.99.16, robot NUC 192.168.99.17 -->
+                <NetworkInterface name="enx00051bc1636f" autodetermine="false" />
+            </Interfaces>
+            <!-- Keep standards-based SPDP multicast, while also sending
+                 discovery directly to the NUC on multicast-restricted LANs. -->
+            <AllowMulticast>spdp</AllowMulticast>
+        </General>
+        <Discovery>
+            <ParticipantIndex>auto</ParticipantIndex>
+            <MaxAutoParticipantIndex>20</MaxAutoParticipantIndex>
+            <Peers>
+                <Peer Address="192.168.99.17" />
+            </Peers>
+        </Discovery>
+        <Internal>
+            <SocketReceiveBufferSize max="64MiB"/>
+            <SocketSendBufferSize max="64MiB"/>
+        </Internal>
+    </Domain>
+</CycloneDDS>
