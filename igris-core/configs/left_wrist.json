@@ -1,0 +1,21 @@
+{
+  "urdf": "/home/tjkim/workspaces/Project2026.Humanoid/igris/igris_pyroki/src/igris_pyroki/data/igris_c_description/urdf/igris_c_rcv_hand_pelvis.urdf",
+  "base_link": "pelvis",
+  "head_link": "head",
+  "wrist_link": "l_wrist_connector",
+  "dataset_kind": "real",
+  "max_time_skew_s": 0.02,
+  "min_corners": 8,
+  "max_reprojection_px": 1.5,
+  "ambiguity_gap_px": 0.1,
+  "review_translation_rms_mm": 5.0,
+  "review_rotation_rms_deg": 1.0,
+  "board": {
+    "squares_x": 5,
+    "squares_y": 7,
+    "square_length_m": 0.025,
+    "marker_length_m": 0.018,
+    "dictionary": "DICT_4X4_50",
+    "legacy_pattern": false
+  }
+}

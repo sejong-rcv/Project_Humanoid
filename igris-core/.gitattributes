@@ -1,0 +1,5 @@
+# Checked-in generated/reference artifacts are binary and should not be normalized.
+*.pdf -text
+*.glb -text
+*.zip -text
+*.whl -text

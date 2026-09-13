@@ -1,0 +1,55 @@
+{
+  "main_printed_part_count": 2,
+  "parts": {
+    "integrated_mount": {
+      "print_size_mm": [
+        72.0,
+        90.0,
+        53.0
+      ],
+      "volume_cm3": 39.16780679515854,
+      "watertight": true,
+      "connected_solids": 1,
+      "supports": true,
+      "wrist_bounds_mm": [
+        [
+          37.0,
+          -42.0,
+          -124.0
+        ],
+        [
+          90.0,
+          30.0,
+          -34.0
+        ]
+      ]
+    },
+    "printed_backing": {
+      "print_size_mm": [
+        145.0,
+        195.0,
+        10.0
+      ],
+      "volume_cm3": 116.03425815883352,
+      "watertight": true,
+      "connected_solids": 1,
+      "supports": false,
+      "wrist_bounds_mm": [
+        [
+          90.0,
+          -72.5,
+          -207.5
+        ],
+        [
+          100.0,
+          72.5,
+          -12.5
+        ]
+      ]
+    }
+  },
+  "missing_front_sheet_volume_mm3": 0.0,
+  "part_overlap_volume_mm3": 9.701276818911234e-12,
+  "static_robot_intersections": [],
+  "skipped_overlapping_meshes": []
+}

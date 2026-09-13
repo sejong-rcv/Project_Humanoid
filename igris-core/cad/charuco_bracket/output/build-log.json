@@ -1,0 +1,247 @@
+{
+  "parts": {
+    "fit_coupon": {
+      "print_size_mm": [
+        49.0,
+        6.0,
+        13.0
+      ],
+      "volume_cm3": 1.521600082397461,
+      "watertight": true,
+      "connected_solids": 1,
+      "assembly_bounds_wrist_mm": [
+        [
+          37.0,
+          -35.0,
+          -47.0
+        ],
+        [
+          50.0,
+          14.0,
+          -41.0
+        ]
+      ],
+      "print_rotation_from_wrist": [
+        [
+          0,
+          1,
+          0
+        ],
+        [
+          0,
+          0,
+          -1
+        ],
+        [
+          -1,
+          0,
+          0
+        ]
+      ],
+      "supports": false
+    },
+    "saddle": {
+      "print_size_mm": [
+        63.0,
+        30.0,
+        17.0
+      ],
+      "volume_cm3": 14.270583714946735,
+      "watertight": true,
+      "connected_solids": 1,
+      "assembly_bounds_wrist_mm": [
+        [
+          37.0,
+          -42.0,
+          -64.0
+        ],
+        [
+          54.0,
+          21.0,
+          -34.0
+        ]
+      ],
+      "print_rotation_from_wrist": [
+        [
+          0,
+          1,
+          0
+        ],
+        [
+          0,
+          0,
+          -1
+        ],
+        [
+          -1,
+          0,
+          0
+        ]
+      ],
+      "supports": false
+    },
+    "arm": {
+      "print_size_mm": [
+        60.0,
+        90.0,
+        36.0
+      ],
+      "volume_cm3": 23.22032051568368,
+      "watertight": true,
+      "connected_solids": 1,
+      "assembly_bounds_wrist_mm": [
+        [
+          54.0,
+          -30.0,
+          -124.0
+        ],
+        [
+          90.0,
+          30.0,
+          -34.0
+        ]
+      ],
+      "print_rotation_from_wrist": [
+        [
+          0,
+          1,
+          0
+        ],
+        [
+          0,
+          0,
+          1
+        ],
+        [
+          1,
+          0,
+          0
+        ]
+      ],
+      "supports": true
+    },
+    "crossbar": {
+      "print_size_mm": [
+        168.0,
+        28.0,
+        7.0
+      ],
+      "volume_cm3": 32.12934442534046,
+      "watertight": true,
+      "connected_solids": 1,
+      "assembly_bounds_wrist_mm": [
+        [
+          90.0,
+          -84.0,
+          -124.0
+        ],
+        [
+          97.0,
+          84.0,
+          -96.0
+        ]
+      ],
+      "print_rotation_from_wrist": [
+        [
+          0,
+          1,
+          0
+        ],
+        [
+          0,
+          0,
+          1
+        ],
+        [
+          1,
+          0,
+          0
+        ]
+      ],
+      "supports": false
+    },
+    "clip_left": {
+      "print_size_mm": [
+        18.0,
+        24.0,
+        5.0
+      ],
+      "volume_cm3": 2.0807054237567355,
+      "watertight": true,
+      "connected_solids": 1,
+      "assembly_bounds_wrist_mm": [
+        [
+          100.0,
+          -84.0,
+          -122.0
+        ],
+        [
+          105.0,
+          -66.0,
+          -98.0
+        ]
+      ],
+      "print_rotation_from_wrist": [
+        [
+          0,
+          1,
+          0
+        ],
+        [
+          0,
+          0,
+          1
+        ],
+        [
+          1,
+          0,
+          0
+        ]
+      ],
+      "supports": false
+    },
+    "clip_right": {
+      "print_size_mm": [
+        18.0,
+        24.0,
+        5.0
+      ],
+      "volume_cm3": 2.0807054237567355,
+      "watertight": true,
+      "connected_solids": 1,
+      "assembly_bounds_wrist_mm": [
+        [
+          100.0,
+          66.0,
+          -122.0
+        ],
+        [
+          105.0,
+          84.0,
+          -98.0
+        ]
+      ],
+      "print_rotation_from_wrist": [
+        [
+          0,
+          1,
+          0
+        ],
+        [
+          0,
+          0,
+          1
+        ],
+        [
+          1,
+          0,
+          0
+        ]
+      ],
+      "supports": false
+    }
+  },
+  "collisions": [],
+  "skipped": [],
+  "part_intersections": []
+}

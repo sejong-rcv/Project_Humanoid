@@ -1,0 +1,110 @@
+{
+  "status": "STATIC_FIT_PROTOTYPE_NEEDS_PHYSICAL_CHECK",
+  "revision": 2,
+  "stl_units": "mm",
+  "main_printed_part_count": 2,
+  "parts": {
+    "integrated_mount": {
+      "print_size_mm": [
+        72.0,
+        90.0,
+        53.0
+      ],
+      "volume_cm3": 39.16780679515854,
+      "watertight": true,
+      "connected_solids": 1,
+      "supports": true,
+      "wrist_bounds_mm": [
+        [
+          37.0,
+          -42.0,
+          -124.0
+        ],
+        [
+          90.0,
+          30.0,
+          -34.0
+        ]
+      ]
+    },
+    "printed_backing": {
+      "print_size_mm": [
+        145.0,
+        195.0,
+        10.0
+      ],
+      "volume_cm3": 116.03425815883352,
+      "watertight": true,
+      "connected_solids": 1,
+      "supports": false,
+      "wrist_bounds_mm": [
+        [
+          90.0,
+          -72.5,
+          -207.5
+        ],
+        [
+          100.0,
+          72.5,
+          -12.5
+        ]
+      ]
+    }
+  },
+  "source_urdf": "/home/tjkim/workspaces/Project2026.Humanoid/igris/igris_pyroki/src/igris_pyroki/data/igris_c_description/urdf/igris_c_rcv_hand_pelvis.urdf",
+  "source_urdf_sha256": "20ea37be83ed30bf02583a1720fe7ac2f616aae048d2e72088b365770a97696f",
+  "source_mesh_sha256": {
+    "/home/tjkim/workspaces/Project2026.Humanoid/igris/igris_pyroki/src/igris_pyroki/data/igris_c_description/meshes/igris_c_v2/r_wrist_rod.stl": "a94cfe48adaa1ff1638ac75a9b365f40e66fa72578c2168c641cd50366217055",
+    "/home/tjkim/workspaces/Project2026.Humanoid/igris/igris_pyroki/src/igris_pyroki/data/igris_c_description/meshes/igris_c_v2/r_wrist_connector.stl": "29dabd52e5e11fe365f96747b5846fa005311205f2bda713501014993d5c7196",
+    "/home/tjkim/workspaces/Project2026.Humanoid/igris/igris_pyroki/src/igris_pyroki/data/igris_c_description/meshes/igris_c_rcv_hand/right/__1_5.stl": "b6ddeba04f652c8da2d22d504fc9b05e77faad08f3a1e8688763894b586966bd",
+    "/home/tjkim/workspaces/Project2026.Humanoid/igris/igris_pyroki/src/igris_pyroki/data/igris_c_description/meshes/igris_c_rcv_hand/right/__1_2.stl": "fbb8f05bf97528fd8b1b41d7278f10ca90350f6551bcb131a55c2da751ef7057",
+    "/home/tjkim/workspaces/Project2026.Humanoid/igris/igris_pyroki/src/igris_pyroki/data/igris_c_description/meshes/igris_c_rcv_hand/right/DC15_A01_CASE_F_DUMMY.stl": "19ee5c239a2a721f89545383bb13fb86c952573e07f06b3c3ae6e866761a8c4a",
+    "/home/tjkim/workspaces/Project2026.Humanoid/igris/igris_pyroki/src/igris_pyroki/data/igris_c_description/meshes/igris_c_rcv_hand/right/DC15_A01_CASE_B_DUMMY.stl": "2678db11524bdd28cff0dc5a38fb18336d88e07e41502adb5f45d1b8b28f5a89",
+    "/home/tjkim/workspaces/Project2026.Humanoid/igris/igris_pyroki/src/igris_pyroki/data/igris_c_description/meshes/igris_c_rcv_hand/right/DC15_A01_HORN_IDLE2_DUMMY.stl": "10373b766ecac0f8765eebdf5f74c6817f274eae188024e24293ce89ed8466d1",
+    "/home/tjkim/workspaces/Project2026.Humanoid/igris/igris_pyroki/src/igris_pyroki/data/igris_c_description/meshes/igris_c_rcv_hand/right/PHS_1_7X20_5_DC10.stl": "b7486badfa978da6525beb25bd5ed2d50a7d4264b2babc058adc08c674d25d85",
+    "/home/tjkim/workspaces/Project2026.Humanoid/igris/igris_pyroki/src/igris_pyroki/data/igris_c_description/meshes/igris_c_rcv_hand/right/DC15_A01_HORN_DUMMY.stl": "3550edb8dda987450d65f6b64082280e1054d5b917549f8ab44835dcfc9d3648",
+    "/home/tjkim/workspaces/Project2026.Humanoid/igris/igris_pyroki/src/igris_pyroki/data/igris_c_description/meshes/igris_c_rcv_hand/right/__1.stl": "00580c639d857482657fd42a388ac9665aa86c8953b7d62337ecc4974edf7c93",
+    "/home/tjkim/workspaces/Project2026.Humanoid/igris/igris_pyroki/src/igris_pyroki/data/igris_c_description/meshes/igris_c_rcv_hand/right/DC15_A01_IDLE_CAP_DUMMY.stl": "aa8cfe871786c164115b5dba332323a2656a7d7a9689b440e349420ac6868de9",
+    "/home/tjkim/workspaces/Project2026.Humanoid/igris/igris_pyroki/src/igris_pyroki/data/igris_c_description/meshes/igris_c_rcv_hand/right/BTS2_M2_6X8.stl": "79b6684643b6655f90b5d382e10578470229e6ae987920c3a48a7af550937387",
+    "/home/tjkim/workspaces/Project2026.Humanoid/igris/igris_pyroki/src/igris_pyroki/data/igris_c_description/meshes/igris_c_rcv_hand/right/__1_1.stl": "c53f0e22c85d11ee856075d8feac7cef8e4fc609563ba94e4fe4e7410e843831",
+    "/home/tjkim/workspaces/Project2026.Humanoid/igris/igris_pyroki/src/igris_pyroki/data/igris_c_description/meshes/igris_c_rcv_hand/right/__1_3.stl": "1b64a03bed56183d4f693d195c56a4f14c06fbb6f0237f88e429d309edb612a2",
+    "/home/tjkim/workspaces/Project2026.Humanoid/igris/igris_pyroki/src/igris_pyroki/data/igris_c_description/meshes/igris_c_rcv_hand/right/DC15_A01_CASE_M_DUMMY.stl": "00df172e8cdc11ecd8e5db9fedc142b6d1d17698aa7b3705f265e46512e9869e",
+    "/home/tjkim/workspaces/Project2026.Humanoid/igris/igris_pyroki/src/igris_pyroki/data/igris_c_description/meshes/igris_c_rcv_hand/right/DC15_A01_LED_CAP2_DUMMY.stl": "b583fa7692d7f404f737d8a31bdba769fd8ab4bdf5ec761f738b1ced15ee1232",
+    "/home/tjkim/workspaces/Project2026.Humanoid/igris/igris_pyroki/src/igris_pyroki/data/igris_c_description/meshes/igris_c_rcv_hand/right/B3B_EH.stl": "702cb970c53a497236d3c949f96319afb85c73a75825dafcfeaacd2e948494f7",
+    "/home/tjkim/workspaces/Project2026.Humanoid/igris/igris_pyroki/src/igris_pyroki/data/igris_c_description/meshes/igris_c_rcv_hand/right/__1_6.stl": "4e8ebf5e841de8545fd942e8273ff2b70b1b4c05f5329deb2648fb57c1ca50b8",
+    "/home/tjkim/workspaces/Project2026.Humanoid/igris/igris_pyroki/src/igris_pyroki/data/igris_c_description/meshes/igris_c_rcv_hand/right/__1_4.stl": "011b442dd9921ef2075768aea29c1e64cb1812de1ed19e27069aada8341268eb"
+  },
+  "unperforated_front_sheet_mm": [
+    145,
+    195,
+    3
+  ],
+  "missing_front_sheet_volume_mm3": 0.0,
+  "part_overlap_volume_mm3": 9.701276818911234e-12,
+  "static_robot_intersections": [],
+  "skipped_overlapping_meshes": [],
+  "panel_front_center_wrist_mm": [
+    100,
+    0,
+    -110
+  ],
+  "paper_and_adhesive_thickness_included": false,
+  "board_rotation_xyz_deg": [
+    90,
+    0,
+    -90
+  ],
+  "fasteners": {
+    "M4x12_socket_head_screw": 2,
+    "M4_hex_nut": 2,
+    "10mm_strap": 2
+  },
+  "printer_model": "Bambu Lab P1S (user confirmed)",
+  "printer_fit": "145x195 mm backing fits nominal P1S 256x256 mm bed with brim margin. Check actual slicer placement/exclusions.",
+  "limitations": [
+    "All hand joints zero for static mesh intersection only; no swept motion or whole-body pose recheck.",
+    "Printed flatness, fit, nut-pocket tolerances, cable access, slip and strength unvalidated.",
+    "Front plane is nominal plastic surface. Paper and adhesive add an unmeasured offset.",
+    "No printer-specific slicing, print time or mass/strength prediction."
+  ]
+}

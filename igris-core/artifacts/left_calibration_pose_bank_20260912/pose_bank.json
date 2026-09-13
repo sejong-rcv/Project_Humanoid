@@ -1,0 +1,1024 @@
+{
+  "kind": "REDUNDANT_NOISE_AWARE_CALIBRATION_POSE_BANK",
+  "roles": {
+    "fit_primary": [
+      {
+        "id": "fit_primary_01",
+        "role": "fit_primary",
+        "source_id": "search_096",
+        "joints_rad": {
+          "waist_yaw": -0.00095367431640625,
+          "waist_roll": -0.002635719021782279,
+          "waist_pitch": -0.1674705445766449,
+          "l_hip_pitch": -0.01430511474609375,
+          "l_hip_roll": 0.00057220458984375,
+          "l_hip_yaw": -0.00133514404296875,
+          "l_knee_pitch": 0.00286102294921875,
+          "l_ankle_pitch": 7.318529071653757e-08,
+          "l_ankle_roll": -0.0020767112728208303,
+          "r_hip_pitch": -0.01659393310546875,
+          "r_hip_roll": -0.00209808349609375,
+          "r_hip_yaw": -0.01010894775390625,
+          "r_knee_pitch": 0.00362396240234375,
+          "r_ankle_pitch": -1.0571208974852198e-07,
+          "r_ankle_roll": -0.0029996938537806273,
+          "l_shoulder_pitch": -0.0933483272070418,
+          "l_shoulder_roll": 0.2761679473682712,
+          "l_shoulder_yaw": -0.6612906787299114,
+          "l_elbow_pitch": -1.496104216436924,
+          "l_wrist_yaw": -0.237069909779323,
+          "l_wrist_roll": 0.696223042061011,
+          "l_wrist_pitch": -0.3202145592500842,
+          "r_shoulder_pitch": -0.036812782287597656,
+          "r_shoulder_roll": -0.16613292694091797,
+          "r_shoulder_yaw": -0.00782012939453125,
+          "r_elbow_pitch": -0.038720130920410156,
+          "r_wrist_yaw": 0.00934600830078125,
+          "r_wrist_roll": 0.039388421922922134,
+          "r_wrist_pitch": -0.025186920538544655,
+          "neck_yaw": -0.16327511691994587,
+          "neck_pitch": 0.2301789399105007
+        },
+        "noise_valid_rate": 0.9375,
+        "corner_median": 22.0,
+        "corner_p10": 15.0,
+        "anchor_to_target": {
+          "minimum_gap_m": 0.016249821156106806,
+          "worst": {
+            "progress": 0.8666666666666667,
+            "part": "integrated_mount",
+            "body": "l_forearm"
+          },
+          "passes": true,
+          "samples": 61
+        },
+        "home_to_target": {
+          "minimum_gap_m": 0.016272329529987792,
+          "worst": {
+            "progress": 1.0,
+            "part": "integrated_mount",
+            "body": "l_forearm"
+          },
+          "passes": true,
+          "samples": 61
+        },
+        "hardware_approved": false,
+        "valid_for_calibration": false,
+        "pool_index": 61
+      },
+      {
+        "id": "fit_primary_02",
+        "role": "fit_primary",
+        "source_id": "search_050",
+        "joints_rad": {
+          "waist_yaw": -0.00095367431640625,
+          "waist_roll": -0.002635719021782279,
+          "waist_pitch": -0.1674705445766449,
+          "l_hip_pitch": -0.01430511474609375,
+          "l_hip_roll": 0.00057220458984375,
+          "l_hip_yaw": -0.00133514404296875,
+          "l_knee_pitch": 0.00286102294921875,
+          "l_ankle_pitch": 7.318529071653757e-08,
+          "l_ankle_roll": -0.0020767112728208303,
+          "r_hip_pitch": -0.01659393310546875,
+          "r_hip_roll": -0.00209808349609375,
+          "r_hip_yaw": -0.01010894775390625,
+          "r_knee_pitch": 0.00362396240234375,
+          "r_ankle_pitch": -1.0571208974852198e-07,
+          "r_ankle_roll": -0.0029996938537806273,
+          "l_shoulder_pitch": 0.3077524297516326,
+          "l_shoulder_roll": 0.08918920643902435,
+          "l_shoulder_yaw": -0.6022835409205048,
+          "l_elbow_pitch": -1.8848784944698036,
+          "l_wrist_yaw": 0.15911436702410045,
+          "l_wrist_roll": 0.4761516769819885,
+          "l_wrist_pitch": -0.11580040360743689,
+          "r_shoulder_pitch": -0.036812782287597656,
+          "r_shoulder_roll": -0.16613292694091797,
+          "r_shoulder_yaw": -0.00782012939453125,
+          "r_elbow_pitch": -0.038720130920410156,
+          "r_wrist_yaw": 0.00934600830078125,
+          "r_wrist_roll": 0.039388421922922134,
+          "r_wrist_pitch": -0.025186920538544655,
+          "neck_yaw": -0.017887320756372543,
+          "neck_pitch": 0.1523243734673654
+        },
+        "noise_valid_rate": 0.9375,
+        "corner_median": 22.0,
+        "corner_p10": 13.3,
+        "anchor_to_target": {
+          "minimum_gap_m": 0.016707289221285948,
+          "worst": {
+            "progress": 0.0,
+            "part": "integrated_mount",
+            "body": "l_forearm"
+          },
+          "passes": true,
+          "samples": 61
+        },
+        "home_to_target": {
+          "minimum_gap_m": 0.02128369076831632,
+          "worst": {
+            "progress": 1.0,
+            "part": "integrated_mount",
+            "body": "l_forearm"
+          },
+          "passes": true,
+          "samples": 61
+        },
+        "hardware_approved": false,
+        "valid_for_calibration": false,
+        "pool_index": 30
+      },
+      {
+        "id": "fit_primary_03",
+        "role": "fit_primary",
+        "source_id": "search_060",
+        "joints_rad": {
+          "waist_yaw": -0.00095367431640625,
+          "waist_roll": -0.002635719021782279,
+          "waist_pitch": -0.1674705445766449,
+          "l_hip_pitch": -0.01430511474609375,
+          "l_hip_roll": 0.00057220458984375,
+          "l_hip_yaw": -0.00133514404296875,
+          "l_knee_pitch": 0.00286102294921875,
+          "l_ankle_pitch": 7.318529071653757e-08,
+          "l_ankle_roll": -0.0020767112728208303,
+          "r_hip_pitch": -0.01659393310546875,
+          "r_hip_roll": -0.00209808349609375,
+          "r_hip_yaw": -0.01010894775390625,
+          "r_knee_pitch": 0.00362396240234375,
+          "r_ankle_pitch": -1.0571208974852198e-07,
+          "r_ankle_roll": -0.0029996938537806273,
+          "l_shoulder_pitch": 0.09184522003093631,
+          "l_shoulder_roll": 0.3118966911666917,
+          "l_shoulder_yaw": -0.5004894374128329,
+          "l_elbow_pitch": -1.8761711111765234,
+          "l_wrist_yaw": -0.40758091542073566,
+          "l_wrist_roll": 0.48639125320930027,
+          "l_wrist_pitch": 0.22295963197082952,
+          "r_shoulder_pitch": -0.036812782287597656,
+          "r_shoulder_roll": -0.16613292694091797,
+          "r_shoulder_yaw": -0.00782012939453125,
+          "r_elbow_pitch": -0.038720130920410156,
+          "r_wrist_yaw": 0.00934600830078125,
+          "r_wrist_roll": 0.039388421922922134,
+          "r_wrist_pitch": -0.025186920538544655,
+          "neck_yaw": -0.05911078346823368,
+          "neck_pitch": 0.04954179813265955
+        },
+        "noise_valid_rate": 1.0,
+        "corner_median": 21.0,
+        "corner_p10": 14.1,
+        "anchor_to_target": {
+          "minimum_gap_m": 0.016707289221285948,
+          "worst": {
+            "progress": 0.0,
+            "part": "integrated_mount",
+            "body": "l_forearm"
+          },
+          "passes": true,
+          "samples": 61
+        },
+        "home_to_target": {
+          "minimum_gap_m": 0.02479650346348687,
+          "worst": {
+            "progress": 0.0,
+            "part": "integrated_mount",
+            "body": "l_forearm"
+          },
+          "passes": true,
+          "samples": 61
+        },
+        "hardware_approved": false,
+        "valid_for_calibration": false,
+        "pool_index": 37
+      },
+      {
+        "id": "fit_primary_04",
+        "role": "fit_primary",
+        "source_id": "search_057",
+        "joints_rad": {
+          "waist_yaw": -0.00095367431640625,
+          "waist_roll": -0.002635719021782279,
+          "waist_pitch": -0.1674705445766449,
+          "l_hip_pitch": -0.01430511474609375,
+          "l_hip_roll": 0.00057220458984375,
+          "l_hip_yaw": -0.00133514404296875,
+          "l_knee_pitch": 0.00286102294921875,
+          "l_ankle_pitch": 7.318529071653757e-08,
+          "l_ankle_roll": -0.0020767112728208303,
+          "r_hip_pitch": -0.01659393310546875,
+          "r_hip_roll": -0.00209808349609375,
+          "r_hip_yaw": -0.01010894775390625,
+          "r_knee_pitch": 0.00362396240234375,
+          "r_ankle_pitch": -1.0571208974852198e-07,
+          "r_ankle_roll": -0.0029996938537806273,
+          "l_shoulder_pitch": 0.0666625749026061,
+          "l_shoulder_roll": -0.1444075875023425,
+          "l_shoulder_yaw": -0.49448103923285697,
+          "l_elbow_pitch": -1.678147279351726,
+          "l_wrist_yaw": 0.08809065673467323,
+          "l_wrist_roll": 0.3528851489998564,
+          "l_wrist_pitch": -0.2725704262007695,
+          "r_shoulder_pitch": -0.036812782287597656,
+          "r_shoulder_roll": -0.16613292694091797,
+          "r_shoulder_yaw": -0.00782012939453125,
+          "r_elbow_pitch": -0.038720130920410156,
+          "r_wrist_yaw": 0.00934600830078125,
+          "r_wrist_roll": 0.039388421922922134,
+          "r_wrist_pitch": -0.025186920538544655,
+          "neck_yaw": -0.05248250682580039,
+          "neck_pitch": 0.012976339721805858
+        },
+        "noise_valid_rate": 1.0,
+        "corner_median": 22.0,
+        "corner_p10": 17.0,
+        "anchor_to_target": {
+          "minimum_gap_m": 0.016707289221285948,
+          "worst": {
+            "progress": 0.0,
+            "part": "integrated_mount",
+            "body": "l_forearm"
+          },
+          "passes": true,
+          "samples": 61
+        },
+        "home_to_target": {
+          "minimum_gap_m": 0.01692195494654848,
+          "worst": {
+            "progress": 1.0,
+            "part": "integrated_mount",
+            "body": "l_forearm"
+          },
+          "passes": true,
+          "samples": 61
+        },
+        "hardware_approved": false,
+        "valid_for_calibration": false,
+        "pool_index": 35
+      },
+      {
+        "id": "fit_primary_05",
+        "role": "fit_primary",
+        "source_id": "search_101",
+        "joints_rad": {
+          "waist_yaw": -0.00095367431640625,
+          "waist_roll": -0.002635719021782279,
+          "waist_pitch": -0.1674705445766449,
+          "l_hip_pitch": -0.01430511474609375,
+          "l_hip_roll": 0.00057220458984375,
+          "l_hip_yaw": -0.00133514404296875,
+          "l_knee_pitch": 0.00286102294921875,
+          "l_ankle_pitch": 7.318529071653757e-08,
+          "l_ankle_roll": -0.0020767112728208303,
+          "r_hip_pitch": -0.01659393310546875,
+          "r_hip_roll": -0.00209808349609375,
+          "r_hip_yaw": -0.01010894775390625,
+          "r_knee_pitch": 0.00362396240234375,
+          "r_ankle_pitch": -1.0571208974852198e-07,
+          "r_ankle_roll": -0.0029996938537806273,
+          "l_shoulder_pitch": 0.23552743560251344,
+          "l_shoulder_roll": 0.5356439489868011,
+          "l_shoulder_yaw": -0.4095709847340771,
+          "l_elbow_pitch": -1.8333559939194692,
+          "l_wrist_yaw": -0.320470158661454,
+          "l_wrist_roll": 0.504490652986432,
+          "l_wrist_pitch": -0.1663488082050215,
+          "r_shoulder_pitch": -0.036812782287597656,
+          "r_shoulder_roll": -0.16613292694091797,
+          "r_shoulder_yaw": -0.00782012939453125,
+          "r_elbow_pitch": -0.038720130920410156,
+          "r_wrist_yaw": 0.00934600830078125,
+          "r_wrist_roll": 0.039388421922922134,
+          "r_wrist_pitch": -0.025186920538544655,
+          "neck_yaw": 0.0749845476882271,
+          "neck_pitch": 0.19652505291502778
+        },
+        "noise_valid_rate": 0.96875,
+        "corner_median": 24.0,
+        "corner_p10": 17.1,
+        "anchor_to_target": {
+          "minimum_gap_m": 0.016707289221285948,
+          "worst": {
+            "progress": 0.0,
+            "part": "integrated_mount",
+            "body": "l_forearm"
+          },
+          "passes": true,
+          "samples": 61
+        },
+        "home_to_target": {
+          "minimum_gap_m": 0.01992709799967335,
+          "worst": {
+            "progress": 1.0,
+            "part": "integrated_mount",
+            "body": "l_forearm"
+          },
+          "passes": true,
+          "samples": 61
+        },
+        "hardware_approved": false,
+        "valid_for_calibration": false,
+        "pool_index": 64
+      },
+      {
+        "id": "fit_primary_06",
+        "role": "fit_primary",
+        "source_id": "search_051",
+        "joints_rad": {
+          "waist_yaw": -0.00095367431640625,
+          "waist_roll": -0.002635719021782279,
+          "waist_pitch": -0.1674705445766449,
+          "l_hip_pitch": -0.01430511474609375,
+          "l_hip_roll": 0.00057220458984375,
+          "l_hip_yaw": -0.00133514404296875,
+          "l_knee_pitch": 0.00286102294921875,
+          "l_ankle_pitch": 7.318529071653757e-08,
+          "l_ankle_roll": -0.0020767112728208303,
+          "r_hip_pitch": -0.01659393310546875,
+          "r_hip_roll": -0.00209808349609375,
+          "r_hip_yaw": -0.01010894775390625,
+          "r_knee_pitch": 0.00362396240234375,
+          "r_ankle_pitch": -1.0571208974852198e-07,
+          "r_ankle_roll": -0.0029996938537806273,
+          "l_shoulder_pitch": -0.14188727216165867,
+          "l_shoulder_roll": 0.7605813061661415,
+          "l_shoulder_yaw": -0.6852999312251947,
+          "l_elbow_pitch": -1.7885831301700017,
+          "l_wrist_yaw": 0.34276336502114585,
+          "l_wrist_roll": -0.18522211061929403,
+          "l_wrist_pitch": -0.27864361475518423,
+          "r_shoulder_pitch": -0.036812782287597656,
+          "r_shoulder_roll": -0.16613292694091797,
+          "r_shoulder_yaw": -0.00782012939453125,
+          "r_elbow_pitch": -0.038720130920410156,
+          "r_wrist_yaw": 0.00934600830078125,
+          "r_wrist_roll": 0.039388421922922134,
+          "r_wrist_pitch": -0.025186920538544655,
+          "neck_yaw": 0.007434673420240878,
+          "neck_pitch": 0.13547239896109
+        },
+        "noise_valid_rate": 0.96875,
+        "corner_median": 24.0,
+        "corner_p10": 17.1,
+        "anchor_to_target": {
+          "minimum_gap_m": 0.01669657844085709,
+          "worst": {
+            "progress": 0.016666666666666666,
+            "part": "integrated_mount",
+            "body": "l_forearm"
+          },
+          "passes": true,
+          "samples": 61
+        },
+        "home_to_target": {
+          "minimum_gap_m": 0.01693103224965807,
+          "worst": {
+            "progress": 1.0,
+            "part": "integrated_mount",
+            "body": "l_forearm"
+          },
+          "passes": true,
+          "samples": 61
+        },
+        "hardware_approved": false,
+        "valid_for_calibration": false,
+        "pool_index": 31
+      },
+      {
+        "id": "fit_primary_07",
+        "role": "fit_primary",
+        "source_id": "search_082",
+        "joints_rad": {
+          "waist_yaw": -0.00095367431640625,
+          "waist_roll": -0.002635719021782279,
+          "waist_pitch": -0.1674705445766449,
+          "l_hip_pitch": -0.01430511474609375,
+          "l_hip_roll": 0.00057220458984375,
+          "l_hip_yaw": -0.00133514404296875,
+          "l_knee_pitch": 0.00286102294921875,
+          "l_ankle_pitch": 7.318529071653757e-08,
+          "l_ankle_roll": -0.0020767112728208303,
+          "r_hip_pitch": -0.01659393310546875,
+          "r_hip_roll": -0.00209808349609375,
+          "r_hip_yaw": -0.01010894775390625,
+          "r_knee_pitch": 0.00362396240234375,
+          "r_ankle_pitch": -1.0571208974852198e-07,
+          "r_ankle_roll": -0.0029996938537806273,
+          "l_shoulder_pitch": 0.02624147222776865,
+          "l_shoulder_roll": 0.5899876946461066,
+          "l_shoulder_yaw": -0.6990658024433455,
+          "l_elbow_pitch": -1.7508786452527563,
+          "l_wrist_yaw": 0.33106933482649525,
+          "l_wrist_roll": -0.18062162383102515,
+          "l_wrist_pitch": -0.2960445045374244,
+          "r_shoulder_pitch": -0.036812782287597656,
+          "r_shoulder_roll": -0.16613292694091797,
+          "r_shoulder_yaw": -0.00782012939453125,
+          "r_elbow_pitch": -0.038720130920410156,
+          "r_wrist_yaw": 0.00934600830078125,
+          "r_wrist_roll": 0.039388421922922134,
+          "r_wrist_pitch": -0.025186920538544655,
+          "neck_yaw": -0.07427121878248867,
+          "neck_pitch": 0.27428934612459205
+        },
+        "noise_valid_rate": 0.96875,
+        "corner_median": 24.0,
+        "corner_p10": 16.2,
+        "anchor_to_target": {
+          "minimum_gap_m": 0.01641701624154901,
+          "worst": {
+            "progress": 1.0,
+            "part": "integrated_mount",
+            "body": "l_forearm"
+          },
+          "passes": true,
+          "samples": 61
+        },
+        "home_to_target": {
+          "minimum_gap_m": 0.016417016241548732,
+          "worst": {
+            "progress": 1.0,
+            "part": "integrated_mount",
+            "body": "l_forearm"
+          },
+          "passes": true,
+          "samples": 61
+        },
+        "hardware_approved": false,
+        "valid_for_calibration": false,
+        "pool_index": 51
+      },
+      {
+        "id": "fit_primary_08",
+        "role": "fit_primary",
+        "source_id": "search_064",
+        "joints_rad": {
+          "waist_yaw": -0.00095367431640625,
+          "waist_roll": -0.002635719021782279,
+          "waist_pitch": -0.1674705445766449,
+          "l_hip_pitch": -0.01430511474609375,
+          "l_hip_roll": 0.00057220458984375,
+          "l_hip_yaw": -0.00133514404296875,
+          "l_knee_pitch": 0.00286102294921875,
+          "l_ankle_pitch": 7.318529071653757e-08,
+          "l_ankle_roll": -0.0020767112728208303,
+          "r_hip_pitch": -0.01659393310546875,
+          "r_hip_roll": -0.00209808349609375,
+          "r_hip_yaw": -0.01010894775390625,
+          "r_knee_pitch": 0.00362396240234375,
+          "r_ankle_pitch": -1.0571208974852198e-07,
+          "r_ankle_roll": -0.0029996938537806273,
+          "l_shoulder_pitch": 0.27647552653398993,
+          "l_shoulder_roll": -0.12184662702542501,
+          "l_shoulder_yaw": -0.528589259062152,
+          "l_elbow_pitch": -1.5688212629717493,
+          "l_wrist_yaw": -0.6757971486729155,
+          "l_wrist_roll": 0.7869219830223375,
+          "l_wrist_pitch": -0.046035207570642174,
+          "r_shoulder_pitch": -0.036812782287597656,
+          "r_shoulder_roll": -0.16613292694091797,
+          "r_shoulder_yaw": -0.00782012939453125,
+          "r_elbow_pitch": -0.038720130920410156,
+          "r_wrist_yaw": 0.00934600830078125,
+          "r_wrist_roll": 0.039388421922922134,
+          "r_wrist_pitch": -0.025186920538544655,
+          "neck_yaw": -0.22472519613698994,
+          "neck_pitch": 0.27056988031963386
+        },
+        "noise_valid_rate": 0.96875,
+        "corner_median": 21.0,
+        "corner_p10": 15.0,
+        "anchor_to_target": {
+          "minimum_gap_m": 0.015469898377146823,
+          "worst": {
+            "progress": 0.9833333333333333,
+            "part": "integrated_mount",
+            "body": "l_forearm"
+          },
+          "passes": true,
+          "samples": 61
+        },
+        "home_to_target": {
+          "minimum_gap_m": 0.017770817749326456,
+          "worst": {
+            "progress": 0.18333333333333332,
+            "part": "printed_backing",
+            "body": "l_hip_bracket"
+          },
+          "passes": true,
+          "samples": 61
+        },
+        "hardware_approved": false,
+        "valid_for_calibration": false,
+        "pool_index": 40
+      }
+    ],
+    "fit_fallback": [
+      {
+        "id": "fit_fallback_01",
+        "role": "fit_fallback",
+        "source_id": "search_079",
+        "joints_rad": {
+          "waist_yaw": -0.00095367431640625,
+          "waist_roll": -0.002635719021782279,
+          "waist_pitch": -0.1674705445766449,
+          "l_hip_pitch": -0.01430511474609375,
+          "l_hip_roll": 0.00057220458984375,
+          "l_hip_yaw": -0.00133514404296875,
+          "l_knee_pitch": 0.00286102294921875,
+          "l_ankle_pitch": 7.318529071653757e-08,
+          "l_ankle_roll": -0.0020767112728208303,
+          "r_hip_pitch": -0.01659393310546875,
+          "r_hip_roll": -0.00209808349609375,
+          "r_hip_yaw": -0.01010894775390625,
+          "r_knee_pitch": 0.00362396240234375,
+          "r_ankle_pitch": -1.0571208974852198e-07,
+          "r_ankle_roll": -0.0029996938537806273,
+          "l_shoulder_pitch": 0.261414219211873,
+          "l_shoulder_roll": 0.14564036183233708,
+          "l_shoulder_yaw": -0.5446014541982671,
+          "l_elbow_pitch": -1.8709045262633854,
+          "l_wrist_yaw": 0.03092927822675477,
+          "l_wrist_roll": 0.5534523548892059,
+          "l_wrist_pitch": 0.02138511040475037,
+          "r_shoulder_pitch": -0.036812782287597656,
+          "r_shoulder_roll": -0.16613292694091797,
+          "r_shoulder_yaw": -0.00782012939453125,
+          "r_elbow_pitch": -0.038720130920410156,
+          "r_wrist_yaw": 0.00934600830078125,
+          "r_wrist_roll": 0.039388421922922134,
+          "r_wrist_pitch": -0.025186920538544655,
+          "neck_yaw": -0.02425532449602883,
+          "neck_pitch": 0.19739311603980453
+        },
+        "noise_valid_rate": 0.90625,
+        "corner_median": 20.5,
+        "corner_p10": 12.0,
+        "anchor_to_target": {
+          "minimum_gap_m": 0.016707289221285948,
+          "worst": {
+            "progress": 0.0,
+            "part": "integrated_mount",
+            "body": "l_forearm"
+          },
+          "passes": true,
+          "samples": 61
+        },
+        "home_to_target": {
+          "minimum_gap_m": 0.02479650346348687,
+          "worst": {
+            "progress": 0.0,
+            "part": "integrated_mount",
+            "body": "l_forearm"
+          },
+          "passes": true,
+          "samples": 61
+        },
+        "hardware_approved": false,
+        "valid_for_calibration": false,
+        "pool_index": 49
+      },
+      {
+        "id": "fit_fallback_02",
+        "role": "fit_fallback",
+        "source_id": "search_036",
+        "joints_rad": {
+          "waist_yaw": -0.00095367431640625,
+          "waist_roll": -0.002635719021782279,
+          "waist_pitch": -0.1674705445766449,
+          "l_hip_pitch": -0.01430511474609375,
+          "l_hip_roll": 0.00057220458984375,
+          "l_hip_yaw": -0.00133514404296875,
+          "l_knee_pitch": 0.00286102294921875,
+          "l_ankle_pitch": 7.318529071653757e-08,
+          "l_ankle_roll": -0.0020767112728208303,
+          "r_hip_pitch": -0.01659393310546875,
+          "r_hip_roll": -0.00209808349609375,
+          "r_hip_yaw": -0.01010894775390625,
+          "r_knee_pitch": 0.00362396240234375,
+          "r_ankle_pitch": -1.0571208974852198e-07,
+          "r_ankle_roll": -0.0029996938537806273,
+          "l_shoulder_pitch": 0.019572789394402,
+          "l_shoulder_roll": 0.3489516495811683,
+          "l_shoulder_yaw": -0.6538855439246013,
+          "l_elbow_pitch": -1.7896706780479248,
+          "l_wrist_yaw": 0.05096912515972454,
+          "l_wrist_roll": -0.024903735670263324,
+          "l_wrist_pitch": 0.026270398687329135,
+          "r_shoulder_pitch": -0.036812782287597656,
+          "r_shoulder_roll": -0.16613292694091797,
+          "r_shoulder_yaw": -0.00782012939453125,
+          "r_elbow_pitch": -0.038720130920410156,
+          "r_wrist_yaw": 0.00934600830078125,
+          "r_wrist_roll": 0.039388421922922134,
+          "r_wrist_pitch": -0.025186920538544655,
+          "neck_yaw": -0.21976799343771436,
+          "neck_pitch": 0.15653246748335756
+        },
+        "noise_valid_rate": 1.0,
+        "corner_median": 22.0,
+        "corner_p10": 18.0,
+        "anchor_to_target": {
+          "minimum_gap_m": 0.016707289221285948,
+          "worst": {
+            "progress": 0.0,
+            "part": "integrated_mount",
+            "body": "l_forearm"
+          },
+          "passes": true,
+          "samples": 61
+        },
+        "home_to_target": {
+          "minimum_gap_m": 0.02479650346348687,
+          "worst": {
+            "progress": 0.0,
+            "part": "integrated_mount",
+            "body": "l_forearm"
+          },
+          "passes": true,
+          "samples": 61
+        },
+        "hardware_approved": false,
+        "valid_for_calibration": false,
+        "pool_index": 24
+      },
+      {
+        "id": "fit_fallback_03",
+        "role": "fit_fallback",
+        "source_id": "search_052",
+        "joints_rad": {
+          "waist_yaw": -0.00095367431640625,
+          "waist_roll": -0.002635719021782279,
+          "waist_pitch": -0.1674705445766449,
+          "l_hip_pitch": -0.01430511474609375,
+          "l_hip_roll": 0.00057220458984375,
+          "l_hip_yaw": -0.00133514404296875,
+          "l_knee_pitch": 0.00286102294921875,
+          "l_ankle_pitch": 7.318529071653757e-08,
+          "l_ankle_roll": -0.0020767112728208303,
+          "r_hip_pitch": -0.01659393310546875,
+          "r_hip_roll": -0.00209808349609375,
+          "r_hip_yaw": -0.01010894775390625,
+          "r_knee_pitch": 0.00362396240234375,
+          "r_ankle_pitch": -1.0571208974852198e-07,
+          "r_ankle_roll": -0.0029996938537806273,
+          "l_shoulder_pitch": 0.21134215675177465,
+          "l_shoulder_roll": 0.1677076157787472,
+          "l_shoulder_yaw": -0.5971855906560547,
+          "l_elbow_pitch": -1.6305759386795604,
+          "l_wrist_yaw": -0.5765293752631822,
+          "l_wrist_roll": 0.7855261148793258,
+          "l_wrist_pitch": 0.05652090152875255,
+          "r_shoulder_pitch": -0.036812782287597656,
+          "r_shoulder_roll": -0.16613292694091797,
+          "r_shoulder_yaw": -0.00782012939453125,
+          "r_elbow_pitch": -0.038720130920410156,
+          "r_wrist_yaw": 0.00934600830078125,
+          "r_wrist_roll": 0.039388421922922134,
+          "r_wrist_pitch": -0.025186920538544655,
+          "neck_yaw": -0.21994849552504,
+          "neck_pitch": 0.2964761817807603
+        },
+        "noise_valid_rate": 0.96875,
+        "corner_median": 20.0,
+        "corner_p10": 14.0,
+        "anchor_to_target": {
+          "minimum_gap_m": 0.016707289221285948,
+          "worst": {
+            "progress": 0.0,
+            "part": "integrated_mount",
+            "body": "l_forearm"
+          },
+          "passes": true,
+          "samples": 61
+        },
+        "home_to_target": {
+          "minimum_gap_m": 0.02287152188081734,
+          "worst": {
+            "progress": 0.9833333333333333,
+            "part": "integrated_mount",
+            "body": "l_forearm"
+          },
+          "passes": true,
+          "samples": 61
+        },
+        "hardware_approved": false,
+        "valid_for_calibration": false,
+        "pool_index": 32
+      },
+      {
+        "id": "fit_fallback_04",
+        "role": "fit_fallback",
+        "source_id": "search_119",
+        "joints_rad": {
+          "waist_yaw": -0.00095367431640625,
+          "waist_roll": -0.002635719021782279,
+          "waist_pitch": -0.1674705445766449,
+          "l_hip_pitch": -0.01430511474609375,
+          "l_hip_roll": 0.00057220458984375,
+          "l_hip_yaw": -0.00133514404296875,
+          "l_knee_pitch": 0.00286102294921875,
+          "l_ankle_pitch": 7.318529071653757e-08,
+          "l_ankle_roll": -0.0020767112728208303,
+          "r_hip_pitch": -0.01659393310546875,
+          "r_hip_roll": -0.00209808349609375,
+          "r_hip_yaw": -0.01010894775390625,
+          "r_knee_pitch": 0.00362396240234375,
+          "r_ankle_pitch": -1.0571208974852198e-07,
+          "r_ankle_roll": -0.0029996938537806273,
+          "l_shoulder_pitch": 0.011913162683515421,
+          "l_shoulder_roll": 0.5783983395926876,
+          "l_shoulder_yaw": -0.7635853704197968,
+          "l_elbow_pitch": -1.6228689574091226,
+          "l_wrist_yaw": -0.16344225360717485,
+          "l_wrist_roll": 0.7007358289792698,
+          "l_wrist_pitch": -0.30942461089683615,
+          "r_shoulder_pitch": -0.036812782287597656,
+          "r_shoulder_roll": -0.16613292694091797,
+          "r_shoulder_yaw": -0.00782012939453125,
+          "r_elbow_pitch": -0.038720130920410156,
+          "r_wrist_yaw": 0.00934600830078125,
+          "r_wrist_roll": 0.039388421922922134,
+          "r_wrist_pitch": -0.025186920538544655,
+          "neck_yaw": -0.04728518493650587,
+          "neck_pitch": 0.32260660757077203
+        },
+        "noise_valid_rate": 0.90625,
+        "corner_median": 20.0,
+        "corner_p10": 13.0,
+        "anchor_to_target": {
+          "minimum_gap_m": 0.016479150470624218,
+          "worst": {
+            "progress": 0.6333333333333333,
+            "part": "integrated_mount",
+            "body": "l_forearm"
+          },
+          "passes": true,
+          "samples": 61
+        },
+        "home_to_target": {
+          "minimum_gap_m": 0.01659594486473756,
+          "worst": {
+            "progress": 1.0,
+            "part": "integrated_mount",
+            "body": "l_forearm"
+          },
+          "passes": true,
+          "samples": 61
+        },
+        "hardware_approved": false,
+        "valid_for_calibration": false,
+        "pool_index": 70
+      }
+    ],
+    "heldout_validation": [
+      {
+        "id": "heldout_validation_01",
+        "role": "heldout_validation",
+        "source_id": "search_056",
+        "joints_rad": {
+          "waist_yaw": -0.00095367431640625,
+          "waist_roll": -0.002635719021782279,
+          "waist_pitch": -0.1674705445766449,
+          "l_hip_pitch": -0.01430511474609375,
+          "l_hip_roll": 0.00057220458984375,
+          "l_hip_yaw": -0.00133514404296875,
+          "l_knee_pitch": 0.00286102294921875,
+          "l_ankle_pitch": 7.318529071653757e-08,
+          "l_ankle_roll": -0.0020767112728208303,
+          "r_hip_pitch": -0.01659393310546875,
+          "r_hip_roll": -0.00209808349609375,
+          "r_hip_yaw": -0.01010894775390625,
+          "r_knee_pitch": 0.00362396240234375,
+          "r_ankle_pitch": -1.0571208974852198e-07,
+          "r_ankle_roll": -0.0029996938537806273,
+          "l_shoulder_pitch": 0.04417172495576826,
+          "l_shoulder_roll": 0.5007905173193918,
+          "l_shoulder_yaw": -0.4492911786167767,
+          "l_elbow_pitch": -1.8563645921172613,
+          "l_wrist_yaw": 0.062143441437634304,
+          "l_wrist_roll": -0.0037422953284559123,
+          "l_wrist_pitch": -0.12377923123570146,
+          "r_shoulder_pitch": -0.036812782287597656,
+          "r_shoulder_roll": -0.16613292694091797,
+          "r_shoulder_yaw": -0.00782012939453125,
+          "r_elbow_pitch": -0.038720130920410156,
+          "r_wrist_yaw": 0.00934600830078125,
+          "r_wrist_roll": 0.039388421922922134,
+          "r_wrist_pitch": -0.025186920538544655,
+          "neck_yaw": 0.014255807746449165,
+          "neck_pitch": 0.055773489700138276
+        },
+        "noise_valid_rate": 1.0,
+        "corner_median": 24.0,
+        "corner_p10": 18.0,
+        "anchor_to_target": {
+          "minimum_gap_m": 0.016707289221285948,
+          "worst": {
+            "progress": 0.0,
+            "part": "integrated_mount",
+            "body": "l_forearm"
+          },
+          "passes": true,
+          "samples": 61
+        },
+        "home_to_target": {
+          "minimum_gap_m": 0.02124907596078912,
+          "worst": {
+            "progress": 1.0,
+            "part": "integrated_mount",
+            "body": "l_forearm"
+          },
+          "passes": true,
+          "samples": 61
+        },
+        "hardware_approved": false,
+        "valid_for_calibration": false,
+        "pool_index": 34
+      },
+      {
+        "id": "heldout_validation_02",
+        "role": "heldout_validation",
+        "source_id": "search_068",
+        "joints_rad": {
+          "waist_yaw": -0.00095367431640625,
+          "waist_roll": -0.002635719021782279,
+          "waist_pitch": -0.1674705445766449,
+          "l_hip_pitch": -0.01430511474609375,
+          "l_hip_roll": 0.00057220458984375,
+          "l_hip_yaw": -0.00133514404296875,
+          "l_knee_pitch": 0.00286102294921875,
+          "l_ankle_pitch": 7.318529071653757e-08,
+          "l_ankle_roll": -0.0020767112728208303,
+          "r_hip_pitch": -0.01659393310546875,
+          "r_hip_roll": -0.00209808349609375,
+          "r_hip_yaw": -0.01010894775390625,
+          "r_knee_pitch": 0.00362396240234375,
+          "r_ankle_pitch": -1.0571208974852198e-07,
+          "r_ankle_roll": -0.0029996938537806273,
+          "l_shoulder_pitch": 0.018021035589312662,
+          "l_shoulder_roll": -0.11880575499199456,
+          "l_shoulder_yaw": -0.6169228720197677,
+          "l_elbow_pitch": -1.5335501578124988,
+          "l_wrist_yaw": -0.045255452902071475,
+          "l_wrist_roll": 0.21900702237067884,
+          "l_wrist_pitch": -0.2914206190514103,
+          "r_shoulder_pitch": -0.036812782287597656,
+          "r_shoulder_roll": -0.16613292694091797,
+          "r_shoulder_yaw": -0.00782012939453125,
+          "r_elbow_pitch": -0.038720130920410156,
+          "r_wrist_yaw": 0.00934600830078125,
+          "r_wrist_roll": 0.039388421922922134,
+          "r_wrist_pitch": -0.025186920538544655,
+          "neck_yaw": -0.2545430021213757,
+          "neck_pitch": 0.06156984446589557
+        },
+        "noise_valid_rate": 1.0,
+        "corner_median": 22.0,
+        "corner_p10": 18.1,
+        "anchor_to_target": {
+          "minimum_gap_m": 0.016443126796933813,
+          "worst": {
+            "progress": 0.9666666666666667,
+            "part": "integrated_mount",
+            "body": "l_forearm"
+          },
+          "passes": true,
+          "samples": 61
+        },
+        "home_to_target": {
+          "minimum_gap_m": 0.016450392606154468,
+          "worst": {
+            "progress": 1.0,
+            "part": "integrated_mount",
+            "body": "l_forearm"
+          },
+          "passes": true,
+          "samples": 61
+        },
+        "hardware_approved": false,
+        "valid_for_calibration": false,
+        "pool_index": 43
+      },
+      {
+        "id": "heldout_validation_03",
+        "role": "heldout_validation",
+        "source_id": "search_080",
+        "joints_rad": {
+          "waist_yaw": -0.00095367431640625,
+          "waist_roll": -0.002635719021782279,
+          "waist_pitch": -0.1674705445766449,
+          "l_hip_pitch": -0.01430511474609375,
+          "l_hip_roll": 0.00057220458984375,
+          "l_hip_yaw": -0.00133514404296875,
+          "l_knee_pitch": 0.00286102294921875,
+          "l_ankle_pitch": 7.318529071653757e-08,
+          "l_ankle_roll": -0.0020767112728208303,
+          "r_hip_pitch": -0.01659393310546875,
+          "r_hip_roll": -0.00209808349609375,
+          "r_hip_yaw": -0.01010894775390625,
+          "r_knee_pitch": 0.00362396240234375,
+          "r_ankle_pitch": -1.0571208974852198e-07,
+          "r_ankle_roll": -0.0029996938537806273,
+          "l_shoulder_pitch": 0.18258744390212628,
+          "l_shoulder_roll": 0.5393544125732861,
+          "l_shoulder_yaw": -0.6187587233762858,
+          "l_elbow_pitch": -1.7573085800722632,
+          "l_wrist_yaw": -0.0004362614585447934,
+          "l_wrist_roll": 0.6892465261205364,
+          "l_wrist_pitch": -0.33985438438062876,
+          "r_shoulder_pitch": -0.036812782287597656,
+          "r_shoulder_roll": -0.16613292694091797,
+          "r_shoulder_yaw": -0.00782012939453125,
+          "r_elbow_pitch": -0.038720130920410156,
+          "r_wrist_yaw": 0.00934600830078125,
+          "r_wrist_roll": 0.039388421922922134,
+          "r_wrist_pitch": -0.025186920538544655,
+          "neck_yaw": 0.0443187625306176,
+          "neck_pitch": 0.2565634446313945
+        },
+        "noise_valid_rate": 1.0,
+        "corner_median": 22.0,
+        "corner_p10": 18.2,
+        "anchor_to_target": {
+          "minimum_gap_m": 0.01573536508535285,
+          "worst": {
+            "progress": 1.0,
+            "part": "integrated_mount",
+            "body": "l_forearm"
+          },
+          "passes": true,
+          "samples": 61
+        },
+        "home_to_target": {
+          "minimum_gap_m": 0.01573536508535285,
+          "worst": {
+            "progress": 1.0,
+            "part": "integrated_mount",
+            "body": "l_forearm"
+          },
+          "passes": true,
+          "samples": 61
+        },
+        "hardware_approved": false,
+        "valid_for_calibration": false,
+        "pool_index": 50
+      }
+    ]
+  },
+  "policy": {
+    "collect_primary_until": "all 8 attempted or 6 admissible poses obtained",
+    "use_fallback_when": "fewer than 6 primary poses are admissible",
+    "fit_minimum_unique_poses": 6,
+    "validation_minimum_unique_poses": 2,
+    "do_not_tune_from_validation_residuals": true,
+    "per_pose_gate": "3 frames, median corners >=12, PnP RMS <=1.5 px"
+  },
+  "simulated_guarantee": {
+    "scenario_count": 32,
+    "individual_pose_min_valid_rate": 0.9,
+    "primary_8": {
+      "selected_count": 8,
+      "scenario_count": 32,
+      "valid_pose_count_min": 6,
+      "valid_pose_count_median": 8.0,
+      "probability_at_least_required": 1.0,
+      "full_rank_probability": 1.0,
+      "logdet_p10": 21.39029914436252,
+      "logdet_median": 21.979207670406183
+    },
+    "fit_bank_12": {
+      "selected_count": 12,
+      "scenario_count": 32,
+      "valid_pose_count_min": 10,
+      "valid_pose_count_median": 12.0,
+      "probability_at_least_required": 1.0,
+      "full_rank_probability": 1.0,
+      "logdet_p10": 23.600664189837897,
+      "logdet_median": 24.193670716300517
+    },
+    "validation_3": {
+      "valid_pose_count_min": 3,
+      "probability_at_least_2": 1.0,
+      "pairwise_board_angles_deg": [
+        33.57866836256297,
+        32.09035141446566,
+        32.039200686198875
+      ]
+    },
+    "meaning": "All saved noise scenarios satisfy the listed counts; not a physical guarantee"
+  },
+  "source_noise_plan": "/home/tjkim/Documents/ChatGPT/IGRIS-C/artifacts/left_calibration_noise_aware_20260912/optimized_plan_v2.json",
+  "source_noise_profile": "/home/tjkim/Documents/ChatGPT/IGRIS-C/artifacts/left_calibration_noise_aware_20260912/noise_profile.json",
+  "commands_sent": 0,
+  "automatic_execution": false,
+  "hardware_approved": false,
+  "valid_for_calibration": false,
+  "limitations": [
+    "The noise profile is seeded by three post-Hold frames at one pose",
+    "Simulation cannot guarantee physical calibration success",
+    "Fresh robot state and newly screened paths are required before any future live execution"
+  ]
+}

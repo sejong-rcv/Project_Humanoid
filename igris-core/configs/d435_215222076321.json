@@ -1,0 +1,166 @@
+{
+  "timestamp": "2026-09-10T17:35:15.334103+00:00",
+  "library": "/robros/camera/env/lib/librealsense2.so.2.57.7",
+  "library_sha256": "bd46aa995c7fa756749242bb095f41d1235b0eef93174e70261e1e85d4333fe2",
+  "sensor_opened": false,
+  "profiles": [
+    {
+      "sensor": "Stereo Module",
+      "stream": 1,
+      "format": 1,
+      "format_name": "Z16",
+      "fps": 30,
+      "width": 640,
+      "height": 480,
+      "fx": 389.04498291015625,
+      "fy": 389.04498291015625,
+      "cx": 320.49493408203125,
+      "cy": 240.69528198242188,
+      "model": 4,
+      "coeffs": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "all_finite": true,
+      "nan_count": 0
+    },
+    {
+      "sensor": "RGB Camera",
+      "stream": 2,
+      "format": 5,
+      "format_name": "RGB8",
+      "fps": 30,
+      "width": 640,
+      "height": 480,
+      "fx": 608.0528564453125,
+      "fy": 607.685791015625,
+      "cx": 324.08221435546875,
+      "cy": 243.04344177246094,
+      "model": 2,
+      "coeffs": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "all_finite": true,
+      "nan_count": 0
+    },
+    {
+      "sensor": "RGB Camera",
+      "stream": 2,
+      "format": 6,
+      "format_name": "BGR8",
+      "fps": 30,
+      "width": 640,
+      "height": 480,
+      "fx": 608.0528564453125,
+      "fy": 607.685791015625,
+      "cx": 324.08221435546875,
+      "cy": 243.04344177246094,
+      "model": 2,
+      "coeffs": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "all_finite": true,
+      "nan_count": 0
+    }
+  ],
+  "api_version": 25707,
+  "sdk_reported_serial": "215222076321",
+  "device": {
+    "name": "Intel RealSense D435",
+    "serial": "215222076321",
+    "firmware": "5.15.0.2",
+    "recommended_firmware": "5.17.0.10",
+    "usb_type": "3.2"
+  },
+  "extrinsics": {
+    "depth_to_color": {
+      "rotation_column_major": [
+        0.9997404217720032,
+        -0.022731676697731018,
+        -0.0015535462880507112,
+        0.022726036608219147,
+        0.999735414981842,
+        -0.003557206131517887,
+        0.0016339964931830764,
+        0.0035209767520427704,
+        0.9999924898147583
+      ],
+      "rotation_matrix": [
+        [
+          0.9997404217720032,
+          0.022726036608219147,
+          0.0016339964931830764
+        ],
+        [
+          -0.022731676697731018,
+          0.999735414981842,
+          0.0035209767520427704
+        ],
+        [
+          -0.0015535462880507112,
+          -0.003557206131517887,
+          0.9999924898147583
+        ]
+      ],
+      "translation_m": [
+        0.014665690250694752,
+        1.7797523469198495e-05,
+        0.0003593563160393387
+      ],
+      "all_finite": true
+    },
+    "color_to_depth": {
+      "rotation_column_major": [
+        0.9997404217720032,
+        0.022726036608219147,
+        0.0016339964931830764,
+        -0.022731676697731018,
+        0.999735414981842,
+        0.0035209767520427704,
+        -0.0015535462880507112,
+        -0.003557206131517887,
+        0.9999924898147583
+      ],
+      "rotation_matrix": [
+        [
+          0.9997404217720032,
+          -0.022731676697731018,
+          -0.0015535462880507112
+        ],
+        [
+          0.022726036608219147,
+          0.999735414981842,
+          -0.003557206131517887
+        ],
+        [
+          0.0016339964931830764,
+          0.0035209767520427704,
+          0.9999924898147583
+        ]
+      ],
+      "translation_m": [
+        -0.014660919085144997,
+        -0.0003498074656818062,
+        -0.0003833799564745277
+      ],
+      "all_finite": true
+    }
+  },
+  "usb_descriptor_serial": "211323028391",
+  "notes": [
+    "SDK serial differs from USB descriptor serial; both are recorded as observed.",
+    "Intrinsics describe native 640x480 30fps profiles. Configured depth output is aligned to color, so use color intrinsics for that aligned output.",
+    "Values were read from the SDK; physical calibration accuracy was not measured."
+  ]
+}

@@ -1,0 +1,23 @@
+{
+  "status": "physical_side_and_orientation_confirmed_seating_unmeasured",
+  "source": "User confirmed the printed assembly is installed on the left arm",
+  "arm": "left",
+  "assembly_installed": true,
+  "planned_wrist_frame": "l_wrist_connector",
+  "rigid_attachment_to_wrist_verified": false,
+  "printed_face_direction": "toward thumb; nominal wrist +X",
+  "pattern_top_direction": "toward fingertips; nominal wrist -Z",
+  "T_wrist_board": null,
+  "mount_geometry_verified": false,
+  "left_arm_simulation_validated": true,
+  "previous_right_arm_candidates_applicable": false,
+  "note": "Mounting orientation confirmed by user; nominal left-arm simulation passed. Physical seating and camera calibration remain unmeasured. This record does not configure live motion.",
+  "simulation_plan": "/home/tjkim/Documents/ChatGPT/IGRIS-C/artifacts/install_cycle_left/plan.json",
+  "nominal_board_front_center_wrist_m": [
+    0.1002,
+    0.0213,
+    -0.11
+  ],
+  "nominal_seating_source": "URDF hand housing cross sections; unchanged physical print translated +21.3 mm along wrist Y",
+  "calibration_config": "/home/tjkim/Documents/ChatGPT/IGRIS-C/configs/left_wrist.json"
+}

@@ -1,0 +1,91 @@
+# IG17 hardware profile: manufacturer's 31-axis base with the stable
+# arm override selected on 2026-09-12 and manufacturer neck default Kp=200/Kd=3.
+# Wrist trial values are yaw/roll Kp=90/Kd=3 and pitch Kp=400/Kd=3.
+
+[robot]
+namespace = "igris_c_IG17"
+domain_id = 0
+cyclonedds_xml = "../vendor/cyclonedds.xml"
+status_url = "ws://192.168.99.17:18765"
+service_timeout_ms = 5000
+stale_after_s = 0.25
+writer_quiet_s = 3.0
+
+[motion]
+duration_unit = "s"
+# Use the deployed controller's kp_stiff_real/kd_stiff_real arrays for all
+# 31 axes.  PyRoki is a command-time FK/self-collision guard; it does not
+# replace the upstream IK/VLA planner.
+gain_profile = "manufacturer"
+safety = "pyroki"
+safety_collision_margin_m = 0.005
+max_velocity_rad_s = 0.5
+# The default has no extra session excursion cap; deployed joint limits remain
+# mandatory. Add a positive value here for a narrower experiment.
+# PyRoki and upstream IK emit joint-space q. Use PJS for all five parallel
+# groups so the LowCmd values checked by FK have the same interpretation.
+kinematic_modes = [1, 1, 1, 1, 1]
+
+[motion.gains.left_shoulder_pitch]
+kp = 200.0
+kd = 5.0
+
+[motion.gains.left_shoulder_roll]
+kp = 150.0
+kd = 5.0
+
+[motion.gains.left_shoulder_yaw]
+kp = 150.0
+kd = 5.0
+
+[motion.gains.left_elbow_pitch]
+kp = 250.0
+kd = 5.0
+
+[motion.gains.left_wrist_yaw]
+kp = 90.0
+kd = 3.0
+
+[motion.gains.left_wrist_roll]
+kp = 90.0
+kd = 3.0
+
+[motion.gains.left_wrist_pitch]
+kp = 400.0
+kd = 3.0
+
+[motion.gains.right_shoulder_pitch]
+kp = 200.0
+kd = 5.0
+
+[motion.gains.right_shoulder_roll]
+kp = 150.0
+kd = 5.0
+
+[motion.gains.right_shoulder_yaw]
+kp = 150.0
+kd = 5.0
+
+[motion.gains.right_elbow_pitch]
+kp = 250.0
+kd = 5.0
+
+[motion.gains.right_wrist_yaw]
+kp = 90.0
+kd = 3.0
+
+[motion.gains.right_wrist_roll]
+kp = 90.0
+kd = 3.0
+
+[motion.gains.right_wrist_pitch]
+kp = 400.0
+kd = 3.0
+
+[motion.gains.neck_yaw]
+kp = 200.0
+kd = 3.0
+
+[motion.gains.neck_pitch]
+kp = 200.0
+kd = 3.0

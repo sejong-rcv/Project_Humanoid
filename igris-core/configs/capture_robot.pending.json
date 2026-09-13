@@ -1,0 +1,17 @@
+{
+  "robot_support": "hoist (user-confirmed)",
+  "domain_id": 0,
+  "namespace": "igris_c_IG17",
+  "cyclone_xml_path": "/home/tjkim/workspaces/Project2026.Humanoid/igris/igris_c_sdk_public/cyclonedds.xml",
+  "connection_source": "SDK python/pixi.toml and cyclonedds/run_gui_ubuntu22.sh; configured defaults, not live robot identification",
+  "network_interface": "enx00051bc1636f",
+  "configured_peer": "192.168.99.17",
+  "live_connection_verified": true,
+  "expected_environment": "ROBOT_ENV_REAL",
+  "home_reference": null,
+  "home_strategy": "vendor HOME preset; observe ACTIVE to STANDBY and measured settling",
+  "execute_services": false,
+  "motion_execution_validated": false,
+  "last_readonly_evidence": "/home/tjkim/Documents/ChatGPT/IGRIS-C/artifacts/current_mount_readonly/current_state.json",
+  "last_observed_robot_state": "ROBOT_STATE_NOT_READY"
+}

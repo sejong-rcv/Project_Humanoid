@@ -1,0 +1,152 @@
+{
+  "nominal_center_matches": true,
+  "nominal_rotation_matches": true,
+  "wrist_frame": "r_wrist_connector",
+  "nominal_center_mm": [
+    100,
+    0,
+    -110
+  ],
+  "old_rendered_ink_plane_x_mm": 101.2,
+  "v2_plastic_front_x_mm": 100,
+  "v2_paper_adhesive_thickness_mm": null,
+  "max_predicted_corner_shift_px_ignoring_paper": 2.7119009912290624,
+  "all_25_patterns_still_inside_margin_ignoring_paper": true,
+  "old_plate_size_mm": [
+    125,
+    175
+  ],
+  "v2_plate_size_mm": [
+    145,
+    195
+  ],
+  "new_bracket_occlusion_rendered_in_this_check": false,
+  "physical_mount_verified": false,
+  "poses": [
+    {
+      "id": "candidate_24",
+      "max_corner_shift_px": 2.7119009912290624,
+      "new_pattern_inside_20px_margin": true
+    },
+    {
+      "id": "candidate_11",
+      "max_corner_shift_px": 1.5423041451104764,
+      "new_pattern_inside_20px_margin": true
+    },
+    {
+      "id": "candidate_27",
+      "max_corner_shift_px": 2.671320314345207,
+      "new_pattern_inside_20px_margin": true
+    },
+    {
+      "id": "candidate_28",
+      "max_corner_shift_px": 1.645963319045485,
+      "new_pattern_inside_20px_margin": true
+    },
+    {
+      "id": "candidate_16",
+      "max_corner_shift_px": 1.537881354508696,
+      "new_pattern_inside_20px_margin": true
+    },
+    {
+      "id": "candidate_23",
+      "max_corner_shift_px": 1.1872536509540503,
+      "new_pattern_inside_20px_margin": true
+    },
+    {
+      "id": "candidate_21",
+      "max_corner_shift_px": 1.6855789734363378,
+      "new_pattern_inside_20px_margin": true
+    },
+    {
+      "id": "candidate_02",
+      "max_corner_shift_px": 1.679455127981156,
+      "new_pattern_inside_20px_margin": true
+    },
+    {
+      "id": "candidate_05",
+      "max_corner_shift_px": 2.0811997857572195,
+      "new_pattern_inside_20px_margin": true
+    },
+    {
+      "id": "candidate_06",
+      "max_corner_shift_px": 1.553790712450986,
+      "new_pattern_inside_20px_margin": true
+    },
+    {
+      "id": "candidate_17",
+      "max_corner_shift_px": 2.085794476427656,
+      "new_pattern_inside_20px_margin": true
+    },
+    {
+      "id": "candidate_08",
+      "max_corner_shift_px": 1.397679949226291,
+      "new_pattern_inside_20px_margin": true
+    },
+    {
+      "id": "candidate_19",
+      "max_corner_shift_px": 1.745410509513059,
+      "new_pattern_inside_20px_margin": true
+    },
+    {
+      "id": "candidate_26",
+      "max_corner_shift_px": 1.4681064275337903,
+      "new_pattern_inside_20px_margin": true
+    },
+    {
+      "id": "candidate_00",
+      "max_corner_shift_px": 1.3783631096222555,
+      "new_pattern_inside_20px_margin": true
+    },
+    {
+      "id": "candidate_15",
+      "max_corner_shift_px": 1.5276392231430889,
+      "new_pattern_inside_20px_margin": true
+    },
+    {
+      "id": "candidate_01",
+      "max_corner_shift_px": 1.7873485738312904,
+      "new_pattern_inside_20px_margin": true
+    },
+    {
+      "id": "candidate_12",
+      "max_corner_shift_px": 1.4588269574158872,
+      "new_pattern_inside_20px_margin": true
+    },
+    {
+      "id": "candidate_25",
+      "max_corner_shift_px": 1.8683278585498504,
+      "new_pattern_inside_20px_margin": true
+    },
+    {
+      "id": "candidate_07",
+      "max_corner_shift_px": 1.3422939352438477,
+      "new_pattern_inside_20px_margin": true
+    },
+    {
+      "id": "candidate_20",
+      "max_corner_shift_px": 1.8369310684357494,
+      "new_pattern_inside_20px_margin": true
+    },
+    {
+      "id": "candidate_14",
+      "max_corner_shift_px": 1.2189385365540717,
+      "new_pattern_inside_20px_margin": true
+    },
+    {
+      "id": "candidate_03",
+      "max_corner_shift_px": 1.5023259677184726,
+      "new_pattern_inside_20px_margin": true
+    },
+    {
+      "id": "candidate_22",
+      "max_corner_shift_px": 1.5009998921312062,
+      "new_pattern_inside_20px_margin": true
+    },
+    {
+      "id": "candidate_13",
+      "max_corner_shift_px": 2.078944430055666,
+      "new_pattern_inside_20px_margin": true
+    }
+  ]
+}
