@@ -34,7 +34,7 @@ robot:
       fourcc: MJPG
 teleop:
   type: vive
-  endpoint: tcp://localhost:5557
+  endpoint: tcp://localhost:5555
 dataset:
   repo_id: local/umi_local
   single_task: UMI demonstration with local cameras and tactile
