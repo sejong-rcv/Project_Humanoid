@@ -104,3 +104,7 @@
 
 # Include the IGRIS SDK distributed with the LeRobot integration.
 !/igris/igris-lerobot/igris_c_sdk-2.1.0.post2-py3-none-any.whl
+.mcp.json
+.agentsroom/handoff-transcript-*.txt
+.agentsroom/handoff-summary-*.md
+.agentsroom/fork-context-*.txt

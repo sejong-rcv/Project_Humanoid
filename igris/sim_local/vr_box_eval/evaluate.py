@@ -14,6 +14,8 @@ HERE=Path(__file__).resolve().parent
 DURATION=48.
 BOX_RADIUS=.40
 BOX_Z=.90
+HAND_FACE_ROTATION_DEG=45.
+PALM_SEAT_ANGLE_DEG=12.
 SQUEEZE_M=.035  # PD preload within the wrist collision limit: 15 cm -> 8 cm gap.
 # Raised pregrasp home: palms face each other with clearance over both supports.
 READY_JOINTS={
@@ -108,7 +110,8 @@ def virtual(t,zero,landmarks,closed,base,grasp_quats,motion="box",task_value=Non
   hand_rotation=r0*Rotation.from_rotvec(orient*(r0.inv()*rg).as_rotvec())
   if motion=='box':
    # Orient with the forearms wide/high, then lower and close beside the box.
-   waypoint=target+base_rot.inv().apply([.05,sign*.08,.06]);settle=smooth(t,15,19)
+   offset=np.array(palm_seat.get('approach_offset',[.05,.08,.06]) if palm_seat is not None else [.05,.08,.06]);offset[1]*=sign
+   waypoint=target+base_rot.inv().apply(offset);settle=smooth(t,15,19)
    # Interpolate the anatomical wrist while changing orientation. A straight EE
    # chord can swing the 16 cm tool offset outside reach midway through the turn.
    wrist=(1-orient)*(p0+r0.apply(WRIST_OFFSETS[i]))+orient*(waypoint+rg.apply(WRIST_OFFSETS[i]))
@@ -191,14 +194,17 @@ class WorldInput:
    p['arms'][s]=dict(zip(('shoulder','elbow','wrist'),points.tolist()))
   return dict(world_hand_goals={s:world[s].tolist() for s in world},base_position=bp.tolist(),base_quat_xyzw=br.as_quat().tolist())
 
-def setup(out):
+def setup(out,sim_arm_gains=None):
  # Only the dedicated simulation stack is restarted; no real robot connection.
  subprocess.run(['docker','exec','igris-sim','pkill','-INT','-f','^/usr/bin/python3 /opt/ros/jazzy/bin/ros2 launch igris_c_controller simulation.launch.py'])
  time.sleep(3)
  trigger=f'/igris/sim_local/vr_box_eval/results/{out.name}/record.trigger';log=f'/igris/sim_local/vr_box_eval/results/{out.name}/physics.bin'
- cmd=f'source /opt/ros/jazzy/setup.bash; source /igris/ws/install/setup.bash; cd /tmp; export LD_PRELOAD=/tmp/igris_record_physics.so IGRIS_EVAL_TRIGGER={trigger} IGRIS_EVAL_LOG={log}; exec ros2 launch igris_c_controller simulation.launch.py config_file:=/igris/sim_local/vr_box_eval/results/{out.name}/robot.yaml > /igris/sim_local/vr_box_eval/results/{out.name}/vendor.log 2>&1'
+ hand=f'IGRIS_HAND_DIR=/igris/sim_local/vr_box_eval/results/{out.name}' if (out/'compliance.json').exists() else ''
+ preload='/tmp/igris_hand_motor.so:/tmp/igris_record_physics.so' if hand else '/tmp/igris_record_physics.so'
+ cmd=f'source /opt/ros/jazzy/setup.bash; source /igris/ws/install/setup.bash; cd /tmp; export LD_PRELOAD={preload} {hand} IGRIS_EVAL_TRIGGER={trigger} IGRIS_EVAL_LOG={log}; exec ros2 launch igris_c_controller simulation.launch.py config_file:=/igris/sim_local/vr_box_eval/results/{out.name}/robot.yaml > /igris/sim_local/vr_box_eval/results/{out.name}/vendor.log 2>&1'
  run(['docker','exec','-d','igris-sim','bash','-lc',cmd]);time.sleep(10)
- run([str(ROOT/'sim_local/start_dds_bridge.sh'),'--sim-wrist-kp60','--sim-joint-offsets',f'/igris/sim_local/vr_box_eval/results/{out.name}/physics.bin.offsets'],stdout=open(out/'bridge-start.log','w'))
+ gain_flag='--sim-arm-kp400' if sim_arm_gains is not None else '--sim-wrist-kp60'
+ run([str(ROOT/'sim_local/start_dds_bridge.sh'),gain_flag,'--sim-joint-offsets',f'/igris/sim_local/vr_box_eval/results/{out.name}/physics.bin.offsets'],stdout=open(out/'bridge-start.log','w'))
  # Start the balance controller before resetting into the unsupported ready pose.
  # The cached arm-only SDK command holds the requested arms across the reset.
  from igris_ik.realtime.robot_io import RobotCommand,RobotCommandPublisher
@@ -210,6 +216,7 @@ def setup(out):
   time.sleep(2)
   ready_q=np.array(json.loads((out/'motions/HOME.json').read_text())['motions'][0]['position'])
   kp=np.zeros(31);kd=np.zeros(31);kp[15:29]=VENDOR_HOLD_KP[15:29];kd[15:29]=VENDOR_HOLD_KD[15:29];kp[:3]=VENDOR_HOLD_KP[:3];kd[:3]=VENDOR_HOLD_KD[:3]
+  kd[15:29]=np.minimum(kd[15:29],5.)  # Ready/clutch preparation obeys the same arm limit.
   publisher=RobotCommandPublisher('tcp://172.17.0.2:5561')
   try:
    for seq in range(50):
@@ -281,24 +288,78 @@ def palm_pad_alignment(palm,pad,tip,roll_deg=-45.,center_yz=None):
  return initial,tilt,center,pivot,patches
 
 
-def grasp_targets(q,base):
+def palm_first_rotation(clouds,roll_deg):
+ """Approach at the measured/rest MCP shape, with fingers 5 mm behind the palm."""
+ from scipy.optimize import brentq
+ palm,pad,tip=clouds;palm=palm[palm[:,2]>.05]
+ def gap(angle):
+  r=Rotation.from_euler('y',angle)
+  return r.apply(palm)[:,0].max()-max(r.apply(pad)[:,0].max(),r.apply(tip)[:,0].max())-.005
+ initial=Rotation.from_euler('x',roll_deg,degrees=True)*Rotation.from_euler('y',brentq(gap,-1.,1.))
+ points=initial.apply(palm);patch=points[points[:,0]>points[:,0].max()-.001]
+ pivot=patch.mean(0);pivot[0]=points[:,0].max()
+ return initial,initial.inv().apply(pivot)
+
+
+def palm_tip_alignment(palm,pad,tip,roll_deg=-45.,center_yz=None):
+ """Fit the palm bump and distal contact patches on the same 15 cm box face."""
+ from scipy.optimize import brentq
+ from shapely.geometry import MultiPoint,box
+ initial,pivot=palm_first_rotation((palm,pad,tip),roll_deg)
+ palm=palm[palm[:,2]>.05]
+ def gap(angle):
+  r=Rotation.from_euler('y',angle)
+  return r.apply(palm)[:,0].max()-r.apply(tip)[:,0].max()
+ tilt=Rotation.from_euler('x',roll_deg,degrees=True)*Rotation.from_euler('y',brentq(gap,-1.,1.))
+ polygons=[]
+ for points in (palm,tip):
+  v=tilt.apply(points);polygons.append(MultiPoint(v[v[:,0]>v[:,0].max()-.001,1:]).convex_hull)
+ bounds=np.array([p.bounds for p in polygons])
+ center=(bounds[:,:2].min(0)+bounds[:,2:].max(0))/2 if center_yz is None else np.asarray(center_yz)
+ # Keep the palm within 1 cm of the box COM, leaving a distal contact edge margin.
+ if center_yz is None and abs(roll_deg)>1e-9:center[1]=polygons[0].centroid.y+.01
+ face=box(center[0]-.075,center[1]-.075,center[0]+.075,center[1]+.075)
+ if any(p.intersection(face).area<100e-6 for p in polygons):raise ValueError('Less than 100 mm2 of a palm/distal patch inside the box face')
+ plane=tilt.apply(palm)[:,0].max()
+ if tilt.apply(pad)[:,0].max()>plane+.001:raise ValueError('MCP plate obstructs palm/distal contact')
+ # Unlike the old MCP-plate goal, the distal link is deliberately inside the face.
+ return initial,tilt,np.r_[plane,center],pivot,polygons
+
+
+def grasp_targets(q,base,*,palm_tip=False):
  import mujoco
  from igris_ik.sim.mujoco_model import load_fixed_hand_model
- base_pos,base_rot=base;bundle=load_fixed_hand_model();m=bundle.model;md=mujoco.MjData(m)
+ from igris_ik.assets import FIXED_HAND_JOINT_VALUES
+ approach=load_fixed_hand_model() if palm_tip else None
+ previous=dict(FIXED_HAND_JOINT_VALUES)
+ try:
+  if palm_tip:FIXED_HAND_JOINT_VALUES.update({s+'_hand_dof_joint_dip':np.deg2rad(27.) for s in ('l','r')})
+  bundle=load_fixed_hand_model()
+ finally:FIXED_HAND_JOINT_VALUES.update(previous)
+ base_pos,base_rot=base;m=bundle.model;md=mujoco.MjData(m)
  md.qpos[np.array(bundle.qpos_addresses)]=q;mujoco.mj_forward(m,md)
+ def clouds_for(model,data,side):
+  hi=model.body(side+'_hand_root').id;hr=Rotation.from_matrix(data.xmat[hi].reshape(3,3));clouds=[]
+  for suffix in ('본체1_5','본체1_6','본체1_4'):
+   points=[]
+   for g in range(model.ngeom):
+    if model.geom_bodyid[g]!=model.body(side+'_hand_'+suffix).id or model.geom_type[g]!=mujoco.mjtGeom.mjGEOM_MESH:continue
+    mesh=model.geom_dataid[g];v=model.mesh_vert[model.mesh_vertadr[mesh]:model.mesh_vertadr[mesh]+model.mesh_vertnum[mesh]]
+    points.append(hr.inv().apply(v@data.geom_xmat[g].reshape(3,3).T+data.geom_xpos[g]-data.xpos[hi]))
+   clouds.append(np.concatenate(points))
+  return clouds
+ if approach is not None:
+  ad=mujoco.MjData(approach.model);ad.qpos[np.array(approach.qpos_addresses)]=q;mujoco.mj_forward(approach.model,ad)
  closed=[];grasp_quats=[];seat=dict(pivots=[],rotvecs=[]);shared_center=None
+ if palm_tip:seat['approach_offset']=[0.,.08,0.]
  for i,side in enumerate(('l','r')):
   wi=m.body(HAND_TOOL_FRAMES[i]).id;hi=m.body(side+'_hand_root').id
   wr=Rotation.from_matrix(md.xmat[wi].reshape(3,3));hr=Rotation.from_matrix(md.xmat[hi].reshape(3,3))
-  clouds=[]
-  for suffix in ('본체1_5','본체1_6','본체1_4'):
-   points=[]
-   for g in range(m.ngeom):
-    if m.geom_bodyid[g]!=m.body(side+'_hand_'+suffix).id or m.geom_type[g]!=mujoco.mjtGeom.mjGEOM_MESH:continue
-    mesh=m.geom_dataid[g];v=m.mesh_vert[m.mesh_vertadr[mesh]:m.mesh_vertadr[mesh]+m.mesh_vertnum[mesh]]
-    points.append(hr.inv().apply(v@md.geom_xmat[g].reshape(3,3).T+md.geom_xpos[g]-md.xpos[hi]))
-   clouds.append(np.concatenate(points))
-  initial,tilt,center,pivot,_=palm_pad_alignment(*clouds,roll_deg=-45. if i==0 else 45.,center_yz=None if shared_center is None else [-shared_center[1],shared_center[2]])
+  clouds=clouds_for(m,md,side)
+  alignment=palm_tip_alignment if palm_tip else palm_pad_alignment
+  roll=(-1 if i==0 else 1)*HAND_FACE_ROTATION_DEG
+  initial,tilt,center,pivot,_=alignment(*clouds,roll_deg=roll,center_yz=None if shared_center is None else [-shared_center[1],shared_center[2]])
+  if approach is not None:initial,pivot=palm_first_rotation(clouds_for(approach.model,ad,side),roll)
   if i==0:shared_center=center.copy()
   normal=np.array([0,-1 if i==0 else 1,0]);finger=np.array([1,0,0])
   contact_rotation=Rotation.from_matrix(np.column_stack((normal,np.cross(finger,normal),finger)))
@@ -313,15 +374,16 @@ def grasp_targets(q,base):
   closed.append(base_rot.inv().apply(wrist_position-base_pos));grasp_quats.append((base_rot.inv()*wrist_rotation).as_quat())
   seat['pivots'].append(base_rot.inv().apply(pivot_position-base_pos).tolist())
   seat['rotvecs'].append((base_rot.inv()*final_rotation*hand_rotation.inv()*base_rot).as_rotvec().tolist())
+ if palm_tip:seat['fraction_limit']=min(4.,np.deg2rad(PALM_SEAT_ANGLE_DEG)/max(np.linalg.norm(seat['rotvecs'],axis=1)))
  return np.array(closed),grasp_quats,seat
 
-def trial(mode,mass,*,hold_waist=False,motion="box",contact_driven=True,wrist_kp=30.,friction=.8,separate_waist=False):
+def trial(mode,mass,*,hold_waist=False,motion="box",contact_driven=True,wrist_kp=30.,friction=.8,separate_waist=False,sim_arm_gains=None,hand_control=None,preload_limit_m=.035,palm_force_N=None,tip_force_N=None):
  from igris_ik import IKConfig,UpperBodyIK
  from igris_ik.assets import FIXED_HAND_JOINT_VALUES
  from igris_ik.realtime.vr_teleop import run_vr_teleop
  adaptive=contact_driven and motion=='box';duration=180. if adaptive else DURATION
  from contact_carry import ContactCarry, PALM_SEAT_LIMIT
- task=ContactCarry(mass,friction) if adaptive else None;feedback=queue.SimpleQueue();attempts={};feedback_rows=[]
+ task=ContactCarry(mass,friction,palm_first=hand_control is not None,preload_limit_m=preload_limit_m,palm_force_N=palm_force_N,tip_force_N=tip_force_N) if adaptive else None;feedback=queue.SimpleQueue();attempts={};feedback_rows=[]
  def target_feedback(seq,result):feedback.put((seq,result.success,result.reasons,time.time(),asdict(result.diagnostics),result.collision_free,result.feasible))
  out=HERE/'results'/f'{time.strftime("%Y%m%d_%H%M%S")}_{motion}_{mode}_{mass:g}kg';out.mkdir(parents=True,exist_ok=False)
  for name in ('evaluate.py','contact_carry.py'):shutil.copy2(HERE/name,out/name)
@@ -333,7 +395,8 @@ def trial(mode,mass,*,hold_waist=False,motion="box",contact_driven=True,wrist_kp
  shutil.copy2(HERE/'record_physics.cpp',out/'record_physics.cpp')
  shutil.copy2(Path(run_vr_teleop.__code__.co_filename).parent/'separated_waist.py',out/'separated_waist.py')
  if (out/'metadata.json').exists():raise FileExistsError(f'Existing trial: {out}')
- scene(mass,out,friction);setup(out)
+ scene(mass,out,friction);setup(out,sim_arm_gains)
+ if hand_control is not None:hand_control.start(out)
  # Observe actual post-settle physics before any enabled VR input.
  import mujoco
  from render_results import model_for
@@ -360,11 +423,12 @@ def trial(mode,mass,*,hold_waist=False,motion="box",contact_driven=True,wrist_kp
  ready_error=max(abs(q[URDF_JOINT_NAMES.index(name)]-value) for name,value in READY_JOINTS.items())
  if ready_error>.35:raise RuntimeError(f'Forward HOME not retained in WALK_LOW: {ready_error:.3f} rad')
  ik=UpperBodyIK(IKConfig(waist_mode='fixed',neck_mode='fixed',elbow_position_weight=.5));ik.lock_to(q,joint_offsets=d.get('joint_offsets'));zero=ik.forward(q);landmarks=ik.arm_landmarks(q)
- closed,grasp_quats,palm_seat=grasp_targets(q,base)
+ closed,grasp_quats,palm_seat=grasp_targets(q,base,palm_tip=hand_control is not None)
+ if task is not None:task.seat_limit=palm_seat.get('fraction_limit',PALM_SEAT_LIMIT)
  pub=ctx.socket(zmq.PUB);pub.bind('tcp://127.0.0.1:5577')
  errors=[];stop_event=threading.Event();ready_event=threading.Event()
  def worker():
-  try:result=run_vr_teleop('127.0.0.1',5577,state_endpoint='tcp://172.17.0.2:5560',cmd_endpoint='tcp://172.17.0.2:5561',viser_port=8093,simulation=True,hold_waist=hold_waist,delta_scale=1.,orientation_weight=.5 if mode=="off" else 1.,arm_tracking=mode,duration_s=duration+10,log_dir=str(out),target_feedback=target_feedback if adaptive else None,stop_event=stop_event,wrist_kp=wrist_kp,ready_event=ready_event,separate_waist=separate_waist);(out/'teleop_summary.json').write_text(json.dumps(result))
+  try:result=run_vr_teleop('127.0.0.1',5577,state_endpoint='tcp://172.17.0.2:5560',cmd_endpoint='tcp://172.17.0.2:5561',viser_port=8093,simulation=True,hold_waist=hold_waist,delta_scale=1.,orientation_weight=.5 if mode=="off" else 1.,arm_tracking=mode,duration_s=duration+10,log_dir=str(out),target_feedback=target_feedback if adaptive else None,stop_event=stop_event,wrist_kp=None if sim_arm_gains is not None else wrist_kp,sim_arm_gains=sim_arm_gains,ready_event=ready_event,separate_waist=separate_waist,elbow_out_weight=.1 if hand_control is not None else .05,elbow_out_offset_m=.12 if hand_control is not None else .06);(out/'teleop_summary.json').write_text(json.dumps(result))
   except Exception as e:errors.append(repr(e))
  th=threading.Thread(target=worker);th.start()
  # Wait for solver/monitor/subscriber readiness before starting the task clock.
@@ -375,8 +439,10 @@ def trial(mode,mass,*,hold_waist=False,motion="box",contact_driven=True,wrist_kp
  else:
   stop_event.set();raise RuntimeError('teleop startup exceeded 60 s')
  start=time.time();(out/'record.trigger').write_text(str(start));inputs=[];registration=WorldInput(base)
- (out/'metadata.json').write_text(json.dumps(dict(mode=mode,separate_waist=separate_waist,mass=mass,motion=motion,world_registered=True,command_acceleration_rad_s2=2.,branch_guard_rad=.1,balance_relock_preserves_warm_start=True,squeeze_m=SQUEEZE_M,hand_orientation_weight=.5 if mode=="off" else 1.,contact_target="palm_seated",hand_diagonal_deg=[-45.,45.],surface_force_N=task.surface_force_N if task else None,noslip_iterations=10,palm_seat=palm_seat,palm_seat_limit=PALM_SEAT_LIMIT,approach_waypoint_world_offset_m=[.05,.08,.06],approach_orientation_complete_s=15.,approach_rotation_path="linear_wrist_then_linear_tool",fixed_hand_joint_values=FIXED_HAND_JOINT_VALUES,box_radius=BOX_RADIUS,box_z=BOX_Z,base_position=base_pos.tolist(),base_quat_xyzw=base_rot.as_quat().tolist(),friction=friction,scale=1.,duration=duration,contact_driven=adaptive,wrist_kp=wrist_kp,wrist_kd=3.,start_wall=start,tools=list(HAND_TOOL_FRAMES),closed_ee=closed.tolist(),initial_q=q.tolist(),input='synthetic Quest-compatible observations; not a headset recording',preserve_relative=False,hold_waist=hold_waist,grasp_quats_xyzw=[q.tolist() for q in grasp_quats],ready_joint_error_rad=ready_error,initial_posture='raised pregrasp home: palms inward, elbows out'),indent=2))
+ (out/'metadata.json').write_text(json.dumps(dict(mode=mode,separate_waist=separate_waist,mass=mass,motion=motion,world_registered=True,command_acceleration_rad_s2=2.,branch_guard_rad=.1,balance_relock_preserves_warm_start=True,squeeze_m=SQUEEZE_M,preload_limit_m=preload_limit_m,hand_orientation_weight=.5 if mode=="off" else 1.,contact_target="palm_tip_seated" if hand_control is not None else "palm_seated",hand_diagonal_deg=[-HAND_FACE_ROTATION_DEG,HAND_FACE_ROTATION_DEG],surface_force_N=task.surface_force_N if task else None,secondary_force_N=task.secondary_force_N if task else None,palm_primary_load=bool(task and task.palm_first),palm_preload_force_N=task.preload_force if task else None,noslip_iterations=10,palm_seat=palm_seat,palm_seat_limit=task.seat_limit if task else PALM_SEAT_LIMIT,approach_waypoint_world_offset_m=palm_seat.get("approach_offset",[.05,.08,.06]),approach_orientation_complete_s=15.,approach_rotation_path="linear_wrist_then_linear_tool",fixed_hand_joint_values=FIXED_HAND_JOINT_VALUES,box_radius=BOX_RADIUS,box_z=BOX_Z,base_position=base_pos.tolist(),base_quat_xyzw=base_rot.as_quat().tolist(),friction=friction,scale=1.,duration=duration,contact_driven=adaptive,wrist_kp=wrist_kp,wrist_kd=3.,start_wall=start,tools=list(HAND_TOOL_FRAMES),closed_ee=closed.tolist(),initial_q=q.tolist(),input='synthetic Quest-compatible observations; not a headset recording',preserve_relative=False,hold_waist=hold_waist,grasp_quats_xyzw=[q.tolist() for q in grasp_quats],ready_joint_error_rad=ready_error,initial_posture='raised pregrasp home: palms inward, elbows out'),indent=2))
  previous_wall=time.time();last_feedback=start;terminal_at=None;task_status_at=0.
+ if sim_arm_gains is not None:
+  meta=json.loads((out/'metadata.json').read_text());meta.update(sim_arm_gains=sim_arm_gains,wrist_kp=sim_arm_gains['wrist'][0],wrist_kd=sim_arm_gains['wrist'][1]);(out/'metadata.json').write_text(json.dumps(meta,indent=2))
  while time.time()-start<duration:
   wall=time.time();t=wall-start;dt=wall-previous_wall;previous_wall=wall
   row=physics_row(out/'physics.bin',nq,nv);data.qpos[:]=row[2:2+nq];mujoco.mj_forward(model,data)
@@ -390,14 +456,17 @@ def trial(mode,mass,*,hold_waist=False,motion="box",contact_driven=True,wrist_kp
     feedback_rows.append(dict(seq=seq,t=stamp-start,accepted=accepted,reasons=reasons,diagnostics=diagnostics,collision_free=collision_free,feasible=feasible))
    patches=last_record(out/'physics.bin.contacts',7)
    pads=last_record(out/'physics.bin.pads',3)
-   fresh=all(0<=wall-stamp<.15 for stamp in (row[0],patches[0],pads[0]))
+   # A recorder can publish between loop start and these reads; compare after reading.
+   sampled_at=time.time()
+   fresh=all(0<=sampled_at-stamp<.15 for stamp in (row[0],patches[0],pads[0]))
    if fresh and row[-2]>.5 and task.phase not in ('done','failed'):
     task.reason='robot_support_contact';task.transition('failed')
    if task.value[0]<2:last_feedback=wall  # Start the watchdog when grip first enables IK.
    if task.phase not in ('done','failed') and task.value[0]>=2 and wall-last_feedback>.5 and t>3:
     task.reason='teleop_feedback_timeout';task.transition('failed')
-   value=task.update(dt,fresh=fresh,forces=row[-7:-5],patches=[patches[1],pads[1],patches[4],pads[2]],
-                     box_lift=data.xpos[model.body('eval_box').id][2]-BOX_Z,supported=row[-1]>task.contact_threshold_N)
+   box_tilt=float(np.arccos(np.clip(data.xmat[model.body('eval_box').id][8],-1,1)))
+   value=task.update(dt,fresh=fresh,forces=row[-7:-5],patches=[patches[1],patches[2],patches[4],patches[5]] if hand_control is not None else [patches[1],pads[1],patches[4],pads[2]],
+                     box_lift=data.xpos[model.body('eval_box').id][2]-BOX_Z,supported=row[-1]>task.contact_threshold_N,box_tilt_rad=box_tilt)
    if task.value[0]<2:task.acknowledge(value,True)  # released startup has no IK acknowledgement
    if t>=task_status_at:
     print('TASK',task.phase,'clock',round(float(value[0]),2),'preload_mm',round(float(value[1])*1000,2),'force',task.force.round(2),'patch',task.patch.round(2),'pending_targets',task.rejections,flush=True);task_status_at=t+2
@@ -414,7 +483,7 @@ def trial(mode,mass,*,hold_waist=False,motion="box",contact_driven=True,wrist_kp
    attempts[p['seq']]=value.copy()
    attempts={seq:q for seq,q in attempts.items() if seq>=p['seq']-120}
   pub.send_json(p);inputs.append(dict(t=t,stage=task.phase if adaptive else stage(t,motion),yaw=yaw,payload=p,
-                                    **(dict(task_value=value.tolist(),contact_force=task.force.tolist(),task_reason=task.reason) if adaptive else {}),**registration_info))
+                                    **(dict(task_value=value.tolist(),contact_force=task.force.tolist(),surface_force=task.patch.tolist(),contact_fresh=fresh,stable_contact_s=task.stable,task_reason=task.reason,box_tilt_rad=box_tilt) if adaptive else {}),**registration_info))
   if terminal_at is not None and wall-terminal_at>2.:break
   time.sleep(1/30 if adaptive else 1/60)
  if adaptive:

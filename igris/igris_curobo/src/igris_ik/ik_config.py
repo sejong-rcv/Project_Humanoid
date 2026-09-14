@@ -7,6 +7,8 @@ import math
 from types import MappingProxyType
 from typing import Literal, Mapping
 
+from igris_ik.constants import DEFAULT_SELF_COLLISION_BUFFER_M
+
 WAIST_JOINTS = ("waist_yaw", "waist_roll", "waist_pitch")
 
 
@@ -19,6 +21,7 @@ class IKConfig:
     """Owned, read-only tuning of the IGRIS-C upper-body IK stack."""
 
     waist_mode: Literal["ik", "fixed"] = "ik"
+    base_link: Literal["base_link", "torso"] = "base_link"
     # "fixed" locks neck_yaw/neck_pitch at the package default pose, so the head rides rigidly
     # on the torso and an HMD rotation has to come out of the three waist axes.
     neck_mode: Literal["ik", "fixed"] = "fixed"
@@ -67,12 +70,16 @@ class IKConfig:
     local_joint_limit_weight: float = 10000.0
     recovery_after_frames: int = 5
     self_collision_check: bool = True
-    self_collision_buffer_m: float = 0.005
+    self_collision_buffer_m: float = DEFAULT_SELF_COLLISION_BUFFER_M
     self_collision_cost_margin_m: float = 0.0  # extra pair clearance for optimizer cost only
     scene_model: str | dict | None = None
     device: str = "cuda:0"
 
     def __post_init__(self) -> None:
+        if self.base_link not in ("base_link", "torso"):
+            raise ValueError("base_link must be base_link or torso")
+        if self.base_link == "torso" and (self.waist_mode != "fixed" or self.neck_mode != "fixed"):
+            raise ValueError("torso-root IK requires fixed waist and neck")
         if not math.isfinite(self.local_acceleration_weight) or self.local_acceleration_weight < 0:
             raise ValueError("local_acceleration_weight must be finite and non-negative")
         if not math.isfinite(self.local_joint_limit_weight) or self.local_joint_limit_weight <= 0:

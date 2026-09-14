@@ -107,7 +107,10 @@ PJS→motor 변환과 safe set은 vendor controller의 `JointManager::jointComma
 따라서 SDK 전송과 arm-only PD 운용을 맞춘 것이며 masterarm의 MS 패킷을 복제한 것은 아니다.
 중력 보상·하지 지지 동작은 기존 vendor controller 설정에 의존하며 변경하지 않았다.
 
-브리지의 non-arm q/kp/kd 및 전체 dq/tau는 0이다. 모드/상태가 살아 있는 동안
+현재 허리 추종 VR은 브리지를 `--command-waist`로 실행해야 한다. 이 프로필은 허리+팔을 소유하며
+다리/목 q/kp/kd 및 전체 dq/tau는 0이다. 옵션 없는 브리지는 기존 arm-only 프로필이다.
+실기 허리 게인은 벤더 `kp_real/kd_real`의 Kp 50/Kd 2, 팔은 MasterArm soft 설정이다.
+모드/상태가 살아 있는 동안
 입력이 끊기면 마지막 팔 명령을 계속 보낸다. grip 해제·STOP·프로그램 종료도 **위치 hold**이며
 모터 전원 차단이 아니다. 상태 또는 WALK_LOW 모드가 끊기면 브리지는 cached command를 버리고
 발행을 중지한다. 재연결 첫 명령은 측정 팔 자세와 0.1 rad 이내여야 한다.
@@ -121,11 +124,12 @@ PJS→motor 변환과 safe set은 vendor controller의 `JointManager::jointComma
 
 ```bash
 cd /path/to/Project_Humanoid/igris/igris_curobo
-env -u PYTHONPATH python3 tools/sdk_zmq_bridge.py --namespace YOUR_ROBOT_NAMESPACE --domain-id 0
+env -u PYTHONPATH python3 tools/sdk_zmq_bridge.py --namespace YOUR_ROBOT_NAMESPACE --domain-id 0 --command-waist
 ```
 
+이 PC의 설치·실행 명령과 현재 실기 확인 범위는 [IG17 클라이언트](../real_client/README.md)에 정리했다.
 현재 로컬의 native wheel 환경은 Ubuntu 24 / Python 3.12다. 호스트 Ubuntu 22 / Python 3.11
-cuRobo venv에 이 바이너리를 직접 import할 수 없어 브리지와 IK를 프로세스로 분리했다.
+cuRobo venv와 브리지를 프로세스로 분리했다.
 ROS의 `igris_c_sdk` 패키지와 native 모듈의 이름이 같으므로 **ROS PYTHONPATH를 제거**해야 한다.
 활성 Python 자체는 native SDK가 설치된 interpreter여야 한다.
 컨테이너를 사용한다면 로봇 DDS에 접근 가능한 vendor 네트워크 설정을 사용한다.

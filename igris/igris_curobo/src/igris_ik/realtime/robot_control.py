@@ -47,6 +47,8 @@ ARM_GAIN_INIT = {"shoulder": (121.51457, 6.077864), "elbow": (121.51457, 6.07786
 # the vendor master-arm relay's softKpKd (igris_c_masterarm_node.cpp), which leans on the
 # controller's own gravity compensation to hold the arm up
 VENDOR_SOFT_ARM_GAINS = {"shoulder": (10.0, 0.05), "elbow": (10.0, 0.05), "wrist": (5.0, 0.05)}
+# configs/controller/params.yaml: kp_real/kd_real, SDK waist yaw/roll/pitch.
+VENDOR_REAL_WAIST_GAINS = ((50.0, 2.0),) * 3
 ARM_GAIN_MAX = {group: (kp * 1.5, kd * 1.5) for group, (kp, kd) in ARM_GAIN_INIT.items()}
 
 MODES = ("DISARMED", "ARMED", "FOLLOWING")
@@ -105,8 +107,14 @@ class ControlConfig:
     ik_relative_gate_m: float | None = None
     ik_orientation_gate_rad: float | None = None
     reference_timeout_s: float | None = None
+    waist_gains: tuple[tuple[float, float], ...] | None = None
 
     def __post_init__(self) -> None:
+        if self.waist_gains is not None:
+            gains = np.asarray(self.waist_gains, dtype=float)
+            if gains.shape != (3, 2) or not np.isfinite(gains).all() or np.any(gains < 0):
+                raise ValueError('waist_gains must be three finite non-negative (kp, kd) pairs')
+            object.__setattr__(self, 'waist_gains', tuple(map(tuple, gains)))
         for name in ("ik_relative_gate_m", "ik_orientation_gate_rad", "reference_timeout_s", "accel_rad_s2"):
             value = getattr(self, name)
             if value is not None and (not math.isfinite(value) or value <= 0):
@@ -146,7 +154,8 @@ class ArmController:
     slew limit and inside the same tracking-error gate.
     """
 
-    def __init__(self, config: ControlConfig, joint_lower, joint_upper, *, joint_halfspaces=None) -> None:
+    def __init__(self, config: ControlConfig, joint_lower, joint_upper, *, joint_halfspaces=None,
+                 command_guard=None) -> None:
         if not isinstance(config, ControlConfig):
             raise ValueError("config must be a ControlConfig")
         lower = _vector(joint_lower, JOINT_COUNT, "joint_lower")
@@ -165,6 +174,7 @@ class ArmController:
         self._tracked = UPPER_BODY_SDK_INDICES if config.command_waist else ARM_SDK_INDICES
         self._q_cmd = np.zeros(JOINT_COUNT)
         self._joint_halfspaces = joint_halfspaces
+        self.command_guard = command_guard
         self.coupled_limit_steps = 0
         self._cmd_velocity = np.zeros(JOINT_COUNT)
         self._gain = {
@@ -293,11 +303,28 @@ class ArmController:
                 moment, state, bool(ik_ok), _finite(ik_hand_error_m, "ik_hand_error_m")
             )
         if self.mode == "FOLLOWING" and not hold:
+            previous = self._q_cmd.copy()
             dt = self._tick_dt(moment)
             if ik_q_arm is not None:
                 self._slew(ARM_SDK_INDICES, ik_q_arm, "ik_q_arm", dt)
             if self.config.command_waist and ik_q_waist is not None:
                 self._slew(WAIST_SDK_INDICES, ik_q_waist, "ik_q_waist", dt)
+            if self.command_guard is not None:
+                start, candidate = state.q.copy(), state.q.copy()
+                start[self._tracked] = previous[self._tracked]
+                candidate[self._tracked] = self._q_cmd[self._tracked]
+                if state.joint_offsets is not None:
+                    start += state.joint_offsets
+                    candidate += state.joint_offsets
+                try:
+                    reason = self.command_guard(start, candidate)
+                except Exception:
+                    self._q_cmd[:] = previous
+                    self.stop("command_guard_error")
+                    raise
+                if reason:
+                    self._q_cmd[:] = previous
+                    self.stop(reason)
         if hold:
             self._cmd_velocity.fill(0.)
         self._advance_gains(moment)
@@ -402,4 +429,6 @@ class ArmController:
                 kd[WAIST_SDK_INDICES] = VENDOR_HOLD_KD[WAIST_SDK_INDICES]
         for group, indices in ARM_GROUPS.items():
             kp[indices], kd[indices] = self._gain[group]
+        if self.config.command_waist and self.config.waist_gains is not None:
+            kp[WAIST_SDK_INDICES], kd[WAIST_SDK_INDICES] = np.asarray(self.config.waist_gains).T
         return kp, kd

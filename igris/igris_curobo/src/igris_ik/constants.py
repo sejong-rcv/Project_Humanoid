@@ -4,6 +4,10 @@ from __future__ import annotations
 
 import numpy as np
 
+# Added to each collision sphere: two links have a combined 5 mm sphere clearance.
+# This is a runtime policy, not a guarantee of CAD/physical surface clearance.
+DEFAULT_SELF_COLLISION_BUFFER_M = 0.0025
+
 
 SDK_JOINT_NAMES = (
     "Waist_Yaw", "Waist_Roll", "Waist_Pitch",

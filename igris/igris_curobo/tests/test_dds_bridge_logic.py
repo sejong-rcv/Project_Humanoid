@@ -394,6 +394,28 @@ def test_sim_wrist_experiment_keeps_other_ceilings_and_default_gate():
         module._configure_sim_gains(module._parse_args(['--sim-wrist-kp60', '--ns', 'igris_c_IG17']))
 
 
+def test_sim_arm400_is_bounded_and_leaves_waist_legs_unchanged():
+    module = _load()
+    command = _command()
+    original_kp, original_kd = module.GAIN_CEIL_KP.copy(), module.GAIN_CEIL_KD.copy()
+    for i in range(15, 29):
+        command['kp'][i], command['kd'][i] = 400., 5.
+    with unittest.TestCase().assertRaises(ValueError):
+        module.validate_command(command)
+    with unittest.TestCase().assertRaises(ValueError):
+        module._configure_sim_gains(module._parse_args(['--sim-arm-kp400', '--ns', 'igris_c_IG17']))
+    assert module.GAIN_CEIL_KP == original_kp
+    module._configure_sim_gains(module._parse_args(['--sim-arm-kp400']))
+    assert module.validate_command(command) is command
+    for i in (*range(15), 29, 30):
+        assert (module.GAIN_CEIL_KP[i], module.GAIN_CEIL_KD[i]) == (original_kp[i], original_kd[i])
+    for key in ('kp', 'kd'):
+        command[key][19] += .01
+        with unittest.TestCase().assertRaises(ValueError):
+            module.validate_command(command)
+        command[key][19] -= .01
+
+
 def test_sim_offsets_require_fresh_complete_finite_record(tmp_path):
     import struct
     path = tmp_path / 'offsets'

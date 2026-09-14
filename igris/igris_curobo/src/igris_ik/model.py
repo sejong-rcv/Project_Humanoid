@@ -132,6 +132,29 @@ def build_robot_dict(
     k["lock_joints"] = lock
     if tool_frames is not None:
         k["tool_frames"] = list(tool_frames)
+    if config.base_link == "torso":
+        # The solver starts above all waist joints. Full-body command collision
+        # is checked separately; lower-body posture cannot change the arm cost.
+        joints = ET.parse(urdf_path).getroot().findall("joint")
+        links = {"torso"}
+        while True:
+            children = {j.find("child").get("link") for j in joints
+                        if j.find("parent").get("link") in links}
+            if children <= links:
+                break
+            links |= children
+        names = {j.get("name") for j in joints if j.find("parent").get("link") in links}
+        k["base_link"] = "torso"
+        for field in ("collision_link_names", "mesh_link_names"):
+            k[field] = [name for name in k[field] if name in links]
+        for field in ("collision_spheres", "self_collision_buffer"):
+            k[field] = {name: value for name, value in k[field].items() if name in links}
+        k["self_collision_ignore"] = {name: [v for v in values if v in links]
+                                      for name, values in k["self_collision_ignore"].items() if name in links}
+        order = [i for i, name in enumerate(k["cspace"]["joint_names"]) if name in names]
+        k["cspace"] = {name: [value[i] for i in order] if isinstance(value, list) else value
+                       for name, value in k["cspace"].items()}
+        k["lock_joints"] = {name: value for name, value in lock.items() if name in names}
     return doc
 
 
@@ -261,7 +284,10 @@ class RobotModel:
         if self._full_kinematics is None:
             from curobo.kinematics import Kinematics, KinematicsCfg
 
-            full = copy.deepcopy(self.robot_dict)
+            # Full SDK limits and display FK remain independent of the solver root.
+            from dataclasses import replace
+            full = build_robot_dict(replace(self.config, base_link="base_link"), self.urdf_path,
+                                    tool_frames=self.tool_frames)
             full["kinematics"]["lock_joints"] = {}
             self._full_kinematics = Kinematics(
                 KinematicsCfg.from_robot_yaml_file(full, device_cfg=self.device_cfg)

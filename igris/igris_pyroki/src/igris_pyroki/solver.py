@@ -30,6 +30,7 @@ from igris_pyroki.constants import ARM_SDK_INDICES, FIXED_SDK_INDICES
 from igris_pyroki.geometry import HandPoses, Pose, PoseDelta, UpperBodyPoses
 from igris_pyroki.joint_map import IgrisJointMap
 from igris_pyroki.result import IKResult, SolverDiagnostics
+from igris_pyroki.solver_interfaces import BimanualSolver, RealtimeBimanualSolver
 
 
 COLLISION_SPHERES = {
@@ -866,3 +867,8 @@ class RealtimeBimanualIK(BimanualIK):
             jnp.asarray(self._arm_mask),
             self.config,
         )
+
+
+# Register without forcing algorithm consumers to import JAX.
+BimanualSolver.register(BimanualIK)
+RealtimeBimanualSolver.register(RealtimeBimanualIK)

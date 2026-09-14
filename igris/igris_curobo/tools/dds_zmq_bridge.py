@@ -137,7 +137,7 @@ def read_joint_offsets(path, now):
 
 
 def validate_command(command: dict, last_accepted: dict | None = None,
-                     max_step_rad: float = MAX_STEP_RAD) -> dict:
+                     max_step_rad: float = MAX_STEP_RAD, *, kp_ceiling=None) -> dict:
     """Return ``command`` if it is a well-formed command frame, else raise ``ValueError``.
 
     The last gate before the controller's PD loop, under the module's threat model: one trusted
@@ -148,7 +148,13 @@ def validate_command(command: dict, last_accepted: dict | None = None,
     stream: the caller passes ``None`` (and the frame is exempt) both for the first command and
     after a silence longer than the watchdog window, where there is no continuity left to
     protect -- see :meth:`WatchdogPolicy.gate_reference`.
+
+    ``kp_ceiling`` is a trusted caller's 31-joint policy, never a command field.
     """
+    if kp_ceiling is None:
+        kp_ceiling = GAIN_CEIL_KP
+    if len(kp_ceiling) != JOINT_COUNT or not all(math.isfinite(v) and v >= 0 for v in kp_ceiling):
+        raise ValueError('kp ceiling must contain 31 finite non-negative values')
     try:
         vectors = [command[name] for name in _VECTORS]
         modes = command["kinematic_modes"]
@@ -168,7 +174,7 @@ def validate_command(command: dict, last_accepted: dict | None = None,
         if name in ("kp", "kd"):
             if min(values) < 0.0:
                 raise ValueError(f"{name} must be non-negative")
-            ceiling = GAIN_CEIL_KP if name == "kp" else GAIN_CEIL_KD
+            ceiling = kp_ceiling if name == "kp" else GAIN_CEIL_KD
             for index, (value, limit) in enumerate(zip(values, ceiling)):
                 if value > limit + 1e-9:  # the monitor's own slider max lands exactly on it
                     raise ValueError(f"{name}[{index}] {value:.3f} is above the ceiling {limit:.3f}")
@@ -294,6 +300,8 @@ def _parse_args(argv=None) -> argparse.Namespace:
                         help="per-joint jump gate against the last accepted command")
     parser.add_argument("--sim-wrist-kp60", action="store_true",
                         help="simulation experiment: allow wrist Kp up to 60; Kd ceiling unchanged")
+    parser.add_argument("--sim-arm-kp400", action="store_true",
+                        help="simulation experiment: arm Kp ceiling 400, Kd ceiling 5")
     parser.add_argument("--sim-joint-offsets", default=None, help="read-only simulator backlash record; q/commands remain motor angles")
     parser.add_argument("--cyclonedds-uri", default=None, help="sets CYCLONEDDS_URI before the DDS import")
     parser.add_argument("--igris-root", default="/igris", help="repo igris/ root (container: /igris)")
@@ -306,6 +314,12 @@ def _configure_sim_gains(args) -> None:
             raise ValueError("wrist Kp experiment requires the igris_c_001 simulation namespace")
         for index in (19, 20, 21, 26, 27, 28):
             GAIN_CEIL_KP[index] = 60.0
+    if args.sim_arm_kp400:
+        if args.ns != "igris_c_001":
+            raise ValueError("arm Kp experiment requires the igris_c_001 simulation namespace")
+        for index in range(15, 29):
+            GAIN_CEIL_KP[index] = 400.0
+            GAIN_CEIL_KD[index] = 5.0
 
 
 def main(argv=None) -> int:

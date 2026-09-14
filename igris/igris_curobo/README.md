@@ -11,7 +11,10 @@ IGRIS-C RCV 모델의 독립적인 상지 IK 라이브러리다. 백엔드는 cu
 108개 STL, 31축 기본 자세, cuRobo robot YAML을 wheel에 포함한다. `igris_mit_sim`이나
 IGRIS DDS SDK를 import하지 않는다.
 
-한 번의 solve로 **3 keypoint — torso(HMD, 방향만) + 양손 end-effector 6D pose**를 동시에 만족하도록
+현재 VR/ActionChunk 진입점은 **torso 기준 양팔 14축 IK + 별도 waist yaw 명령**을 쓴다.
+roll/pitch 명령은 0이며, [입력 계약과 검증 결과](../docs/vr_torso_arm_decoupling_2026-09-13.md)를 참고한다.
+
+라이브러리의 기존 `UpperBodyIK`는 한 번의 solve로 **3 keypoint — torso(HMD, 방향만) + 양손 end-effector 6D pose**를 동시에 만족하도록
 waist 3축과 양팔 14축을 푼다(활성 17축). 세 번째 keypoint 는 허리 바로 위의 `torso` 링크이고
 HMD 는 그 방향 센서다. 사람 몸통 길이가 로봇과 달라 **위치는 목표에 넣지 않는다**(가중치 0).
 입력과 출력은 항상 SDK 순서의 전신 31축이고, 하지 12축과 neck 2축은 cuRobo 모델에서
@@ -120,6 +123,13 @@ cuRobo는 rest(retract) cost의 목표 버퍼를 첫 `solve_pose` 때 0으로 �
 넣는 것이다.
 
 ### waist 정책
+
+**2026-09-13 VR/ActionChunk 경로:** `TorsoArmIK`가 torso에서 시작하는 팔 14축만 푼다.
+HMD yaw는 LowCmd의 waist yaw로 별도 매핑하고 roll/pitch 명령은 0이다.
+기존 `UpperBodyIK`/`SeparatedWaistIK`는 과거 pelvis 기준 도구용 API로 남아 있다.
+새 teleop의 입력·안전·검증 내용은 [torso 전환 보고서](../docs/vr_torso_arm_decoupling_2026-09-13.md)를 참고한다.
+
+아래는 기존 `UpperBodyIK`의 동작이다.
 
 waist는 기본적으로 IK가 함께 푼다(`waist_mode="ik"`). 가동역은 **SDK(URDF) 한계에서 2°
 마진**만 뺀 값으로 URDF를 패치한다(2026-09-03 변경).
@@ -416,24 +426,20 @@ docker exec igris-sim pkill -f "dds_zmq_bridg[e]"   # 종료
 
 ### 브리지 — 실기
 
-명령이 ROS 경로라서 브리지는 **rclpy + 빌드된 `igris_c_sdk` ROS 패키지가 있는 환경**에서 띄운다 —
-`igris/igris_c_pixi_env`(pixi ROS 2 env, `igris_c_sdk_public/ros2` 빌드 완료, 타입 해시가 로봇과 일치).
-lerobot venv 에는 rclpy 가 없으므로 그쪽에서는 돌지 않는다.
+현재 VR/action chunk 실기 경로는 [IG17 native SDK 클라이언트](../real_client/README.md)를 사용한다.
+Ubuntu 24/Python 3.12 SDK 이미지를 호스트 DDS 네트워크에 연결하며, namespace는 `igris_c_IG17`,
+ZMQ는 localhost 5660/5661이다. 현재 VR의 허리 명령을 수용하도록 `--command-waist`를 사용한다.
+실기 허리 게인은 벤더 `kp_real/kd_real`, 팔 게인은 MasterArm soft 설정이다.
 
 ```bash
-# pixi ROS 2 env 안에서
-python igris/igris_curobo/tools/dds_zmq_bridge.py --ns igris_c_IG17 \
-  --cyclonedds-uri file:///.../cyclonedds.xml     # igris_c_pixi_env/cyclonedds.xml
+cd /home/rcv/workspace/Project_Humanoid/igris/real_client
+ROBOT_NIC=<로봇에_연결된_NIC> ./run.sh probe
+ROBOT_NIC=<로봇에_연결된_NIC> ./run.sh bridge
 ```
 
-**첫 명령 전에 리더 매칭을 먼저 확인한다**(스펙 §6):
-
-```bash
-ros2 topic info -v /igris_c_IG17/rt/lowcmd     # 컨트롤러 쪽 Subscription 이 잡히는지
-```
-
-구독자가 0 이거나 QoS 가 incompatible 이면 그대로 두고 원인을 먼저 잡는다. 브리지는 명령을 한 번도
-받지 않은 동안에는 아무것도 발행하지 않으므로, 이 확인 단계에서 로봇으로 나가는 명령은 없다.
+기존 `dds_zmq_bridge.py --cmd-types ros`는 ROS 전송 경로다. native SDK 경로와 타입/와이어 토픽이
+다르므로 native 연결 검증을 `ros2 topic info`만으로 대신하지 않는다. probe는 구독만 하며,
+상태 수신 여부와 실제 LowCmd reader 매칭/명령 수용은 별도로 확인해야 한다.
 
 ### 모니터
 
@@ -615,6 +621,9 @@ z 가 0.859 → 0.856 → 0.852 → 0.844 → 0.836 → 0.823(9 s 간격, 가속
   --ignore-gpu-blocklist` 가 필요하다. 기본(SwiftShader)은 수 초씩 밀려 패널·자세가 실제와 어긋난 영상이 나온다.
 
 ## VR 텔레옵 (sim) — `igris-vr-teleop-sim`
+
+아래는 초기 sim 진입점과 과거 실험 기록이다. 현재 `igris-vr-teleop`의 torso 입력,
+직접 HMD yaw, roll/pitch 0 계약은 [최신 보고서](../docs/vr_torso_arm_decoupling_2026-09-13.md)를 따른다.
 
 Quest 앱이 발행하는 pose 스트림을 받아 sim_local 안의 IGRIS-C 가 그대로 따라 움직이게 하는 원커맨드다.
 위 두 도구(HMD ZMQ 추종 + 로봇 모니터)를 하나로 묶은 것이라 옵션은 스트림 주소 둘(+아래 넷)뿐이고,
@@ -836,6 +845,10 @@ JSON `left` 가 로봇의 +y(왼쪽)에 있어야 한다. −y 에 있으면 퍼
 맞춘다. hand_root 는 **좌우 거울 규약**(palm 법선 +X, 손가락 +Z, palm center = hand_root +Z
 0.125 m) 위에 정의된 프레임이고, 아래 palm·접촉·grasp 파이프라인 전부가 이 규약을 쓴다.
 `UpperBodyIK`의 스트리밍 텔레옵은 2026-09-11부터 URDF의 `end_effector_left/right`를 사용한다.
+`BimanualIK(..., tool_frames=HAND_TOOL_FRAMES)`도 동일한 TCP를 선택할 수 있다.
+`BimanualTrajectoryPlanner.plan_move_j` / `plan_move_l`은 임의 목표의 오프라인 궤적을 생성한다.
+시작 자세·시간축·최종 충돌 경로 검사와 사용 계약은
+[AI Worker 알고리즘 검토](../docs/ai_worker_ik_algorithm_audit_2026-09-11.md)에 정리했다.
 
 | 클래스 | 활성 관절 (`joint_set`) | 목표 | 툴 프레임 |
 | --- | --- | --- | --- |
@@ -1016,6 +1029,56 @@ print(bundle.model.nq, bundle.model.nv, bundle.model.nu)  # 31 31 31
 
 ## cuRobo 모델 재생성
 
+2026-09-13 현재 모델은 **34개 링크, 3,666개 구**다. 양쪽 elbow bracket, forearm,
+wrist connector/rod, hand root와 pelvis/양쪽 hip frame·bracket의 15개 링크를 CAD 표면 기준으로 다시 피팅했다.
+손은 런타임과 같은 고정 자세(MCP 10°, DIP 0°, CMC/엄지 MCP −60°)를 사용한다.
+작은 구를 늘려 돌출과 누락을 함께 줄였으며, collision ignore와 링크당 5 mm 버퍼는 유지했다.
+전체 빌더와 `--dense-links`도 같은 피팅 함수를 사용한다. 구 예산은 4,096개다.
+`torso`와 좌우 `upper_arm`은 닫힌 CAD 내부 거리에서 1 µm를 뺀 값으로 반지름을
+제한하여 구 전체가 CAD 안에 들어간다. 구 수는 각각 571/376/376개다.
+내접 구만으로 남는 모서리 틈은 작은 구로 보완하며, 각 구를 4.5 mm 확장하면
+분할한 모든 CAD 삼각형이 덮이는지 검사한다. 기본 구의 외부 돌출은 없지만
+표면을 완전히 덮지는 않으며, 별도의 링크당 5 mm 런타임 버퍼가 이 틈을 덮는다.
+Pelvis/hip은 닫힌 CAD 솔리드의 오목한 부분까지 반영하며, 피팅 여유는 8 mm다.
+별도의 런타임 버퍼는 링크당 5 mm 그대로다. 피팅 후 실제 CAD 밖 돌출의 상한
+(구 반지름 − 중심의 CAD 내측 여유)은 8.0–10.2 mm이며, CAD 삼각형 전체를 덮는지 검사한다.
+
+```bash
+# CPU 재피팅: 기존 모델을 복사한 뒤 지정한 사본만 수정
+cp src/igris_ik/data/curobo/igris_c_rcv_hand_pelvis.yml /tmp/igris_collision_candidate.yml
+# 몸통·위팔 3개 링크: CAD 내부 피팅 (CPU, 약 1분)
+OPENBLAS_NUM_THREADS=1 python tools/refit_upper_body_collision.py \
+  --output /tmp/igris_collision_candidate.yml --report /tmp/igris_upper_body_report.json
+# elbow부터 손까지의 기존 CAD 피팅
+OPENBLAS_NUM_THREADS=1 python tools/refit_lower_arm_collision.py \
+  --output /tmp/igris_collision_candidate.yml --report /tmp/igris_collision_report.json
+# 저장된 구의 CAD 삼각형 덮임 검사 (파일 변경 없음)
+OPENBLAS_NUM_THREADS=1 python tools/refit_lower_arm_collision.py \
+  --output /tmp/igris_collision_candidate.yml --check
+# Pelvis/hip 5개 링크만 재피팅 (동일 사본)
+OPENBLAS_NUM_THREADS=1 python tools/refit_lower_arm_collision.py \
+  --output /tmp/igris_collision_candidate.yml \
+  --links pelvis,l_hip_frame,r_hip_frame,l_hip_bracket,r_hip_bracket
+# 위 명령에 --check를 추가하면 재피팅 없이 해당 링크를 검증한다.
+```
+
+기존 구 전체를 보존하는 10 mm 병합 실험은 별도 사본에 출력한다.
+새 구의 CAD 돌출 상한만 10 mm로 제한하며, 기존 구는 축소하지 않는다.
+`retained_over_limit_count`는 보수적인 거리 상한으로 10 mm를 보증하지 못한
+기존 구의 수이며, 실제 돌출을 직접 측정한 값은 아니다. 중심/구 쌍을 탐색하는
+탐욕적 병합이므로 전역 최소 구 개수를 보장하지 않는다.
+
+```bash
+OPENBLAS_NUM_THREADS=1 python tools/merge_enclosing_spheres.py \
+  --input src/igris_ik/data/curobo/igris_c_rcv_hand_pelvis.yml \
+  --output /tmp/igris_collision_merged.yml --report /tmp/igris_collision_merge.json
+PYTHONPATH=tools python -c 'from merge_enclosing_spheres import self_check; self_check()'
+```
+
+구 모델 변경은 다음 프로세스 시작 시 반영된다. 실행 중인 VR에는 자동 적용되지 않는다.
+실물 VR 시작 여부는 다시 수신한 hold 자세와 기존 IK·충돌·clutch 검사로 결정된다.
+아래의 200/242개 구 및 250개 예산 수치는 이전 피팅의 기록이다.
+
 패키지의 cuRobo robot YAML(`src/igris_ik/data/curobo/igris_c_rcv_hand_pelvis.yml`,
 34개 링크 242개 구)은 도구로 재생성한다. GPU가 필요하고 cuRobo venv 안에서 돌린다.
 
@@ -1174,13 +1237,14 @@ rest 목표는 solver 마다 첫 solve 직후 한 번 고정되므로 `warmup()`
 궤적**을 만든다. 기존 실험용 `BimanualTrajectoryPlanner`의 자동 시간 늘리기와 달리,
 policy의 timestep을 유지하고 불가능한 요청은 `PlanFailure(sample_index, reasons)`로 거부한다.
 
-- `PoseActionChunk.left/right`: `(K, 7)`, pelvis 기준 절대 `xyz [m] + wxyz`.
+- `PoseActionChunk.left/right`: `(K, 7)`, **torso 기준 절대** `xyz [m] + wxyz`.
+  `frame="torso"`만 허용하며, 과거 pelvis 데이터는 명시적으로 변환해야 한다.
   현재 URDF의 `end_effector_left/right` 기준이며 scale은 1.0이다.
 - `waist_yaw`: `(K,)`, **SDK 모터 yaw [rad]**. HMD의 기하학적 yaw를 그대로 넣는 값이 아니다.
   두 EE와 함께 같은 policy가 예측하되 팔 IK의 최적화 변수에서는 제외한다.
 - 기본 `dt_s=0.05`, K=16이면 0.8초의 미래. 첫 target은 현재가 아닌 **t=0.05초**다.
 - `q_start/dq_start`: 각각 SDK 순서 31개 모터 위치·속도. 새 궤적을 붙일 시점의 명령값이다.
-  압착 중이면 measured q로 대체하지 않는다. 처음 정지한 상태에서만 속도를 0으로 준다.
+  `q_start[1:3]=0`, `dq_start[1:3]=0`이어야 한다. 압착 중이면 measured q로 대체하지 않는다. 처음 정지한 상태에서만 속도를 0으로 준다.
 - `joint_offsets`: 현재 motor → 물리 output angle 보정 31개. FK/충돌에 적용하며 모터 제한은 유지한다.
 
 알고리즘은 **이전 해로 초기화한 cuRobo IK → horizon 전체의 가속도 최적화 → 원래 EE
@@ -1194,13 +1258,12 @@ action 시점에서 정확히 보존한다. 팔 후보와의 거리 및 가속�
 ```python
 import numpy as np
 from igris_ik import IKConfig
-from igris_ik.realtime.separated_waist import SeparatedWaistIK
+from igris_ik.realtime.torso_arms import TorsoArmIK
 from igris_ik.robot.action_chunk import ActionChunkIK, PoseActionChunk
 
 # 별도 solver를 사용한다. 검증에 사용한 controller-off cost 전체는
 # tools/benchmark_action_chunk.py의 IKConfig에 있다.
-ik = SeparatedWaistIK(IKConfig(waist_mode="fixed", torso_yaw_only=True,
-                              control_dt_s=.05, recovery_after_frames=0))
+ik = TorsoArmIK(IKConfig(control_dt_s=.05, recovery_after_frames=0))
 ik.lock_to(q_start, joint_offsets=offsets)
 ik.warmup(q_start)
 planner = ActionChunkIK(ik)
@@ -1217,7 +1280,7 @@ next_plan = planner.plan(q_splice, dq_splice, next_chunk, joint_offsets=offsets)
 중간 명령은 반드시 `sample(t)`로 계산한다. 선형 q 보간은 이 궤적의 속도/가속도 계약을
 보존하지 않는다. 하체·목 열은 FK를 위한 snapshot이며 **송신 대상이 아니다**.
 실행 연결 시 상체 17축만 기존 guarded command 경로에 전달하고, free-base WALK_LOW는
-계속 하체를 제어해야 한다. waist roll/pitch 모터는 시작값을 유지한다.
+계속 하체를 제어해야 한다. waist roll/pitch 명령은 0이다. `q_start[1:3]`도 0인 명령 상태에서 시작해야 한다.
 
 한계: 전체 pose를 동시에 최적화하는 비선형 trajectory optimizer는 아니다. cuRobo가
 선택한 branch 주변에서 시간 방향으로 다듬고, 실패하면 chunk 전체를 반환하지 않는다.

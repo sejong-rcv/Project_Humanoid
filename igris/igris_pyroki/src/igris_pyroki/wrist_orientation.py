@@ -16,6 +16,7 @@ from igris_pyroki._rigid import rotate_vector
 from igris_pyroki.configuration import RobotConfiguration
 from igris_pyroki.constants import WRIST_SDK_INDICES
 from igris_pyroki.result import IKResult, SolverDiagnostics
+from igris_pyroki.solver_interfaces import WristOrientationSolver, WristAxisAlignmentSolver
 from igris_pyroki.solver import (
     BimanualIK,
     RealtimeBimanualSolverConfig,
@@ -228,3 +229,7 @@ class WristAxisAlignmentIK(WristOrientationIK):
             reasons=tuple(reasons),
             diagnostics=diagnostics,
         )
+
+
+WristOrientationSolver.register(WristOrientationIK)
+WristAxisAlignmentSolver.register(WristAxisAlignmentIK)

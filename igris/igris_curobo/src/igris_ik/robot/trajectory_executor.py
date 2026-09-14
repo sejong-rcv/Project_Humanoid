@@ -26,6 +26,7 @@ class ExecutorStatus:
     max_lateness_s: float
     effective_update_rate_hz: float | None
     error: str | None
+    max_original_lateness_s: float = 0.0
 
 
 class TrajectoryExecutor:
@@ -36,11 +37,15 @@ class TrajectoryExecutor:
         *,
         clock: Callable[[], float] = time.monotonic,
         wait: Callable[[float], None] = time.sleep,
+        max_lateness_s: float = 0.05,
     ) -> None:
         if not callable(clock) or not callable(wait):
             raise ValueError("clock and wait must be callable")
         self._clock = clock
         self._wait = wait
+        if not math.isfinite(max_lateness_s) or max_lateness_s <= 0:
+            raise ValueError("max_lateness_s must be finite and positive")
+        self._lateness_limit = max_lateness_s
         self._lock = threading.RLock()
         self._thread: threading.Thread | None = None
         self._started = False
@@ -51,9 +56,20 @@ class TrajectoryExecutor:
         self._submitted_samples = 0
         self._skipped_samples = 0
         self._max_lateness_s = 0.0
+        self._max_original_lateness_s = 0.0
         self._first_submit_s: float | None = None
         self._last_submit_s: float | None = None
         self._error: str | None = None
+
+    def run(self, plan: ArmJointTrajectory, submit: SubmitFrame) -> None:
+        """Run on the calling thread, for transports whose sockets have one owner."""
+        if not isinstance(plan, ArmJointTrajectory) or not callable(submit):
+            raise ValueError("expected ArmJointTrajectory and callable submit")
+        with self._lock:
+            if self._started:
+                raise RuntimeError("executor already started")
+            self._started = self._running = True
+        self._run(plan, submit)
 
     def start(self, plan: ArmJointTrajectory, submit: SubmitFrame) -> None:
         if not isinstance(plan, ArmJointTrajectory):
@@ -111,6 +127,7 @@ class TrajectoryExecutor:
                 max_lateness_s=self._max_lateness_s,
                 effective_update_rate_hz=effective_rate,
                 error=self._error,
+                max_original_lateness_s=self._max_original_lateness_s,
             )
 
     def _run(self, plan: ArmJointTrajectory, submit: SubmitFrame) -> None:
@@ -126,6 +143,16 @@ class TrajectoryExecutor:
                 now = float(self._clock())
                 if not math.isfinite(now):
                     self._abort("clock returned a non-finite value")
+                    break
+                # Measure against the next *unsent* sample before skipping. Using
+                # the new wall index hides whole-period stalls (200 ms -> 0 ms).
+                missed_deadline = now - (started_s + next_index / plan.rate_hz)
+                with self._lock:
+                    self._max_original_lateness_s = max(self._max_original_lateness_s, missed_deadline)
+                if missed_deadline > self._lateness_limit:
+                    with self._lock:
+                        self._max_lateness_s = max(self._max_lateness_s, missed_deadline)
+                    self._abort("executor_lateness")
                     break
                 wall_index = max(0, int(math.floor((now - started_s) * plan.rate_hz + 1e-12)))
                 target_index = min(wall_index, last_index)

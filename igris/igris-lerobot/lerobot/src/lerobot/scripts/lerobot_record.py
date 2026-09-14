@@ -204,6 +204,7 @@ class RecordConfig:
         if self.robot.type == "igris_c_umi" or (self.teleop is not None and self.teleop.type == "vive"):
             if self.robot.type != "igris_c_umi" or self.teleop is None or self.teleop.type != "vive":
                 raise ValueError("UMI recording requires --robot.type=igris_c_umi --teleop.type=vive")
+            self.teleop.record_hmd_yaw = self.robot.record_hmd_yaw
             return
         if self.robot.type == "camera_only":
             if self.teleop is not None:
@@ -326,7 +327,7 @@ def record_loop(
                 if not isinstance(teleop, ViveTeleop):
                     raise ValueError("igris_c_umi requires the Vive teleoperator")
                 vive_action = teleop.get_action()
-                obs.update(teleop.observation_from_action(vive_action))
+                obs.update(vive_action)
 
         with timer.section("process_obs"):
             # Applies a pipeline to the raw robot observation, default is IdentityProcessor

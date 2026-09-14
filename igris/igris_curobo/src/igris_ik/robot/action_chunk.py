@@ -10,7 +10,7 @@ from scipy.optimize import LinearConstraint, minimize
 from igris_ik.configuration import RobotConfiguration
 from igris_ik.constants import UPPER_BODY_SDK_INDICES, URDF_JOINT_NAMES
 from igris_ik.geometry import Pose, UpperBodyTargets, _vector
-from igris_ik.realtime.separated_waist import SeparatedWaistIK
+from igris_ik.realtime.torso_arms import TorsoArmIK
 from igris_ik.robot.trajectory import _positive_finite, _slerp_wxyz
 from igris_ik.robot.trajectory_planner import PlanFailure
 from igris_ik.vendor_limits import coupled_halfspaces
@@ -18,7 +18,7 @@ from igris_ik.vendor_limits import coupled_halfspaces
 
 @dataclass(frozen=True)
 class PoseActionChunk:
-    """Future poses at dt, 2*dt, ... in the pelvis frame; yaw is SDK motor radians.
+    """Future poses at dt, 2*dt, ... in the torso frame; yaw is SDK motor radians.
 
     left/right have shape (K, 7), xyz metres followed by wxyz. There is no HMD,
     gripper, body tracking, delta integration, or position scaling in this API.
@@ -27,8 +27,11 @@ class PoseActionChunk:
     right: np.ndarray
     waist_yaw: np.ndarray
     dt_s: float = .05
+    frame: str = "torso"
 
     def __post_init__(self):
+        if self.frame != "torso":
+            raise ValueError("ActionChunkIK requires torso poses; explicitly transform pelvis data first")
         object.__setattr__(self, 'dt_s', _positive_finite(self.dt_s, 'dt_s'))
         for name in ('left', 'right'):
             values = np.array(getattr(self, name), dtype=float, copy=True)
@@ -129,14 +132,14 @@ def _fit_accelerations(reference, q0, v0, dt, lower, upper, vmax, amax, smoothin
 class ActionChunkIK:
     """Two-stage trajectory IK: local cuRobo seeds, then constrained temporal fit.
 
-    Use a dedicated, warmed SeparatedWaistIK with recovery disabled and control_dt_s
+    Use a dedicated, warmed TorsoArmIK with recovery disabled and control_dt_s
     equal to the policy timestep. Planning never updates an execution queue. The
     caller supplies q/dq at the intended splice time, including pressure commands.
     """
-    def __init__(self, ik: SeparatedWaistIK, *, max_velocity_rad_s=.5,
+    def __init__(self, ik: TorsoArmIK, *, max_velocity_rad_s=.5,
                  max_acceleration_rad_s2=2., smoothing_rad=.002, validation_dt_s=.02):
-        if not isinstance(ik, SeparatedWaistIK) or ik.config.recovery_after_frames:
-            raise ValueError('use SeparatedWaistIK with recovery_after_frames=0')
+        if not isinstance(ik, TorsoArmIK) or ik.config.recovery_after_frames:
+            raise ValueError('use TorsoArmIK with recovery_after_frames=0')
         if not ik.config.self_collision_check:
             raise ValueError('action chunks require self collision checking')
         self.ik = ik
@@ -156,9 +159,13 @@ class ActionChunkIK:
         if not math.isclose(chunk.dt_s, self.ik.config.control_dt_s, rel_tol=1e-9):
             raise ValueError('chunk dt_s must equal the IK control_dt_s')
         q0 = RobotConfiguration.from_sdk(q_start).q_sdk
+        if np.max(np.abs(q0[1:3])) > 1e-8:
+            raise PlanFailure(0, ("initial_waist_roll_pitch_not_zero",))
         v0 = _vector(dq_start, 31, 'dq_start').copy()
         v0[np.setdiff1d(np.arange(31), self.indices)] = 0.
-        if np.any(np.abs(v0[self.indices]) > self.vmax) or np.any(np.abs(v0[1:3]) > 1e-9):
+        # Use the same numerical tolerance as the output check so a bounded
+        # endpoint can be carried into the next chunk without changing q/dq.
+        if np.any(np.abs(v0[self.indices]) > self.vmax+1e-7) or np.any(np.abs(v0[1:3]) > 1e-9):
             raise PlanFailure(0, ('initial_velocity',))
         # Serialize the complete transaction, not individual solves sharing CUDA buffers.
         with self.ik._lock:
@@ -167,15 +174,14 @@ class ActionChunkIK:
             for name, value in self.ik.model.locked_joint_values.items():
                 locked[URDF_JOINT_NAMES.index(name)] = value
             offsets = self.ik.model._joint_offsets.copy()
-            waist = self.ik._waist_reference
             try:
                 self.ik.lock_to(q0, joint_offsets=joint_offsets)
-                self.ik.set_waist_reference(q0)
                 planned = self._plan(q0, v0, chunk)
             finally:
                 self.ik.lock_to(locked, preserve_warm_start=True, joint_offsets=offsets)
-                self.ik._waist_reference = waist
                 self.ik.restore_warm_start(warm)
+        planned.diagnostics['frame'] = 'torso'
+        planned.diagnostics['waist_roll_pitch_rad'] = [0., 0.]
         planned.diagnostics['total_s'] = time.perf_counter()-started
         return planned
 
@@ -195,10 +201,10 @@ class ActionChunkIK:
         references = []
         ik_times = []
         for index in range(count):
-            waist_q = q0.copy(); waist_q[0] = chunk.waist_yaw[index]
             target = UpperBodyTargets(Pose(chunk.left[index, :3], chunk.left[index, 3:]),
                                       Pose(chunk.right[index, :3], chunk.right[index, 3:]),
-                                      torso=self.ik.forward(waist_q).torso)
+                                      torso=initial.torso)
+            seed[0] = chunk.waist_yaw[index]  # pass-through for full-body safety only
             result = self.ik.solve(seed, target)
             if not result.success or result.diagnostics.used_global:
                 raise PlanFailure(index+1, result.reasons or ('solver_recovery',))

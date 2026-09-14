@@ -56,7 +56,9 @@ class BimanualExperimentDryRunTest(unittest.TestCase):
 
         # A recovery (global) solve mid-trajectory is a branch jump the planner rejects.
         cls.ik = BimanualIK(HandIKConfig(recovery_after_frames=0))
-        cls.capture = cls.ik.default_configuration()
+        q = cls.ik.default_configuration().q_sdk.copy()
+        q[[15, 22]] = -.5; q[[16, 23]] = [.4, -.4]; q[[18, 25]] = -1.7
+        cls.capture = RobotConfiguration.from_sdk(q)
         cls.ik.warmup(cls.capture)
         cls.hands = cls.ik.forward(cls.capture)
         cls.workspace = FixedWaistWorkspace.igris_default()

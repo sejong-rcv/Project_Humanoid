@@ -68,6 +68,9 @@ class ReplayingFakeIK:
 
     sdk_limits = (np.full(31, -2.0), np.full(31, 2.0))
 
+    def constraint_reasons(self, q):
+        return ()
+
     def __init__(self) -> None:
         self.targets: list[HandPoses] = []
         self.cursor: int | None = None
@@ -93,11 +96,12 @@ class SequentialIK(ReplayingFakeIK):
         self.calls = 0
 
     def solve(self, seed: RobotConfiguration, left: Pose, right: Pose) -> IKResult:
-        self.record(left, right)
+        index = self.record(left, right)
         self.seeds.append(seed.q_sdk.copy())
         self.calls += 1
         q = seed.q_sdk.copy()
-        q[ARM_SDK_INDICES] += 0.001
+        if index > 0:
+            q[ARM_SDK_INDICES] += 0.001
         return IKResult(
             RobotConfiguration.from_sdk(q), True, True, (), diagnostics()
         )
@@ -117,7 +121,6 @@ class ConstantArmIK(ReplayingFakeIK):
         del seed
         index = self.record(left, right)
         q = CAPTURE_CONFIGURATION.q_sdk.copy()
-        q[ARM_SDK_INDICES] = 0.05
         if index == self.twitch_index:
             q[ARM_SDK_INDICES[0]] += 0.01   # one-frame null-space twitch
         return IKResult(
@@ -130,6 +133,17 @@ class ConstantArmIK(ReplayingFakeIK):
 
 
 class TrajectoryPlannerTest(unittest.TestCase):
+    def test_collision_created_by_joint_smoothing_rejects_plan(self):
+        class SmoothedCollisionIK(ConstantArmIK):
+            def constraint_reasons(self, q):
+                # All raw solve results declare success. The final trajectory
+                # must still be checked independently before it can be replayed.
+                return ("self_collision",)
+
+        with self.assertRaisesRegex(PlanFailure, "self_collision"):
+            BimanualTrajectoryPlanner(SmoothedCollisionIK(), AcceptAllWorkspace()).plan(
+                CAPTURE_CONFIGURATION, CAPTURE_HANDS, PROFILE_SPEC, TrajectoryLimits())
+
     def test_plan_uses_previous_solution_as_next_seed(self) -> None:
         ik = SequentialIK()
         planned = BimanualTrajectoryPlanner(ik, AcceptAllWorkspace()).plan(
@@ -142,7 +156,7 @@ class TrajectoryPlannerTest(unittest.TestCase):
         self.assertEqual(planned.command.full_q[:, ARM_SDK_INDICES].shape[1], 14)
         np.testing.assert_allclose(
             planned.command.full_q[-1, ARM_SDK_INDICES],
-            0.001 * planned.command.full_q.shape[0],
+            0.001 * (planned.command.full_q.shape[0] - 1),
         )
         np.testing.assert_array_equal(ik.seeds[1], planned.command.full_q[0])
         np.testing.assert_array_equal(
@@ -335,7 +349,7 @@ class TrajectoryPlannerTest(unittest.TestCase):
         frames = planned.command.full_q.shape[0]
         np.testing.assert_allclose(
             planned.command.full_q[:, ARM_SDK_INDICES],
-            np.full((frames, len(ARM_SDK_INDICES)), 0.05),
+            np.zeros((frames, len(ARM_SDK_INDICES))),
             rtol=1e-12,
         )
         np.testing.assert_array_equal(
@@ -351,7 +365,7 @@ class TrajectoryPlannerTest(unittest.TestCase):
         )
 
         np.testing.assert_allclose(
-            planned.command.full_q[:, ARM_SDK_INDICES], 0.05, rtol=1e-12
+            planned.command.full_q[:, ARM_SDK_INDICES], 0.0, atol=1e-12
         )
         self.assertLessEqual(planned.command.max_joint_acceleration_rad_s2, 0.50)
 

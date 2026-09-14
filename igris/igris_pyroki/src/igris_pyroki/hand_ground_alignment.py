@@ -12,7 +12,7 @@ from igris_pyroki.configuration import RobotConfiguration
 from igris_pyroki.geometry import HandPoses
 from igris_pyroki.palm_alignment import ground_normal_hand_root_targets
 from igris_pyroki.result import IKResult, SolverDiagnostics
-from igris_pyroki.wrist_orientation import WristAxisAlignmentIK
+from igris_pyroki.solver_interfaces import WristAxisAlignmentSolver as WristAxisAlignmentIK
 
 
 ELBOW_SDK_INDICES = (18, 25)

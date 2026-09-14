@@ -37,6 +37,15 @@ def interpolate(start, goal, fraction):
 
 def track_step(monitor, start, goal, dt, *, elbow_targets=None):
     """Back off a rejected Cartesian step without advancing its origin or the command cache."""
+    if (getattr(getattr(getattr(monitor, 'ik', None), 'config', None), 'base_link', None) == 'torso'
+            and elbow_targets is None
+            and all(np.linalg.norm(getattr(start, side).position-getattr(goal, side).position) < 1e-9
+                    and abs(np.dot(getattr(start, side).wxyz, getattr(goal, side).wxyz)) > 1.-1e-14
+                    for side in ('left', 'right'))):
+        # An unchanged arm target is a hold, including during a waist-only turn.
+        # Revalidate it without letting redundant IK/null-space drift move the arms.
+        checked = monitor.check_cartesian_hold()
+        return checked, start, 1. if checked.success else 0.
     target, fraction = waypoint(start, goal, dt)
     for backoff in (1., .5, .25):
         candidate = target if backoff == 1. else interpolate(start, target, backoff)

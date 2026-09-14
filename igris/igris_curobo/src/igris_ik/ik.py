@@ -176,6 +176,22 @@ def _rest_target_pointers(solver) -> tuple:
     return tuple(pointers)
 
 
+def _static_constraint_reasons(model, joint_map, solver, joint_names, q_sdk):
+    """Evaluate joint/collision constraints on the actual candidate configuration."""
+    import torch
+    from curobo.types import JointState
+    from curobo._src.state.state_robot import RobotState
+
+    active = torch.as_tensor(joint_map.sdk_to_active(q_sdk), dtype=torch.float32,
+                             device=model.device_cfg.device).view(1, 1, -1)
+    state = JointState.from_position(active, joint_names=joint_names)
+    robot = RobotState(joint_state=state, cuda_robot_model_state=solver.compute_kinematics(state))
+    costs = solver.metrics_rollout.metrics_constraint_manager.compute_costs(robot, goal=None)
+    return tuple("joint_limits" if name == "cspace" else name
+                 for name, value in zip(costs.names, costs.values)
+                 if not bool((torch.isfinite(value) & (value <= 0)).all().item()))
+
+
 class UpperBodyIK:
     """Solve waist (3), arms (14) and, with ``neck_mode="ik"``, neck (2) from two hand poses
     and a third keypoint orientation.
@@ -197,22 +213,28 @@ class UpperBodyIK:
     the ~9 ms solve must not block the FK.
     """
 
-    def __init__(self, config: IKConfig = IKConfig()) -> None:
+    def __init__(self, config: IKConfig = IKConfig(), *, tool_frames=None) -> None:
         from curobo.types import ToolPoseCriteria
 
         iters = config.local_num_iters
         if iters is not None and (iters <= 0 or iters % 20 != 0):
             raise ValueError("local_num_iters must be a positive multiple of 20")
         self.config = config
+        self.hand_tool_frames = HAND_TOOL_FRAMES if tool_frames is None else tuple(tool_frames)
+        if (len(self.hand_tool_frames) != 2
+                or any(not isinstance(n, str) or not n or n in ("head", "torso")
+                       for n in self.hand_tool_frames)
+                or len(set(self.hand_tool_frames)) != 2):
+            raise ValueError("tool_frames must name two distinct hand TCP links")
         extra_frames = ["l_upper_arm", "l_elbow_bracket", "r_upper_arm", "r_elbow_bracket", *WRIST_FRAMES]
-        frames = [*HAND_TOOL_FRAMES, "head", "torso"]
+        frames = [*self.hand_tool_frames, "head", "torso"]
         self._elbow_frames = bool(config.elbow_position_weight or config.elbow_out_weight)
-        self.model = RobotModel(config, tool_frames=frames + extra_frames if self._elbow_frames else None)
+        self.model = RobotModel(config, tool_frames=frames + extra_frames if self._elbow_frames else frames)
         self._elbow_active = 0.
         self.joint_map = ActiveJointMap.from_names(self.model.active_joint_names)
         criteria = {
-            HAND_TOOL_FRAMES[0]: ToolPoseCriteria(terminal_pose_axes_weight_factor=list(config.hand_axes_weight)),
-            HAND_TOOL_FRAMES[1]: ToolPoseCriteria(terminal_pose_axes_weight_factor=list(config.hand_axes_weight)),
+            self.hand_tool_frames[0]: ToolPoseCriteria(terminal_pose_axes_weight_factor=list(config.hand_axes_weight)),
+            self.hand_tool_frames[1]: ToolPoseCriteria(terminal_pose_axes_weight_factor=list(config.hand_axes_weight)),
             "head": ToolPoseCriteria(terminal_pose_axes_weight_factor=list(config.head_axes_weight)),
             "torso": ToolPoseCriteria(terminal_pose_axes_weight_factor=list(config.torso_axes_weight)),
         }
@@ -324,8 +346,8 @@ class UpperBodyIK:
             q_active = self.joint_map.sdk_to_active(_configuration(q_sdk).q_sdk)
             poses = self.model.forward(q_active)
         return UpperBodyTargets(
-            left=Pose(*poses[HAND_TOOL_FRAMES[0]]),
-            right=Pose(*poses[HAND_TOOL_FRAMES[1]]),
+            left=Pose(*poses[self.hand_tool_frames[0]]),
+            right=Pose(*poses[self.hand_tool_frames[1]]),
             head=Pose(*poses["head"]),
             torso=Pose(*poses["torso"]),
         )
@@ -356,6 +378,8 @@ class UpperBodyIK:
         rotation (1.42 deg at the package default pose) to give the torso goal that carries
         it. That makes a head target from :meth:`forward` round-trip exactly.
         """
+        if self.config.base_link == "torso":
+            return "torso", _ZERO_POSE  # fixed root, no HMD/waist optimization task
         if self.config.third_keypoint == "head":
             if targets.head is None:
                 raise ValueError("third_keypoint='head' needs targets.head")
@@ -393,7 +417,7 @@ class UpperBodyIK:
             else:
                 half = targets.torso_yaw / 2.0
                 torso_pose = Pose(torso_now[0], [math.cos(half), 0.0, 0.0, math.sin(half)])
-        poses = {HAND_TOOL_FRAMES[0]: cu(targets.left), HAND_TOOL_FRAMES[1]: cu(targets.right),
+        poses = {self.hand_tool_frames[0]: cu(targets.left), self.hand_tool_frames[1]: cu(targets.right),
                  "head": cu(head_pose), "torso": cu(torso_pose)}
         if self._elbow_frames:
             for name in ("l_upper_arm", "r_upper_arm", *WRIST_FRAMES):
@@ -517,18 +541,8 @@ class UpperBodyIK:
             return checked
 
     def _static_constraints(self, q_sdk) -> tuple[str, ...]:
-        import torch
-        from curobo.types import JointState
-        from curobo._src.state.state_robot import RobotState
-
-        active = torch.as_tensor(self.joint_map.sdk_to_active(q_sdk), dtype=torch.float32,
-                                 device=self.model.device_cfg.device).view(1, 1, -1)
-        state = JointState.from_position(active, joint_names=self._joint_names)
-        robot = RobotState(joint_state=state, cuda_robot_model_state=self._local.compute_kinematics(state))
-        costs = self._local.metrics_rollout.metrics_constraint_manager.compute_costs(robot, goal=None)
-        return tuple("joint_limits" if name == "cspace" else name
-                     for name, value in zip(costs.names, costs.values)
-                     if not bool((torch.isfinite(value) & (value <= 0)).all().item()))
+        return _static_constraint_reasons(
+            self.model, self.joint_map, self._local, self._joint_names, q_sdk)
 
     def check_configuration(self, q_sdk, targets: UpperBodyTargets, *, update_warm_start=False) -> SolveResult:
         """Static joint/collision and original pose gates for a recovery waypoint."""
@@ -578,10 +592,10 @@ class UpperBodyIK:
     def _configuration_result(self, q_out, targets, constraints, started, use_global):
         q_active = self.joint_map.sdk_to_active(q_out)
         poses = self.model.forward(q_active)
-        left_p = float(np.linalg.norm(poses[HAND_TOOL_FRAMES[0]][0] - targets.left.position))
-        right_p = float(np.linalg.norm(poses[HAND_TOOL_FRAMES[1]][0] - targets.right.position))
-        left_o = _orientation_error(poses[HAND_TOOL_FRAMES[0]][1], targets.left.wxyz)
-        right_o = _orientation_error(poses[HAND_TOOL_FRAMES[1]][1], targets.right.wxyz)
+        left_p = float(np.linalg.norm(poses[self.hand_tool_frames[0]][0] - targets.left.position))
+        right_p = float(np.linalg.norm(poses[self.hand_tool_frames[1]][0] - targets.right.position))
+        left_o = _orientation_error(poses[self.hand_tool_frames[0]][1], targets.left.wxyz)
+        right_o = _orientation_error(poses[self.hand_tool_frames[1]][1], targets.right.wxyz)
         frame, third = self._third_goal(targets)
         head_o = self._head_error(poses[frame][1], third.wxyz)
 

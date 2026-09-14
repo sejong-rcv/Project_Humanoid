@@ -14,10 +14,11 @@ from igris_ik.vendor_limits import coupled_halfspaces
 
 
 class SeparatedWaistIK(UpperBodyIK):
-    def __init__(self, config):
+    def __init__(self, config, *, tool_frames=None):
         if config.waist_mode != 'fixed' or config.neck_mode != 'fixed':
             raise ValueError('separated waist requires fixed waist/neck kinematics')
-        super().__init__(replace(config, head_axes_weight=(0.,)*6, torso_axes_weight=(0.,)*6))
+        super().__init__(replace(config, head_axes_weight=(0.,)*6, torso_axes_weight=(0.,)*6),
+                         tool_frames=tool_frames)
         self._waist_reference = None
         self._waist_halfspaces = coupled_halfspaces(list(WAIST_JOINTS))
         self._waist_bounds = np.column_stack(self.model.full_joint_limits())[:3]
@@ -33,8 +34,8 @@ class SeparatedWaistIK(UpperBodyIK):
         q = _configuration(q_sdk).q_sdk
         with self._lock:
             poses = self.model.forward_full(q)
-        return UpperBodyTargets(left=Pose(*poses['end_effector_left']),
-                                right=Pose(*poses['end_effector_right']),
+        return UpperBodyTargets(left=Pose(*poses[self.hand_tool_frames[0]]),
+                                right=Pose(*poses[self.hand_tool_frames[1]]),
                                 head=Pose(*poses['head']), torso=Pose(*poses['torso']))
 
     def _lock_configuration(self, q):

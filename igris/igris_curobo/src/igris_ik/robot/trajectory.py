@@ -1,4 +1,4 @@
-"""Immutable torso-frame bimanual pose trajectories for guarded robot motion."""
+"""Immutable pelvis-frame bimanual pose trajectories for guarded robot motion."""
 
 from __future__ import annotations
 
@@ -602,7 +602,25 @@ def generate_profile(
                 right=right,
             )
         )
-    return BimanualPoseTrajectory(rate_hz=rate, samples=tuple(samples))
+    return BimanualPoseTrajectory(rate_hz=interval_count / spec.duration_s, samples=tuple(samples))
+
+
+def generate_move_l(capture: HandPoses, goal: HandPoses, *, duration_s: float,
+                    rate_hz: float = 100.0) -> BimanualPoseTrajectory:
+    """One-way straight hand paths and shortest-arc SLERP, with quintic timing."""
+    duration = _positive_finite(duration_s, "duration_s")
+    rate = _positive_finite(rate_hz, "rate_hz")
+    if not isinstance(capture, HandPoses) or not isinstance(goal, HandPoses):
+        raise ValueError("capture and goal must be HandPoses")
+    intervals = max(2, math.ceil(duration * rate))
+    samples = []
+    for index in range(intervals + 1):
+        amount = _quintic(index / intervals)
+        hands = [Pose(a.position + amount * (b.position - a.position),
+                      _slerp_wxyz(a.wxyz, b.wxyz, amount))
+                 for a, b in ((capture.left, goal.left), (capture.right, goal.right))]
+        samples.append(BimanualPoseSample(index / rate, *hands))
+    return BimanualPoseTrajectory(rate, tuple(samples))
 
 
 __all__ = [
@@ -612,4 +630,5 @@ __all__ = [
     "ProfileSpec",
     "TrajectoryLimits",
     "generate_profile",
+    "generate_move_l",
 ]

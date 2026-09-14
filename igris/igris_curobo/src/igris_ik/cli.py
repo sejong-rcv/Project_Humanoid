@@ -508,11 +508,11 @@ def robot_monitor() -> None:
 def vr_teleop() -> None:
     from igris_ik.realtime.vr_teleop import run_vr_teleop
 
-    parser = argparse.ArgumentParser(description="Fixed-hand VR hands + HMD yaw coupled IK in WALK_LOW (native SDK bridge)")
+    parser = argparse.ArgumentParser(description="Torso-frame arm IK + independent HMD waist yaw in WALK_LOW")
     parser.add_argument("--sim", action="store_true",
                         help="SIMULATION ONLY: stiff arm gains; legs remain with WALK_LOW; use sim bridge endpoints")
     parser.add_argument("--mujoco", action="store_true", help="show measured joints and targets in MuJoCo")
-    parser.add_argument("--address", required=True, help="Quest pose-only publisher IP")
+    parser.add_argument("--address", required=True, help="VR pose publisher host IP; use 127.0.0.1 for local Vuer")
     parser.add_argument("--port", type=int, default=5557)
     parser.add_argument("--state", required=True, help="native SDK bridge state endpoint")
     parser.add_argument("--cmd", required=True, help="native SDK bridge command endpoint")
@@ -527,8 +527,8 @@ def vr_teleop() -> None:
     parser.add_argument("--orientation-gate-deg", type=float, default=20.)
     parser.add_argument("--arm-tracking", choices=("off", "elbow", "arm"), default="off",
                         help="off: controller only; elbow: body elbow assist; arm: limb-direction hand targets")
-    parser.add_argument("--hold-waist", action="store_true", help="disable default HMD yaw tracking and hold the arming waist pose; legs remain with WALK_LOW")
-    parser.add_argument("--separate-waist", action="store_true", help="prescribe HMD waist yaw and clutched roll/pitch; solve arms only (tracking off)")
+    parser.add_argument("--hold-waist", action="store_true", help="hold clutched waist yaw; roll/pitch targets remain zero")
+    parser.add_argument("--separate-waist", action="store_true", help="legacy flag: torso arm IK and separate yaw are now always enabled")
     parser.add_argument("--elbow-weight", type=float, default=.5, help="optional elbow position cost weight")
     parser.add_argument("--preserve-relative", action=argparse.BooleanOptionalAction, default=False,
                         help="pair reach correction, 1:1 relative travel and 2cm relative IK gate (default: off)")

@@ -43,6 +43,15 @@ class JumpClock:
 
 
 class TrajectoryExecutorTest(unittest.TestCase):
+    def test_stall_aborts_before_submitting_a_catchup_target(self) -> None:
+        clock = JumpClock(0.2)
+        submitted = []
+        executor = TrajectoryExecutor(clock=clock, wait=clock.wait)
+        executor.start(plan(frames=30), lambda q, i: submitted.append(i) or True)
+        executor.join(timeout=1.0)
+        self.assertEqual(submitted, [0])
+        self.assertEqual(executor.status().error, "executor_lateness")
+
     def test_executor_uses_wall_clock_index_and_skips_stale_frames(self) -> None:
         clock = JumpClock(0.035)
         submitted: list[int] = []

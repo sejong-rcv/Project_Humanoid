@@ -1,5 +1,9 @@
 # igris-pyroki
 
+cuRobo 구현은 선택형 [`igris_pyroki.backends.curobo`](CUROBO_BACKEND.md)에서
+기존 solver·realtime·robot 구조와 공통 자료형으로 사용할 수 있다.
+[오프라인 IK/moveL 예제](examples/curobo_backend.py)와 실행·검증 명령은 가이드를 참고한다.
+
 ### 저장 정렬 경로 실기 연결 (2026-09-10, 아직 실기 미검증)
 
 실행기 계측: GUI의 `selected late`는 건너뛴 뒤 샘플 기준(기존 지표),

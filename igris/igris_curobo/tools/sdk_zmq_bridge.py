@@ -1,47 +1,33 @@
-"""Official native IGRIS SDK <-> ZMQ, arms only in WALK_LOW; no robot service calls.
+"""Official native IGRIS SDK <-> ZMQ in WALK_LOW; no robot service calls.
 
-Run in the vendor Ubuntu 24 / Python 3.12 environment with igris_c_sdk and pyzmq.
+Run in the vendor Ubuntu 24 / Python 3.12 environment with igris_core, igris_c_sdk and pyzmq.
 Unlike the legacy ROS bridge, this uses the same native SDK/XTypes as masterarm.
 PJS wrist roll/pitch goes through the controller's JointManager and safe sets.
 Hands are externally fixed: this process never constructs a HandCmd publisher.
+The default owns arms only; --command-waist also owns the three PJS waist axes.
 """
 from __future__ import annotations
 
 import argparse
-import json
 import threading
 import time
 
-from dds_zmq_bridge import decimate, validate_command
-
-WALK_MODE = "ROBOT_STATE_WALK_LOW"
-ARM = range(15, 29)
-FIXED = tuple(range(15)) + (29, 30)
-
-
-def validate_arm_command(cmd, previous=None):
-    validate_command(cmd, previous)
-    if any(v != 1 or isinstance(v, bool) for v in cmd["kinematic_modes"]):
-        raise ValueError("IK output must be PJS joint angles, never MS motor angles")
-    if any(cmd[name][i] != 0 for name in ("kp", "kd") for i in FIXED):
-        raise ValueError("masterarm profile requires zero gains on non-arm axes")
-    if any(v != 0 for v in cmd["dq"]):
-        raise ValueError("arm position profile requires zero dq")
-    return cmd
+from dds_zmq_bridge import decimate
+from igris_core import ARM_INDICES, UPPER_BODY_INDICES, SdkBackend
+from igris_core.streaming import (WALK_MODE, WalkLowCommandGate as CommandGate,
+                                  validate_upper_body_command as validate_arm_command)
 
 
-def to_lowcmd(cmd, sdk):
-    validate_arm_command(cmd)
-    msg = sdk.LowCmd()
-    msg.kinematic_modes([sdk.KinematicMode.PJS] * 5)
-    for i, motor in enumerate(msg.motors()):
-        motor.id(i)
-        motor.q(float(cmd["q"][i]) if i in ARM else 0.)
-        motor.dq(0.)
-        motor.tau(0.)
-        motor.kp(float(cmd["kp"][i]))
-        motor.kd(float(cmd["kd"][i]))
-    return msg
+def to_lowcmd(cmd, sdk, *, command_waist=False, encoder=None):
+    validate_arm_command(cmd, command_waist=command_waist)
+    axes = UPPER_BODY_INDICES if command_waist else ARM_INDICES
+    command = dict(q=[float(cmd['q'][i]) if i in axes else 0. for i in range(31)],
+                   dq=[0.] * 31, tau=[0.] * 31,
+                   kp=[float(v) for v in cmd['kp']], kd=[float(v) for v in cmd['kd']],
+                   kinematic_modes=[1] * 5)
+    # Encoder construction is I/O-free. The persistent instance in main gives
+    # each native message a core-owned sequence and publisher frame identity.
+    return (encoder or SdkBackend(sdk=sdk)).make_lowcmd(command, active_indices=axes)
 
 
 def from_lowstate(msg, namespace, now, mode):
@@ -54,47 +40,16 @@ def from_lowstate(msg, namespace, now, mode):
                 imu_acc=list(imu.accelerometer()))
 
 
-class CommandGate:
-    """Keep last arm hold only while robot state remains fresh and in WALK_LOW.
-
-    Mode/state loss discards the hold. First/reconnected commands must match measured
-    arms within 0.1 rad; continuous commands additionally use the shared step gate.
-    """
-    def __init__(self):
-        self.state = self.latest = None
-        self.state_at = self.command_at = float("-inf")
-
-    def observe(self, state, *, now):
-        # Check the *previous* state age before refreshing it: a returning state stream
-        # must not revive an old command if the main loop stalled through the whole gap.
-        self.command(now=now)
-        self.state, self.state_at = state, now
-        if state["mode"] != WALK_MODE:
-            self.latest = None
-
-    def command(self, *, now):
-        if self.state is None or self.state["mode"] != WALK_MODE or now - self.state_at > .3:
-            self.latest = None
-        return self.latest
-
-    def accept(self, cmd, *, now):
-        previous = self.command(now=now)
-        if self.state is None or self.state["mode"] != WALK_MODE or now - self.state_at > .3:
-            raise ValueError("fresh WALK_LOW state required")
-        continuous = previous is not None and now - self.command_at <= .3
-        validate_arm_command(cmd, previous if continuous else None)
-        if not continuous and max(abs(cmd["q"][i] - self.state["q"][i]) for i in ARM) > .1:
-            raise ValueError("first command must be near measured arms; re-arm")
-        self.latest, self.command_at = cmd, now
-
-
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--namespace", required=True)
     parser.add_argument("--domain-id", type=int, default=0)
+    parser.add_argument("--command-waist", action="store_true", help="own PJS waist + arms; required by current VR/action chunks")
     parser.add_argument("--bind-host", default="127.0.0.1")
     parser.add_argument("--state-port", type=int, default=5560)
     parser.add_argument("--cmd-port", type=int, default=5561)
+    parser.add_argument("--command-hz", type=int, choices=(50,100), default=50,
+                        help="100 relays Motion samples on arrival; 50 retains legacy timer publishing")
     args = parser.parse_args(argv)
     if args.domain_id < 0 or any(not 0 < port < 65536 for port in (args.state_port, args.cmd_port)):
         parser.error("invalid domain or port")
@@ -125,7 +80,8 @@ def main(argv=None):
     mode_sub = sdk.RobotStateSubscriber("rt/robotstate")
     context = zmq.Context()
     state_pub, command_sub = context.socket(zmq.PUB), context.socket(zmq.SUB)
-    gate = CommandGate()
+    gate = CommandGate(command_waist=args.command_waist)
+    encoder = SdkBackend(sdk=sdk)
     last_pub = last_cmd = None
     errors, status_at = 0, time.monotonic()
     try:
@@ -138,7 +94,9 @@ def main(argv=None):
         state_pub.bind(f"tcp://{args.bind_host}:{args.state_port}")
         command_sub.bind(f"tcp://{args.bind_host}:{args.cmd_port}")
         print(f"native SDK {sdk.__version__}, namespace={args.namespace}, domain={args.domain_id};"
-              " PJS arms only, state=100Hz command=50Hz; waiting for WALK_LOW", flush=True)
+              " igris_core WALK_LOW command gate/encoder;"
+              f" PJS {'waist + arms' if args.command_waist else 'arms only'},"
+              f" state=100Hz command={args.command_hz}Hz; waiting for WALK_LOW", flush=True)
         while True:
             now = time.monotonic()
             with lock:
@@ -147,6 +105,8 @@ def main(argv=None):
             if state is not None:
                 # A live LowState does not prove the separately published RobotState is live.
                 state["mode"] = mode if now - mode_at <= .3 else None
+                state['command_hz'] = args.command_hz
+                state['command_timing'] = 'arrival' if args.command_hz == 100 else 'timer'
                 gate.observe(state, now=state_at)
                 if now - state_at > .3 or now - mode_at > .3:
                     gate.latest = None
@@ -154,20 +114,27 @@ def main(argv=None):
                 if mark is not None and now - state_at <= .3:
                     last_pub = mark
                     state_pub.send_json(state)
+            accepted = False
             try:
                 cmd = command_sub.recv_json(zmq.NOBLOCK)
-                gate.accept(cmd, now=now)
+                gate.accept(cmd, now=now, wall_now=time.time())
+                accepted = True
             except zmq.Again:
                 pass
             except (ValueError, TypeError, KeyError, OverflowError) as exc:
                 errors += 1
                 if errors <= 3:
                     print(f"command rejected: {exc}", flush=True)
-            mark = decimate(last_cmd, now, 50.)
+            mark = decimate(last_cmd, now, float(args.command_hz))
             cmd = gate.command(now=now)
-            if mark is not None and cmd is not None:
-                last_cmd = mark
-                publisher.write(to_lowcmd(cmd, sdk))
+            # Motion already interpolates at 100 Hz. Relay each new sample once;
+            # a second 100 Hz timer would repeat/drop samples due to phase drift.
+            # Resume periodic hold after 30 ms without a new stream sample.
+            due = (mark is not None if args.command_hz == 50 else
+                   accepted or (now-gate.command_at >= .03 and mark is not None))
+            if due and cmd is not None:
+                last_cmd = now
+                publisher.write(to_lowcmd(cmd, sdk, command_waist=args.command_waist, encoder=encoder))
             if now >= status_at:
                 print(f"mode={None if state is None else state['mode']}"
                       f" publishing={cmd is not None} rejected={errors}", flush=True)

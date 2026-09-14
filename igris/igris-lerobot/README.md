@@ -131,14 +131,15 @@ uv run --no-sync lerobot-record \
 
 이 모드는 `igris_c_umi`와 `vive`를 함께 지정한다. robot은 이미지/tactile을,
 teleop은 현재 Vive pose를 제공한다. `LeftUMI`/`RightUMI`는 각각
-`left_ee`/`right_ee`로 매핑하며 기존 `role=left_ee/right_ee`도 지원한다. 이 두 role을 각각
-`observation.left_ee/right_ee` float32 `(7,)`에
-매핑한다. 각 벡터 순서는 `[x,y,z,qx,qy,qz,qw]`, 위치 단위는 m이며, 좌표는
+`left_ee`/`right_ee`로 매핑하며 기존 `role=left_ee/right_ee`도 지원한다.
+각 pose 순서는 `[x,y,z,qx,qy,qz,qw]`, 위치 단위는 m이며, 기존 Vive 좌표는
 송신측 OpenVR `standing` 프레임 그대로다. 로봇 좌표 변환이나 tracker→tool
 오프셋 적용은 수행하지 않는다. 기록 시 미래 pose를 기다리지 않는다.
 
-`action`은 observation과 동일한 샘플의 `[left_ee pose, right_ee pose]` float32 `(14,)`다.
-**관절 `observation.state`는 없으며 `rt/lowstate`, `rt/lowcmd` 모두 구독하지 않는다.**
+`observation.state`와 `action`은 같은 샘플의 `[left_ee pose, right_ee pose]`
+float32 `(14,)`이며, HMD yaw를 켜면 마지막에 `head.yaw`를 붙인 `(15,)`다.
+`meta/info.json`의 두 feature에 동일한 `names`를 저장한다.
+**이 state는 VR pose이며 `rt/lowstate`, `rt/lowcmd` 모두 구독하지 않는다.**
 UMI의 기본 DDS 채널은 모두 꺼져 있다. 카메라는 `--robot.cameras=...`, 로컬 USB
 tactile은 `--robot.tactile=...`로 지정한다. 원격 DDS 센서를 의도적으로 사용할
 때만 `cam_channels`/`tactile_channels`를 지정한다.
@@ -156,6 +157,49 @@ role 누락은 해당 손의 마지막 정상 pose를 복사해 observation과 a
 잘못된 수치/quaternion은 여전히 오류로 중단한다.
 Vive pose로 실제 로봇을 구동하는 IK/제어 발행은 포함하지 않는다.
 
+#### HMD yaw 함께 저장
+
+`--robot.record_hmd_yaw=true`를 추가하면 `observation.state`와 `action` 양쪽에
+`head.yaw`를 저장한다. 입력은 Quest ZMQ JSON의 `schema="igris_ee_pose_v1"`,
+`ee_frame="robot_base"`, `head.quat=[qx,qy,qz,qw]`이다. Quaternion을 정규화하고
+`atan2(2*(qw*qz+qx*qy), 1-2*(qy*qy+qz*qz))`로 계산한 **robot_base Z축 yaw,
+라디안 [-π, π]**을 기록한다. 시작 방향을 빼거나 unwrap/IK 매핑을 적용하지 않는다.
+`robot_base`는 입력 좌표계 이름이며 별도의 base 위치·자세 측정값은 아니다.
+
+로컬 `record_umi_local.yaml`에는 이 옵션을 켰으며 기존
+`teleop.endpoint=tcp://223.195.39.197:5555`를 사용한다. Publisher가 위 Quest
+형식을 보내야 한다. 별도 설정에서 실행할 때는 다음 옵션을 추가한다:
+
+```bash
+--robot.record_hmd_yaw=true
+```
+
+같은 메시지의 `left/right` pose도 송신측 `robot_base` 좌표 그대로 기록한다.
+저장 구조는 다음과 같으며, 양쪽 `names`와 값의 순서가 일치한다:
+
+| 인덱스 | state/action 공통 이름 | 단위 |
+|---|---|---|
+| 0–2 | `left_ee.x`, `left_ee.y`, `left_ee.z` | m |
+| 3–6 | `left_ee.qx`, `left_ee.qy`, `left_ee.qz`, `left_ee.qw` | quaternion xyzw |
+| 7–9 | `right_ee.x`, `right_ee.y`, `right_ee.z` | m |
+| 10–13 | `right_ee.qx`, `right_ee.qy`, `right_ee.qz`, `right_ee.qw` | quaternion xyzw |
+| 14 | `head.yaw` | rad |
+
+[참고 데이터셋의 metadata](https://huggingface.co/datasets/kimyg119/umi_cam_aligned_ee_pose_head/blob/main/meta/info.json)와
+같은 `observation.state` / `action` + `names` 구조다. 참고 데이터셋은 gripper와
+전체 head pose를 포함해 23차원이지만, 여기서는 입력에 있는 양손 pose와 요청한 yaw만 기록한다.
+기존의 `observation.left_ee/right_ee/hmd_yaw` 개별 배열은 state 벡터로 통합했다.
+카메라·tactile·센서 타이밍은 기존 observation feature를 유지한다.
+HF 기본 데이터 표는 벡터를 숫자 배열로 표시하며, 차원 이름은 `meta/info.json`에
+보존된다. [LeRobot viewer](https://huggingface.co/spaces/lerobot/visualize_dataset)에서 이름으로 확인한다.
+
+Yaw는 해당 기록 tick에서 읽은 HMD 샘플을 사용하며 중복 수신하지 않는다.
+ZMQ와 카메라 사이의 하드웨어 시간 동기화는 수행하지 않는다.
+첫 정상 HMD pose가 없으면 기록하지 않으며, 이후 head 누락/통신 끊김은 마지막
+정상 yaw를 유지하고 경고한다. 수치가 잘못된 quaternion은 오류로 중단한다.
+옵션 기본값은 false이며, HMD가 없는 기존 Vive 모드는 그대로 사용할 수 있다.
+구조가 변경되었으므로 이전 분리형 observation 데이터셋에 resume하지 말고 새 데이터셋에 기록한다.
+
 학습 loader에는 `--dataset.action_offset_frames=1`을 지정할 수 있다. 기본값 0은
 기존 정책의 action chunk 시점을 유지하며, 1은 각 action 시점을 `1 / dataset.fps`초
 앞으로 이동한다. 예를 들어 ACT `chunk_size=3`, 30 FPS에서 observation(t)에 대응하는
@@ -165,9 +209,8 @@ Vive pose로 실제 로봇을 구동하는 IK/제어 발행은 포함하지 않�
 마지막 값을 반복하고 `action_is_pad`로 표시한다. 학습 시 이 mask를 처리해야 한다.
 
 이 변경은 수집 및 시간축 샘플링 인터페이스다. 현재 EE 기준 상대 SE(3) 변환,
-rotation-6D 변환, 선택한 정책용 EE observation 결합은 자동으로 수행하지 않는다.
-특히 `observation.state`만 읽는 정책에는 EE feature를 전달하는 학습 전처리가
-별도로 필요하다. 원본 UMI 설정의 상대 pose 표현과 proprioception 옵션은
+rotation-6D 변환은 자동으로 수행하지 않는다. 정책은 이름이 붙은 `observation.state`를
+입력받고 같은 순서의 `action`을 출력한다. 원본 UMI 설정의 상대 pose 표현과 proprioception 옵션은
 [공식 task 설정](https://github.com/real-stanford/universal_manipulation_interface/blob/main/diffusion_policy/config/task/umi.yaml)을 참고한다.
 
 이전 `--robot.vive_endpoint` 옵션은 제거했다. 위의 `--teleop.endpoint`를 사용한다.

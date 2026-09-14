@@ -15,8 +15,8 @@ from igris_pyroki.constants import ARM_SDK_INDICES
 from igris_pyroki.geometry import HandPoses, Pose
 from igris_pyroki.palm_facing import PalmFacingSolution, palm_center_poses
 from igris_pyroki.result import IKResult
-from igris_pyroki.solver import BimanualIK
-from igris_pyroki.wrist_orientation import WristOrientationIK
+from igris_pyroki.solver_interfaces import BimanualSolver as BimanualIK
+from igris_pyroki.solver_interfaces import WristOrientationSolver as WristOrientationIK
 
 
 DEFAULT_MINIMUM_PALM_GAP_M = 0.10
@@ -288,6 +288,20 @@ def solve_collision_aware_palm_approach(
             min_collision_distance_m=direct_path.min_collision_distance_m,
             total_arm_motion_rad=direct_motion,
             last_safe_configuration=direct.configuration,
+        ))
+
+    # Optional backends can implement direct pose IK without an elbow objective.
+    # Keep the blocked result explicit; never turn a failed direct path into a
+    # successful route or accidentally enter another optimizer implementation.
+    if not all(callable(getattr(ik, name, None)) for name in (
+        "elbow_outward_coordinates", "solve_with_elbow_outward_targets"
+    )):
+        blocked = replace(direct, ik_result=replace(direct.ik_result, success=False,
+            reasons=(*direct.ik_result.reasons, "elbow_detour_unavailable")))
+        return finish(PalmApproachRoute(
+            approach_solution=blocked, mode="blocked", waypoint_configuration=None,
+            elbow_outward_offset_m=0.0, min_collision_distance_m=direct_path.min_collision_distance_m,
+            total_arm_motion_rad=direct_motion, last_safe_configuration=direct_path.last_safe_configuration,
         ))
 
     detour_started = time.perf_counter()

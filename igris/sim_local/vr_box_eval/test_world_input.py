@@ -58,3 +58,34 @@ def test_hmd_and_box_share_world_heading_after_a_rotated_free_base_clutch():
         mapping.map(p,19,data,model)
         h=R.from_quat(p['head']['quat']).as_euler('xyz')[2]
         assert abs(yaw+h-h0+np.pi/4)<1e-9
+
+
+def test_recorded_target_axes_recover_clutch_spin_and_moving_base():
+    from evaluate import smooth
+    from render_results import recorded_world_rotations
+    names=['pelvis',*HAND_TOOL_FRAMES,'torso']
+    model=SimpleNamespace(body=lambda name:SimpleNamespace(id=names.index(name)))
+    base=np.array([0,0,.87]);base_rot=R.from_euler('xyz',[.02,-.03,.1])
+    data=SimpleNamespace(xpos=np.tile(base,(4,1)),
+                         xquat=np.tile(R.from_euler('xyz',[.05,.07,.2]).as_quat()[[3,0,1,2]],(4,1)))
+    grasp=[R.from_euler('xyz',[.1,.2,.3]),R.from_euler('xyz',[-.2,.3,-.1])]
+    vectors=np.array([[.1,.02,-.04],[-.1,.01,.04]])
+    meta=dict(world_registered=True,contact_driven=True,motion='box',
+              base_quat_xyzw=base_rot.as_quat().tolist(),palm_seat=dict(rotvecs=vectors.tolist()),
+              grasp_quats_xyzw=[q.as_quat().tolist() for q in grasp])
+    mapping=WorldInput((base,base_rot));frames=[];expected=[]
+    for t in [0.,2.,8.,15.,19.,23.,30.]:
+        yaw=.5*smooth(t,5,20);seat=[.4*smooth(t,19,23),.3*smooth(t,19,23)]
+        data.xquat[0]=R.from_euler('xyz',[.02,.03,t*.01]).as_quat()[[3,0,1,2]]
+        packet=dict(head=dict(pos=[0,0,.6],quat=[0,0,0,1]),arms={});world=[]
+        for i,s in enumerate(('left','right')):
+            goal=R.from_euler('z',yaw)*base_rot*R.from_rotvec(vectors[i]*seat[i])*grasp[i]
+            packet[s]=dict(pos=[.4,.2*(-1)**i,.1],quat=(base_rot.inv()*goal).as_quat().tolist())
+            packet['arms'][s]={k:packet[s]['pos'] for k in ('shoulder','elbow','wrist')}
+            world.append(goal)
+        info=mapping.map(packet,t,data,model)
+        if mapping.zero is not None:
+            world=[q*R.from_rotvec((1-smooth(t,11,19))*mapping.zero[s][-1].as_rotvec()) for q,s in zip(world,('left','right'))]
+        expected.append([q.as_matrix() for q in world])
+        frames.append(dict(payload=packet,task_value=[t,0,0,yaw,*seat],yaw=yaw,**info))
+    np.testing.assert_allclose(recorded_world_rotations(meta,frames),expected,atol=1e-12)

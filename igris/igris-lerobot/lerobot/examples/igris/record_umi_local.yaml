@@ -5,6 +5,7 @@
 # Camera roles are provisional: video0 at hub 7.3=left, video2 at hub 7.4=right.
 robot:
   type: igris_c_umi
+  record_hmd_yaw: true
   record_timing: true
   tactile:
     tactile_left:

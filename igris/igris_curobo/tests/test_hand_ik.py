@@ -30,6 +30,21 @@ class HandIKConfigTest(unittest.TestCase):
 
 
 class BimanualIKTest(unittest.TestCase):
+    def test_priming_uses_capture_and_rejects_coupled_wrist_violation(self):
+        q = self.q0.q_sdk.copy()
+        q[[15, 22]] = -.5
+        q[[16, 23]] = [.4, -.4]
+        q[[18, 25]] = -1.7
+        self.ik.prime(q)
+        hands = self.ik.forward(q)
+        result = self.ik.solve(q, hands.left, hands.right)
+        self.assertFalse(result.diagnostics.used_global)
+        np.testing.assert_allclose(result.q_sdk, q, atol=0.01)
+        q[20:22] = [.8, -.4]
+        self.assertIn('joint_limits', self.ik.constraint_reasons(q))
+        with self.assertRaises(ValueError):
+            self.ik.prime(q)
+
     @classmethod
     def setUpClass(cls):
         from igris_ik.hand_ik import BimanualIK
@@ -187,12 +202,13 @@ class WristIKTest(unittest.TestCase):
         self.axis.reset()
 
     def _seed(self):
-        # Elbows bent 60 deg, hands in front of the thighs. The wrists cannot undo a body
-        # self-collision, so the seed itself has to be collision-free: shifting the shoulders
-        # by a common +0.20 would not be, since a positive roll turns the right arm inward
-        # (43 mm into the torso against the packaged collision spheres).
+        # The current RCV-hand geometry collides with the body at the old
+        # elbows-only fixture. Move both shoulders outward before wrist-only IK.
         q = self.q0.q_sdk.copy()
-        q[[18, 25]] = -math.pi / 3
+        q[[15, 22]] = -.5
+        q[[16, 23]] = [.6, -.6]
+        q[[18, 25]] = -1.0
+        self.assertEqual(self.orient.constraint_reasons(q), ())
         return q
 
     def test_only_wrists_move_and_shoulders_pass_through_bit_exact(self):

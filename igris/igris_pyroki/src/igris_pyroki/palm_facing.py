@@ -18,7 +18,10 @@ from igris_pyroki.hand_ground_alignment import (
 )
 from igris_pyroki.palm_alignment import _quaternion_from_matrix
 from igris_pyroki.result import IKResult
-from igris_pyroki.wrist_orientation import WristAxisAlignmentIK, WristOrientationIK
+from igris_pyroki.solver_interfaces import (
+    WristAxisAlignmentSolver as WristAxisAlignmentIK,
+    WristOrientationSolver as WristOrientationIK,
+)
 
 
 PALM_CENTER_OFFSET_M = 0.125

@@ -16,18 +16,23 @@ from igris_ik.configuration import RobotConfiguration
 from igris_ik.geometry import Pose, UpperBodyTargets
 from igris_ik.realtime.arm_retarget import ArmRetargeter
 from igris_ik.realtime.cartesian import track_step
-from igris_ik.constants import FIXED_SDK_INDICES, UPPER_BODY_FIXED_SDK_INDICES
-from igris_ik.ik import UpperBodyIK
+from igris_ik.constants import UPPER_BODY_FIXED_SDK_INDICES
 from igris_ik.ik_config import IKConfig
 from igris_ik.realtime.retarget import (
     DeltaCalibration, ReferenceJumpChecker, clamp_bimanual_reach,
-    SHOULDER_LEFT, SHOULDER_RIGHT, REACH_M, hmd_waist_yaw,
+    REACH_M, hmd_waist_yaw,
 )
-from igris_ik.realtime.robot_control import ControlConfig, VENDOR_SOFT_ARM_GAINS, ARM_GAIN_INIT
+from igris_ik.realtime.robot_control import ControlConfig, VENDOR_SOFT_ARM_GAINS, VENDOR_REAL_WAIST_GAINS, ARM_GAIN_INIT
 from igris_ik.realtime.zmq_source import ZmqPoseSubscriber
 from igris_ik.realtime.gravity import _matrix
 
 WALK_MODE = "ROBOT_STATE_WALK_LOW"
+
+
+def operator_arm_points(points, head):
+    from igris_ik.realtime.retarget import _yaw_rad, _yaw_wxyz
+    return (np.asarray(points)-head.position) @ _matrix(_yaw_wxyz(-_yaw_rad(head.wxyz))).T
+
 
 
 class Clutch:
@@ -56,20 +61,25 @@ def run_vr_teleop(address: str, port: int, *, state_endpoint: str, cmd_endpoint:
                   arm_tracking="off", elbow_weight=.5,
                   simulation=False, mujoco_view=False, hold_waist=False,
                   duration_s: float | None = None, log_dir="~/igris_monitor_logs", target_feedback=None, stop_event=None, wrist_kp=None,
-                  ready_event=None, separate_waist=False, feedback_endpoint=None, feedback_guide=None):
+                  ready_event=None, separate_waist=False, feedback_endpoint=None, feedback_guide=None,
+                  sim_arm_gains=None, elbow_out_weight=.05, elbow_out_offset_m=.06):
     from igris_ik.gui.robot_monitor import RobotMonitor
 
-    if separate_waist and (hold_waist or arm_tracking != "off"):
-        raise ValueError("separate_waist comparison requires tracking off and moving waist")
     if feedback_guide is not None and (not simulation or feedback_endpoint is None):
         raise ValueError("native simulator guide requires --sim and a feedback endpoint")
-    solver_class = UpperBodyIK
-    if separate_waist:
-        from igris_ik.realtime.separated_waist import SeparatedWaistIK
-        solver_class = SeparatedWaistIK
+    from igris_ik.realtime.torso_arms import TorsoArmIK
+    # --separate-waist remains an accepted legacy flag; separation is now unconditional.
+    solver_class = TorsoArmIK
 
     if wrist_kp is not None and (not simulation or wrist_kp not in (30.,60.)):
         raise ValueError("wrist_kp comparison requires simulation and Kp 30 or 60")
+    if sim_arm_gains is not None:
+        if not simulation or wrist_kp is not None:
+            raise ValueError("sim_arm_gains requires simulation and no wrist_kp override")
+        sim_arm_gains = ControlConfig(arm_gains=sim_arm_gains).arm_gains
+        for kp, kd in sim_arm_gains.values():
+            if kp > 400. or kd > 5.:
+                raise ValueError("sim_arm_gains exceeds the simulation bridge gain bounds")
     if target_feedback is not None and (not simulation or not callable(target_feedback)):
         raise ValueError("target_feedback requires a simulation callback")
     if delta_scale != 1.0:
@@ -88,13 +98,17 @@ def run_vr_teleop(address: str, port: int, *, state_endpoint: str, cmd_endpoint:
                                        for name, (kp, kd) in VENDOR_SOFT_ARM_GAINS.items()}
     if wrist_kp is not None:
         arm_gains = {**ARM_GAIN_INIT, "wrist": (float(wrist_kp), 3.)}
+    if sim_arm_gains is not None:
+        arm_gains = sim_arm_gains
     control = ControlConfig(
         slew_rad_s=slew_rad_s, accel_rad_s2=2., arm_gains=arm_gains,
+        waist_gains=None if simulation else VENDOR_REAL_WAIST_GAINS,
         hold_untracked=False, command_waist=True, required_robot_mode=WALK_MODE,
         reference_timeout_s=.3, ik_orientation_gate_rad=math.radians(orientation_gate_deg),
         ik_residual_gate_frames=1, ik_relative_gate_m=.02 if preserve_relative else None,
     )
-    ik = solver_class(IKConfig(waist_mode="fixed" if hold_waist or separate_waist else "ik", neck_mode="fixed", third_keypoint="torso",
+    print('VR startup [1/3]: building cuRobo model and IK solvers (may take about a minute)...', flush=True)
+    ik = solver_class(IKConfig(waist_mode="fixed", neck_mode="fixed", third_keypoint="torso",
                              # Controller-only replay: free the arms from the home bias;
                              # preserve waist posture and penalize step-bound violations.
                              null_space_weight={"waist_yaw": .1, "waist_pitch": .2, "waist_roll": .2,
@@ -107,23 +121,29 @@ def run_vr_teleop(address: str, port: int, *, state_endpoint: str, cmd_endpoint:
                              torso_axes_weight=(0, 0, 0, 2.5, 2.5, .625) if arm_tracking == "off" else (0, 0, 0, 5, 5, 5),
                              torso_yaw_only=arm_tracking == "off",
                              elbow_position_weight=elbow_weight if arm_tracking != "off" else 0.,
-                             elbow_out_weight=.05 if arm_tracking == "off" else 0.,
+                             elbow_out_weight=elbow_out_weight if arm_tracking == "off" else 0.,
+                             elbow_out_offset_m=elbow_out_offset_m,
                              # Jointly prioritize URDF tool position and orientation;
                              # local solves retain the original motion/pose constraints.
                              hand_axes_weight=(1.,) * 3 + (orientation_weight,) * 3,
                              recovery_after_frames=0))
+    print('VR startup [2/3]: warming up CUDA IK...', flush=True)
     ik.warmup(ik.default_configuration())
+    print('VR startup [3/3]: opening monitor and connecting to the robot bridge...', flush=True)
     wrist_offsets = np.array([-t[:3, :3].T @ t[:3, 3] for t in hand_tool_transforms()])
     monitor = RobotMonitor(ik, state_endpoint, cmd_endpoint, port=viser_port, control=control,
                            log_dir=log_dir, gravity_align=False, branch_guard_rad=.1,
                            allow_manual_follow=False)
     subscriber = None
     clutch, checker, head_checker = Clutch(), ReferenceJumpChecker(), ReferenceJumpChecker()
-    fixed_indices = FIXED_SDK_INDICES if hold_waist else UPPER_BODY_FIXED_SDK_INDICES
-    # Operator calibration stays frozen; the robot's floating base remains free.
-    # Hands remain in the calibrated stream frame. HMD yaw supplies the third IK goal;
-    # do not subtract that turn from hands, or rotate the hand goals a second time.
-    calibration = DeltaCalibration(delta_scale=delta_scale, separation_scale=1. if preserve_relative else None, body_relative=False)
+    fixed_indices = UPPER_BODY_FIXED_SDK_INDICES
+    # Raw stream hands co-rotate with the operator. Remove that body transform
+    # once, before torso-frame arm IK; send the same HMD yaw separately to the waist.
+    calibration = DeltaCalibration(delta_scale=delta_scale,
+        separation_scale=1. if preserve_relative else None, body_relative=True, direct_hmd_yaw=True)
+    ik.full_geometry.update(ik.default_configuration().q_sdk)
+    shoulders = [ik.full_geometry.urdf.get_transform(f"{side}_shoulder_frame", "torso")[:3, 3].copy()
+                 for side in ("l", "r")]
     frames = starts = trips = clamped = 0
     started = time.monotonic()
     last_capture = None
@@ -147,7 +167,7 @@ def run_vr_teleop(address: str, port: int, *, state_endpoint: str, cmd_endpoint:
             from igris_ik.gui.vr_feedback import VrFeedback
             vr_feedback = VrFeedback(feedback_endpoint, buffer_m=ik.config.self_collision_buffer_m,
                                      joint_limits=ik.model.full_joint_limits(),
-                                     guide_path=feedback_guide, log_path=monitor.log_dir / 'vr_feedback.jsonl')
+                                     guide_path=feedback_guide, log_path=monitor.log_dir / 'vr_feedback.jsonl', target_frame='torso')
         monitor.start(wait_for_state_s=3.)
         state = monitor.subscriber.last_state
         if state is None or state.mode != WALK_MODE:
@@ -162,7 +182,7 @@ def run_vr_teleop(address: str, port: int, *, state_endpoint: str, cmd_endpoint:
         subscriber = ZmqPoseSubscriber(f"tcp://{address}:{port}", head_default=defaults.head,
                                        torso_default=defaults.torso, recv_timeout_ms=100)
         print(f"VR: {monitor.url}; tools={HAND_TOOL_FRAMES}; arm_tracking={arm_tracking}, preserve_relative={preserve_relative};"
-              f" waist_tracking={'hold' if hold_waist else 'hmd_yaw_ik'}; fixed hands."
+              f" frame=torso; waist_tracking={'hold_yaw' if hold_waist else 'hmd_yaw_direct'}; roll/pitch=0; fixed hands."
               " Release both grips, then hold both to follow. B/Y or release = hold.", flush=True)
         last_frame_at = time.monotonic()
         if ready_event is not None:
@@ -176,7 +196,8 @@ def run_vr_teleop(address: str, port: int, *, state_endpoint: str, cmd_endpoint:
             if vr_feedback is not None:
                 vr_feedback.submit(monitor, requested_target, cartesian_target, progress)
             if view is not None and view.is_running() and state is not None:
-                view.sync(state.q, last_targets, state.imu_quat)
+                physical = state.q if state.joint_offsets is None else state.q + state.joint_offsets
+                view.sync(physical, last_targets, state.imu_quat, target_frame="torso")
             if sample is None:
                 if now - last_frame_at > .3:
                     monitor.set_reference_active(False)
@@ -274,11 +295,11 @@ def run_vr_teleop(address: str, port: int, *, state_endpoint: str, cmd_endpoint:
                 held_q = monitor.controller.q_cmd.copy()
                 held_q[fixed_indices] = reference.q_sdk[fixed_indices]
                 held = RobotConfiguration.from_sdk(held_q)
-                if separate_waist:
-                    ik.set_waist_reference(held_q)
                 held_targets = ik.forward(held)
                 origin = monitor.begin_cartesian(held)
                 if not origin.success:
+                    print(f"VR clutch refused: {origin.reasons}; collision_free={origin.collision_free}"
+                          f" feasible={origin.feasible}; held robot pose must be valid before following", flush=True)
                     monitor.stop("held_pose_invalid")
                     clutch.trip()
                     trips += 1
@@ -287,8 +308,9 @@ def run_vr_teleop(address: str, port: int, *, state_endpoint: str, cmd_endpoint:
                 cartesian_target = UpperBodyTargets(held_targets.left, held_targets.right, torso=held_targets.torso)
                 if arm_tracking != "off":
                     robot_arm = ik.arm_landmarks(held)
-                    arm_mapper = ArmRetargeter(body.points, robot_arm, yaw=calibration.frame_yaw_rad)
-                    filtered_arm = previous_arm = arm_mapper.map(body.points)
+                    body_points = operator_arm_points(body.points, message.hmd)
+                    arm_mapper = ArmRetargeter(body_points, robot_arm, yaw=0.)
+                    filtered_arm = previous_arm = arm_mapper.map(body_points)
                 checker.reset()
                 head_checker.reset()
                 starts += 1
@@ -304,17 +326,15 @@ def run_vr_teleop(address: str, port: int, *, state_endpoint: str, cmd_endpoint:
             targets = calibration.map(sample.targets, dt)
             anchor_q = reference.q_sdk.copy()
             if not hold_waist:
-                anchor_q[:3] = held_q[:3]
+                anchor_q[:3] = [held_q[0], 0., 0.]
                 anchor_q[0] = hmd_waist_yaw(message.hmd, calibration.head_yaw_rad, held_q[0],
                                           np.deg2rad(ik.config.waist_limits_deg["waist_yaw"]))
-                torso_goal = ik.forward(anchor_q).torso
-                targets = UpperBodyTargets(targets.left, targets.right, torso=torso_goal)
+            else:
+                anchor_q[:3] = [held_q[0], 0., 0.]
+            monitor.set_waist_yaw_target(float(anchor_q[0]))
             elbow_targets = None
             if arm_tracking != "off":
-                moving_anchors = {} if hold_waist else dict(
-                    shoulders=ik.arm_landmarks(anchor_q)[:, 0],
-                    offset_rotation=_matrix(targets.torso.wxyz) @ _matrix(held_targets.torso.wxyz).T)
-                mapped_arm = arm_mapper.map(body.points, **moving_anchors)
+                mapped_arm = arm_mapper.map(operator_arm_points(body.points, message.hmd))
                 if np.max(np.linalg.norm(mapped_arm - previous_arm, axis=-1)) > .1:
                     monitor.set_reference_active(False)
                     monitor.stop("arm_reference_jump")
@@ -335,16 +355,6 @@ def run_vr_teleop(address: str, port: int, *, state_endpoint: str, cmd_endpoint:
                     targets = UpperBodyTargets(Pose(positions[0], targets.left.wxyz),
                                                Pose(positions[1], targets.right.wxyz), torso=targets.torso)
             try:
-                # Reach follows the intended HMD torso, or the measured held torso.
-                # Carry the packaged shoulder spheres with that torso transform.
-                reach_q = anchor_q.copy()
-                if arm_tracking == "off" and not hold_waist:
-                    reach_q[1:3] = reference.q_sdk[1:3]
-                torso = ik.forward(reach_q).torso
-                default_torso = defaults.torso
-                rotation = _matrix(torso.wxyz) @ _matrix(default_torso.wxyz).T
-                shoulders = [torso.position + rotation @ (p - default_torso.position)
-                             for p in (SHOULDER_LEFT, SHOULDER_RIGHT)]
                 left, right, hit = clamp_bimanual_reach(targets.left, targets.right, *shoulders, REACH_M,
                                                           preserve_relative=preserve_relative,
                                                           wrist_offsets=wrist_offsets)
@@ -400,6 +410,8 @@ def run_vr_teleop(address: str, port: int, *, state_endpoint: str, cmd_endpoint:
                     cartesian_target = UpperBodyTargets(held_fk.left, held_fk.right, torso=held_fk.torso)
                     continue
                 monitor.set_reference_active(False)
+                print(f"VR hold invalid: {held_check.reasons}; collision_free={held_check.collision_free}"
+                      f" feasible={held_check.feasible}", flush=True)
                 monitor.stop("held_pose_invalid")
                 clutch.trip()
                 trips += 1
@@ -420,7 +432,7 @@ def run_vr_teleop(address: str, port: int, *, state_endpoint: str, cmd_endpoint:
                 vr_feedback.close()
         finally:
             monitor.close()
-    return dict(separate_waist=separate_waist, active_ik_joints=list(ik.model.active_joint_names),
+    return dict(separate_waist=True, target_frame="torso", active_ik_joints=list(ik.model.active_joint_names),
                 joint_offset_updates=offset_updates, max_observed_joint_offset_rad=max_offset_rad,
                 tools=list(HAND_TOOL_FRAMES), vr_frames=frames, starts=starts, trips=trips, reach_clamped=clamped,
                 coupled_limit_steps=monitor.controller.coupled_limit_steps,
@@ -439,6 +451,6 @@ def run_vr_teleop(address: str, port: int, *, state_endpoint: str, cmd_endpoint:
                              hand_orientation_axes_weight=orientation_weight),
                 branch_guard_rejections=monitor.branch_guard_rejections,
                 branch_guard_rad=monitor.branch_guard_rad, command_acceleration_rad_s2=control.accel_rad_s2,
-                waist_tracking="hold" if hold_waist else "hmd_yaw_prescribed" if separate_waist else "hmd_yaw_ik",
+                waist_tracking="hold_yaw" if hold_waist else "hmd_yaw_direct", waist_roll_pitch_rad=[0., 0.],
                 cartesian_speed_m_s=.15, cartesian_angular_speed_rad_s=.6,
                 cartesian_accepted_steps=accepted_steps, cartesian_rejected_steps=rejected_steps)

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 import math
 from typing import Protocol
@@ -10,7 +10,7 @@ from typing import Protocol
 import numpy as np
 
 from igris_ik.configuration import RobotConfiguration
-from igris_ik.constants import ARM_SDK_INDICES, FIXED_SDK_INDICES
+from igris_ik.constants import ARM_SDK_INDICES, FIXED_SDK_INDICES, URDF_JOINT_NAMES
 from igris_ik.geometry import HandPoses, Pose
 from igris_ik.result import IKResult
 from igris_ik.robot.trajectory import (
@@ -18,6 +18,10 @@ from igris_ik.robot.trajectory import (
     ProfileSpec,
     TrajectoryLimits,
     generate_profile,
+    generate_move_l,
+    _positive_finite,
+    _quintic,
+    _slerp_wxyz,
 )
 
 
@@ -29,6 +33,10 @@ class _BimanualIK(Protocol):
     ) -> IKResult: ...
 
     def forward(self, q: RobotConfiguration) -> HandPoses: ...
+
+    def constraint_reasons(self, q) -> tuple[str, ...]: ...
+
+    def prime(self, q) -> None: ...
 
 
 class _WorkspaceResult(Protocol):
@@ -109,6 +117,9 @@ class ArmJointTrajectory:
             raise ValueError("duration_s must be finite and positive")
         object.__setattr__(self, "rate_hz", rate_hz)
         object.__setattr__(self, "full_q", _read_only_matrix(self.full_q, "full_q"))
+        if not math.isclose(duration_s, (len(self.full_q) - 1) / rate_hz,
+                            rel_tol=1e-9, abs_tol=1e-12):
+            raise ValueError("duration_s must match the sample count and rate_hz")
         object.__setattr__(self, "duration_s", duration_s)
         object.__setattr__(
             self,
@@ -185,9 +196,11 @@ class BimanualTrajectoryPlanner:
     ``ik.forward``: the reported residuals, the velocity/acceleration measurements and the
     time scaling all describe the *filtered* trajectory that the executor will replay.
 
-    Build the solver with recovery disabled -- ``BimanualIK(HandIKConfig(
+    Build a dedicated solver with recovery disabled -- ``BimanualIK(HandIKConfig(
     recovery_after_frames=0))`` -- because a recovery (global) solve inside a trajectory is a
     branch jump rather than a continuation; the planner rejects one with ``solver_recovery``.
+    Each pass primes the local solver and rest posture from capture. Both the
+    smoothed configurations and their sampled joint corridors are checked again.
     """
 
     def __init__(self, ik: _BimanualIK, workspace: _Workspace) -> None:
@@ -235,11 +248,96 @@ class BimanualTrajectoryPlanner:
         if progress is not None and not callable(progress):
             raise ValueError("progress must be callable")
 
+        return self._plan_generated(capture, limits, lambda scale: generate_profile(
+            capture_hands, replace(spec, duration_s=spec.duration_s * scale), rate_hz=rate_hz),
+            progress=progress)
+
+    def plan_move_l(self, capture: RobotConfiguration, *, left: Pose | None = None,
+                    right: Pose | None = None, duration_s: float,
+                    limits: TrajectoryLimits = TrajectoryLimits(), rate_hz: float = 100.0
+                    ) -> PlannedArmTrajectory:
+        """Arm-only moveL in pelvis coordinates, at the supplied IK's TCP frames.
+
+        An omitted hand holds its capture pose. Time may increase to satisfy joint
+        limits; an invalid Cartesian path rejects the entire plan. No robot I/O.
+        """
+        if not isinstance(capture, RobotConfiguration):
+            raise ValueError("capture must be a RobotConfiguration")
+        if left is None and right is None:
+            raise ValueError("moveL needs at least one hand target")
+        duration = _positive_finite(duration_s, "duration_s")
+        hands = self.ik.forward(capture)
+        goal = HandPoses(left if left is not None else hands.left,
+                         right if right is not None else hands.right)
+        plan = self._plan_generated(capture, limits, lambda scale: generate_move_l(
+            hands, goal, duration_s=duration * scale, rate_hz=rate_hz))
+        position, orientation = self._validate_cartesian_segments(plan, limits)
+        return replace(plan, max_position_residual_m=position,
+                       max_orientation_residual_rad=orientation)
+
+    def _validate_cartesian_segments(self, plan, limits):
+        position, orientation = plan.max_position_residual_m, plan.max_orientation_residual_rad
+        frames, poses = plan.command.full_q, plan.pose_trajectory.samples
+        for index in range(1, len(frames)):
+            delta = frames[index] - frames[index - 1]
+            count = max(2, math.ceil(float(np.max(np.abs(delta[ARM_SDK_INDICES]))) / .01))
+            for alpha in np.linspace(0., 1., count + 1)[1:-1]:
+                actual = self.ik.forward(RobotConfiguration.from_sdk(frames[index-1] + alpha*delta))
+                for name in ('left', 'right'):
+                    a, b = getattr(poses[index-1], name), getattr(poses[index], name)
+                    hand = getattr(actual, name)
+                    position = max(position, float(np.linalg.norm(
+                        hand.position - (a.position + alpha*(b.position-a.position)))))
+                    orientation = max(orientation, _orientation_error(
+                        hand.wxyz, _slerp_wxyz(a.wxyz, b.wxyz, alpha)))
+                reasons = []
+                if position > limits.max_position_residual_m:
+                    reasons.append('position_residual')
+                if orientation > limits.max_orientation_residual_rad:
+                    reasons.append('orientation_residual')
+                if reasons:
+                    raise PlanFailure(index, tuple(reasons))
+        return position, orientation
+
+    def plan_move_j(self, capture: RobotConfiguration, goals: Mapping[str, float], *,
+                    duration_s: float, limits: TrajectoryLimits = TrajectoryLimits(),
+                    rate_hz: float = 100.0) -> ArmJointTrajectory:
+        """Synchronized quintic moveJ over named arm joints, preserving all other axes.
+
+        Uses analytic peak derivatives (including the start/end at rest), then
+        validates the complete joint corridor against IGRIS geometry and limits.
+        """
+        if not isinstance(capture, RobotConfiguration) or not isinstance(limits, TrajectoryLimits):
+            raise ValueError("capture and limits must be their typed values")
+        names = {URDF_JOINT_NAMES[i]: i for i in ARM_SDK_INDICES}
+        if not isinstance(goals, Mapping) or not goals or not set(goals) <= names.keys():
+            raise ValueError("moveJ goals must name only IGRIS arm joints")
+        duration = _positive_finite(duration_s, "duration_s")
+        rate = _positive_finite(rate_hz, "rate_hz")
+        target = capture.q_sdk.copy()
+        for name, value in goals.items():
+            target[names[name]] = float(value)
+        if not np.isfinite(target).all():
+            raise ValueError("joint goals must be finite")
+        distance = float(np.max(np.abs(target - capture.q_sdk)))
+        duration = max(duration, 1.875 * distance / limits.max_joint_velocity_rad_s,
+                       math.sqrt((10 / math.sqrt(3)) * distance /
+                                 limits.max_joint_acceleration_rad_s2))
+        intervals = max(2, math.ceil(duration * rate))
+        duration = intervals / rate
+        blend = _quintic(np.linspace(0., 1., intervals + 1))
+        frames = capture.q_sdk + blend[:, None] * (target - capture.q_sdk)
+        self.validate_joint_path(frames)
+        return ArmJointTrajectory(rate, frames, duration, 1.875 * distance / duration,
+                                  (10 / math.sqrt(3)) * distance / duration**2)
+
+    def _plan_generated(self, capture, limits, generate, *, progress=None):
+        if not isinstance(limits, TrajectoryLimits):
+            raise ValueError("limits must be a TrajectoryLimits")
         cumulative_scale = 1.0
         completed_samples = 0
         for attempt in range(4):
-            scaled_spec = replace(spec, duration_s=spec.duration_s * cumulative_scale)
-            poses = generate_profile(capture_hands, scaled_spec, rate_hz=rate_hz)
+            poses = generate(cumulative_scale)
             iteration_total = completed_samples + len(poses.samples)
             command, residuals = self._solve_once(
                 capture,
@@ -285,6 +383,12 @@ class BimanualTrajectoryPlanner:
         completed_before: int,
         progress_total: int,
     ) -> tuple[ArmJointTrajectory, tuple[float, float]]:
+        prime = getattr(self.ik, "prime", None)
+        if callable(prime):
+            try:
+                prime(capture)
+            except ValueError as exc:
+                raise PlanFailure(0, ("initial_configuration", str(exc))) from exc
         seed = capture
         frames: list[np.ndarray] = []
         for index, sample in enumerate(poses.samples):
@@ -333,6 +437,8 @@ class BimanualTrajectoryPlanner:
                 raise PlanFailure(index, ("joint_limit",))
             frame = q.copy()
             frame[FIXED_SDK_INDICES] = capture.q_sdk[FIXED_SDK_INDICES]
+            if index == 0:
+                frame[:] = capture.q_sdk
             frames.append(frame)
             seed = RobotConfiguration.from_sdk(frame)
             if progress is not None:
@@ -341,6 +447,9 @@ class BimanualTrajectoryPlanner:
         full_q = _smooth_arms(
             np.stack(frames), int(round(limits.smoothing_window_s * poses.rate_hz))
         )
+        full_q[0] = capture.q_sdk
+        full_q[-1] = frames[-1]
+        self.validate_joint_path(full_q)
         max_position = 0.0
         max_orientation = 0.0
         for index, sample in enumerate(poses.samples):
@@ -387,6 +496,26 @@ class BimanualTrajectoryPlanner:
             max_joint_acceleration_rad_s2=max_acceleration,
         )
         return command, (max_position, max_orientation)
+
+    def validate_joint_path(self, full_q: np.ndarray) -> None:
+        """Recheck postprocessed configurations and sampled connecting segments."""
+        check = getattr(self.ik, "constraint_reasons", None)
+        if not callable(check):
+            raise PlanFailure(-1, ("missing_constraint_checker",))
+        previous = full_q[0]
+        for index, frame in enumerate(full_q):
+            if (not np.isfinite(frame).all() or
+                    np.any(frame[ARM_SDK_INDICES] < self._arm_lower) or
+                    np.any(frame[ARM_SDK_INDICES] > self._arm_upper)):
+                raise PlanFailure(index, ("joint_limit",))
+            # ponytail: <= 0.01 rad joint sampling, not continuous swept collision proof.
+            count = max(1, math.ceil(float(np.max(np.abs(
+                frame[ARM_SDK_INDICES] - previous[ARM_SDK_INDICES]))) / 0.01))
+            for alpha in np.linspace(0.0, 1.0, count + 1)[1:]:
+                reasons = check(previous + alpha * (frame - previous))
+                if reasons:
+                    raise PlanFailure(index, tuple(reasons))
+            previous = frame
 
 
 __all__ = [

@@ -3,8 +3,8 @@
 Run inside the cuRobo venv (GPU required):
     python tools/build_curobo_model.py --output src/igris_ik/data/curobo/igris_c_rcv_hand_pelvis.yml
 
-Unchanged links use density 0.08. The torso and upper arms receive a conservative CAD
-cover afterward; the packaged model has 1005 spheres, within the 1100-sphere budget.
+Unchanged links use density 0.08. The torso, arms, pelvis and hips receive a CAD
+fit afterward; the model must stay within the 4096-sphere budget.
 
 ``--dense-links a,b,c`` refits just those links and splices them into the existing ``--output``
 yaml, leaving every other link and the collision matrix untouched (the MorphIt fit is not seeded,
@@ -22,7 +22,6 @@ import tempfile
 from typing import Iterator
 import xml.etree.ElementTree as ET
 
-import numpy as np
 import yaml
 
 from igris_ik.assets import load_default_pose
@@ -34,19 +33,13 @@ from igris_ik.assets import HAND_TOOL_FRAMES
 
 TOOL_FRAMES = [*HAND_TOOL_FRAMES, "head", "torso"]
 LEG_JOINTS = [name for name in URDF_JOINT_NAMES if name.split("_", 1)[1].startswith(("hip", "knee", "ankle"))]
-HAND_SPHERE_COUNT = 6
-HAND_SPHERE_MAX_RADIUS = 0.035
 SELF_COLLISION_BUFFER = 0.005
 SPHERE_DENSITY = 0.08
-SPHERE_BUDGET = 1100
+SPHERE_BUDGET = 4096
 DENSE_DENSITY = 0.1
 DENSE_PROTRUSION_WEIGHT = 500.0  # MorphIt default is 10.0, which lets the big links bulge 2-3 cm
 HAND_JOINT_EFFORT = 10.0
 HAND_JOINT_VELOCITY = 1.0
-
-
-def _mesh_path(filename: str) -> Path:
-    return PACKAGE_DATA / filename.removeprefix("package://")
 
 
 @contextmanager
@@ -96,46 +89,6 @@ def _fill_continuous_joint_limits(builder) -> None:
             joint.limit = yourdfpy.Limit(effort=HAND_JOINT_EFFORT, velocity=HAND_JOINT_VELOCITY)
 
 
-def hand_spheres(side: str) -> list[dict]:
-    """Spheres for one RCV hand from the union bbox of its part meshes in the hand_root frame."""
-    import trimesh
-    import yourdfpy
-
-    root = f"{side}_hand_root"
-    urdf = yourdfpy.URDF.load(
-        str(URDF),
-        build_scene_graph=True,
-        load_meshes=False,
-        load_collision_meshes=False,
-        filename_handler=lambda fname: str(_mesh_path(fname)),
-    )
-    points = []
-    for link in urdf.robot.links:
-        if not link.name.startswith(f"{side}_hand_") or link.name == root:
-            continue
-        transform = urdf.get_transform(link.name, root)  # link -> hand_root
-        for visual in link.visuals:
-            if visual.geometry.mesh is None:
-                continue
-            mesh = trimesh.load(str(_mesh_path(visual.geometry.mesh.filename)), force="mesh")
-            scale = visual.geometry.mesh.scale
-            vertices = mesh.vertices * (np.asarray(scale) if scale is not None else 1.0)
-            origin = visual.origin if visual.origin is not None else np.eye(4)
-            homo = np.c_[vertices, np.ones(len(vertices))]
-            points.append((transform @ origin @ homo.T).T[:, :3])
-    pts = np.concatenate(points)
-    lo, hi = pts.min(axis=0), pts.max(axis=0)
-    extent = hi - lo
-    axis = int(np.argmax(extent))
-    radius = float(min(HAND_SPHERE_MAX_RADIUS, 0.5 * np.sort(extent)[1]))
-    centers = []
-    for t in np.linspace(0.0, 1.0, HAND_SPHERE_COUNT):
-        center = (lo + hi) / 2.0
-        center[axis] = lo[axis] + radius + t * (extent[axis] - 2.0 * radius)
-        centers.append(center)
-    return [{"center": [float(v) for v in c], "radius": radius} for c in centers]
-
-
 def _write(doc: dict, output: Path) -> None:
     k = doc["kinematics"]
     total = sum(len(v) for v in k["collision_spheres"].values())
@@ -158,6 +111,7 @@ def main() -> None:
     args = parser.parse_args()
 
     from curobo.robot_builder import RobotBuilder
+    from refit_lower_arm_collision import CAD_REFIT_LINKS, refit_links
 
     dense = [name for name in args.dense_links.split(",") if name]
     if dense:
@@ -168,6 +122,8 @@ def main() -> None:
             builder = RobotBuilder(str(urdf), asset_path=str(asset_root), tool_frames=TOOL_FRAMES)
             _fill_continuous_joint_limits(builder)
             for link in dense:
+                if link in CAD_REFIT_LINKS:
+                    continue
                 fitted = builder._fit_single_link(
                     link,
                     sphere_density=args.dense_density,
@@ -181,6 +137,9 @@ def main() -> None:
         if set(dense) & {"torso", "l_upper_arm", "r_upper_arm"}:
             from refit_upper_body_collision import refit_upper_body
             refit_upper_body(doc["kinematics"])
+        cad_links = set(dense) & set(CAD_REFIT_LINKS)
+        if cad_links:
+            refit_links(doc["kinematics"], cad_links)
         _write(doc, args.output)
         return
 
@@ -200,7 +159,6 @@ def main() -> None:
     k = doc["kinematics"]
     for side in ("l", "r"):
         root = f"{side}_hand_root"
-        k["collision_spheres"][root] = hand_spheres(side)
         if root not in k["collision_link_names"]:
             k["collision_link_names"].append(root)
     k["self_collision_buffer"] = {name: SELF_COLLISION_BUFFER for name in k["collision_link_names"]}
@@ -229,6 +187,7 @@ def main() -> None:
     # Regeneration must not restore the old torso/upper-arm blind spot.
     from refit_upper_body_collision import refit_upper_body
     refit_upper_body(k)
+    refit_links(k, CAD_REFIT_LINKS)
     _write(doc, args.output)
 
 

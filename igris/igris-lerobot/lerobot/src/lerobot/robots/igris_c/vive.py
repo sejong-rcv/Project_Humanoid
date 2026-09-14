@@ -1,4 +1,7 @@
-"""Vive standing or Quest robot-base poses, preserved without coordinate conversion."""
+"""Vive standing or Quest robot-base poses, preserved without coordinate conversion.
+
+The socket belongs to the recording thread.
+"""
 import json
 import logging
 import time
@@ -13,7 +16,7 @@ POSE_FIELDS = ("x", "y", "z", "qx", "qy", "qz", "qw")
 ACTION_FEATURES = {f"{role}.{field}": float for role in ROLES for field in POSE_FIELDS}
 
 
-def _pose(position, quaternion, role):
+def _pose(position, quaternion, role: str) -> np.ndarray:
     p = np.asarray(position, dtype=np.float64)
     q = np.asarray(quaternion, dtype=np.float64)
     if p.shape != (3,) or q.shape != (4,) or not np.isfinite(p).all() or not np.isfinite(q).all():
@@ -30,9 +33,15 @@ def parse_poses(message: dict) -> dict[str, np.ndarray]:
             if message["ee_frame"] != "robot_base":
                 raise ValueError("Quest igris_ee_pose_v1 requires ee_frame=robot_base")
             # This schema has no tracking-validity flags: validate both numeric poses.
-            # Extra head/seed_qpos fields are not recorded as hand actions.
-            return {role: _pose(message[side]["pos"], message[side]["quat"], role)
-                    for side, role in zip(("left", "right"), ROLES)}
+            poses = {
+                role: _pose(message[side]["pos"], message[side]["quat"], role)
+                for side, role in zip(("left", "right"), ROLES, strict=True)
+            }
+            # Head is optional for the 14-component hand-only action, but when
+            # supplied it is validated and retained for HMD-yaw recording.
+            if message.get("head"):
+                poses["head"] = _pose(message["head"]["pos"], message["head"]["quat"], "head")
+            return poses
         if message["schema_version"] != 1 or message["origin"] != "standing":
             raise ValueError("Expected schema_version=1 and origin=standing")
         poses = {}
@@ -60,6 +69,7 @@ class ViveSubscriber:
         self.timeout_s = timeout_s
         self.socket = None
         self._poses = {}
+        self._roles = ROLES
         self._held = set()
         self._received = 0.0
         self._stream = None
@@ -85,7 +95,7 @@ class ViveSubscriber:
         held = self._held
         while True:
             packet = None
-            wait_ms = 0 if len(self._poses) == len(ROLES) else max(1, int((deadline - time.monotonic()) * 1000))
+            wait_ms = 0 if all(role in self._poses for role in self._roles) else max(1, int((deadline - time.monotonic()) * 1000))
             if self.socket.poll(wait_ms):
                 # Accept JSON alone or [topic, JSON]; drain a bounded batch to the latest.
                 for _ in range(256):
@@ -100,8 +110,6 @@ class ViveSubscriber:
                     frame = "robot_base" if quest else "standing"
                     if self.coordinate_frame is not None and frame != self.coordinate_frame:
                         raise ValueError("Pose coordinate frame changed during recording; reconnect to switch sources")
-                    # Quest has no stream identifier. Its seq must increase during a connection;
-                    # reconnect the recorder after restarting that publisher.
                     stream, sequence = ("igris_ee_pose_v1", message["seq"]) if quest else (
                         message["stream_id"], message["sequence"])
                     if not isinstance(stream, str) or not stream or type(sequence) is not int or sequence < 0:
@@ -109,25 +117,29 @@ class ViveSubscriber:
                     if self.coordinate_frame is None:
                         self.coordinate_frame = frame
                         logging.info("Pose source coordinate frame: %s (no coordinate conversion)", frame)
-                    if stream != self._stream or sequence > self._sequence:
+                    # Quest has no stream_id. Match the IK receiver's restart gap.
+                    restarted = quest and self._sequence - sequence > 30
+                    if stream != self._stream or sequence > self._sequence or restarted:
+                        if not self._poses:
+                            self._roles = (*ROLES, "head") if "head" in poses else ROLES
                         self._poses.update(poses)
                         self._received = time.monotonic()
                         self._stream, self._sequence = stream, sequence
-                        held = set(ROLES) - poses.keys()
+                        held = set(self._roles) - poses.keys()
                 except (ValueError, KeyError, TypeError) as exc:
                     raise ValueError(f"Invalid Vive message from {self.endpoint}: {exc}") from exc
-            if len(self._poses) == len(ROLES):
+            if all(role in self._poses for role in self._roles):
                 if time.monotonic() - self._received > self.timeout_s:
-                    held = set(ROLES)
+                    held = set(self._roles)
                 if held - self._held:
                     logging.warning("Vive tracking unavailable: %s; recording last valid pose(s).",
                                     ", ".join(sorted(held - self._held)))
                 if self._held - held:
                     logging.info("Vive tracking recovered: %s.", ", ".join(sorted(self._held - held)))
                 self._held = held
-                return {role: self._poses[role].copy() for role in ROLES}
+                return {role: self._poses[role].copy() for role in self._roles}
             if time.monotonic() >= deadline:
-                missing = ", ".join(role for role in ROLES if role not in self._poses)
+                missing = ", ".join(role for role in self._roles if role not in self._poses)
                 raise TimeoutError(f"No initial valid Vive pose for {missing} from {self.endpoint} within {self.timeout_s}s")
 
     def disconnect(self):
@@ -135,6 +147,7 @@ class ViveSubscriber:
             self.socket.close(0)
             self.socket = None
         self._poses = {}
+        self._roles = ROLES
         self._held = set()
         self._received = 0.0
         self._stream, self._sequence = None, -1

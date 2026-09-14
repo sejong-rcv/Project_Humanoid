@@ -171,7 +171,7 @@ def check_serial_and_record(sensor_only=False):
                     dataset=SimpleNamespace(fps=30, features=features, add_frame=frames.append),
                     control_time_s=0.1, single_task="serial tactile test")
         assert frames and "observation.tactile_left_raw" in frames[0]
-        assert "observation.state" not in frames[0]
+        assert ("observation.state" in frames[0]) == (not sensor_only)
         from lerobot.datasets.lerobot_dataset import LeRobotDataset
 
         with TemporaryDirectory() as tmp:
@@ -189,7 +189,7 @@ def check_serial_and_record(sensor_only=False):
             assert sample["observation.images.tactile_left_heatmap"].shape == (3, 120, 320)
             assert sample["observation.images.head_cam"].shape == (3, 24, 32)
             if sensor_only:
-                assert not {"action", "observation.left_ee", "observation.right_ee"}.intersection(sample)
+                assert not {"action", "observation.state"}.intersection(sample)
                 bundle_time = sample["observation.sensor_bundle_time_s"].item()
                 for name in ("head_cam", "tactile_left"):
                     stamp = sample[f"observation.{name}_receive_time_s"].item()
@@ -199,7 +199,8 @@ def check_serial_and_record(sensor_only=False):
                 checker = runpy.run_path("examples/igris/check_sensor_timing.py")
                 checker["check_dataset"](root)
             else:
-                assert sample["action"].shape == (14,)
+                assert sample["action"].shape == sample["observation.state"].shape == (14,)
+                np.testing.assert_array_equal(sample["action"], sample["observation.state"])
         stop.set()
         thread.join()
         time.sleep(0.35)

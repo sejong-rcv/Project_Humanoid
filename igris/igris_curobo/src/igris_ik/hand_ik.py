@@ -22,7 +22,7 @@ import numpy as np
 from igris_ik._rigid import rotate_vector
 from igris_ik.assets import load_default_pose
 from igris_ik.configuration import RobotConfiguration
-from igris_ik.constants import URDF_JOINT_NAMES
+from igris_ik.constants import DEFAULT_SELF_COLLISION_BUFFER_M, URDF_JOINT_NAMES
 from igris_ik.geometry import HandPoses, Pose, PoseDelta, UpperBodyTargets
 from igris_ik.ik import (
     _ZERO_POSE,
@@ -33,6 +33,7 @@ from igris_ik.ik import (
     _orientation_error,
     _rest_target_pointers,
     _set_rest_target,
+    _static_constraint_reasons,
 )
 from igris_ik.ik_config import IKConfig
 from igris_ik.joint_map import ActiveJointMap
@@ -95,7 +96,7 @@ class HandIKConfig:
     local_num_iters: int = 100
     recovery_after_frames: int = 5
     self_collision_check: bool = True
-    self_collision_buffer_m: float = 0.005
+    self_collision_buffer_m: float = DEFAULT_SELF_COLLISION_BUFFER_M
     device: str = "cuda:0"
 
     def __post_init__(self) -> None:
@@ -191,11 +192,19 @@ class HandIK:
 
     TOOL_FRAMES = ("l_hand_root", "r_hand_root")
 
-    def __init__(self, config: HandIKConfig = HandIKConfig()) -> None:
+    def __init__(self, config: HandIKConfig = HandIKConfig(), *,
+                 tool_frames: Sequence[str] | None = None) -> None:
         from curobo.types import ToolPoseCriteria
 
         if not isinstance(config, HandIKConfig):
             raise ValueError("config must be a HandIKConfig")
+        if tool_frames is not None:
+            frames = tuple(tool_frames)
+            if (len(frames) != 2 or
+                    any(not isinstance(name, str) or not name or name in ('torso', 'head')
+                        for name in frames) or len(set(frames)) != 2):
+                raise ValueError("tool_frames must name two distinct hand TCP links")
+            self.TOOL_FRAMES = frames
         self.config = config
         active = JOINT_SETS[config.joint_set]
         # torso and head ride along as zero-weight goals so subclasses and diagnostics can read
@@ -210,8 +219,8 @@ class HandIK:
         )
         weights = list(config.position_axes_weight) + list(config.rotation_axes_weight)
         criteria = {
-            "l_hand_root": ToolPoseCriteria(terminal_pose_axes_weight_factor=weights),
-            "r_hand_root": ToolPoseCriteria(terminal_pose_axes_weight_factor=weights),
+            self.TOOL_FRAMES[0]: ToolPoseCriteria(terminal_pose_axes_weight_factor=weights),
+            self.TOOL_FRAMES[1]: ToolPoseCriteria(terminal_pose_axes_weight_factor=weights),
             "torso": ToolPoseCriteria(terminal_pose_axes_weight_factor=[0.0] * 6),
             "head": ToolPoseCriteria(terminal_pose_axes_weight_factor=[0.0] * 6),
         }
@@ -246,6 +255,7 @@ class HandIK:
             _enable_rest_cost(solver, self._rest_dof_weights)
         self._joint_names = list(self._global.joint_names)
         self._rest_target = self.joint_map.sdk_to_active(load_default_pose().q_sdk)
+        self._continuation_rest = None
         self._rest_pending = [self._global, self._local]
         self._rest_pointers: dict[int, tuple] = {}
         self._applied_rest: dict[int, np.ndarray] = {}
@@ -253,7 +263,7 @@ class HandIK:
         self._prev_solution = None      # torch (1, dof)
         self._prev_velocity = None      # torch (1, dof) or None
         self._local_failures = 0
-        self._tool_order = ["l_hand_root", "r_hand_root", "torso", "head"]
+        self._tool_order = [*self.TOOL_FRAMES, "torso", "head"]
         # A residual on an unweighted axis is not a failure: it was never asked for.
         self._check_position = any(config.position_axes_weight)
         self._check_orientation = any(config.rotation_axes_weight)
@@ -277,6 +287,7 @@ class HandIK:
             self._prev_solution = None
             self._prev_velocity = None
             self._local_failures = 0
+            self._continuation_rest = None
 
     def warmup(self, q_sdk: RobotConfiguration | Sequence[float]) -> None:
         """Compile both solvers' CUDA graphs and pin their rest-posture target."""
@@ -289,17 +300,45 @@ class HandIK:
             self.reset()
 
     def forward(self, q_sdk: RobotConfiguration | Sequence[float]) -> HandPoses:
-        """Hand-root poses of any 31-axis configuration, independent of the current locks."""
+        """Selected hand TCP poses of a 31-axis configuration, independent of the locks."""
         with self._lock:
             poses = self.model.forward_full(_configuration(q_sdk).q_sdk)
-        return HandPoses(left=Pose(*poses["l_hand_root"]), right=Pose(*poses["r_hand_root"]))
+        return HandPoses(left=Pose(*poses[self.TOOL_FRAMES[0]]), right=Pose(*poses[self.TOOL_FRAMES[1]]))
+
+    def constraint_reasons(self, q_sdk) -> tuple[str, ...]:
+        """Check the actual arm configuration, including coupled wrist limits."""
+        with self._lock:
+            q = _configuration(q_sdk).q_sdk
+            self._ensure_lock(q)
+            return _static_constraint_reasons(
+                self.model, self.joint_map, self._local, self._joint_names, q)
+
+    def prime(self, q_sdk) -> None:
+        """Anchor a local continuation and its rest posture at a validated capture.
+
+        reset() restores the normal home-posture preference. Use a dedicated
+        solver for planning so a captured rest posture cannot affect teleop.
+        """
+        import torch
+
+        with self._lock:
+            q = _configuration(q_sdk).q_sdk
+            reasons = self.constraint_reasons(q)
+            if reasons:
+                raise ValueError("invalid initial configuration: " + ",".join(reasons))
+            self._prev_solution = torch.as_tensor(
+                self.joint_map.sdk_to_active(q), dtype=torch.float32,
+                device=self.model.device_cfg.device).view(1, -1).clone()
+            self._continuation_rest = self.joint_map.sdk_to_active(q).copy()
+            self._prev_velocity = None
+            self._local_failures = 0
 
     def forward_upper_body(self, q_sdk: RobotConfiguration | Sequence[float]) -> UpperBodyTargets:
         with self._lock:
             poses = self.model.forward_full(_configuration(q_sdk).q_sdk)
         return UpperBodyTargets(
-            left=Pose(*poses["l_hand_root"]),
-            right=Pose(*poses["r_hand_root"]),
+            left=Pose(*poses[self.TOOL_FRAMES[0]]),
+            right=Pose(*poses[self.TOOL_FRAMES[1]]),
             head=Pose(*poses["head"]),
             torso=Pose(*poses["torso"]),
         )
@@ -339,8 +378,8 @@ class HandIK:
 
         return GoalToolPose.from_poses(
             {
-                "l_hand_root": cu(left),
-                "r_hand_root": cu(right),
+                self.TOOL_FRAMES[0]: cu(left),
+                self.TOOL_FRAMES[1]: cu(right),
                 "torso": cu(_ZERO_POSE),   # weighted by zero
                 "head": cu(_ZERO_POSE),    # weighted by zero
             },
@@ -369,7 +408,8 @@ class HandIK:
         # fresh measured state would otherwise be solved against the previously baked locks.
         self._ensure_lock(_configuration(q_sdk).q_sdk)
         goal = self._goal(left, right)
-        rest = self._rest_target if rest_active is None else np.asarray(rest_active, dtype=np.float64)
+        default_rest = self._rest_target if self._continuation_rest is None else self._continuation_rest
+        rest = default_rest if rest_active is None else np.asarray(rest_active, dtype=np.float64)
         weights = self._rest_dof_weights if rest_dof_weights is None else list(rest_dof_weights)
         use_global = self._prev_solution is None or (
             self.config.recovery_after_frames > 0
@@ -430,10 +470,10 @@ class HandIK:
             q_out = self.joint_map.active_to_sdk(q_active, configuration.q_sdk)
 
             poses = self.model.forward_full(q_out)
-            left_p = float(np.linalg.norm(poses["l_hand_root"][0] - left.position))
-            right_p = float(np.linalg.norm(poses["r_hand_root"][0] - right.position))
-            left_o = _orientation_error(poses["l_hand_root"][1], left.wxyz)
-            right_o = _orientation_error(poses["r_hand_root"][1], right.wxyz)
+            left_p = float(np.linalg.norm(poses[self.TOOL_FRAMES[0]][0] - left.position))
+            right_p = float(np.linalg.norm(poses[self.TOOL_FRAMES[1]][0] - right.position))
+            left_o = _orientation_error(poses[self.TOOL_FRAMES[0]][1], left.wxyz)
+            right_o = _orientation_error(poses[self.TOOL_FRAMES[1]][1], right.wxyz)
 
             reasons: list[str] = []
             if self._check_position and max(left_p, right_p) > self.config.max_position_error_m:

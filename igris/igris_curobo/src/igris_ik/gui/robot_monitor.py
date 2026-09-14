@@ -171,7 +171,7 @@ class RobotMonitor:
             raise ValueError("control must be a ControlConfig")
         self.ik = ik
         self.control = control
-        self.gravity_align = bool(gravity_align)
+        self.gravity_align = bool(gravity_align) and ik.config.base_link != 'torso'
         self.resolve_on_failure = bool(resolve_on_failure)
         self.branch_guard_rad = None if branch_guard_rad is None else float(branch_guard_rad)
         self.branch_guard_rejections = 0
@@ -180,9 +180,12 @@ class RobotMonitor:
         self.log_dir = Path(log_dir).expanduser()
         self.csv_path: Path | None = None
         self.port = _port(port)
-        self.url = f"http://localhost:{self.port}"
         self.controller = ArmController(control, *ik.model.full_joint_limits(),
                                        joint_halfspaces=coupled_halfspaces(list(URDF_JOINT_NAMES)))
+        if ik.config.base_link == 'torso':
+            from igris_ik.robot_geometry import RobotGeometry
+            # CPU geometry has its own instance; command safety never waits for IK's CUDA lock.
+            self.controller.command_guard = RobotGeometry(ik.config.self_collision_buffer_m).command_guard
         self.subscriber = RobotStateSubscriber(state_endpoint, recv_timeout_ms=20)
         self.publisher = RobotCommandPublisher(cmd_endpoint)
 
@@ -212,6 +215,8 @@ class RobotMonitor:
         self._thread: threading.Thread | None = None
 
         self.server = viser.ViserServer(port=self.port)
+        self.port = int(self.server.get_port())
+        self.url = f"http://localhost:{self.port}"
         self.server.scene.add_grid("/ground", width=3.0, height=3.0)
         # /igris is the gravity-aligned frame G (the ground grid is G too), and the gizmos
         # below are its children. The meshes hang off /igris/pelvis instead, which carries the
@@ -246,12 +251,19 @@ class RobotMonitor:
         q_urdf = urdf_configuration(self.urdf, self._default)
         self.measured.update_cfg(q_urdf)
         self.ghost.update_cfg(q_urdf)
-        self.left = self.server.scene.add_transform_controls("/igris/target_left", scale=0.12)
-        self.right = self.server.scene.add_transform_controls("/igris/target_right", scale=0.12)
+        target_root = '/igris'
+        self._torso_frame = None
+        if ik.config.base_link == 'torso':
+            target_root = '/igris/pelvis/arm_targets'
+            self._torso_frame = self.server.scene.add_frame(target_root, show_axes=False)
+        self.left = self.server.scene.add_transform_controls(f"{target_root}/target_left", scale=0.12)
+        self.right = self.server.scene.add_transform_controls(f"{target_root}/target_right", scale=0.12)
         # The third keypoint: the torso gizmo by default, the head gizmo with third_keypoint="head".
         self.third = self.server.scene.add_transform_controls(
-            f"/igris/target_{self._third_keypoint}", scale=0.12
+            f"{target_root}/target_{self._third_keypoint}", scale=0.12
         )
+        if self._torso_frame is not None:
+            self.third.visible = False
         self._apply_targets(ik.forward(self._default))
         self._add_panel()
         self._renderer = _LatestRenderWorker(self._render, max_hz=30.0)
@@ -443,6 +455,8 @@ class RobotMonitor:
         q = self.ik.joint_map.active_to_sdk(active, current)
         if self.control.command_waist:
             q[WAIST_SDK_INDICES] = held_waist
+            if self.ik.config.base_link == 'torso':
+                q[WAIST_SDK_INDICES] = self.controller.q_cmd[WAIST_SDK_INDICES]
         return self.ik.check_configuration(q, self.ik.forward(q))
 
     def set_arm_joint_targets(self, q_arm) -> None:
@@ -477,7 +491,8 @@ class RobotMonitor:
 
         For the teleop mapping, where the operator's torso turn is a *joint* command and the
         IK keeps the waist locked -- so ``_ik_waist_q`` is never what the controller follows
-        once this has been called. Roll and pitch keep the hold snapshot: the first call reads
+        once this has been called. Torso-root IK commands roll/pitch zero; the legacy
+        pelvis-root monitor keeps the hold snapshot: the first call reads
         them off ``controller.q_cmd``, which nothing but this method writes, so they are still
         the pose :meth:`arm` snapshotted.
 
@@ -490,6 +505,8 @@ class RobotMonitor:
             if self._waist_target is None:
                 self._waist_target = self.controller.q_cmd[WAIST_SDK_INDICES]
             self._waist_target[0] = yaw
+            if self.ik.config.base_link == 'torso':
+                self._waist_target[1:3] = 0.
 
     def _waist_q_locked(self) -> np.ndarray | None:
         """The waist the controller is asked to follow: the external target, else the IK's."""
@@ -654,6 +671,8 @@ class RobotMonitor:
         with self._lock:
             reference = self._ik_configuration if self.controller.mode == "FOLLOWING" and self._ik_ok else seed
         indices = UPPER_BODY_SDK_INDICES if self.control.command_waist else ARM_SDK_INDICES
+        if getattr(getattr(self.ik, 'config', None), 'base_link', None) == 'torso':
+            indices = ARM_SDK_INDICES
         return float(np.abs(result.q_sdk[indices] - reference.q_sdk[indices]).max()) <= self.branch_guard_rad
 
     def _continue_recovery(self, result, seed, targets):
@@ -908,6 +927,11 @@ class RobotMonitor:
             self.measured.update_cfg(
                 urdf_configuration(self.urdf, RobotConfiguration.from_sdk(q_measured))
             )
+            if self._torso_frame is not None:
+                from scipy.spatial.transform import Rotation
+                transform = self.urdf.get_transform('torso', 'base_link')
+                self._torso_frame.position = transform[:3, 3]
+                self._torso_frame.wxyz = Rotation.from_matrix(transform[:3, :3]).as_quat()[[3, 0, 1, 2]]
         self.ghost.update_cfg(urdf_configuration(self.urdf, configuration))
         self.status.value = f"{snapshot['mode']} | trip={snapshot['last_trip'] or 'none'}"
         hz = snapshot["state_hz"]

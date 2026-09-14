@@ -1,4 +1,4 @@
-"""Immutable pelvis-frame pose values and upper-body IK targets."""
+"""Immutable poses; coordinates use the selected solver's base_link."""
 
 from __future__ import annotations
 
@@ -52,7 +52,7 @@ def conjugate_wxyz(wxyz: Sequence[float]) -> np.ndarray:
 
 @dataclass(frozen=True)
 class Pose:
-    """Absolute rigid transform in the pelvis/base frame."""
+    """Absolute rigid transform in the caller's explicitly selected reference frame."""
 
     position: np.ndarray
     wxyz: np.ndarray
@@ -67,7 +67,10 @@ class Pose:
 
 @dataclass(frozen=True)
 class UpperBodyTargets:
-    """URDF end_effector_left/right poses (6D) plus the third keypoint: ``torso`` or ``head``. Pelvis frame.
+    """URDF end_effector_left/right poses in the selected solver's base frame.
+
+    TorsoArmIK uses torso coordinates and needs only left/right; head/torso are ignored.
+    The legacy UpperBodyIK uses pelvis coordinates and a third keypoint as below.
 
     Which of the two the solver reads is :attr:`IKConfig.third_keypoint`. In the default
     ``"torso"`` mode only the torso *orientation* is a goal, ``head`` is ignored, and a
@@ -89,8 +92,6 @@ class UpperBodyTargets:
             value = getattr(self, name)
             if value is not None and not isinstance(value, Pose):
                 raise ValueError(f"{name} must be a Pose value or None")
-        if self.head is None and self.torso is None:
-            raise ValueError("UpperBodyTargets needs a head or a torso pose")
         if self.torso_yaw is not None:
             value = float(self.torso_yaw)
             if not math.isfinite(value):

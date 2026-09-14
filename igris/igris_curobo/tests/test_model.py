@@ -51,7 +51,7 @@ class RobotDictTest(unittest.TestCase):
             self.assertNotIn("waist_yaw", d["lock_joints"])
             self.assertNotIn("neck_yaw", d["lock_joints"])
             self.assertEqual(len(d["lock_joints"]), 12)   # legs only; finger joints are baked into fixed URDF transforms
-            self.assertEqual(set(d["self_collision_buffer"].values()), {0.005})
+            self.assertEqual(set(d["self_collision_buffer"].values()), {0.0025})
             fixed = build_robot_dict(IKConfig(waist_mode="fixed", neck_mode="ik", third_keypoint="head"), urdf)["kinematics"]
             self.assertEqual(len(fixed["lock_joints"]), 15)
             self.assertAlmostEqual(fixed["lock_joints"]["waist_pitch"], -0.010685, places=6)

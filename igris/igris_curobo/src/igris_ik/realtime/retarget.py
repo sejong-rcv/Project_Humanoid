@@ -13,7 +13,7 @@ at the robot's own limb length instead of asking for reach it does not have).
 a delta mapping onto the robot's own pose, so the two frames never have to be aligned
 absolutely -- only their yaw, which the HMD gives.
 
-Quaternions are wxyz, poses are in the robot's pelvis frame ``P``.
+Quaternions are wxyz. Output coordinates follow the calibrated robot poses' reference frame.
 """
 
 from __future__ import annotations
@@ -63,7 +63,7 @@ def _wrap(angle: float) -> float:
 def hmd_waist_yaw(head: Pose, head_zero_yaw: float, waist_zero: float, limits) -> float:
     """Clutched HMD yaw in SDK sign; positive SDK yaw turns right.
 
-    Used to construct the torso FK goal for coupled IK, not a separate joint command.
+    Direct motor target for torso-root teleop; never an arm IK optimization variable.
     HMD translation, roll and pitch do not drive the waist.
     """
     delta = _wrap(_yaw_rad(head.wxyz) - head_zero_yaw)
@@ -297,6 +297,11 @@ class DeltaCalibration:
     hands alone. The estimator's other output, :attr:`waist_yaw_delta_rad`, is the torso turn
     to hand to the waist -- the mapping itself never spins the hands or the torso goal, because
     the robot's own waist does that turn in the world.
+
+    ``direct_hmd_yaw=True`` instead uses the HMD yaw immediately, matching direct
+    waist-yaw teleop. HMD translation is the body-origin proxy; roll/pitch are ignored.
+    A rigid operator turn leaves both body-relative hand goals unchanged. Looking
+    aside without turning the body is not distinguishable from an intended waist turn.
     """
 
     def __init__(
@@ -305,6 +310,7 @@ class DeltaCalibration:
         body_relative: bool = True,
         estimator: "TorsoYawEstimator | None" = None,
         separation_scale: float | None = None,
+        direct_hmd_yaw: bool = False,
     ) -> None:
         if not math.isfinite(float(delta_scale)) or not float(delta_scale) > 0.0:
             raise ValueError("delta_scale must be > 0")
@@ -313,7 +319,11 @@ class DeltaCalibration:
         if not math.isfinite(self.separation_scale) or self.separation_scale <= 0:
             raise ValueError("separation_scale must be finite and positive")
         self.body_relative = bool(body_relative)
-        if estimator is None and self.body_relative:
+        self.direct_hmd_yaw = bool(direct_hmd_yaw)
+        if self.direct_hmd_yaw and (not self.body_relative or estimator is not None):
+            raise ValueError("direct_hmd_yaw requires body_relative and no estimator")
+        self._direct_frame_yaw = 0.
+        if estimator is None and self.body_relative and not self.direct_hmd_yaw:
             estimator = TorsoYawEstimator()
         self.estimator = estimator
         self._operator: UpperBodyTargets | None = None
@@ -333,6 +343,8 @@ class DeltaCalibration:
     @property
     def frame_yaw_rad(self) -> float:
         """Yaw of the frame the hands are measured in: the estimator's, else the calibration's."""
+        if self.direct_hmd_yaw:
+            return self._direct_frame_yaw
         return self.head_yaw_rad if self.estimator is None else self.estimator.frame_yaw_rad
 
     @property
@@ -344,6 +356,7 @@ class DeltaCalibration:
         self._operator = operator
         self._robot = robot
         self.head_yaw_rad = 0.0 if operator.head is None else _yaw_rad(operator.head.wxyz)
+        self._direct_frame_yaw = self.head_yaw_rad
         self._zero_body = (
             _body_frames(operator) if self.body_relative and operator.head is not None else None
         )
@@ -354,6 +367,10 @@ class DeltaCalibration:
         """One stream frame, ``dt`` seconds after the last one (the estimator's only clock)."""
         if self._operator is None or self._robot is None:
             raise RuntimeError("calibrate() before map()")
+        if self.direct_hmd_yaw:
+            if operator.head is None:
+                raise ValueError("direct HMD body frame requires a head pose")
+            self._direct_frame_yaw = _yaw_rad(operator.head.wxyz)
         if self.estimator is not None and operator.head is not None:
             self.estimator.update(
                 _yaw_rad(operator.head.wxyz), hand_pair_bearing(operator), dt

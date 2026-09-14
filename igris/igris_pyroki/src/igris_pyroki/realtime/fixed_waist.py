@@ -5,7 +5,7 @@ from __future__ import annotations
 from igris_pyroki.configuration import RobotConfiguration
 from igris_pyroki.geometry import UpperBodyPoses
 from igris_pyroki.result import UpperBodyDiagnostics, UpperBodyIKResult
-from igris_pyroki.solver import RealtimeBimanualIK
+from igris_pyroki.solver_interfaces import RealtimeBimanualSolver as RealtimeBimanualIK
 
 
 class FixedWaistUpperBodyAdapter:

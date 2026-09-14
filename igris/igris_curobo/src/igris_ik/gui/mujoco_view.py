@@ -130,7 +130,7 @@ class MujocoTeleopView:
             camera.azimuth = 180.0  # from +x, so the robot's front faces the camera
             camera.elevation = -15.0
 
-    def sync(self, q_sdk, targets, imu_quat) -> None:
+    def sync(self, q_sdk, targets, imu_quat, *, target_frame='gravity') -> None:
         """Redraw, at most every :data:`SYNC_PERIOD_S`. ``targets`` is ``None`` before frame 1."""
         now = time.monotonic()
         if now - self._synced_at < SYNC_PERIOD_S:
@@ -165,9 +165,16 @@ class MujocoTeleopView:
                 )
             if targets is not None:
                 for pose in (targets.left, targets.right):
+                    if target_frame == 'torso':
+                        from igris_ik.geometry import multiply_wxyz
+                        rotation = self.data.xmat[self._torso_id].reshape(3, 3)
+                        display = Pose(self.data.xpos[self._torso_id] + rotation @ pose.position,
+                                       multiply_wxyz(self.data.xquat[self._torso_id], pose.wxyz))
+                    else:
+                        display = Pose(origin + pose.position, pose.wxyz)
                     _add_pose_frame(
                         scene,
-                        Pose(origin + pose.position, pose.wxyz),
+                        display,
                         0.14,
                         0.008,
                         pelvis_offset=False,

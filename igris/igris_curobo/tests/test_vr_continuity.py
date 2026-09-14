@@ -132,3 +132,15 @@ def test_wrist_comparison_is_bounded_and_simulation_only(simulation,kp):
     from igris_ik.realtime.vr_teleop import run_vr_teleop
     with pytest.raises(ValueError,match='wrist_kp'):
         run_vr_teleop('127.0.0.1',5557,state_endpoint='',cmd_endpoint='',simulation=simulation,wrist_kp=kp)
+
+
+@pytest.mark.parametrize('simulation,overrides',[
+    (False, {}), (False, {'wrist': (400., 5.)}), (True, {'wrist': (400.01, 5.)}),
+    (True, {'shoulder': (401., 5.)}), (True, {'elbow': (400., 5.01)}),
+])
+def test_sim_arm_gain_experiment_rejects_hardware_and_out_of_bounds(simulation, overrides):
+    from igris_ik.realtime.robot_control import ARM_GAIN_INIT
+    from igris_ik.realtime.vr_teleop import run_vr_teleop
+    with pytest.raises(ValueError, match='sim_arm_gains'):
+        run_vr_teleop('127.0.0.1', 5557, state_endpoint='', cmd_endpoint='',
+                     simulation=simulation, sim_arm_gains={**{g:(kp,min(kd,5.)) for g,(kp,kd) in ARM_GAIN_INIT.items()}, **overrides})

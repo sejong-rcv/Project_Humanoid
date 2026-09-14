@@ -17,8 +17,8 @@ from igris_pyroki.geometry import HandPoses, Pose
 from igris_pyroki.palm_approach import PalmApproachSolution, palm_gap_m
 from igris_pyroki.palm_facing import PALM_CENTER_OFFSET_M, palm_center_poses
 from igris_pyroki.result import IKResult
-from igris_pyroki.solver import BimanualIK
-from igris_pyroki.wrist_orientation import WristOrientationIK
+from igris_pyroki.solver_interfaces import BimanualSolver as BimanualIK
+from igris_pyroki.solver_interfaces import WristOrientationSolver as WristOrientationIK
 
 
 @dataclass(frozen=True)

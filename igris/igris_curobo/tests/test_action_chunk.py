@@ -3,8 +3,30 @@ import numpy as np
 import pytest
 
 from igris_ik.robot.action_chunk import (
-    JointActionChunk, PoseActionChunk, _fit_accelerations, _integrate,
+    ActionChunkIK, JointActionChunk, PoseActionChunk, _fit_accelerations, _integrate,
 )
+
+
+def test_accepted_endpoint_velocity_can_splice_without_rounding_rejection():
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+    from igris_ik.robot.trajectory_planner import PlanFailure
+
+    planner = object.__new__(ActionChunkIK)
+    planner.vmax = .5
+    planner.indices = np.r_[0:3, 15:29]
+    lock = MagicMock()
+    lock.__enter__.side_effect = RuntimeError('input accepted; stop before GPU')
+    planner.ik = SimpleNamespace(config=SimpleNamespace(control_dt_s=1/15), _lock=lock)
+    poses = np.tile([.3, .2, .4, 1., 0., 0., 0.], (20, 1))
+    chunk = PoseActionChunk(poses, poses, np.zeros(20), 1/15)
+    velocity = np.zeros(31)
+    velocity[15] = np.nextafter(.5, 1.)
+    with pytest.raises(RuntimeError, match='input accepted'):
+        planner.plan(np.zeros(31), velocity, chunk)
+    velocity[15] = .50001
+    with pytest.raises(PlanFailure, match='initial_velocity'):
+        planner.plan(np.zeros(31), velocity, chunk)
 
 
 def test_chunk_contract_and_continuous_bounded_temporal_fit():

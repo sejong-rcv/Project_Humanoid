@@ -4,9 +4,28 @@ import struct
 from types import SimpleNamespace
 
 import numpy as np
+import pytest
 
 from igris_ik.assets import load_default_pose
 from igris_ik.gui.vr_feedback import FeedbackGeometry, VrFeedback, pose_matrix, simulator_guide
+
+
+def test_feedback_rejects_occupied_port_before_accepting_frames():
+    import zmq
+    occupied = zmq.Context.instance().socket(zmq.PUB)
+    port = occupied.bind_to_random_port('tcp://127.0.0.1')
+    endpoint = f'tcp://127.0.0.1:{port}'
+    feedback = None
+    try:
+        with pytest.raises(RuntimeError, match=f'VR feedback.*{port}'):
+            feedback = VrFeedback(endpoint)
+    finally:
+        if feedback is not None:
+            feedback.close()
+        occupied.close(0)
+    # A refused startup must leave no socket or worker blocking a later restart.
+    feedback = VrFeedback(endpoint)
+    feedback.close()
 
 
 def test_feedback_fk_offsets_and_moving_base_guide(tmp_path):

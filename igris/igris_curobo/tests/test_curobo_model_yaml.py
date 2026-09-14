@@ -2,6 +2,9 @@ from __future__ import annotations
 
 import unittest
 from importlib.resources import files
+from pathlib import Path
+import subprocess
+import sys
 
 import yaml
 
@@ -61,13 +64,41 @@ class CuroboModelYamlTest(unittest.TestCase):
         for name in BODY_COLLISION_LINKS | {"l_hand_root", "r_hand_root"}:
             self.assertGreater(len(spheres[name]), 0, name)
         for name in ("l_hand_root", "r_hand_root"):
-            self.assertLessEqual(len(spheres[name]), 8)
-            self.assertTrue(all(s["radius"] <= 0.035 for s in spheres[name]))
+            self.assertLessEqual(len(spheres[name]), 150)
+            self.assertTrue(all(s["radius"] <= 0.040 for s in spheres[name]))
 
     def test_sphere_budget(self) -> None:
         k = _load()
         total = sum(len(v) for v in k["collision_spheres"].values())
-        self.assertLessEqual(total, 250, total)
+        self.assertLessEqual(total, 4096, total)
+
+    def test_torso_upper_arm_spheres_stay_inside_cad(self) -> None:
+        import numpy as np
+        import trimesh
+
+        spheres = _load()["collision_spheres"]
+        meshes = files("igris_ik") / "data" / "igris_c_description" / "meshes" / "igris_c_v2"
+        for name in ("torso", "l_upper_arm", "r_upper_arm"):
+            mesh = trimesh.load(meshes / f"{name}.stl", force="mesh")
+            mesh.apply_scale(.01)
+            values = np.array([s["center"] + [s["radius"]] for s in spheres[name]])
+            self.assertTrue(mesh.is_volume, name)
+            self.assertTrue(mesh.contains(values[:, :3]).all(), name)
+            distance = trimesh.proximity.closest_point(mesh, values[:, :3])[1]
+            self.assertLessEqual(float((values[:, 3] - distance).max()), -9e-7, name)
+            vertex_gaps = np.linalg.norm(mesh.vertices[:, None] - values[None, :, :3], axis=-1) - values[None, :, 3]
+            self.assertLessEqual(float(vertex_gaps.min(1).max()), .0045, name)
+
+    def test_lower_arm_cad_coverage(self) -> None:
+        tool = Path(__file__).parents[1] / 'tools' / 'refit_lower_arm_collision.py'
+        path = files('igris_ik') / 'data' / 'curobo' / 'igris_c_rcv_hand_pelvis.yml'
+        subprocess.run([sys.executable, str(tool), '--output', str(path), '--check'], check=True)
+
+    def test_pelvis_hip_cad_coverage(self) -> None:
+        tool = Path(__file__).parents[1] / 'tools' / 'refit_lower_arm_collision.py'
+        path = files('igris_ik') / 'data' / 'curobo' / 'igris_c_rcv_hand_pelvis.yml'
+        links = 'pelvis,l_hip_frame,r_hip_frame,l_hip_bracket,r_hip_bracket'
+        subprocess.run([sys.executable, str(tool), '--output', str(path), '--links', links, '--check'], check=True)
 
     def test_spheres_are_in_metres(self) -> None:
         k = _load()

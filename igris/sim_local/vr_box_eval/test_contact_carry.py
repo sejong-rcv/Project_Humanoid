@@ -1,5 +1,39 @@
 import numpy as np
+
+
+def test_rotation_and_corner_landing_cannot_advance_or_wind_up_targets():
+    c=ContactCarry(1.,1.2,palm_first=True);c.phase='probe_lift';c.value[2]=.04
+    observation=dict(fresh=True,forces=(12,12),patches=(11,1,11,1),box_lift=.016,supported=False)
+    for _ in range(9):
+        q=c.update(.02,**observation,box_tilt_rad=np.deg2rad(11))
+        np.testing.assert_array_equal(q,c.value)
+    assert c.phase=='failed' and c.reason=='box_rotation_unstable'
+    c=ContactCarry(1.,1.2,palm_first=True);c.phase='lower';c.value[2]=.001
+    observation.update(box_lift=.024,supported=True)
+    for _ in range(30):
+        q=c.update(.02,**observation,box_tilt_rad=np.deg2rad(35))
+        assert q[2]==c.value[2], 'Contact must stop downward virtual preload'
+    assert c.phase=='lower', 'A zero target height is not an actual flat landing'
+    for _ in range(160):c.update(.02,**observation,box_tilt_rad=np.deg2rad(35))
+    assert c.phase=='failed' and c.reason=='unstable_landing'
 from contact_carry import ContactCarry, PALM_SEAT_LIMIT
+
+
+def test_raised_distal_force_blocks_lift_until_both_tips_support():
+    import pytest
+    for value in (0.,-1.,float('nan'),float('inf')):
+        with pytest.raises(ValueError):ContactCarry(1.,palm_first=True,tip_force_N=value)
+    assert ContactCarry(1.,palm_first=True,tip_force_N=.1).secondary_force_N == .2
+    c=ContactCarry(1.,1.2,palm_first=True,tip_force_N=.8)
+    c.transition('probe_lift');c.value[0]=19.
+    for _ in range(40):
+        q=c.update(.02,fresh=True,forces=(15,15),patches=(14,.4,14,.4),box_lift=0.,supported=True)
+        c.acknowledge(q,True)
+    assert c.value[2]==0 and np.all(c.value[4:6]>0)
+    for _ in range(40):
+        q=c.update(.02,fresh=True,forces=(15,15),patches=(14,1.,14,1.),box_lift=0.,supported=True)
+        c.acknowledge(q,True)
+    assert c.value[2]>0
 
 
 def test_ten_gram_box_keeps_contact_detection_and_preload_margin_separate():

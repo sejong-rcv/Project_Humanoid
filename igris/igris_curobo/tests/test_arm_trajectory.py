@@ -51,14 +51,18 @@ class ArmTrajectoryRunTest(unittest.TestCase):
     def _run(self, *, execute: bool, log_dir: Path, mode: str = "ROBOT_STATE_WALK_LOW"):
         from igris_ik.realtime.arm_trajectory import run_arm_trajectory
         from igris_ik.realtime.robot_io import FakeRobot
+        from igris_ik.configuration import RobotConfiguration
 
         state_port, cmd_port = _free_port(), _free_port()
+        q = RobotConfiguration.default().q_sdk.copy()
+        q[[15, 22]] = -.5; q[[16, 23]] = [.4, -.4]; q[[18, 25]] = -1.7
         robot = FakeRobot(
             state_bind=f"tcp://127.0.0.1:{state_port}",
             cmd_bind=f"tcp://127.0.0.1:{cmd_port}",
             hz=100.0,
             tau_s=0.05,
             mode=mode,   # the run refuses to arm in anything but standing/WALK_LOW
+            q0=q,       # current RCV-hand geometry needs a collision-free capture
         )
         robot.start()
         try:

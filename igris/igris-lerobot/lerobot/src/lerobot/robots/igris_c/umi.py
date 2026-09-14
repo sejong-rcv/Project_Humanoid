@@ -9,7 +9,7 @@ from ..config import RobotConfig
 from .config_igris_c import IgrisCConfig
 from .igris_c import IgrisC, TACTILE_FEATURE, _tactile_heatmap
 from .tactile import SerialTactile, SerialTactileConfig
-from .vive import ACTION_FEATURES, ROLES
+from .vive import ACTION_FEATURES
 
 
 @RobotConfig.register_subclass("igris_c_umi")
@@ -20,11 +20,15 @@ class IgrisCUmiConfig(IgrisCConfig):
     tactile_channels: tuple = ()
     tactile: dict[str, SerialTactileConfig] = field(default_factory=dict)
     record_vive: bool = True
+    # Quest head.quat -> Z-axis yaw in robot_base, radians in [-pi, pi].
+    record_hmd_yaw: bool = False
     # Local host readiness timestamps for cadence/skew diagnostics, not hardware sync.
     record_timing: bool = False
 
     def __post_init__(self):
         super().__post_init__()
+        if self.record_hmd_yaw and not self.record_vive:
+            raise ValueError("record_hmd_yaw requires record_vive=true")
         if self.allow_control:
             raise ValueError("igris_c_umi is a sensor recorder; pose control/IK is not implemented")
         if self.record_timing and (
@@ -56,8 +60,7 @@ class IgrisCUmi(IgrisC):
     @property
     def observation_features(self) -> dict:
         features = super().observation_features
-        if self.config.record_vive:
-            features.update({role: (7,) for role in ROLES})
+        features.update(self.action_features)
         for name in self.config.tactile:
             features[f"{name}_raw"] = (384,)
             features[f"{name}_heatmap"] = (120, 320, 3)
@@ -106,7 +109,10 @@ class IgrisCUmi(IgrisC):
 
     @property
     def action_features(self) -> dict:
-        return dict(ACTION_FEATURES) if self.config.record_vive else {}
+        features = dict(ACTION_FEATURES) if self.config.record_vive else {}
+        if self.config.record_hmd_yaw:
+            features["head.yaw"] = float
+        return features
 
     def send_action(self, action: dict) -> dict:
         if self.config.allow_control:
@@ -115,8 +121,8 @@ class IgrisCUmi(IgrisC):
             if action:
                 raise ValueError("record_vive=false records sensors without actions")
             return {}
-        if set(action) != set(ACTION_FEATURES) or not all(
+        if set(action) != set(self.action_features) or not all(
             np.isscalar(v) and np.isfinite(v) for v in action.values()
         ):
-            raise ValueError("UMI action requires 14 finite pose components: left_ee then right_ee")
+            raise ValueError(f"UMI action requires finite components in {list(self.action_features)}")
         return action
