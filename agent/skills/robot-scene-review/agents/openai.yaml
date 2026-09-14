@@ -1,0 +1,3 @@
+interface:
+  display_name: "Robot Scene Review"
+  short_description: "Inspect object identity and grounded proposals"

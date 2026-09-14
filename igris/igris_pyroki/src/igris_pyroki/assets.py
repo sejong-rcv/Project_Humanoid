@@ -27,6 +27,18 @@ HAND_JOINT_NAMES = (
     "r_hand_dof_joint_mcp",
     "r_hand_dof_joint_dip",
 )
+# Calibrated fully extended thumb pose.  In the supplied RCV URDF this
+# actuator is ``*_hand_dof_joint_cmc`` (indices 0 and 4 here).
+DEFAULT_HAND_Q = (
+    math.radians(-48.0),
+    0.0,
+    0.0,
+    0.0,
+    math.radians(-48.0),
+    0.0,
+    0.0,
+    0.0,
+)
 
 
 @dataclass(frozen=True)

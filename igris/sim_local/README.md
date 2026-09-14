@@ -103,7 +103,7 @@ body_ang_vel_b[base_link] -> root_angvel  (동일)
 ```bash
 ./ctl.sh sim    resume|pause|reset|reload
 ./ctl.sh torque on|off
-./ctl.sh mode   low|hold|stop|walk|home|preset:WALK_STANDBY
+./ctl.sh mode   low|lowwalk|hold|stop|walk|home|preset:WALK_STANDBY
 ./down.sh
 ```
 
@@ -120,10 +120,14 @@ body_ang_vel_b[base_link] -> root_angvel  (동일)
    아무도 안 잡아주면 로봇은 넘어져 있다. **넘어진 상태에서 HOME을 줘도 관절 보간이라
    못 일어난다.** reset은 스폰 자세로 되돌리는데, **컨트롤러가 이미 자세를 붙잡고 있을 때만**
    그대로 서 있는다. 그래서 3번 다음에 4번이고, 한 번에 안 되면 반복한다.
-5. `mode low` — 정책 인계.
+5. `mode low` — 정책 인계. `LOW_MODE=lowwalk ./bringup.sh` 로 WALK_LOW 인계(아래 `mode lowwalk` 참고).
 
 `WALK_STANDBY` 프리셋도 있지만, 서 있는 상태에서 전환하면 무너졌다(z 0.887 → 0.046).
 보행 정책용으로 보이며 현재 standstill 레퍼런스에는 필요 없다.
+
+`mode lowwalk`(`LOW_LEVEL_WALKMODE_ON`, robotstate `ROBOT_STATE_WALK_LOW`, 0903 추가)는 컨트롤러 **내부 기립 정책**이
+다리를 잡은 채 외부 `rt/lowcmd` 를 통과시킨다 — 서 있는 로봇에 주면 외부 명령 없이도 z 0.869 유지, 팔 lowcmd 는 그대로
+따라간다(igris_ik 로봇 모니터의 정답 모드). `mode low` 는 순수 PD 라 정적 홀드만으로는 2 s 안에 주저앉는다.
 
 ## 밟았던 함정
 
@@ -157,6 +161,7 @@ body_ang_vel_b[base_link] -> root_angvel  (동일)
 | `up.sh` / `down.sh` / `sh.sh` | 컨테이너 기동 / 정리 / 셸 |
 | `start_sim.sh` / `start_policy.sh` / `bringup.sh` / `ctl.sh` | 실행 |
 | `start_gmr_bridge.sh` / `start_frame_pub.sh` | 텔레옵 소스 (진짜 GMR / 검증용) |
+| `start_dds_bridge.sh` | DDS↔ZMQ 브리지 (컨테이너). 호스트의 `igris-robot-monitor` 가 붙을 JSON 엔드포인트 5560/5561 을 연다 — `igris/igris_ik/README.md` 의 "로봇 모니터" 절 참조 |
 | `robot.yaml` | `configs/robot.yaml` 오버레이 (uri_file만 변경) |
 | `cyclonedds_local.xml` | NIC 자동탐지 |
 | `params_teleop.yaml` / `params_sim.yaml` | gmt_public params (ros2 텔레옵 / onnx 리플레이) |

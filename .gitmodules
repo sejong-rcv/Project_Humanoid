@@ -4,3 +4,6 @@
 [submodule "VR_UMI_data_converter/universal_manipulation_interface"]
 	path = UMI/VR_UMI_data_converter/universal_manipulation_interface
 	url = https://github.com/real-stanford/universal_manipulation_interface.git
+[submodule "igris/igris_c_masterarm_public"]
+	path = igris/igris_c_masterarm_public
+	url = https://github.com/robrosinc/igris_c_masterarm_public.git

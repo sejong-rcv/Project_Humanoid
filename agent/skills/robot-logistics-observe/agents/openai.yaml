@@ -1,0 +1,4 @@
+interface:
+  display_name: "Robot Logistics Observe"
+  short_description: "Inspect frozen motion and zone evidence"
+  default_prompt: "Use $robot-logistics-observe to run deterministic observation inference over my ordered JSON records."

@@ -2,7 +2,7 @@
 //
 //   igris_ctl sim    <pause|resume|reset|reload>
 //   igris_ctl torque <on|off>
-//   igris_ctl mode   <low|hold|stop|walk|home|preset:<NAME>>
+//   igris_ctl mode   <low|lowwalk|hold|stop|walk|home|preset:<NAME>>
 //
 // 공통 옵션: --domain-id N  --namespace NS  --cyclonedds-xml PATH
 
@@ -73,7 +73,7 @@ void Usage() {
     "사용법:\n"
     "  igris_ctl sim    <pause|resume|reset|reload>\n"
     "  igris_ctl torque <on|off>\n"
-    "  igris_ctl mode   <low|hold|stop|walk|home|preset:NAME>\n"
+    "  igris_ctl mode   <low|lowwalk|hold|stop|walk|home|preset:NAME>\n"
     "\n옵션: --domain-id N  --namespace NS  --cyclonedds-xml PATH\n";
 }
 
@@ -136,6 +136,7 @@ int main(int argc, char **argv) {
     else if (action == "hold") type = msgs::ControlModeCommandType::CONTROL_MODE_CMD_JOINT_POSITION_HOLD;
     else if (action == "stop") type = msgs::ControlModeCommandType::CONTROL_MODE_CMD_MOTION_STOP;
     else if (action == "walk") type = msgs::ControlModeCommandType::CONTROL_MODE_CMD_WALKMODE_ON;
+    else if (action == "lowwalk") type = msgs::ControlModeCommandType::CONTROL_MODE_CMD_LOW_LEVEL_WALKMODE_ON;
     else if (action == "home") {
       type = msgs::ControlModeCommandType::CONTROL_MODE_CMD_MOTION_PRESET;
       preset_id = "HOME";

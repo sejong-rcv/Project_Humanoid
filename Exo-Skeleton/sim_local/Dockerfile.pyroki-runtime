@@ -1,0 +1,13 @@
+FROM igris-c-vanilla:2.1.0post1
+
+COPY pyroki-runtime-requirements.txt /tmp/pyroki-runtime-requirements.txt
+RUN python3.12 -m pip install --no-cache-dir --break-system-packages --ignore-installed \
+      -r /tmp/pyroki-runtime-requirements.txt
+
+COPY vendor/igris_c_sdk-2.1.0.post2-py3-none-any.whl /tmp/igris_c_sdk-2.1.0.post2-py3-none-any.whl
+RUN python3.12 -m pip install --no-cache-dir --break-system-packages --no-deps \
+      /tmp/igris_c_sdk-2.1.0.post2-py3-none-any.whl \
+ && rm /tmp/igris_c_sdk-2.1.0.post2-py3-none-any.whl
+
+COPY tow3_relay /opt/tow3_relay
+RUN python3.12 -m pip install --no-cache-dir --break-system-packages /opt/tow3_relay

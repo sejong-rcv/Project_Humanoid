@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+case "${1:-}" in
+  dual-sim|relay)
+    exec "$script_dir/simctl" --config "$script_dir/relay.yaml" relay "$@"
+    ;;
+  *)
+    echo "usage: $0 dual-sim|relay --tow3-ip IP" >&2
+    echo "new command: $script_dir/simctl --config CONFIG relay dual-sim|relay --tow3-ip IP" >&2
+    exit 2
+    ;;
+esac

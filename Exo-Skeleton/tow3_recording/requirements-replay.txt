@@ -1,0 +1,4 @@
+-r requirements.txt
+numpy>=1.26
+mujoco>=3.2,<4
+opencv-python>=4.8
