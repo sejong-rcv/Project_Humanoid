@@ -12,12 +12,6 @@ namespace PassthroughCameraSamples.HmdIgrisTrajectory
 {
     internal sealed class PoseOnlyZmqPublisher : IDisposable
     {
-        private static readonly PoseValue ControllerRotationOffset = new(
-            Vector3.zero,
-            Quaternion.AngleAxis(-90f, Vector3.right));
-
-        private readonly Transform m_leftController;
-        private readonly Transform m_rightController;
         private readonly IReadOnlyDictionary<string, float> m_seedQpos;
         private readonly string m_bindAddress;
         private readonly float m_publishRateHz;
@@ -31,14 +25,10 @@ namespace PassthroughCameraSamples.HmdIgrisTrajectory
         public string LastError => m_lastError;
 
         public PoseOnlyZmqPublisher(
-            Transform leftController,
-            Transform rightController,
             IReadOnlyDictionary<string, float> seedQpos,
             string bindAddress,
             float publishRateHz)
         {
-            m_leftController = leftController;
-            m_rightController = rightController;
             m_seedQpos = seedQpos;
             m_bindAddress = bindAddress;
             m_publishRateHz = publishRateHz;
@@ -71,33 +61,16 @@ namespace PassthroughCameraSamples.HmdIgrisTrajectory
         public bool Update(
             PoseValue vrRobotBase,
             PoseValue vrHmd,
-            out ControllerPoseVisualization visualization)
+            Pose? leftEeWorld,
+            Pose? rightEeWorld)
         {
-            visualization = ControllerPoseVisualization.Empty;
-            // Sample every rendered frame so visualization stays live even between ZMQ publish ticks.
             var captureUtc = DateTime.UtcNow;
             var captureMonotonicTicks = Stopwatch.GetTimestamp();
-            if (m_leftController == null || m_rightController == null)
+            if (!leftEeWorld.HasValue || !rightEeWorld.HasValue)
             {
-                m_lastError = "missing left/right controller transform";
+                m_lastError = "waiting for current LeftUMI and RightUMI EE poses";
                 return false;
             }
-
-            var leftControllerVr = PoseValue.Compose(
-                new PoseValue(m_leftController.position, m_leftController.rotation),
-                ControllerRotationOffset);
-            var rightControllerVr = PoseValue.Compose(
-                new PoseValue(m_rightController.position, m_rightController.rotation),
-                ControllerRotationOffset);
-            visualization = new ControllerPoseVisualization(
-                true,
-                leftControllerVr,
-                true,
-                rightControllerVr,
-                false,
-                PoseValue.Identity,
-                false,
-                PoseValue.Identity);
 
             if (m_socket == null)
             {
@@ -119,12 +92,12 @@ namespace PassthroughCameraSamples.HmdIgrisTrajectory
             var unixSeconds = (captureUtc - DateTime.UnixEpoch).TotalSeconds;
             var monotonicNs = (long)(captureMonotonicTicks * (1_000_000_000.0 / Stopwatch.Frequency));
             var robotBaseInverse = PoseValue.Inverse(vrRobotBase);
-            var leftControllerRobotBase = PoseValue.Compose(robotBaseInverse, leftControllerVr);
-            var rightControllerRobotBase = PoseValue.Compose(robotBaseInverse, rightControllerVr);
-            var leftControllerUrdf = RealTrajectorySendControllerPoseService.UnityRobotBasePoseToUrdfPose(
-                leftControllerRobotBase);
-            var rightControllerUrdf = RealTrajectorySendControllerPoseService.UnityRobotBasePoseToUrdfPose(
-                rightControllerRobotBase);
+            var leftEeRobotBase = PoseValue.Compose(robotBaseInverse,
+                new PoseValue(leftEeWorld.Value.position, leftEeWorld.Value.rotation));
+            var rightEeRobotBase = PoseValue.Compose(robotBaseInverse,
+                new PoseValue(rightEeWorld.Value.position, rightEeWorld.Value.rotation));
+            var leftEeUrdf = RealTrajectorySendControllerPoseService.UnityRobotBasePoseToUrdfPose(leftEeRobotBase);
+            var rightEeUrdf = RealTrajectorySendControllerPoseService.UnityRobotBasePoseToUrdfPose(rightEeRobotBase);
             var robotBaseHeadUnity = PoseValue.Compose(robotBaseInverse, vrHmd);
             var headUrdf = RealTrajectorySendControllerPoseService.UnityRobotBasePoseToUrdfPose(
                 robotBaseHeadUnity);
@@ -133,8 +106,8 @@ namespace PassthroughCameraSamples.HmdIgrisTrajectory
                 nextSequence,
                 unixSeconds,
                 monotonicNs,
-                leftControllerUrdf,
-                rightControllerUrdf,
+                leftEeUrdf,
+                rightEeUrdf,
                 headUrdf,
                 m_seedQpos);
             try
@@ -179,8 +152,8 @@ namespace PassthroughCameraSamples.HmdIgrisTrajectory
             long sequence,
             double unixSeconds,
             long monotonicNs,
-            PoseValue leftController,
-            PoseValue rightController,
+            PoseValue leftEe,
+            PoseValue rightEe,
             PoseValue head,
             IReadOnlyDictionary<string, float> seedQpos)
         {
@@ -191,8 +164,8 @@ namespace PassthroughCameraSamples.HmdIgrisTrajectory
                 $"\"t_capture\":{unixSeconds.ToString("F6", CultureInfo.InvariantCulture)}," +
                 $"\"t_capture_monotonic_ns\":{monotonicNs}," +
                 "\"ee_frame\":\"robot_base\"," +
-                $"\"left\":{PoseJson(leftController)}," +
-                $"\"right\":{PoseJson(rightController)}," +
+                $"\"left\":{PoseJson(leftEe)}," +
+                $"\"right\":{PoseJson(rightEe)}," +
                 $"\"head\":{PoseJson(head)}," +
                 $"\"seed_qpos\":{QposJson(seedQpos)}" +
                 "}";

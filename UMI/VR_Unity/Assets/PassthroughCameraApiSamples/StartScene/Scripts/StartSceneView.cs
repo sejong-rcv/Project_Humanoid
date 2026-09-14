@@ -377,8 +377,23 @@ namespace PassthroughCameraSamples.StartScene
             }
 
             m_footerLabel = AddLabel(
-                "Press ☰ at any time to return to scene selection",
+                "Hands: point + index pinch | Press ☰ to return to scene selection",
                 DEBUG_PANE_CENTER).GetComponent<Text>();
+        }
+
+        public void SetHandPointer(Transform pointer)
+        {
+            m_lp?.SetPointerOverride(pointer);
+        }
+
+        public bool TryGetHoveredScene(Transform rayTransform, out int sceneIndex)
+        {
+            return TryGetHoveredScene(rayTransform, out sceneIndex, out _);
+        }
+
+        public bool TryGetHoveredRobot(Transform rayTransform, out int robotIndex)
+        {
+            return TryGetHoveredRobot(rayTransform, out robotIndex, out _);
         }
 
         public void ShowLoading(string message)

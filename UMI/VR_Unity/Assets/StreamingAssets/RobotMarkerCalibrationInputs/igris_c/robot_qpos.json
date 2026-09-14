@@ -4,9 +4,9 @@
   "urdf": "Assets/Robots/igris_c/igris_c.urdf",
   "runtime_robot_source": "Unity Robotics URDF Importer",
   "unit": "revolute_radian_prismatic_meter",
-  "source": "IGRIS-C marker-frame pose capture joint states (2026-08-26), mapped to igris_c_v2 URDF",
+  "source": "IGRIS-C prescribed posture and arm IK home pose (2026-09-14)",
   "joint_order": [
-    "waist_pitch", "waist_roll", "waist_yaw",
+    "waist_yaw", "waist_roll", "waist_pitch",
     "l_hip_pitch", "l_hip_roll", "l_hip_yaw", "l_knee_pitch", "l_ankle_pitch", "l_ankle_roll",
     "r_hip_pitch", "r_hip_roll", "r_hip_yaw", "r_knee_pitch", "r_ankle_pitch", "r_ankle_roll",
     "l_shoulder_pitch", "l_shoulder_roll", "l_shoulder_yaw", "l_elbow_pitch", "l_wrist_yaw", "l_wrist_roll", "l_wrist_pitch",
@@ -14,11 +14,11 @@
     "neck_yaw", "neck_pitch"
   ],
   "qpos": {
-    "waist_pitch": 0.0062, "waist_roll": 0.0, "waist_yaw": 0.0,
-    "l_hip_pitch": 0.0030, "l_hip_roll": 0.0, "l_hip_yaw": 0.0, "l_knee_pitch": -0.0008, "l_ankle_pitch": -0.0100, "l_ankle_roll": 0.0006,
-    "r_hip_pitch": 0.0029, "r_hip_roll": 0.0, "r_hip_yaw": 0.0, "r_knee_pitch": -0.0008, "r_ankle_pitch": -0.0100, "r_ankle_roll": -0.0006,
-    "l_shoulder_pitch": 0.0001, "l_shoulder_roll": 0.1989, "l_shoulder_yaw": 0.0, "l_elbow_pitch": 0.0, "l_wrist_yaw": 0.0, "l_wrist_roll": -0.0005, "l_wrist_pitch": -0.0001,
-    "r_shoulder_pitch": 0.0001, "r_shoulder_roll": -0.1989, "r_shoulder_yaw": 0.0, "r_elbow_pitch": 0.0, "r_wrist_yaw": 0.0, "r_wrist_roll": 0.0005, "r_wrist_pitch": -0.0001,
-    "neck_yaw": 0.0, "neck_pitch": 0.0002
+    "waist_yaw": 0.0, "waist_roll": 0.0, "waist_pitch": 0.0,
+    "l_hip_pitch": -0.395399, "l_hip_roll": -0.010872, "l_hip_yaw": -0.039102, "l_knee_pitch": 0.641452, "l_ankle_pitch": -0.344926, "l_ankle_roll": -0.035698,
+    "r_hip_pitch": -0.458343, "r_hip_roll": 0.004387, "r_hip_yaw": -0.001717, "r_knee_pitch": 0.728428, "r_ankle_pitch": -0.344217, "r_ankle_roll": -0.03995,
+    "l_shoulder_pitch": -0.649819612503, "l_shoulder_roll": 0.478629827499, "l_shoulder_yaw": -0.0993079692125, "l_elbow_pitch": -1.84000873566, "l_wrist_yaw": 0.488785266876, "l_wrist_roll": 0.109153874218, "l_wrist_pitch": 0.400425136089,
+    "r_shoulder_pitch": -0.64988309145, "r_shoulder_roll": -0.479021191597, "r_shoulder_yaw": 0.0895203649998, "r_elbow_pitch": -1.84999990463, "r_wrist_yaw": -0.479142069817, "r_wrist_roll": -0.109387822449, "r_wrist_pitch": 0.410288661718,
+    "neck_yaw": 0.003171, "neck_pitch": 0.024597
   }
 }

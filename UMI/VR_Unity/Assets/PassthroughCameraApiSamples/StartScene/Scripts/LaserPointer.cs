@@ -11,6 +11,7 @@ namespace PassthroughCameraSamples.StartScene
     {
         public GameObject CursorVisual;
         private LineRenderer m_lineRenderer;
+        private Transform m_pointerOverride;
 
         private void Awake() => m_lineRenderer = GetComponent<LineRenderer>();
 
@@ -24,6 +25,11 @@ namespace PassthroughCameraSamples.StartScene
             UpdatePointer(start, dest);
         }
 
+        public void SetPointerOverride(Transform pointer)
+        {
+            m_pointerOverride = pointer;
+        }
+
         private void UpdatePointer(Vector3 start, Vector3 end)
         {
             m_lineRenderer.SetPosition(0, start);
@@ -33,9 +39,13 @@ namespace PassthroughCameraSamples.StartScene
 
         private void LateUpdate()
         {
-            bool hasActiveController = OVRInput.GetActiveController() != OVRInput.Controller.None;
-            m_lineRenderer.enabled = hasActiveController;
-            CursorVisual.SetActive(hasActiveController);
+            if (m_pointerOverride != null)
+            {
+                UpdatePointer(m_pointerOverride.position, m_pointerOverride.position + m_pointerOverride.forward * 5f);
+            }
+            var visible = m_pointerOverride != null || OVRInput.GetActiveController() != OVRInput.Controller.None;
+            m_lineRenderer.enabled = visible;
+            CursorVisual.SetActive(visible);
         }
     }
 }

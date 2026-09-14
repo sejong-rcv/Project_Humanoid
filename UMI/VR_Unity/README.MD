@@ -3,6 +3,7 @@
 ```text
 StartScene
 UMICalibration
+UMICalibration2
 RobotMarkerCalibration
 TableCalibration
 RobotPlacement
@@ -97,6 +98,35 @@ UMICalibrationCaptures/controller_marker_calibration_right_controller.json
 - 좌우 교차는 calibration 저장 시점이 아니라 RealTrajectorySend의 ZMQ payload 생성 시점에 적용:
   - physical LeftTCP/buttons -> JSON `right`
   - physical RightTCP/buttons -> JSON `left`
+
+# UMICalibration2
+
+### 역할
+- 기존 `UMICalibration` scene의 Quest camera/controller UI를 복사한 tracker-marker calibration scene
+- ZMQ `vive.trackers`에서 role이 정확히 `RightUMI`, `LeftUMI`인 tracker와 ArUco marker 사이의 고정 강체변환을 각각 계산
+- marker 설정: `DICT_6X6_100`, ID `0`, 한 변 `0.08 m`
+
+### 사용 방법
+- RightUMI tracker와 marker를 하나의 강체로 고정하고, 강체를 여러 위치와 pitch/yaw/roll로 움직이며 `X Capture RightUMI`를 반복한 뒤 `A Solve + save RightUMI`
+- LeftUMI tracker도 같은 방식으로 `Y Capture LeftUMI`를 반복한 뒤 `B Solve + save LeftUMI`
+- capture 횟수 quota는 없지만 강체변환을 풀기 위해 최소 3개의 서로 다른 회전이 필요하다. 같은 자세만 반복하면 solve하지 않는다.
+- HMD/camera가 움직여도 각 camera frame의 capture-time pose와 같은 시각의 tracker pose를 사용한다.
+- 같은 앱 세션에서 `Calibration2`가 적용되어 있으면 진입 즉시 그 `T_Quest_SteamVrUnity`를 tracker visualization에 사용한다.
+- stream/origin 변경, Quest recenter, tracking loss 또는 앱 재시작으로 정렬이 무효화되면 `Calibration2`에서 marker reapply가 다시 필요하다.
+- marker↔tracker 상수 solve에는 정렬 전 raw Lighthouse pose를 유지하므로 좌표계 정렬과 장착 상수가 섞이지 않는다.
+
+### 결과물
+Quest의 `Application.persistentDataPath/UMITrackerMarkerCalibration/` 아래에 role별 JSON을 별도로 저장한다.
+
+```text
+right_umi_marker_calibration.json
+left_umi_marker_calibration.json
+```
+
+- `T_Marker_Tracker`: marker 좌표에서 tracker pose를 표현하는 재사용 상수
+- `T_Tracker_Marker`: 위 변환의 역변환
+- marker가 Quest world에서 검출되면 `T_Quest_Tracker = T_Quest_Marker * T_Marker_Tracker`
+- `T_Quest_SteamVrUnity_diagnostic`은 solve 당시의 두 world 정렬 결과이며 tracker-marker 장착 상수로 사용하지 않는다.
 
 # RobotMarkerCalibration
 

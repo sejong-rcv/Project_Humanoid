@@ -1,11 +1,14 @@
 # Local agent/session state and credentials.
 /.claude/
+/.omo/
+/.vscode/
 
 # Build, install, runtime logs, caches, and generated workspace metadata.
 **/build/
 **/install/
 **/log/
 **/logs/
+**/*.log
 **/__pycache__/
 **/.pytest_cache/
 **/*.py[cod]
@@ -29,6 +32,13 @@
 **/*.pth
 **/*.pt
 **/*.safetensors
+
+# Local validation and runtime captures.
+/Temp/
+/MUJOCO_LOG.TXT
+/output/trajectory_recordings/
+/UMI/VR_Unity/Tools/RealTrajectorySend/left_right_distance.png
+/UMI/VR_Unity/Tools/com.samples.passthroughcamera-*.jpg
 
 # Generated ROS/colcon workspace files.
 /igris/ws/setup/
@@ -72,6 +82,7 @@
 /igris/robros_lab_public/
 /igris/sonic-x2/
 /igris/igris-lerobot/lerobot/
+/pyroki/
 
 # 결과물: 아카이브·휠·영상·모션 데이터 (소스 아님).
 **/*.zip

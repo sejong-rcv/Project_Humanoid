@@ -16,7 +16,7 @@ namespace PassthroughCameraSamples.StartScene
             m_activationSeconds = Mathf.Max(0f, activationSeconds);
         }
 
-        public StartSceneHoverUpdate Poll(int? sceneIndex, float unscaledTime)
+        public StartSceneHoverUpdate Poll(int? sceneIndex, float unscaledTime, bool allowDwell = true)
         {
             var targetChanged = m_sceneIndex != sceneIndex;
             if (!sceneIndex.HasValue)
@@ -41,7 +41,7 @@ namespace PassthroughCameraSamples.StartScene
 
             var elapsed = Mathf.Max(0f, unscaledTime - m_hoverStartedAt);
             var remaining = Mathf.Max(0f, m_activationSeconds - elapsed);
-            var activated = !m_loadRequested && elapsed >= m_activationSeconds;
+            var activated = allowDwell && !m_loadRequested && elapsed >= m_activationSeconds;
             if (activated)
             {
                 m_loadRequested = true;
