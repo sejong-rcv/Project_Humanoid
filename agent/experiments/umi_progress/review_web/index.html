@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>UMI · 접근 종료 검수</title>
+  <meta name="description" content="PROGRESSOR 후보와 원본 영상을 비교하고 접근 종료 시각을 검수합니다.">
+  <link rel="stylesheet" href="/styles.css"><script type="module" src="/app.js"></script>
+</head>
+<body>
+  <header><div><span class="eyebrow">UMI / CAMERA-ONLY</span><h1>접근 종료 검수</h1></div><div class="header-actions"><span id="count">불러오는 중</span><button id="refresh">초안 · 검수 새로고침</button><a id="exportJson" href="/api/export" download="umi-review.json">JSON</a><a id="exportCsv" href="/api/export.csv">CSV</a></div></header>
+  <div id="status" role="status" aria-live="polite">후보와 검수 이력을 불러옵니다.</div>
+  <section class="dataset-panel" aria-label="작성자 정보">
+    <label for="authorName">작성자 이름 · 저장 및 분석 실행 시 필수</label>
+    <input id="authorName" type="text" maxlength="80" required autocomplete="name" placeholder="이름을 입력해 주세요" aria-describedby="authorHint">
+    <p id="authorHint" class="muted small">본인 인증 없이 사용하는 공개 검수 도구입니다. 입력한 이름은 수정 이력에 공개되며, 접속 IP·시각·요청 기록은 서버에 별도 보관됩니다. IP는 라벨 내보내기에 포함되지 않습니다.</p>
+  </section>
+  <section class="dataset-panel" aria-label="데이터셋 등록과 자동 분석">
+    <div class="dataset-select"><label for="datasetSelect">검수 데이터셋</label><select id="datasetSelect"><option value="legacy">기존 검수 · 기록 보존</option></select></div>
+    <form id="datasetForm"><label for="datasetUrl">Hugging Face 데이터셋 URL</label><div class="dataset-entry"><input id="datasetUrl" type="text" required placeholder="https://huggingface.co/datasets/owner/name" aria-describedby="datasetHint"><button id="addDataset" type="submit">등록 · 자동 라벨링</button></div></form>
+    <p id="datasetHint" class="muted small">공개 LeRobot v3.0 · 30 FPS · 640×480 head/left/right RGB. 등록하면 후보 이미지가 사용자님의 Spark 서버로 전달됩니다. 기준은 기존 첫 영상 6초로 고정됩니다.</p>
+    <div id="jobList" aria-live="polite"></div>
+  </section>
+  <main>
+    <nav aria-label="검수 후보" class="sidebar">
+      <label for="filter">후보 목록</label><select id="filter"><option value="priority">우선 검수 후보</option><option value="all">전체 후보</option><option value="pending">미검수 · 보류</option><option value="added">내가 추가한 후보</option></select>
+      <div id="candidateList"></div>
+      <p class="muted side-note">후보에 없는 장면도 전체 영상을 보며 추가해 주세요. 미선택 구간은 미완료 라벨이 아닙니다.</p>
+    </nav>
+    <section class="workspace" aria-label="영상 검수">
+      <div class="toolbar"><label for="videoSelect">전체 영상</label><select id="videoSelect"></select><button id="addMissing" class="accent-outline">현재 시각에 누락 후보 추가</button></div>
+      <div class="view-tabs" role="group" aria-label="카메라 보기"><button data-camera="all" class="active">세 카메라</button><button data-camera="head">헤드</button><button data-camera="left">왼손</button><button data-camera="right">오른손</button><span id="cameraLabel">헤드 / 왼손 / 오른손</span></div>
+      <div class="viewport" id="viewport" data-camera="all"><video id="player" playsinline preload="metadata" aria-label="30 FPS 원본 기반 검수 영상"></video></div>
+      <div class="timeline"><input id="scrub" type="range" min="0" max="1" step="1" value="0" aria-label="원본 영상 프레임 탐색"><div id="markers" aria-label="후보 시각"></div></div>
+      <div class="transport"><button id="play" aria-label="재생 또는 일시정지">재생</button><button data-step="-15" aria-label="0.5초 이전">−0.5초</button><button data-step="-1" aria-label="이전 프레임">−1프레임</button><button data-step="1" aria-label="다음 프레임">+1프레임</button><button data-step="15" aria-label="0.5초 이후">+0.5초</button><output id="clock">0.000초 · F0</output><label for="speed" class="sr-only">재생 속도</label><select id="speed"><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option></select><button id="fullscreen">확대</button></div>
+      <div class="context-controls"><button id="contextStart">후보 구간 처음</button><button id="proposalTime">제안 시각 보기</button><span class="muted">Space 재생 · ←/→ 1프레임 · Shift+←/→ 0.5초</span></div>
+      <details class="reference" open><summary>승인된 기준 · 첫 번째 영상 6.0초</summary><div class="reference-grid"><figure><img src="/reference/head_cam.jpg" alt="기준 장면 헤드 카메라"><figcaption>헤드</figcaption></figure><figure><img src="/reference/left_cam.jpg" alt="기준 장면 왼손 카메라"><figcaption>왼손</figcaption></figure><figure><img src="/reference/right_cam.jpg" alt="기준 장면 오른손 카메라"><figcaption>오른손</figcaption></figure></div></details>
+      <p class="muted small">30 FPS 원본의 에피소드별 프레임을 묶은 영상입니다. 원본 카메라의 물리적 동기화나 실제 정지 시각을 보증하지는 않습니다.</p>
+    </section>
+    <aside class="inspector" aria-label="판정과 저장">
+      <div class="section-label">ASSISTANT DRAFT</div><h2 id="selectedTitle">후보를 선택해 주세요</h2><span id="draftDecision" class="badge"></span><p id="proposedWindow"></p><p id="reason"></p><p id="limitation" class="muted small"></p>
+      <section id="sparkPanel" hidden><div class="section-label">SPARK · 미검수 초안</div><p id="sparkMeta"></p><p id="sparkReason"></p><p id="sparkWarnings" class="muted small"></p><ol id="sparkTimes"></ol><a id="sparkEvidence" target="_blank" rel="noopener">입력 프레임 모음</a> · <a id="sparkRaw" target="_blank" rel="noopener">모델 원본 응답</a></section>
+      <form id="reviewForm">
+        <div class="section-label">YOUR REVIEW</div>
+        <label for="verdict">검수 판정</label><select id="verdict"><option value="APPROVE">승인 — 접근 완료</option><option value="ADJUST">시각 수정 — 접근 완료</option><option value="EXCLUDE">제외 — 종료 후보 아님</option><option value="HOLD">보류 — 판단 어려움</option></select>
+        <label for="chosenTime">종료 시각 · 원본 영상 기준 (초)</label><div class="time-entry"><input id="chosenTime" type="number" min="0" step="any" inputmode="decimal" aria-describedby="frameHint"><button id="captureTime" type="button">현재 시각</button></div><small id="frameHint">30 FPS 프레임에 맞춰 저장됩니다.</small>
+        <label for="note">메모</label><textarea id="note" rows="3" maxlength="4000" placeholder="수정 이유 또는 애매했던 점"></textarea>
+        <button id="save" class="primary" type="submit" disabled>검수 저장</button><p id="saveInfo" class="muted small">저장 전에는 확정되지 않습니다.</p>
+      </form>
+      <details class="history"><summary>이 후보의 수정 이력 <span id="historyCount"></span></summary><ol id="historyList"></ol></details>
+      <p class="boundary">AI 초안과 사용자 판정은 따로 저장됩니다. 미검수 후보와 후보 밖 구간은 학습용 정답이 아닙니다. 학습·로봇 정지 명령은 실행하지 않습니다.</p>
+    </aside>
+  </main>
+</body>
+</html>

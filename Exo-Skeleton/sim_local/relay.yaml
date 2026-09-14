@@ -1,0 +1,46 @@
+tow3:
+  domain_id: 0
+  namespace: igris_c_IG18
+  http_port: 80
+  websocket_port: 8765
+target:
+  # Manufacturer launch mirrors this into ROS_DOMAIN_ID. Isolate Sim's
+  # /igris_c_param_server from the real robot on Domain 0.
+  domain_id: 201
+  namespace: igris_c_IG18_sim
+simulation:
+  archive: ../vendor/igris-c-mujoco-sdk.tar.gz
+  image: igris-c-vanilla:2.1.0post1
+  validation_container: igris-c-validation-sim
+  target_container: igris-c-target-sim
+  startup_timeout: 45.0
+waist_hold:
+  joint_ids: [0, 1, 2]
+  blend_seconds: 0.8
+waist_turn:
+  joint_id: 0
+  target_degrees: 90.0
+  duration_seconds: 2.0
+pyroki:
+  enabled: true
+  runtime_image: igris-c-pyroki-dev:0.1
+  socket_path: /tmp/tow3-pyroki.sock
+  checkout: ../../igris/igris_pyroki
+  double_click_seconds: 0.35
+  minimum_palm_gap_m: 0.10
+  approach_speed_m_s: 0.02
+  twist_min_degrees: -90.0
+  twist_max_degrees: 90.0
+  twist_speed_degrees_s: 30.0
+  arm_joint_ids: [15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28]
+  target_timeout_seconds: 0.5
+  return_blend_seconds: 0.8
+buttons:
+  joystick_deadband: 0.15
+  joystick_max_hz: 10.0
+  dummy_selects: [side0.sel, side1.sel]
+safety:
+  lowstate_max_age: 0.5
+  lowcmd_timeout: 0.5
+  websocket_timeout: 1.0
+  operator_timeout: 300.0

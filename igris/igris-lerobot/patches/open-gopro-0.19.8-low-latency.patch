@@ -1,0 +1,34 @@
+--- a/open_gopro/demos/gui/util.py
++++ b/open_gopro/demos/gui/util.py
+@@ -38,8 +38,14 @@
+     def __init__(self, source: str, printer: Callable = print) -> None:
+         self.printer = printer
+         self.printer("Starting viewer...")
+-        self.cap = cv2.VideoCapture(source + "?overrun_nonfatal=1&fifo_size=50000000", cv2.CAP_FFMPEG)
++        # Avoid FFmpeg frame-thread queues (~500ms with 16 threads at 30fps).
++        self.cap = cv2.VideoCapture(
++            source + "?overrun_nonfatal=1&fifo_size=50000000",
++            cv2.CAP_FFMPEG,
++            [cv2.CAP_PROP_N_THREADS, 1, cv2.CAP_PROP_READ_TIMEOUT_MSEC, 1000],
++        )
+         self.q: queue.Queue[Any] = queue.Queue()
++        self._stop_event = threading.Event()
+         super().__init__(daemon=True)
+         self.start()
+         self.printer("Viewer started")
+@@ -53,12 +59,14 @@
+             except Exception as e:  # pylint: disable=broad-exception-caught
+                 logger.warning(e)
+                 break
++        self._stop_event.set()
++        self.join()
+         self.cap.release()
+         cv2.destroyAllWindows()
+ 
+     def run(self) -> None:
+         """Read frames as soon as they are available, keeping only most recent one"""
+-        while True:
++        while not self._stop_event.is_set():
+             try:
+                 ret, frame = self.cap.read()
+                 if not ret:

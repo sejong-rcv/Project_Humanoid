@@ -2,9 +2,9 @@
 
 Unity Quest passthrough-camera project focused on UMI/robot calibration and trajectory streaming. The active scenes are `UMICalibration`, `TableCalibration`, `RobotMarkerCalibration`, `RobotPlacement`, and `RealTrajectorySend`, with shared support from `PassthroughCamera`, `ArucoDetection`, `CameraToWorld`, and `StartScene`.
 
-## Source-of-truth files (read these first, do not duplicate their contents in this file)
+## Task-specific references
 
-For setup, build steps, SDK versions, and project layout, read:
+Select the references needed for setup, builds, version questions, or the component being changed:
 
 - `ProjectSettings/ProjectVersion.txt` — Unity editor version
 - `Packages/manifest.json` — Unity package versions
@@ -32,7 +32,7 @@ When the user asks anything about Quest device behavior, build / deploy / debug 
 
 A few behavior expectations:
 
-- **Read this repo's files first.** Before answering anything project-specific, read `README.md` and whichever source-of-truth files the intro above points at. Don't restate their contents in chat — quote or link instead.
+- **Use project evidence.** Consult `README.md` for setup questions and the relevant source files for component behavior; link the supporting file when explaining project-specific facts.
 - **Use `hzdb` for device-side work.** Anything that touches an attached Quest (install, launch, logs, screenshot, capture, manifest inspection) goes through `hzdb`, not raw `adb`.
 - **Check live Horizon OS docs before answering API questions.** `hzdb docs search "..."` queries the live docs; training data on Horizon OS APIs goes stale fast.
 - **Don't fabricate SDK / engine versions.** If a version isn't visible in this repo's files, say so rather than guessing.

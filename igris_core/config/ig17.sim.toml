@@ -1,0 +1,99 @@
+# IG17 manufacturer-simulator profile. DDS endpoints and QoS are frozen from
+# the source audit; the official runtime was unavailable and remains unverified.
+
+[execution]
+profile = "sim"
+backend = "manufacturer_sim"
+
+[simulator]
+transport = "dds"
+namespace = "igris_c_IG17"
+domain_id = 0
+cyclonedds_xml = "../vendor/cyclonedds.xml"
+lowcmd_topic = "rt/lowcmd"
+lowstate_topic = "rt/lowstate"
+robotstate_topic = "rt/robotstate"
+# Deterministic orchestration placeholders, not audited simulator-runtime facts.
+fixed_timestep_s = 0.001
+seed = 0
+
+[robot]
+# Shared freshness/writer policy only. There is intentionally no hardware
+# status_url in this simulator profile.
+stale_after_s = 0.25
+writer_quiet_s = 3.0
+
+[motion]
+duration_unit = "s"
+gain_profile = "manufacturer"
+kinematic_modes = [1, 1, 1, 1, 1]
+safety = "pyroki"
+safety_collision_margin_m = 0.005
+max_velocity_rad_s = 0.5
+minimum_motion_duration_s = 3.0
+tracking_error_limit_rad = 0.15
+fixed_axis_drift_limit_rad = 0.05
+
+[motion.gains.left_shoulder_pitch]
+kp = 200.0
+kd = 5.0
+
+[motion.gains.left_shoulder_roll]
+kp = 150.0
+kd = 5.0
+
+[motion.gains.left_shoulder_yaw]
+kp = 150.0
+kd = 5.0
+
+[motion.gains.left_elbow_pitch]
+kp = 250.0
+kd = 5.0
+
+[motion.gains.left_wrist_yaw]
+kp = 90.0
+kd = 3.0
+
+[motion.gains.left_wrist_roll]
+kp = 90.0
+kd = 3.0
+
+[motion.gains.left_wrist_pitch]
+kp = 400.0
+kd = 3.0
+
+[motion.gains.right_shoulder_pitch]
+kp = 200.0
+kd = 5.0
+
+[motion.gains.right_shoulder_roll]
+kp = 150.0
+kd = 5.0
+
+[motion.gains.right_shoulder_yaw]
+kp = 150.0
+kd = 5.0
+
+[motion.gains.right_elbow_pitch]
+kp = 250.0
+kd = 5.0
+
+[motion.gains.right_wrist_yaw]
+kp = 90.0
+kd = 3.0
+
+[motion.gains.right_wrist_roll]
+kp = 90.0
+kd = 3.0
+
+[motion.gains.right_wrist_pitch]
+kp = 400.0
+kd = 3.0
+
+[motion.gains.neck_yaw]
+kp = 200.0
+kd = 3.0
+
+[motion.gains.neck_pitch]
+kp = 200.0
+kd = 3.0

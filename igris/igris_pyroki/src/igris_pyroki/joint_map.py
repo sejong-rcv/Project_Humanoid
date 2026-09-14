@@ -7,7 +7,7 @@ from typing import Sequence
 
 import numpy as np
 
-from igris_pyroki.assets import HAND_JOINT_NAMES
+from igris_pyroki.assets import DEFAULT_HAND_Q, HAND_JOINT_NAMES
 from igris_pyroki.constants import ARM_SDK_INDICES, SDK_JOINT_NAMES, URDF_JOINT_NAMES
 
 
@@ -59,7 +59,7 @@ class IgrisJointMap:
     ) -> np.ndarray:
         body = _finite_vector(q_sdk, 31, "SDK configuration")
         hands = (
-            np.zeros(8, dtype=np.float64)
+            _finite_vector(DEFAULT_HAND_Q, 8, "default hand configuration")
             if hand_q is None
             else _finite_vector(hand_q, 8, "hand configuration")
         )

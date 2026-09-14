@@ -1,0 +1,4 @@
+jax==0.11.1
+jaxlib==0.11.1
+yourdfpy==0.0.60
+pyroki @ git+https://github.com/chungmin99/pyroki.git@388e43e1fc0d0ee382968d3dd72970fd62a0450c

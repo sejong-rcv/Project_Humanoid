@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Read-only TOW3 observer; independent of the robot SDK's shared config.
+     Host 192.168.99.16 -> TOW3 192.168.99.26. No command writer is created. -->
+<CycloneDDS>
+  <Domain>
+    <General>
+      <Interfaces>
+        <NetworkInterface name="enx00051bc1636f" autodetermine="false" />
+      </Interfaces>
+      <AllowMulticast>spdp</AllowMulticast>
+    </General>
+    <Discovery>
+      <ParticipantIndex>auto</ParticipantIndex>
+      <MaxAutoParticipantIndex>20</MaxAutoParticipantIndex>
+      <Peers>
+        <Peer Address="192.168.99.26" />
+      </Peers>
+    </Discovery>
+    <Internal>
+      <SocketReceiveBufferSize max="64MiB" />
+      <SocketSendBufferSize max="64MiB" />
+    </Internal>
+  </Domain>
+</CycloneDDS>

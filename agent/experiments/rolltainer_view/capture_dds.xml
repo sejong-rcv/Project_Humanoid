@@ -1,0 +1,8 @@
+<CycloneDDS>
+  <Domain>
+    <General>
+      <Interfaces><NetworkInterface name="enx00051bc1636f" /></Interfaces>
+    </General>
+    <Discovery><Peers><Peer Address="192.168.99.17" /></Peers></Discovery>
+  </Domain>
+</CycloneDDS>

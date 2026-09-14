@@ -1,0 +1,71 @@
+{
+    "d435": {
+        "output_resolution": [
+            640,
+            480
+        ],
+        "fit_mode": "fill",
+        "format": "jpeg",
+        "_format_help": "jpeg (default, lossy) | png (lossless, larger); applies to the color stream",
+        "depth_format": "raw",
+        "_depth_format_help": "raw (default, ~600KB/frame) | png16 (lossless, ~4x smaller, fewer UDP fragments); png16 requires all depth consumers to support it",
+        "ir_resolution": [
+            640,
+            480
+        ],
+        "_ir_resolution_help": "IR imager resolution when enable_ir=true; falls back to \'resolution\' if omitted. Both IR imagers publish raw mono8 on sensor/d435_ir_left and sensor/d435_ir_right",
+        "align_depth": 1,
+        "_align_depth_help": "true: reproject depth into the color frame (rs2::align to color); sensor/d435_depth then matches the color resolution/viewpoint. Requires enable_color and enable_depth. Applied on worker (re)start.",
+        "_enable_imu_help": "D435i only: publishes accel+gyro (IMUState) on sensor/d435_imu. unite_imu_method=2 (linear interpolation, hardcoded): accel is interpolated to each gyro timestamp so every sample is a time-aligned pair. IMUState carries no timestamp field.",
+        "enable_imu": 1,
+        "resolution": [
+            640,
+            480
+        ],
+        "fps": 30,
+        "jpeg_quality": 40,
+        "enable_color": 1,
+        "enable_depth": 1,
+        "enable_ir": 0
+    },
+    "eyes_stereo": {
+        "cam_index": "/dev/eyes_stereo",
+        "output_resolution": [
+            640,
+            240
+        ],
+        "fit_mode": "fill",
+        "pixel_format": "mjpg",
+        "format": "jpeg",
+        "resolution": [
+            640,
+            480
+        ],
+        "fps": 30,
+        "jpeg_quality": 40,
+        "enable_stereo": 1
+    },
+    "hand_mono": {
+        "cam_index_left": "/dev/left_hand",
+        "cam_index_right": "/dev/right_hand",
+        "pixel_format": "mjpg",
+        "output_resolution": [
+            640,
+            480
+        ],
+        "fit_mode": "fill",
+        "_fit_mode_help": [
+            "fill: stretch to output_resolution, ignores aspect ratio (may distort)",
+            "contain: keep aspect ratio, fit whole image inside, pad remainder with padding_color",
+            "cover: keep aspect ratio, fill output fully, crop the overflow"
+        ],
+        "format": "jpeg",
+        "resolution": [
+            640,
+            480
+        ],
+        "fps": 30,
+        "jpeg_quality": 40,
+        "enable_mono": 1
+    }
+}

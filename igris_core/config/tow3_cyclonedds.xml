@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- TOW3 recorder only. Domain and namespace are explicit CLI arguments.
+     Current host USB Ethernet and TOW3 advertised/control IPs (2026-09-13). -->
+<CycloneDDS>
+  <Domain>
+    <General>
+      <Interfaces><NetworkInterface name="enx00051bc1636f" autodetermine="false" /></Interfaces>
+      <AllowMulticast>spdp</AllowMulticast>
+    </General>
+    <Discovery>
+      <ParticipantIndex>auto</ParticipantIndex>
+      <MaxAutoParticipantIndex>100</MaxAutoParticipantIndex>
+      <Peers><Peer Address="192.168.99.30" /><Peer Address="192.168.99.24" /></Peers>
+    </Discovery>
+  </Domain>
+</CycloneDDS>

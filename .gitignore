@@ -2,6 +2,11 @@
 /.claude/
 /.omo/
 /.vscode/
+/.worktrees/
+/.agent/
+/.agents/
+/.codex/
+/AGENTS.md
 
 # Build, install, runtime logs, caches, and generated workspace metadata.
 **/build/
@@ -64,6 +69,13 @@
 # Backup copies of configuration files.
 /igris/configs/**/*.bak*
 
+# igris_pyroki local documentation and generated deliverables.
+/igris/igris_pyroki/docs/
+/igris/igris_pyroki/dist/
+/igris/igris_pyroki/videos/
+/igris/igris_pyroki/benchmarks/
+/igris/igris_pyroki/.codex/
+/igris/igris_pyroki/igris_experiments/
 # S0 페어 코퍼스 중간 산출물 (심링크·리타게팅 pkl·로그). 계수표만 커밋한다.
 /igris/retargeting/phi/src/
 /igris/retargeting/phi/igris/
@@ -96,8 +108,15 @@
 /bones_pair_data/
 /pair_10/
 
-# igris_pyroki local documentation and generated deliverables.
-/igris/igris_pyroki/docs/
-/igris/igris_pyroki/dist/
-/igris/igris_pyroki/videos/
-/igris/igris_pyroki/benchmarks/
+# igris_ik local documentation and generated deliverables.
+/igris/igris_curobo/docs/
+/igris/igris_curobo/dist/
+/igris/igris_curobo/videos/
+/igris/igris_curobo/benchmarks/
+
+# Include the IGRIS SDK distributed with the LeRobot integration.
+!/igris/igris-lerobot/igris_c_sdk-2.1.0.post2-py3-none-any.whl
+.mcp.json
+.agentsroom/handoff-transcript-*.txt
+.agentsroom/handoff-summary-*.md
+.agentsroom/fork-context-*.txt

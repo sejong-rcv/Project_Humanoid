@@ -128,3 +128,45 @@ class UpperBodyIKResult:
     @property
     def q_sdk(self) -> np.ndarray:
         return self.configuration.q_sdk
+
+
+@dataclass(frozen=True)
+class WaistAssistDiagnostics(SolverDiagnostics):
+    max_reach_ratio: float = 0.0
+    pitch_assistance: float = 0.0
+    waist_yaw_rad: float = 0.0
+    waist_pitch_rad: float = 0.0
+    palm_facing_weight: float = 0.0
+    palm_angle_error_rad: float = 0.0
+    finger_alignment_error_rad: float = 0.0
+    hand_separation_m: float = 0.0
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        if not math.isfinite(float(self.max_reach_ratio)) or self.max_reach_ratio < 0.0:
+            raise ValueError("max_reach_ratio must be finite and non-negative")
+        if not math.isfinite(float(self.pitch_assistance)) or not 0.0 <= self.pitch_assistance <= 1.0:
+            raise ValueError("pitch_assistance must be finite and between zero and one")
+        if not all(
+            math.isfinite(float(value))
+            for value in (self.waist_yaw_rad, self.waist_pitch_rad)
+        ):
+            raise ValueError("waist angles must be finite")
+        if not math.isfinite(float(self.palm_facing_weight)) or not 0.0 <= self.palm_facing_weight <= 1.0:
+            raise ValueError("palm_facing_weight must be finite and between zero and one")
+        if not math.isfinite(float(self.palm_angle_error_rad)) or self.palm_angle_error_rad < 0.0:
+            raise ValueError("palm_angle_error_rad must be finite and non-negative")
+        if (
+            not math.isfinite(float(self.finger_alignment_error_rad))
+            or self.finger_alignment_error_rad < 0.0
+        ):
+            raise ValueError(
+                "finger_alignment_error_rad must be finite and non-negative"
+            )
+        if not math.isfinite(float(self.hand_separation_m)) or self.hand_separation_m < 0.0:
+            raise ValueError("hand_separation_m must be finite and non-negative")
+
+
+@dataclass(frozen=True)
+class WaistAssistIKResult(IKResult):
+    diagnostics: WaistAssistDiagnostics | None = None

@@ -1,0 +1,4 @@
+interface:
+  display_name: "Robot Logistics Replay"
+  short_description: "Render the frozen logistics cycle replay"
+  default_prompt: "Use $robot-logistics-replay to render and audit a frozen logistics dataset."

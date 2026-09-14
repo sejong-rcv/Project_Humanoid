@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Robot Agent Monitor</title>
+    <link rel="stylesheet" href="/styles.css">
+  </head>
+  <body>
+    <main class="shell">
+      <header class="hero">
+        <div>
+          <p class="eyebrow">C-lite v0 · deterministic replay</p>
+          <h1>Robot Agent Monitor</h1>
+          <p class="lede">Deterministic evidence for synthetic task replays.</p>
+        </div>
+        <div class="badges" aria-label="Replay provenance">
+          <span id="origin-badge" class="badge">Origin —</span>
+          <span id="transport-badge" class="badge">Transport —</span>
+          <span id="demo-badge" class="badge badge-warning">DEMO_ONLY</span>
+          <span id="validity-badge" class="badge">Task trace</span>
+        </div>
+      </header>
+
+      <section class="control-panel" aria-label="Replay controls">
+        <label>
+          <span>Monitor</span>
+          <select id="monitor-mode-select">
+            <option value="task">Task stage</option>
+            <option value="approach">VLA approach</option>
+            <option value="stage-a">Stage-A executive</option>
+          </select>
+        </label>
+        <label>
+          <span>Scenario</span>
+          <select id="scenario-select"></select>
+        </label>
+        <div class="button-group">
+          <button id="play-button" type="button">Play</button>
+          <button id="pause-button" type="button">Pause</button>
+          <button id="step-button" type="button">Step</button>
+          <button id="reset-button" type="button">Reset</button>
+        </div>
+        <label>
+          <span>Speed</span>
+          <select id="speed-select">
+            <option value="0.5">0.5×</option>
+            <option value="1" selected>1×</option>
+            <option value="2">2×</option>
+            <option value="4">4×</option>
+          </select>
+        </label>
+      </section>
+
+      <section class="state-grid" aria-label="Current monitor state">
+        <article class="state-card">
+          <span class="label">Phase</span>
+          <strong id="phase-value">—</strong>
+        </article>
+        <article class="state-card" id="status-card">
+          <span class="label">Status</span>
+          <strong id="status-value">—</strong>
+        </article>
+        <article class="state-card">
+          <span class="label">Primary reason</span>
+          <strong id="reason-value">—</strong>
+        </article>
+        <article class="state-card">
+          <span class="label">Uncertainty</span>
+          <strong id="uncertainty-value">—</strong>
+        </article>
+      </section>
+
+      <section id="stage-a-panel" class="panel stage-a-panel" hidden>
+        <div class="panel-heading">
+          <div>
+            <p class="eyebrow">Synthetic orchestration only</p>
+            <h2>Stage-A executive</h2>
+          </div>
+        </div>
+        <div class="stage-a-grid">
+          <article><span class="label">Active skill</span><strong id="active-skill-value">—</strong></article>
+          <article><span class="label">Recovery wait</span><strong id="recovery-wait-value">NO</strong></article>
+          <article><span class="label">Adapter</span><strong id="adapter-kind-value">—</strong></article>
+          <article><span class="label">Actuation authority</span><strong id="actuation-authority-value">—</strong></article>
+          <article><span class="label">Recent transition</span><pre id="transition-evidence-value">—</pre></article>
+          <article><span class="label">Recovery options</span><pre id="recovery-options-value">—</pre></article>
+        </div>
+      </section>
+
+      <section id="approach-panel" class="panel approach-panel" hidden>
+        <div class="panel-heading">
+          <div>
+            <p class="eyebrow">Visual pre-grasp only</p>
+            <h2>Bilateral approach evidence</h2>
+          </div>
+        </div>
+        <div class="approach-grid">
+          <article><span class="label">Left tracking</span><strong id="left-tracking-value">—</strong></article>
+          <article><span class="label">Right tracking</span><strong id="right-tracking-value">—</strong></article>
+          <article><span class="label">VLA lifecycle</span><strong id="vla-status-value">—</strong></article>
+          <article><span class="label">Transition</span><strong id="transition-value">BLOCKED</strong></article>
+          <article><span class="label">Left errors</span><pre id="left-errors-value">—</pre></article>
+          <article><span class="label">Right errors</span><pre id="right-errors-value">—</pre></article>
+          <article><span class="label">Torso validity</span><pre id="torso-validity-value">—</pre></article>
+          <article><span class="label">Freshness</span><pre id="freshness-value">—</pre></article>
+          <article><span class="label">Camera skew</span><strong id="skew-value">—</strong></article>
+          <article><span class="label">Ready dwell</span><strong id="ready-dwell-value">—</strong></article>
+          <article><span class="label">Settle dwell</span><strong id="settle-dwell-value">—</strong></article>
+          <article><span class="label">Stop ticket</span><pre id="stop-ticket-value">—</pre></article>
+        </div>
+      </section>
+
+      <section class="inspection-grid">
+        <article class="panel">
+          <div class="panel-heading">
+            <div>
+              <p class="eyebrow">Virtual-time replay</p>
+              <h2>Timeline</h2>
+            </div>
+            <span id="position-value" class="position">— / —</span>
+          </div>
+          <ol id="timeline" class="timeline" aria-label="Monitor snapshots"></ol>
+        </article>
+
+        <article class="panel">
+          <div class="panel-heading">
+            <div>
+              <p class="eyebrow">Rule output</p>
+              <h2>Evidence</h2>
+            </div>
+          </div>
+          <ul id="evidence-list" class="evidence-list"></ul>
+        </article>
+      </section>
+
+      <details class="raw-panel">
+        <summary>Raw sample</summary>
+        <pre id="raw-sample">Waiting for trace…</pre>
+      </details>
+
+      <p id="error-message" class="error-message" role="alert"></p>
+    </main>
+    <script src="/app.js" defer></script>
+  </body>
+</html>
