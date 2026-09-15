@@ -1,0 +1,6 @@
+FROM igris-real-client:core-0.3.0
+# CPU FK/collision replay uses the vendor Ubuntu/Python runtime. It needs no CUDA.
+# Keep this separate from the running DDS bridge image and the host cuRobo venv.
+# ponytail: runtime isolation is a mitigation; a recurrence needs native/CPU diagnosis, not relaxed command checks.
+RUN python3 -m pip install --no-cache-dir --break-system-packages --ignore-installed \
+    numpy==2.4.4 scipy==1.17.1 trimesh==4.12.2 yourdfpy==0.0.60 PyYAML==6.0.3

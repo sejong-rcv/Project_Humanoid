@@ -1,0 +1,22 @@
+{
+  "repository": "https://github.com/sejong-rcv/igris_core",
+  "branch": "main",
+  "commit": "099c81bf0bce0a19df6397d742b54d439977538e",
+  "package_version": "0.3.1",
+  "upstream_files_with_local_integration": [
+    "igris_core/__init__.py",
+    "igris_core/robot.py",
+    "igris_core/sdk_backend.py",
+    "pyproject.toml"
+  ],
+  "local_additions": [
+    "INTEGRATION.md",
+    "igris_core/joint_trajectory.py",
+    "igris_core/streaming.py",
+    "igris_core/walk_motion.py",
+    "tests/test_streaming.py",
+    "tests/test_walk_motion.py"
+  ],
+  "original_backup": "/home/rcv/workspace/Project_Humanoid/outputs/igris_architecture_20260914/igris-core-before.tar.gz",
+  "git_integration": "root repository only; upstream snapshot, no nested git added"
+}

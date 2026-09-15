@@ -108,3 +108,50 @@
 .agentsroom/handoff-transcript-*.txt
 .agentsroom/handoff-summary-*.md
 .agentsroom/fork-context-*.txt
+
+# Local sessions, environments, and runtime state.
+/.agentsroom/
+**/.venv/
+**/venv/
+**/.pixi/
+**/.cache/
+**/.coverage
+**/*.log
+**/imgui.ini
+**/results/
+**/previews/
+**/graphify-out/
+
+# Recorded datasets and generated trajectory/quality-control output.
+# Do not ignore source packages named "datasets" or bundled test fixtures.
+/UMI/data_verifier/datasets/
+/igris/retargeting/teleop/
+/igris/retargeting/phi/*.report.json
+
+# Research notes, analysis, plans, and generated diagrams stay local.
+/docs/research/
+**/docs/superpowers/
+/igris/docs/*
+!/igris/docs/teleop_full_pipeline.md
+!/igris/docs/vr_fixed_hands.md
+!/igris/docs/vr_publisher_arm_tracking_request.md
+/igris/real_client/VALIDATION.md
+/igris/igris_pyroki/CURRENT_PROGRESS.md
+/igris_core/experiments/v4_kd_path_audit.md
+/igris-core/igris_core/experiments/v4_kd_path_audit.md
+/UMI/assets/rcv_yor/assets/idea_prompt/piper_control_reimagine_analysis.md
+
+# Room scenes are rebuilt from the tracked scripts, layouts, and textures.
+/assets/room_real2sim/*.usd
+/assets/room_real2sim/*.usdz
+/assets/room_real2sim/manifest.json
+/assets/room_real2sim/*validation.json
+/assets/room_real2sim/WORKLOG.md
+
+# Keep WBC runtime USD/URDF/mesh assets; exclude measured evidence.
+/igris/igris-c-wbc-base/evidence/
+/igris/igris-c-wbc-base/assets/igris_c_custom_hand_source/lock_report.json
+
+# Required native SDK inputs, rather than locally built distribution output.
+!/igris_core/vendor/igris_c_sdk-2.1.0.post1-cp312-cp312-linux_x86_64.whl
+!/igris-core/igris_core/vendor/igris_c_sdk-2.1.0.post1-cp312-cp312-linux_x86_64.whl
