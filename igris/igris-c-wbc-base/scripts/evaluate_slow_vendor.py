@@ -16,7 +16,7 @@ import onnxruntime as ort
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from slow_policy_runtime import (ObservationHistory, PhysicsLog, POLICY_SDK_INDICES,
-                                 SDK_NAMES, gravity_in_body, torso_imu)
+                                 SDK_NAMES, gravity_in_body, torso_imu, map_vendor_ankle_gains)
 
 
 def main():
@@ -28,11 +28,19 @@ def main():
     parser.add_argument("--speed", type=float, default=0.05)
     parser.add_argument("--duration", type=float, default=30)
     parser.add_argument("--prepare-only", action="store_true")
-    parser.add_argument("--startup", choices=("contract", "home"), default="contract",
-                        help="home is an explicitly separate simulation experiment, not deployment-contract compliance")
+    parser.add_argument("--startup", choices=("policy-reset", "contract", "home", "walk-crouch"), default="policy-reset",
+                        help="policy-reset uses calibrated ankle motor gains and requires a GC-disabled SIM; other modes reproduce legacy trials")
     args = parser.parse_args()
     if os.environ.get("WBC_SIM_ISOLATED") != "1":
         raise RuntimeError("Only run in the isolated simulation container")
+    policy_reset = args.startup == "policy-reset"
+    if policy_reset and args.prepare_only:
+        raise ValueError("policy-reset requires the active policy; prepare-only is a legacy standby check")
+    if policy_reset:
+        import yaml
+        config = yaml.safe_load(Path("/robros/robot_docker.yaml").read_text())
+        if config["igris_c"]["controller"]["GravityCompensationModule"]["enabled"] is not False:
+            raise RuntimeError("policy-reset requires GravityCompensationModule.enabled=false at container startup")
     args.output.mkdir(parents=True, exist_ok=False)
     spec = json.loads((args.deployment / "deployment.json").read_text())
     assert spec["joint_names"] == [SDK_NAMES[i] for i in POLICY_SDK_INDICES]
@@ -94,13 +102,22 @@ def main():
             call("home_hold", client.SendControlModeCommand,
                  sdk.ControlModeCommandType.CONTROL_MODE_CMD_MOTION_PRESET, "HOME", False)
             time.sleep(3)
-        if args.startup == "contract":
+        if args.startup in ("contract", "walk-crouch"):
             call("walk_standby", client.SendControlModeCommand,
                  sdk.ControlModeCommandType.CONTROL_MODE_CMD_HIGH_LEVEL_WALKMODE_ON, "", False)
             time.sleep(3)
         physics = PhysicsLog(args.physics)
         import mujoco
         mj_model = mujoco.MjModel.from_binary_path(str(args.physics)+".mjb")
+        hands = []
+        for name in ("l_hand_rcv", "r_hand_rcv"):
+            body_id = mujoco.mj_name2id(mj_model, mujoco.mjtObj.mjOBJ_BODY, name)
+            if body_id < 0 or mj_model.body_mass[body_id] <= 0:
+                raise RuntimeError(f"RCV hand model required: missing massive body {name}")
+            hands.append({"name": name, "mass_kg": float(mj_model.body_mass[body_id]),
+                          "mount_position_m": mj_model.body_pos[body_id].tolist(),
+                          "mount_quaternion_wxyz": mj_model.body_quat[body_id].tolist(),
+                          "inertia_kg_m2": mj_model.body_inertia[body_id].tolist()})
         site = mujoco.mj_name2id(mj_model, mujoco.mjtObj.mjOBJ_SITE, "base_link_imu_site")
         if site < 0 or mujoco.mj_id2name(mj_model, mujoco.mjtObj.mjOBJ_BODY, mj_model.site_bodyid[site]) != "torso":
             raise RuntimeError("Expected torso-mounted vendor IMU site")
@@ -108,15 +125,20 @@ def main():
         policy_default = np.array([spec["default_joint_pos"][spec["all_joint_names"].index(name)]
                                    for name in spec["joint_names"]])
         for attempt in range(15):
+            if policy_reset:
+                # HOME without compensation is not a stable deployment standby.
+                # This simulation profile resets only after the policy owns LOW.
+                state, low = snapshot(); ph = physics.latest(); pose_limit = None
+                break
             call("reset", client.SendMujocoSimCmd, sdk.MujocoSimCommandType.MUJOCO_SIM_RESET)
             ready_since = None
             ready_deadline = time.monotonic()+8
             previous_observed = time.monotonic()
             while time.monotonic() < ready_deadline:
                 state, low = snapshot(); ph = physics.latest(); now = time.monotonic()
-                ready_state = (sdk.RobotControlState.ROBOT_STATE_WALK_HIGH_MOTION_STANDBY if args.startup == "contract"
+                ready_state = (sdk.RobotControlState.ROBOT_STATE_WALK_HIGH_MOTION_STANDBY if args.startup != "home"
                                else sdk.RobotControlState.ROBOT_STATE_HIGH_MOTION_STANDBY)
-                pose_limit = .2 if args.startup == "contract" else .4
+                pose_limit = {"contract": .2, "home": .4, "walk-crouch": .45}[args.startup]
                 valid = (state[2] == ready_state
                          and now-previous_observed <= .04
                          and now-ph["wall"] <= .04 and now-low["wall"] <= .04
@@ -148,14 +170,18 @@ def main():
             time.sleep(.02)
         checks = np.array(frame_checks)
         preflight = {"services": services, "environment": str(state[1]), "state": str(state[2]),
+                     "rcv_hands": hands, "plant_mass_kg": float(mj_model.body_mass.sum()),
+                     "plant_mjb_sha256": hashlib.sha256(Path(str(args.physics)+".mjb").read_bytes()).hexdigest(),
                      "frame_check_columns": ["wall", "sample_skew_s", "quaternion_error_rad", "gyro_error_rad_s"],
                      "frame_checks": frame_checks, "ready_physics_wall": ph["wall"],
                      "ready_pelvis_z": float(ph["body_pose"][0,2]), "ready_q": low["q"].tolist(),
                      "imu_mount_quaternion_torso_to_sensor": imu_mount.tolist(),
                      "startup": args.startup, "deployment_contract_compliant": args.startup == "contract",
+                     "frame_check_scope": "before policy reset" if policy_reset else "stable standby",
+                     "startup_pose_limit_rad": pose_limit,
                      "startup_max_q_error_rad": float(np.max(np.abs(low["q"][POLICY_SDK_INDICES]-policy_default)))}
         (args.output / "preflight.json").write_text(json.dumps(preflight, indent=2))
-        if np.max(checks[:,2]) > .05 or np.max(checks[:,3]) > .2:
+        if not policy_reset and (np.max(checks[:,2]) > .05 or np.max(checks[:,3]) > .2):
             raise RuntimeError("Native IMU does not match training torso frame")
         if args.prepare_only:
             return
@@ -170,6 +196,12 @@ def main():
             slot = SDK_NAMES.index(name)
             q_default[slot] = spec["default_joint_pos"][index]
             kp[slot], kd[slot] = spec["stiffness"][index], spec["damping"][index]
+        if policy_reset:
+            kp, kd = map_vendor_ankle_gains(kp, kd)
+        (args.output / "applied_gains.json").write_text(json.dumps({
+            "profile": "ankle_mapped_native_waist_v1" if policy_reset else "legacy_unmapped",
+            "kp": kp.tolist(), "kd": kd.tolist(),
+            "gravity_compensation_required_disabled": policy_reset}, indent=2))
         def publish(target):
             command = sdk.LowCmd()
             motors = []
@@ -179,7 +211,7 @@ def main():
             command.motors(motors); command.kinematic_modes([sdk.KinematicMode.PJS]*5)
             if not publisher.write(command):
                 raise RuntimeError("LowCmd publish failed")
-        hold = low["q"].copy()
+        hold = q_default.copy() if policy_reset else low["q"].copy()
         handoff_running = threading.Event(); handoff_running.set()
         def handoff():
             while handoff_running.is_set():
@@ -201,8 +233,20 @@ def main():
         state, low = snapshot()
         if state[2] != sdk.RobotControlState.ROBOT_STATE_LOW:
             raise RuntimeError(f"LOW not observed: {state[2]}")
+        if policy_reset:
+            call("policy_reset", client.SendMujocoSimCmd, sdk.MujocoSimCommandType.MUJOCO_SIM_RESET)
+            time.sleep(.02)
+            state, low = snapshot(); ph = physics.latest()
+            if (state[2] != sdk.RobotControlState.ROBOT_STATE_LOW or any(low["status"])
+                    or time.monotonic()-ph["wall"] > .04 or ph["body_pose"][1,2] < .84
+                    or gravity_in_body(low["quat"])[2] > -np.cos(np.deg2rad(10))):
+                raise RuntimeError("Policy reset did not produce a fresh upright SIM state")
+            preflight["policy_reset_initial_state"] = {
+                "q": low["q"].tolist(), "torso_pose": ph["body_pose"][1].tolist(),
+                "physics_wall": ph["wall"], "state_wall": low["wall"]}
+            (args.output / "preflight.json").write_text(json.dumps(preflight, indent=2))
         rows = {key: [] for key in ("wall", "t", "obs", "action", "target", "q", "dq", "quat", "gyro",
-                                   "state_age", "physics_wall", "physics_sim", "body_pose", "foot_force", "inference_ms")}
+                                   "state_age", "physics_wall", "physics_sim", "body_pose", "foot_force", "inference_ms", "imu_error")}
         history = ObservationHistory(); previous_action = np.zeros(15, dtype=np.float32)
         start = time.monotonic(); deadline = start; stop_reason = "completed"
         while time.monotonic()-start < args.duration:
@@ -235,7 +279,9 @@ def main():
             except RuntimeError as exc:
                 stop_reason = str(exc); break
             values = (now,t,obs,action,target,low["q"],low["dq"],low["quat"],low["gyro"],now-low["wall"],
-                      ph["wall"],ph["sim"],ph["body_pose"],ph["foot_force"],infer_ms)
+                      ph["wall"],ph["sim"],ph["body_pose"],ph["foot_force"],infer_ms,
+                      [2*np.arccos(np.clip(abs(np.dot(low["quat"],ph["body_pose"][1,3:])),0,1)),
+                       np.linalg.norm(low["gyro"]-ph["torso_velocity"][:3])])
             for key, value in zip(rows, values): rows[key].append(value)
             previous_action = action.copy()
             if ph["body_pose"][0,2] < .65 or gravity_in_body(low["quat"])[2] > -.7:
@@ -258,6 +304,7 @@ def main():
                   "policy_interval_p99_ms":float(np.percentile(intervals,99)*1000),
                   "max_state_age_ms":float(arrays["state_age"].max()*1000),
                   "inference_p99_ms":float(np.percentile(arrays["inference_ms"],99)),
+                  "imu_error_p99_rad_rad_s":np.percentile(arrays["imu_error"],99,axis=0).tolist(),
                   "start_wall":start,"end_wall":time.monotonic(),"services":services}
         (args.output/"summary.json").write_text(json.dumps(result,indent=2))
         print(json.dumps(result,indent=2),flush=True)

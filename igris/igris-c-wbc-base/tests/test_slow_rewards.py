@@ -35,3 +35,24 @@ def test_short_single_support_reward_reaches_slow_walk_but_not_stand_or_hop():
     env = NS(scene=NS(sensors={"feet": sensor}), command_manager=NS(get_command=lambda _: command))
     result = rewards.feet_air_time_positive_biped(env, "base_velocity", .25, NS(name="feet", body_ids=[0, 1]))
     torch.testing.assert_close(result, torch.tensor([0., .15, 0., 0., .25]))
+
+
+def test_knee_and_step_costs_preserve_swing_and_ignore_lateral_width():
+    class Scene(dict):
+        pass
+    scene = Scene(robot=NS(data=NS(joint_pos=torch.tensor([[.2,.2],[.6,.6],[.6,.2],[.0,.2]]))))
+    scene.sensors = {"feet": NS(data=NS(current_contact_time=torch.tensor([[1.,1.],[1.,1.],[0.,1.],[1.,1.]])))}
+    command = torch.tensor([[0.,0,0],[0.,0,0],[.05,0,0],[.05,0,0]])
+    env = NS(scene=scene, command_manager=NS(get_command=lambda _: command))
+    knees, feet = NS(name="robot", joint_ids=[0,1]), NS(name="feet", body_ids=[0,1])
+    torch.testing.assert_close(rewards.knee_support_band(env,knees,feet), torch.tensor([0.,.08,0.,.0225]))
+    scene['robot'].data.joint_pos[0] = torch.tensor([.2,.4])
+    symmetry = rewards.knee_stand_symmetry(env,"velocity",knees)
+    assert symmetry[0] > 0 and symmetry[2] == 0
+    data = scene['robot'].data
+    data.body_pos_w = torch.tensor([[[0.,0,0],[.18,.22,0]], [[0.,0,0],[.18,.22,0]],
+                                    [[0.,0,0],[.08,.22,0]], [[0.,0,0],[-.22,.18,0]]])
+    data.body_quat_w = torch.tensor([[[1.,0,0,0]],[[1.,0,0,0]],[[1.,0,0,0]],[[2**-.5,0,0,2**-.5]]])
+    command[1,0] = .05
+    result = rewards.foot_sagittal_span(env,"velocity",NS(name="robot",body_ids=[0,1]),NS(body_ids=[0]))
+    torch.testing.assert_close(result, torch.tensor([0.,4.,0.,4.]), atol=1e-5, rtol=1e-5)

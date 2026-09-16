@@ -11,8 +11,8 @@ from scipy.spatial.transform import Slerp
 from .common import *
 from .solver import HLIK,ElbowPrior
 
-def plan(name,scope=None,prior_scale=1.,checkpoint_path=None,output=OUTPUT):
-    out=output/'box_plans'/name;out.mkdir(parents=True,exist_ok=False)
+def box_targets():
+    """The same independent hand goals, initial q and caller-owned lower body."""
     original=ROOT/'outputs/synthetic_box_motion_20260914'
     with np.load(original/'motion_100hz.npz') as f:
         t100=f['command_t_s'];source=f['source_time_s'];source_pose=f['ee_pose_torso'];arm=f['q_command_rad']
@@ -25,6 +25,12 @@ def plan(name,scope=None,prior_scale=1.,checkpoint_path=None,output=OUTPUT):
         goals[:,s,:3]=np.column_stack([np.interp(ts,t100,source_pose[:,s,j]) for j in range(3)])
         goals[:,s,3:]=Slerp(t100,Rotation.from_quat(source_pose[:,s,3:],scalar_first=True))(ts).as_quat(scalar_first=True)
     reference=np.column_stack([np.interp(ts,t100,qref[:,j]) for j in range(31)])
+    return ts,goals,reference,t100
+
+def plan(name,scope=None,prior_scale=1.,checkpoint_path=None,output=OUTPUT):
+    out=output/'box_plans'/name;out.mkdir(parents=True,exist_ok=False)
+    original=ROOT/'outputs/synthetic_box_motion_20260914'
+    ts,goals,reference,t100=box_targets()
     checkpoint=checkpoint_path or (OUTPUT/'training'/scope/'seed_42/best.pt' if scope else None)
     envelope=IGRIS/'sim_local/vr_box_eval/results/20260914_synthetic_motion100_1kg/compliance.json'
     solver=HLIK(ElbowPrior(checkpoint) if checkpoint else None,prior_scale=prior_scale,hand_envelope=envelope)

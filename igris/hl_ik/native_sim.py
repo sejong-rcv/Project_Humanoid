@@ -64,6 +64,12 @@ def prepare(name,motion):
     with np.load(motion) as f:
         assert f['q'].shape[1]==31 and np.isfinite(f['q']).all()
         assert np.all(np.diff(f['time'])>0)
+        scale=float(f['time_scale']) if 'time_scale' in f else 1.
+    if scale!=1.:
+        inputs=json.loads((out/'input.json').read_text())
+        for frame in inputs:
+            frame['original_task_time_s']=frame['t'];frame['t']*=scale
+        (out/'input.json').write_text(json.dumps(inputs))
     gains=tomllib.loads((SOURCE/'replay_gains.toml').read_text())['motion']['gains']
     names=['waist_yaw','waist_roll','waist_pitch']+[f'{s}_{j}' for s in ('left','right') for j in ('shoulder_pitch','shoulder_roll','shoulder_yaw','elbow_pitch','wrist_yaw','wrist_roll','wrist_pitch')]
     meta=json.loads((SOURCE/'metadata.json').read_text())
@@ -71,7 +77,7 @@ def prepare(name,motion):
     ready_kd=VENDOR_HOLD_KD.copy();ready_kd[15:29]=np.minimum(ready_kd[15:29],5.)
     (out/'trial.json').write_text(json.dumps(dict(name=name,gains=[[gains[n]['kp'],gains[n]['kd']] for n in names],
         ready_gains=np.column_stack((VENDOR_HOLD_KP[OWNED],ready_kd[OWNED])).tolist(),initial_q=initial,
-        source=str(SOURCE),source_metadata=meta,hardware_executed=False,motion_clock='native simulation time',model='original native free-base 1 kg box scene; learned torso-arm IK commands'),indent=2))
+        source=str(SOURCE),source_metadata=meta,hardware_executed=False,time_scale=scale,motion_clock='native simulation time',model='original native free-base 1 kg box scene; learned torso-arm IK commands'),indent=2))
     return out
 
 def latest(path):
@@ -99,12 +105,16 @@ def trial(out):
     active=shell("pgrep -af '^/usr/bin/python3 /opt/ros/jazzy/bin/ros2 launch igris_c_controller simulation.launch.py' || true",capture_output=True,text=True).stdout
     if active:raise RuntimeError('owned simulator still active; terminate the previous owned launch before next trial')
     if (out/'result.json').exists():raise FileExistsError(out/'result.json')
+    shell('g++ -O2 -std=c++17 -shared -fPIC -I/igris/ws/install/igris_c_mujoco/include '
+          '/workspace/igris/hl_ik/native_clock.cpp -ldl -o /hlik/native/native_clock.so')
+    shutil.copy2(IGRIS/'hl_ik/native_clock.cpp',out/'native_clock.cpp')
     cp=f'/hlik/native/{name}'
     launch=f'''source /opt/ros/jazzy/setup.bash
 source /igris/ws/install/setup.bash
 cd /tmp
 export DISPLAY=:99 OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
-export LD_PRELOAD=/hlik/native/hand_motor.so:/hlik/native/observer.so
+export LD_PRELOAD=/hlik/native/native_clock.so:/hlik/native/hand_motor.so:/hlik/native/observer.so
+export IGRIS_HLIK_CLOCK={shlex.quote(cp+'/native_clock.bin')}
 export IGRIS_HAND_DIR={shlex.quote(cp)} IGRIS_EVAL_TRIGGER={shlex.quote(cp+'/record.trigger')} IGRIS_EVAL_LOG={shlex.quote(cp+'/physics.bin')}
 exec ros2 launch igris_c_controller simulation.launch.py config_file:={shlex.quote(cp+'/robot.yaml')} > {shlex.quote(cp+'/vendor.log')} 2>&1'''
     run(['docker','exec','-d',CONTAINER,'bash','-lc',launch])
@@ -155,9 +165,11 @@ def worker(out):
     from cyclonedds.domain import DomainParticipant
     from cyclonedds.sub import DataReader,Subscriber
     from cyclonedds.topic import Topic
+    from igris.hl_ik.native_clock import read_clock
     cfg=json.loads((out/'trial.json').read_text());g=np.asarray(cfg['gains']);ready_g=np.asarray(cfg['ready_gains']);initial=np.asarray(cfg['initial_q'])
     z=np.load(out/'motion.npz');times=z['time'];commands=z['q']
-    qos=Qos(Policy.Reliability.BestEffort,Policy.Durability.Volatile,Policy.History.KeepLast(20))
+    depth=1 if cfg.get('online_core') else 20
+    qos=Qos(Policy.Reliability.BestEffort,Policy.Durability.Volatile,Policy.History.KeepLast(depth))
     participant=DomainParticipant(0);sub=Subscriber(participant);st,mt=_state_types('/igris')
     sr=DataReader(sub,Topic(participant,'igris_c_001/rt/lowstate',st,qos=qos),qos=qos)
     mr=DataReader(sub,Topic(participant,'igris_c_001/rt/robotstate',mt,qos=qos),qos=qos)
@@ -167,10 +179,14 @@ def worker(out):
         for i,(kp,kd) in zip(OWNED,values):cmd['kp'][i]=float(kp);cmd['kd'][i]=float(kd)
     set_gains(ready_g)
     state=None;mode=None;last_state=0;records=[];seq=0
+    def refresh():
+        nonlocal state,mode,last_state
+        for m in mr.take(N=1 if cfg.get('online_core') else 30):mode=m.state.name
+        for s in sr.take(N=1 if cfg.get('online_core') else 50):state=lowstate_to_dict(s,'igris_c_001',time.time(),mode);last_state=time.monotonic()
+        return state,mode,time.monotonic()-last_state
     def publish(q,phase,at):
-        nonlocal state,mode,last_state,seq
-        for m in mr.take(N=30):mode=m.state.name
-        for s in sr.take(N=50):state=lowstate_to_dict(s,'igris_c_001',time.time(),mode);last_state=time.monotonic()
+        nonlocal seq
+        refresh()
         for i in OWNED:cmd['q'][i]=float(q[i])
         send(cmd,seq);seq+=1
         records.append([time.time(),at,phase,*q])
@@ -193,9 +209,17 @@ def worker(out):
             u=min(age/4,1);s=u**3*(10-15*u+6*u*u)
             gain_u=np.clip((age-5)/2,0,1);set_gains(ready_g+gain_u*(g-ready_g))
             publish(qstart+s*(commands[0]-qstart),1,-1);time.sleep(.01)
+        if cfg.get('online_core'):
+            from igris.hl_ik.core_online import run_native
+            run_native(out,refresh,publish,commands[0],result)
+            result['completed']=True
+            return
         start_wall=time.time();start=time.monotonic();result['start_wall']=start_wall;index=0;tick=0
-        start_sim=float(latest(out/'physics.bin')[1]);result['start_sim']=start_sim;result['motion_clock']='native simulation time'
-        while (age:=float(latest(out/'physics.bin')[1])-start_sim)<=float(times[-1]):
+        start_sim=read_clock(out/'native_clock.bin')['sim'];result['start_sim']=start_sim;result['motion_clock']='every-step native shared clock'
+        previous_age=-1.
+        while (age:=read_clock(out/'native_clock.bin')['sim']-start_sim)<=float(times[-1]):
+            if age<previous_age:raise RuntimeError('native clock moved backwards')
+            previous_age=age
             while index+1<len(times) and times[index+1]<age:index+=1
             following=min(index+1,len(times)-1)
             alpha=0. if following==index else np.clip((age-times[index])/(times[following]-times[index]),0,1)
@@ -210,7 +234,7 @@ def worker(out):
             tick+=1;deadline=start+tick*.01
             if time.monotonic()-deadline>.05:raise RuntimeError('native command publisher more than 50 ms late')
             time.sleep(max(0,deadline-time.monotonic()))
-        while (age:=float(latest(out/'physics.bin')[1])-start_sim)<=float(times[-1])+2:
+        while (age:=read_clock(out/'native_clock.bin')['sim']-start_sim)<=float(times[-1])+2:
             publish(commands[-1],3,age)
             if (out/'stop.request').exists():raise RuntimeError((out/'stop.request').read_text())
             time.sleep(.01)
@@ -220,7 +244,7 @@ def worker(out):
         np.savez_compressed(out/'commands.npz',records=np.asarray(records));(out/'result.json').write_text(json.dumps(result,indent=2))
         if 'start_wall' in result:
             meta=cfg['source_metadata'];meta.update(start_wall=result['start_wall'],duration=time.time()-result['start_wall'],
-                input='HL-IK 30 Hz generated history; interpolated commands with 100 Hz wall-clock publisher; progress follows native simulation time',hardware_executed=False)
+                input=('online HL-IK 30 Hz; igris_core C2 follow_stream at 100 Hz; native simulation progress' if cfg.get('online_core') else 'HL-IK 30 Hz generated history; interpolated commands with 100 Hz wall-clock publisher; progress follows native simulation time'),hardware_executed=False)
             (out/'metadata.json').write_text(json.dumps(meta,indent=2))
             moving=np.asarray([r for r in records if r[2]>=2]);progress,indices=np.unique(moving[:,1],return_index=True)
             wall=moving[indices,0]-result['start_wall'];source_frames=json.loads((out/'input.json').read_text());mapped=[]

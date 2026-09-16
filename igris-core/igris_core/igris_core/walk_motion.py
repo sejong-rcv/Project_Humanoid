@@ -121,33 +121,57 @@ class WalkLowMotion(Motion):
             raise ValueError('trajectory must start at current command; use servo for approach')
         self._play(trajectory.sample,trajectory.duration_s)
 
+    def follow_stream(self, sample):
+        """Sample an online command at 100 Hz until it returns None.
+
+        ``sample(elapsed_wall_seconds)`` must not run IK or wait for a new
+        target. Use a separate producer and retain a valid stopping/hold path
+        when no update is available. The same state and corridor gates apply.
+        """
+        self._require_entered()
+        if not callable(sample):
+            raise TypeError('online sample must be callable')
+        self._play(sample, None)
+
     def _play(self, sample, duration):
         # Validate just before each deadline, then wait, rather than putting a
         # variable FK computation between the deadline and the send operation.
         started=self._backend.clock()+.03
-        count=int(math.ceil(duration*self.rate_hz))
+        count=None if duration is None else int(math.ceil(duration*self.rate_hz))
         last=self._backend.clock()
         index=0
         self.status['completed']=False
-        while index<=count:
-            t=min(index/self.rate_hz,duration)
+        while count is None or index<=count:
+            t=index/self.rate_hz if count is None else min(index/self.rate_hz,duration)
             deadline=started+t
             self._backend.sleep_until(max(started-.01,deadline-.01))
             checked_at=self._backend.clock()
             measured,_=self._state()
+            state_checked_at=self._backend.clock()
             old=np.asarray(self._current_q)
             if np.abs(measured[self._indices]-old[self._indices]).max()>self._tracking_error_limit_rad:
                 raise ValueError('tracking_error exceeds configured bound')
-            q=np.asarray(sample(t))
+            value=sample(t)
+            sampled_at=self._backend.clock()
+            if value is None:
+                if count is not None:
+                    raise ValueError('finite trajectory ended before its duration')
+                break
+            q=np.asarray(value)
             self._validate_target(q)
+            if count is None and np.max(np.abs(q[self._indices]-old[self._indices])) > self._max_velocity_rad_s/self.rate_hz+1e-9:
+                raise ValueError('online command step exceeds velocity limit')
             previous=measured.copy(); previous[self._indices]=old[self._indices]
             candidate=measured.copy(); candidate[self._indices]=q[self._indices]
             self._check_corridor(previous,candidate)
             validated_at=self._backend.clock()
             self.status['last_validation_s']=validated_at-checked_at
+            self.status['last_validation_parts_s']=dict(state=state_checked_at-checked_at,
+                sample=sampled_at-state_checked_at,limits_and_corridor=validated_at-sampled_at)
             if validated_at-checked_at>.02:
                 raise RuntimeError(f'command validation exceeded 20 ms: {(validated_at-checked_at)*1000:.2f} ms')
             self._backend.sleep_until(deadline)
+            woke_at=self._backend.clock()
             self._state()  # lightweight freshness/mode check after waiting
             now=self._backend.clock()
             lateness=max(0.,now-deadline)
@@ -162,10 +186,13 @@ class WalkLowMotion(Motion):
             self._current_q[self._indices]=q[self._indices]
             self.status['submitted_samples']+=1
             self.trace.append(dict(index=index,t=t,deadline=deadline,published_at=last,
-                validation_s=validated_at-checked_at,lateness_s=lateness))
+                validation_s=validated_at-checked_at,lateness_s=lateness,
+                validation_started_at=checked_at,validation_ended_at=validated_at,
+                ready_at=now,publish_call_s=last-now,freshness_check_s=now-woke_at,
+                wake_lateness_s=max(0.,woke_at-deadline)))
             # Never issue a catch-up burst of stale samples after an overrun.
             following=max(index+1,int(math.floor((last-started)*self.rate_hz))+1)
-            following=min(following,count) if index<count else following
+            following=min(following,count) if count is not None and index<count else following
             self.status['skipped_samples']+=max(0,following-index-1)
             index=following
         self.status['completed']=True

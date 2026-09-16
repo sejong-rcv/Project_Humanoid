@@ -46,3 +46,39 @@ def feet_air_time_positive_biped(env, command_name, threshold, sensor_cfg):
     single_support = contact.sum(dim=-1) == 1
     reward = torch.where(single_support[:, None], duration, 0.0).min(dim=-1).values.clamp(max=threshold)
     return reward * ~standing_command(env.command_manager.get_command(command_name))
+
+
+def knee_support_band(env, asset_cfg, sensor_cfg, minimum=0.15, stance_max=0.4, swing_max=0.7):
+    """Soft knee limits: permit swing flexion, discourage crouching and knee locking.
+
+    Joint and contact selectors must both be explicitly ordered left, right.
+    """
+    q = env.scene[asset_cfg.name].data.joint_pos[:, asset_cfg.joint_ids]
+    contact = env.scene.sensors[sensor_cfg.name].data.current_contact_time[:, sensor_cfg.body_ids] > 0
+    upper = torch.where(contact, stance_max, swing_max)
+    return ((minimum - q).clamp(min=0).square() + (q - upper).clamp(min=0).square()).sum(dim=-1)
+
+
+def knee_stand_symmetry(env, command_name, asset_cfg, tolerance=0.06):
+    """Only align the knees while commanded to stand; preserve alternating gait."""
+    q = env.scene[asset_cfg.name].data.joint_pos[:, asset_cfg.joint_ids]
+    return ((q[:, 0] - q[:, 1]).abs() - tolerance).clamp(min=0).square() * standing_command(
+        env.command_manager.get_command(command_name)
+    )
+
+
+def foot_sagittal_span(env, command_name, asset_cfg, anchor_asset_cfg, maximum=0.08, scale=0.05):
+    """Soft instantaneous fore-aft span cap in pelvis yaw frame, while moving.
+
+    This is a training surrogate; touchdown spacing is measured separately.
+    """
+    data = env.scene[asset_cfg.name].data
+    feet = data.body_pos_w[:, asset_cfg.body_ids]
+    quat = data.body_quat_w[:, anchor_asset_cfg.body_ids[0]]
+    w, x, y, z = quat.unbind(dim=-1)
+    yaw = torch.atan2(2 * (w * z + x * y), 1 - 2 * (y.square() + z.square()))
+    delta = feet[:, 0] - feet[:, 1]
+    span = (yaw.cos() * delta[:, 0] + yaw.sin() * delta[:, 1]).abs()
+    return ((span - maximum).clamp(min=0) / scale).square() * ~standing_command(
+        env.command_manager.get_command(command_name)
+    )

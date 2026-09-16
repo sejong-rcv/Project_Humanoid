@@ -44,7 +44,8 @@ def plots():
     for ax in axes:ax.grid(alpha=.2)
     fig.savefig(out/'box_ik_tracking.png',dpi=180);plt.close(fig)
 
-def video(name,plan,label,speed=3.):
+def video(name,plan,label,speed=3.,fps=15):
+    if not 0<speed or not 1<=fps<=120:raise ValueError('positive playback speed and fps in1..120 required')
     import mujoco
     from PIL import Image,ImageDraw,ImageFont
     sys.path.insert(0,str(IGRIS/'sim_local/vr_box_eval'))
@@ -59,9 +60,9 @@ def video(name,plan,label,speed=3.):
     model.geom_rgba[model.geom_group==1,3]=1.
     renderer=mujoco.Renderer(model,720,960);cam=mujoco.MjvCamera();cam.lookat[:]=[.1,0,.87];cam.distance=2.6;cam.azimuth=140;cam.elevation=-15
     font=ImageFont.truetype('/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf',19)
-    dst=out/'measured_box.mp4';ff=subprocess.Popen(['ffmpeg','-y','-loglevel','error','-f','rawvideo','-pix_fmt','rgb24','-s','960x720','-r','15','-i','-','-c:v','libx264','-preset','fast','-crf','22','-pix_fmt','yuv420p',str(dst)],stdin=subprocess.PIPE)
+    dst=out/'measured_box.mp4';ff=subprocess.Popen(['ffmpeg','-y','-loglevel','error','-f','rawvideo','-pix_fmt','rgb24','-s','960x720','-r',str(fps),'-i','-','-c:v','libx264','-preset','fast','-crf','22','-pix_fmt','yuv420p',str(dst)],stdin=subprocess.PIPE)
     saved_image=False
-    for sec in np.arange(t[0],t[-1],speed/15):
+    for sec in np.arange(t[0],t[-1],speed/fps):
         i=min(np.searchsorted(t,sec),len(t)-1);k=min(np.searchsorted(it,sec),len(it)-1);frame=inputs[k]
         motion_time=frame.get('source_motion_time_s',frame['t']);g=goals[min(np.searchsorted(pt,motion_time),len(pt)-1)]
         data.qpos[:]=qs[i];mujoco.mj_forward(model,data);renderer.update_scene(data,camera=cam,scene_option=option)
@@ -110,7 +111,8 @@ def retarget_preview():
     ff.stdin.close();assert ff.wait()==0;renderer.close();save_json(OUTPUT/'figures/retarget_preview.json',manifest);print(dst)
 
 if __name__=='__main__':
-    ap=argparse.ArgumentParser();ap.add_argument('command',choices=['plots','video','retarget']);ap.add_argument('--trial');ap.add_argument('--plan');ap.add_argument('--label');a=ap.parse_args()
+    ap=argparse.ArgumentParser();ap.add_argument('command',choices=['plots','video','retarget']);ap.add_argument('--trial');ap.add_argument('--plan');ap.add_argument('--label')
+    ap.add_argument('--speed',type=float,default=3.);ap.add_argument('--fps',type=int,default=15);a=ap.parse_args()
     if a.command=='plots':plots()
     elif a.command=='retarget':retarget_preview()
-    else:video(a.trial,a.plan,a.label)
+    else:video(a.trial,a.plan,a.label,speed=a.speed,fps=a.fps)

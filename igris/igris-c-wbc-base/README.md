@@ -174,3 +174,15 @@ reward와 생존 시간은 증가했지만 기립 성공은 아니다. 최종 `m
 `399dffcd15557414dd689ccd26130152936a9102063ebfd7848e1a4c9b6f8369`이고 모든
 checkpoint tensor는 finite였다. 이 결과와 손 없는 nominal run의 절대 reward 차이는
 서로 다른 fresh lineage이므로 손 또는 카메라의 인과 효과로 해석하지 않는다.
+
+## 작은 보폭 정책의 벤더 평가 (2026-09-15)
+
+`scripts/evaluate_slow_vendor.py`의 기본 시작 방식은 이제 `policy-reset`이다.
+격리된 SIM, RCV hand 모델, 컨테이너 시작 시 `GravityCompensationModule.enabled=false`가 필요하다.
+검증된 발목 모터 게인을 적용하고, LOW 제어권을 확보한 뒤 MuJoCo를 초기화해 정책을 시작한다.
+허리와 손목 게인은 검증한 기존 모터 값을 유지한다. 이 구성은 일반적인 병렬 게인 변환기가 아니다.
+`contract`, `home`, `walk-crouch`는 이전 결과 재현용 게인과 시작 방식을 유지한다.
+
+평가 후 `scripts/check_vendor_liftoff.py TRIAL --require-liftoff`로 전진 중 양발의 지속적인 이륙을 확인한다.
+기립 생존이나 몸체 변위만으로 통과하지 않는다. 이 검사는 방향 유지나 박스 이송을 인증하지 않는다.
+설정, 원인 분리 실험, MP4와 남은 한계는 [검증 보고서](../docs/wbc_forward_liftoff_fix_2026-09-15.md)에 기록했다.

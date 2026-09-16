@@ -183,6 +183,53 @@ python -m igris.hl_ik.visualize plots
 IK 및 박스 경로 성능이 낮다. 모델을 자동으로 교체하지 않았다.
 
 기존 native 재생의 100 Hz wall publisher는 30 Hz 관측 파일의 시각을 읽어
-명령이 반복된 뒤 점프하는 문제가 확인됐다. 아래 진단 이후 아직 수정하지 않았으므로
-그 재생으로 데이터 정제의 jitter 개선 효과를 판단하면 안 된다.
+명령이 반복된 뒤 점프하는 문제가 확인됐다. 현재는 `native_clock.cpp`가 매 물리
+step의 시각을 공유하고 `native_clock.py`가 일관성과 freshness를 확인한다.
+이전 영상으로 데이터 정제의 jitter 개선 효과를 판단하면 안 된다.
 [속도·jitter 진단](/home/rcv/workspace/Project_Humanoid/igris/docs/hl_ik_speed_jitter_diagnosis_2026-09-15.md)을 참조한다.
+
+## EE 우선 파이프라인
+
+`PipelineIK`는 기존 `HLIK`와 checkpoint를 재사용하는 선택 가능한 수치 solver다.
+먼저 EE 잔차를 줄이고, EE Jacobian의 null space에서 elbow prior와 자세 연속성을
+반영한다. 비선형 EE 잔차가 나빠지는 secondary 이동은 줄인다. 이는 논문 원형에
+추가한 IGRIS 구현이며, 7 DoF 팔의 모든 자세나 접촉 동역학을 보장하지 않는다.
+ProxQP 재시도까지 수렴하지 않으면 설치된 DAQP로 같은 문제를 최대 100회 반복
+한도에서 한 번 더 푼다. 양쪽 모두 동일한 제약 검사를 통과해야 하며 재시도 수는
+`result.qp_fallbacks`로 확인한다. gmr 환경의 `proxsuite`와 `daqp`를 사용한다.
+
+```python
+from igris.hl_ik.solver import ElbowPrior
+from igris.hl_ik.pipeline import PipelineIK
+
+solver = PipelineIK(ElbowPrior(checkpoint_path), acceleration_limit=30.)
+solver.reset(q_sdk31)
+result = solver.solve(two_torso_ee_poses, q_sdk31)
+if not result.accepted:
+    raise RuntimeError(result.reason)  # caller stops; do not export this path
+# accepted: validated tracking tick; success: additionally within 5 mm / 2 deg
+q_sdk31 = result.q
+```
+
+이 API는 30 Hz이며 팔 14축에 전체 tick 기준 속도 3 rad/s, 가속도 30 rad/s²,
+개별/연동 관절 한계와 기존 전체 충돌 모델을 적용한다. 충돌 경계에 0.5 mm,
+관절 경계에 0.0001 rad 추가 여유를 둔다. 독립적인 jerk 제한은 없다.
+이력은 초기 5개 실측으로 준비할 수 있고, 이후 `record_history=False`와 `observe`
+한 번으로 관리한다. caller가 waist/다리를 바꾸면 그 변화를 포함한 corridor도
+검사해야 한다. 거절 이후 급정지의 가속도를 보장하는 실행 controller는 아니다.
+
+`pipeline_experiment.py`는 같은 목표·초기 이력·충돌 모델에서 solver/prior/가속도
+11개 조건을 비교한다. 첫 거절에서 중단하고 남은 전체 목표를 실패로 집계한다.
+`export`는 완료 경로만 C2 보간하고 속도/가속도, 관절 및 전체 충돌 corridor를
+다시 검사한 뒤 100 Hz 시뮬레이션 명령을 저장한다. 검사 실패 시 motion 파일을
+생성하지 않는다. 보간 결과의 추종 오차는 별도로 보고한다.
+
+```bash
+python -m igris.hl_ik.pipeline_experiment prepare --out outputs/hl_ik_pipeline_new
+python -m igris.hl_ik.pipeline_experiment run --out outputs/hl_ik_pipeline_new --label qp_priority_full
+python -m igris.hl_ik.pipeline_experiment export --out outputs/hl_ik_pipeline_new --label qp_priority_full --name pipeline_new
+python -m pytest igris/hl_ik/test_core.py igris/hl_ik/test_pipeline.py -q
+```
+
+[파이프라인 고도화 결과](/home/rcv/workspace/Project_Humanoid/igris/docs/hl_ik_pipeline_results_2026-09-15.md)에
+수치 solver의 효과, 기존/부분 고도화 checkpoint 비교와 native 물리 결과를 구분했다.

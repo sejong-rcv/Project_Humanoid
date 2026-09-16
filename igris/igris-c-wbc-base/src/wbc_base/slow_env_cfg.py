@@ -1,6 +1,7 @@
 """Versioned forward slow-walking task; original v0 contracts remain untouched."""
 
 from isaaclab.utils import configclass
+from isaaclab.managers import RewardTermCfg, SceneEntityCfg
 
 from . import slow_rewards
 from .agent_cfg import WBCBasePPORunnerCfg
@@ -41,3 +42,38 @@ class WBCSlowFlatEnvCfg_NOMINAL(WBCBaseCustomHandFlatEnvCfg_NOMINAL):
 class WBCSlowPPORunnerCfg(WBCBasePPORunnerCfg):
     experiment_name = "wbc_slowwalk_v1"
 
+
+def configure_knee_walk(cfg):
+    knees = SceneEntityCfg("robot", joint_names=["Joint_Knee_Pitch_Left", "Joint_Knee_Pitch_Right"], preserve_order=True)
+    feet = ["Link_Ankle_Roll_Left", "Link_Ankle_Roll_Right"]
+    cfg.rewards.knee_support_band = RewardTermCfg(
+        func=slow_rewards.knee_support_band, weight=-4.0,
+        params={"asset_cfg": knees, "sensor_cfg": SceneEntityCfg("contact_forces", body_names=feet, preserve_order=True),
+                "minimum": 0.15, "stance_max": 0.4, "swing_max": 0.7})
+    cfg.rewards.knee_stand_symmetry = RewardTermCfg(
+        func=slow_rewards.knee_stand_symmetry, weight=-2.0,
+        params={"command_name": "base_velocity", "asset_cfg": knees, "tolerance": 0.06})
+    cfg.rewards.foot_sagittal_span = RewardTermCfg(
+        func=slow_rewards.foot_sagittal_span, weight=-0.5,
+        params={"command_name": "base_velocity", "asset_cfg": SceneEntityCfg("robot", body_names=feet, preserve_order=True),
+                "anchor_asset_cfg": SceneEntityCfg("robot", body_names=["Link_Waist_Pitch"]),
+                "maximum": 0.08, "scale": 0.05})
+
+
+@configclass
+class WBCKneeFlatEnvCfg(WBCSlowFlatEnvCfg):
+    def __post_init__(self):
+        super().__post_init__()
+        configure_knee_walk(self)
+
+
+@configclass
+class WBCKneeFlatEnvCfg_NOMINAL(WBCSlowFlatEnvCfg_NOMINAL):
+    def __post_init__(self):
+        super().__post_init__()
+        configure_knee_walk(self)
+
+
+@configclass
+class WBCKneePPORunnerCfg(WBCSlowPPORunnerCfg):
+    experiment_name = "wbc_kneewalk_v2"

@@ -93,6 +93,8 @@
 **/*.webm
 **/*.pkl
 **/*.npz
+# Small captured QP input required by the HL-IK regression tests.
+!/igris/hl_ik/fixtures/feasible_ee_qp.npz
 /bones_pair_data/
 /pair_10/
 

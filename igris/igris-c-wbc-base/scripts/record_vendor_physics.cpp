@@ -6,6 +6,8 @@
 #include <ctime>
 #include <string>
 #include <vector>
+#include <unistd.h>
+#include <sys/syscall.h>
 
 extern "C" void mj_step(const mjModel* m, mjData* d) {
   static auto step = reinterpret_cast<void(*)(const mjModel*, mjData*)>(dlsym(RTLD_NEXT, "mj_step"));
@@ -25,6 +27,11 @@ extern "C" void mj_step(const mjModel* m, mjData* d) {
       bodies.push_back(id);
     }
     int header[] = {m->nq, m->nv, m->nu};
+    // Identify the actual physics thread; the busiest thread may be the viewer.
+    FILE* tid = fopen((std::string(path) + ".tid").c_str(), "w");
+    if (!tid) { perror("physics tid log"); abort(); }
+    fprintf(tid, "%ld\n", syscall(SYS_gettid));
+    fclose(tid);
     fwrite(header, sizeof(int), 3, file);
     mj_saveModel(m, (std::string(path) + ".mjb").c_str(), nullptr, 0);
     FILE* map = fopen((std::string(path) + ".map").c_str(), "w");

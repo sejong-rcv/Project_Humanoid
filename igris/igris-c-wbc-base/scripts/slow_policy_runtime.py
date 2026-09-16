@@ -12,6 +12,23 @@ SDK_NAMES = ["Joint_Waist_Yaw", "Joint_Waist_Roll", "Joint_Waist_Pitch"] + [
 TERM_SIZES = (3, 3, 7, 15, 15, 15)
 
 
+def map_vendor_ankle_gains(kp, kd):
+    """Validated native motor gains for this policy's serial ankle gains.
+
+    Native JointManager zero-pose gain mapping, vendor 2.1.0post1.
+    Waist and wrist gains retain the independently evaluated motor hold values.
+    This is a calibrated profile, not a general serial-to-parallel conversion.
+    """
+    slots = [7, 8, 13, 14]
+    if not (np.allclose(np.asarray(kp)[slots], [93.373568, 77.634366]*2, atol=1e-3)
+            and np.allclose(np.asarray(kd)[slots], [14.863025, 12.355893]*2, atol=1e-3)):
+        raise ValueError("Ankle gains differ from the validated vendor profile")
+    kp, kd = np.array(kp, copy=True), np.array(kd, copy=True)
+    kp[slots] = [56.0487, 56.0572]*2
+    kd[slots] = [8.92108, 8.92244]*2
+    return kp, kd
+
+
 def quat_multiply(a, b):
     aw, ax, ay, az = a
     bw, bx, by, bz = b

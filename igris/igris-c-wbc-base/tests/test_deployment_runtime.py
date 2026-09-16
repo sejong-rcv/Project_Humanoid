@@ -10,6 +10,26 @@ runtime = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(runtime)
 
 
+def test_native_ankle_profile_preserves_other_gains_and_rejects_unknown_contract():
+    kp, kd = np.full(31, 30.), np.full(31, 3.)
+    slots = [7, 8, 13, 14]
+    kp[slots], kd[slots] = [93.373568, 77.634366]*2, [14.863025, 12.355893]*2
+    mapped_kp, mapped_kd = runtime.map_vendor_ankle_gains(kp, kd)
+    np.testing.assert_allclose(mapped_kp[slots], [56.0487, 56.0572]*2)
+    np.testing.assert_allclose(mapped_kd[slots], [8.92108, 8.92244]*2)
+    other = [i for i in range(31) if i not in slots]
+    np.testing.assert_array_equal(mapped_kp[other], kp[other])
+    np.testing.assert_array_equal(mapped_kd[other], kd[other])
+    assert kp[7] == 93.373568  # Caller input is unchanged.
+    kp[7] = 100.
+    try:
+        runtime.map_vendor_ankle_gains(kp, kd)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("Unvalidated gains must not use this profile")
+
+
 def test_history_repeats_first_sample_and_groups_by_term():
     history = runtime.ObservationHistory()
     first = np.arange(58, dtype=np.float32)
