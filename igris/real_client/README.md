@@ -86,8 +86,8 @@ XML 변경은 GUI를 재시작해야 적용된다. `ros_probe.py`는 Torque/HOME
 # 터미널 1: 다른 MasterArm/LowCmd 제어기를 종료한 뒤 실행
 ./run.sh bridge
 
-# 터미널 2: 이 PC에서 cuRobo + VR (로봇의 신선한 WALK_LOW 상태 필요)
-./run.sh vr --address <VR_PUBLISHER_PC_IP> --port 5557 --hold-waist
+# 터미널 2: 이 PC에서 HL-IK + VR (로봇의 신선한 WALK_LOW 상태 필요)
+./run.sh vr --address <VR_PUBLISHER_PC_IP> --port 5557
 # grip을 모두 놓고 두 grip을 다시 누르면 clutch 후 추종한다.
 ```
 
@@ -132,7 +132,7 @@ Quest의 VR Start/Enter VR 버튼은 직접 누른다. 두 grip을 모두 놓았
 
 bridge의 DDS는 host network의 선택 NIC만 사용하고, ZMQ는 localhost **5660(state)/5661(command)**만 사용한다. 현재 sim bridge의 5560/5561과 분리했다. 컨테이너는 vendor simulation entrypoint를 실행하지 않으며 장치 연결, privileged, host IPC가 없다. `igris-IG17-sdk-bridge`라는 고정 이름으로 중복 실행을 거절한다. VR와 chunk를 동시에 실행하지 않는다.
 
-VR/chunk의 cuRobo는 `/home/rcv/workspace/curobo/.venv/bin/python`을 쓴다. 다른 설치는 `IK_PYTHON`으로 지정한다. `igris_curobo/.venv`에는 현재 패키지가 설치되지 않아 기본으로 사용하지 않는다. 실기 런처에서는 `--sim`을 거절한다. 저장된 q를 보내는 `replay-q`는 아래의 별도 CPU 컨테이너를 사용하며 `IK_PYTHON`의 영향을 받지 않는다.
+VR의 HL-IK와 chunk의 cuRobo는 `/home/rcv/workspace/curobo/.venv/bin/python`을 쓴다. 다른 설치는 `IK_PYTHON`으로 지정한다. `igris_curobo/.venv`에는 현재 패키지가 설치되지 않아 기본으로 사용하지 않는다. 실기 런처에서는 `--sim`을 거절한다. 저장된 q를 보내는 `replay-q`는 아래의 별도 CPU 컨테이너를 사용하며 `IK_PYTHON`의 영향을 받지 않는다.
 
 ## 명령 계약과 중단
 
@@ -419,3 +419,8 @@ np.savez("pose_chunk.npz",
 로컬 벤더 복사본은 `end_effector.type=none`인데 cuRobo 자산은 RCV hand와 그 TCP 기하를 사용한다. IG17의 실제 손 장치·고정 자세·TCP, IMU 장착 보정, 최신 로봇 내부 params/URDF/safe-set/정책 버전은 아직 확인하지 못했다. 이를 확인하기 전에는 **vanilla와 완전 일치 / 실기 검증 완료**로 판단할 수 없다. 현재 튜닝을 위해 기존 벤더 설정, onboard controller, CAN/IMU, 정책, sim 컨테이너 또는 PyRoki를 수정하지 않았다.
 
 VR 기본 경로도 torso arm IK와 직접 HMD yaw 매핑을 사용한다. 별도 `--separate-waist` 플래그는 필요 없다. 양손 controller를 몸과 함께 회전하면 torso 기준 팔 목표는 유지된다. HMD를 몸의 대용으로 쓰므로 머리만 돌리는 동작은 몸통 회전과 구분되지 않는다. 상세 계약: [torso 전환 보고서](../docs/vr_torso_arm_decoupling_2026-09-13.md).
+
+2026-09-17부터 `run.sh vr`는 HL-IK `PipelineIK`와 full/seed_42 학습 prior를 기본으로 쓴다.
+waist roll/pitch target은 0, HMD yaw는 별도 waist 명령이며 팔 IK는 고정 torso 기준이다.
+controller pose 변환식·checkpoint·30 Hz 이력·현재 검증 범위는
+[HL-IK VR 안내](../docs/hl_ik_vr_teleop.md)에 있다. 이전 solver는 `--ik-backend curobo`다.

@@ -186,3 +186,99 @@ checkpoint tensor는 finite였다. 이 결과와 손 없는 nominal run의 절�
 평가 후 `scripts/check_vendor_liftoff.py TRIAL --require-liftoff`로 전진 중 양발의 지속적인 이륙을 확인한다.
 기립 생존이나 몸체 변위만으로 통과하지 않는다. 이 검사는 방향 유지나 박스 이송을 인증하지 않는다.
 설정, 원인 분리 실험, MP4와 남은 한계는 [검증 보고서](../docs/wbc_forward_liftoff_fix_2026-09-15.md)에 기록했다.
+
+
+### Stable walk v3: torso, gait timing, feet and knees
+
+`WBC-Stable-Flat-IGRISC-CustomHand-v3` extends v2; `-Nominal-v3` is its
+randomization-light diagnostic variant. The 116-value observation and 15-action
+contract remains unchanged, so v2 actor/critic/normalizer checkpoints can resume.
+
+- Torso orientation: weight 2.0, exponential kernel std 0.12; torso roll/pitch
+  angular-velocity squared cost weight -1.0 during both standing and walking.
+- Gait: preserve the v2 single-support reward; count a new swing only after
+  >=0.08 s air and >=0.008 m minimum sole gap during single support. Reward left/right
+  alternation once per swing, normalized by elapsed time with a 0.4 s target;
+  intervals below 0.3 s receive no event bonus. Faster stepping cannot inflate
+  reward per second. 20–40 ms contact flicker cannot reset either foot's
+  overdue timer. Allow 0.4 s startup grace, then a soft 1.2 s interval per foot.
+  Reward-only state resets at episode reset and on a standing command.
+  The clearance shaping term pays zero below 5 mm and rises to its 25 mm target
+  (weight 2.0), using the rotated collision box, not ankle z. Yaw-rate tracking
+  std is 0.10 rad/s and linear tracking weight is 3.0 for slow straight walking.
+- Feet: signed left-minus-right lateral width 0.20–0.30 m in the pelvis yaw frame;
+  replaces the inherited one-sided minimum-width reward. Keep the v2 0.08 m
+  instantaneous fore-aft span bound, which is not a per-foot stride-length bound.
+- Knees: signed lateral knee-link-origin width 0.17–0.26 m, independently of the
+  retained knee-flexion band. This measures joint-center separation, not the
+  gap between meshes and not a full self-collision or balance certificate.
+
+The widths are initial tuning bands from robot geometry and v2 measurements.
+Evaluate actual widths, tilt/rates, sustained liftoff, velocity, heading, and
+survival together. A reward setting alone does not establish stable walking.
+All vendor comparisons use the RCV-hand simulation and the previously measured
+ankle motor-gain profile; the policy-reset startup is simulation-only.
+
+학습 계보, 동일 조건 비교, MP4 및 남은 속도·방향·강건성 문제는
+[v3 무릎 간격 검증 보고서](../docs/wbc_stable_knee_spacing_2026-09-16.md)에 기록했다.
+
+
+### Omni walk v4: WASD / QE
+
+`WBC-Omni-Flat-IGRISC-CustomHand-v4` resumes the v3 posture/spacing rewards with
+robot-frame commands `vx ∈ [-0.10, 0.10] m/s`, `vy ∈ [-0.06, 0.06] m/s`,
+`wz ∈ [-0.25, 0.25] rad/s`. Command resampling covers pure forward/back, lateral,
+pure yaw and combined motion, with 20% standing and 3–7 s resampling.
+
+`evaluate_slow_isaac.py --commands W,S,A,D,Q,E,WA,WQ,SE,STOP` evaluates each
+command independently across environments; adding `--sequence` runs 8 s per
+combination with 2 s stops. The vendor evaluator accepts `--command Q` or
+`--sequence W,A,S,D,Q,E`, using the same command mapping and SIM-only guards.
+Use `analyze_omni.py` for robot-frame measured velocities and per-direction
+survival; use the vendor container plus `--physics` for native knee FK.
+
+Interactive Isaac: add `--keyboard --num_envs 1 --duration 3600`, omit
+`--headless` and `--commands`, and select the `-Nominal-v4` task. W/S command
+±0.06 m/s, A/D ±0.04 m/s, Q/E ±0.20 rad/s. Combinations work, opposite keys
+cancel, release or loss of window focus commands zero, SPACE commands zero
+without pausing physics, and ESC exits. The camera follows the robot.
+Interactive evaluation stops on the first fall; it does not hide resets.
+
+`WBC-OmniSym-Flat-IGRISC-CustomHand-v4` uses the same environment with a
+WBC-specific actor mirror loss (coefficient 0.5). It reflects both frames of
+the 116-value observation and the 15 policy joints. PPO critic data augmentation
+is disabled; the exported actor and deployment interface stay unchanged.
+
+`WBC-OmniTrack-Flat-IGRISC-CustomHand-v4` continues that policy with yaw tracking
+weight 4.0 and std 0.10 rad/s, after it has learned the wider command distribution.
+Its physics, linear tracking and posture/spacing rewards match the preceding task.
+Compare measured direction tracking across both simulators before selecting it.
+
+학습 계보, WASD/QE 실행 방법, 방향별 측정값과 MP4는
+[전방향 키보드 보행 검증 보고서](../docs/wbc_omni_keyboard_2026-09-17.md)에 있다.
+Isaac 주행은 확인했지만 native vendor의 A/E 추종은 미달이며, 최신 checkpoint가
+항상 두 시뮬레이터에서 더 좋은 것은 아니다. 보고서의 선택 근거를 따른다.
+
+### Distinct motion commands v5
+
+`WBC-OmniDistinct-Flat-IGRISC-CustomHand-v5` keeps the v4 posture, spacing and
+mirror-loss settings. Nonzero commands sample magnitudes of 0.08–0.18 m/s
+forward/back, 0.05–0.10 m/s lateral, and 0.20–0.40 rad/s yaw. Zero axes remain
+zero; 20% standing and the four command modes remain unchanged.
+The `-Nominal-v5` task uses the same nominal physics as v4.
+
+Both evaluators accept `--command-speeds 0.12 0.08 0.30` to set WASD/QE
+magnitudes. This also applies to keyboard and sequential evaluation. Omitting
+the option preserves the earlier 0.06 / 0.04 / 0.20 values for reproduction.
+Higher speed commands do not change the 0.08 m soft fore-aft foot-span penalty;
+measure actual strides and torso/knee behavior after training.
+
+For interactive v5 play, `--keyboard-ramp 0.4` limits the command change rate:
+zero to the selected preset takes 0.4 s and reversal takes 0.8 s. Key release,
+loss of focus, and SPACE request zero through this ramp; ESC exits. The default
+is zero to reproduce the step-command benchmark. The supplied v5 launcher uses
+0.4 s after a recorded desktop stop triggered the unchanged thigh-acceleration
+termination; the same input replay then completed in both simulators.
+
+명령 상향 전후의 동일 모델 비교와 v5 재학습 결과는
+[속도 상향 검증 보고서](../docs/wbc_omni_speedup_2026-09-17.md)에 기록한다.

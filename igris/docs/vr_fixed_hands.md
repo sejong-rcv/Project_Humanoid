@@ -1,7 +1,11 @@
 # WALK_LOW, 고정 hand 양팔 VR 운용
 
 현재 목표는 자유 베이스 로봇이 WALK_LOW에서 균형을 유지한다는 전제 아래, 양손으로 박스 양쪽을 누르는 작업이다. 베이스를 물리적으로 고정하거나 weld하지 않는다.
-`igris-vr-teleop`은 양손 pose와 HMD yaw로 양팔 14축·허리 3축을 함께 푸는 진입점이다. 기본값은 HMD yaw 추종이다. `--hold-waist`를 선택하면 HMD yaw 추종을 끄고 허리 3축을 arming 자세로 유지한다. 어느 경우에도 베이스를 고정하지 않는다.
+`igris-vr-teleop`은 **HL-IK로 torso 기준 양팔 14축만 풀고**, HMD yaw를 별도 허리 명령으로 보낸다.
+허리 roll/pitch target은 0이며 하체는 WALK_LOW가 담당한다. `--hold-waist`는 clutch 시점의
+yaw를 유지한다. 어느 경우에도 물리 베이스를 고정하지 않는다.
+2026-09-17부터 CLI 기본 solver는 `hlik`이며, 아래 과거 cuRobo 실험의 수치를 HL-IK 결과로
+해석하지 않는다. 현재 좌표 변환·설치·실행 절차는 [HL-IK VR 안내](hl_ik_vr_teleop.md)를 따른다.
 기본은 HMD/controller 기반 독립 양손 목표이며, 박스용 양손 관계 보정은 선택 옵션이다.
 실물 박스 접촉이나 로봇 구동은 아직 검증하지 않았다.
 

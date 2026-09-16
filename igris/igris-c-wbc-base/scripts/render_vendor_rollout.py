@@ -17,6 +17,7 @@ parser.add_argument("--summary", type=Path, required=True)
 parser.add_argument("--width", type=int, default=960)
 parser.add_argument("--height", type=int, default=640)
 parser.add_argument("--fps", type=int, default=30)
+parser.add_argument("--follow", action="store_true", help="Keep the recorded robot in view without changing its trajectory")
 args = parser.parse_args()
 summary = json.loads(args.summary.read_text())
 log = PhysicsLog(args.physics)
@@ -44,5 +45,7 @@ with mujoco.Renderer(model, height=args.height, width=args.width) as renderer:
         data.qpos[:] = row[2:2+log.nq]
         data.qvel[:] = row[2+log.nq:2+log.nq+log.nv]
         mujoco.mj_forward(model,data)
+        if args.follow:
+            camera.lookat[:2] = data.qpos[:2]
         renderer.update_scene(data,camera=camera,scene_option=options)
         sys.stdout.buffer.write(renderer.render().tobytes())

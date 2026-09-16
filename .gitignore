@@ -139,6 +139,7 @@
 /igris/docs/*
 !/igris/docs/teleop_full_pipeline.md
 !/igris/docs/vr_fixed_hands.md
+!/igris/docs/hl_ik_vr_teleop.md
 !/igris/docs/vr_publisher_arm_tracking_request.md
 /igris/real_client/VALIDATION.md
 /igris/igris_pyroki/CURRENT_PROGRESS.md

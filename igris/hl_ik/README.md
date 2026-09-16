@@ -4,6 +4,10 @@ HL-IK 논문 v3의 FiSTA elbow prior와 SE(3) Levenberg–Marquardt IK를 재구
 로컬 실험 모듈이다. 입력·학습·충돌 검사·MuJoCo 물리 기록을 연결한다.
 실험 출력 루트는 `outputs/hl_ik_20260915`이다.
 
+VR 실행은 [HL-IK VR 안내](../docs/hl_ik_vr_teleop.md)를 참조한다.
+기존 `igris-vr-teleop` CLI의 기본 backend가 `hlik`이다. `vr_adapter.py`가
+`PipelineIK`/학습 checkpoint를 기존 clutch·명령 controller·feedback에 연결한다.
+
 **완료 결과:** 두 조건 × 4 seed 학습, 전체 파일 품질 집계, 공통 test,
 생성 이력 rollout, native 1 kg 박스 시험을 완료했다.
 [결과 보고서](/home/rcv/workspace/Project_Humanoid/igris/docs/hl_ik_results_2026-09-15.md)에 수치와 측정 영상이 있다.

@@ -15,6 +15,8 @@ import numpy as np
 import onnxruntime as ort
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
+from wbc_base.omni import command_for_keys, sequence_command
 from slow_policy_runtime import (ObservationHistory, PhysicsLog, POLICY_SDK_INDICES,
                                  SDK_NAMES, gravity_in_body, torso_imu, map_vendor_ankle_gains)
 
@@ -27,10 +29,25 @@ def main():
     parser.add_argument("--physics", type=Path, required=True)
     parser.add_argument("--speed", type=float, default=0.05)
     parser.add_argument("--duration", type=float, default=30)
+    parser.add_argument("--command", help="WASD/QE combination, or STOP, replacing --speed")
+    parser.add_argument("--command-speeds", type=float, nargs=3, default=(.06, .04, .20), metavar=('VX', 'VY', 'WZ'),
+                        help="Positive WASD/QE magnitudes in m/s, m/s, rad/s")
+    parser.add_argument("--sequence", help="Comma-separated WASD/QE combinations: 8 s command, 2 s stop")
     parser.add_argument("--prepare-only", action="store_true")
     parser.add_argument("--startup", choices=("policy-reset", "contract", "home", "walk-crouch"), default="policy-reset",
                         help="policy-reset uses calibrated ankle motor gains and requires a GC-disabled SIM; other modes reproduce legacy trials")
     args = parser.parse_args()
+    try:
+        command_for_keys('STOP', args.command_speeds)
+    except ValueError as error:
+        parser.error(str(error))
+    if args.command and args.sequence:
+        parser.error('Choose --command or --sequence')
+    keys = [s.strip().upper() for s in args.sequence.split(',')] if args.sequence else None
+    for key in keys or ([args.command] if args.command else []):
+        command_for_keys(key)
+    if keys:
+        args.duration = 10 * len(keys) + 10
     if os.environ.get("WBC_SIM_ISOLATED") != "1":
         raise RuntimeError("Only run in the isolated simulation container")
     policy_reset = args.startup == "policy-reset"
@@ -246,7 +263,7 @@ def main():
                 "physics_wall": ph["wall"], "state_wall": low["wall"]}
             (args.output / "preflight.json").write_text(json.dumps(preflight, indent=2))
         rows = {key: [] for key in ("wall", "t", "obs", "action", "target", "q", "dq", "quat", "gyro",
-                                   "state_age", "physics_wall", "physics_sim", "body_pose", "foot_force", "inference_ms", "imu_error")}
+                                   "state_age", "physics_wall", "physics_sim", "body_pose", "foot_force", "inference_ms", "imu_error", "command_xyz", "command_keys")}
         history = ObservationHistory(); previous_action = np.zeros(15, dtype=np.float32)
         start = time.monotonic(); deadline = start; stop_reason = "completed"
         while time.monotonic()-start < args.duration:
@@ -260,7 +277,13 @@ def main():
             if now-ph["wall"] > .1:
                 stop_reason = "stale_physics"; break
             speed = args.speed if 5 <= t < 20 else 0.
-            frame = np.concatenate((low["gyro"], gravity_in_body(low["quat"]), [speed,0,0,.94,0,0,0],
+            velocity, label = (speed, 0., 0.), 'forward' if speed else 'STOP'
+            if keys:
+                velocity, label = sequence_command(t, keys, args.command_speeds)
+            elif args.command:
+                label = args.command if 5 <= t < 20 else 'STOP'
+                velocity = command_for_keys(label, args.command_speeds)
+            frame = np.concatenate((low["gyro"], gravity_in_body(low["quat"]), [*velocity,.94,0,0,0],
                                     low["q"][POLICY_SDK_INDICES]-q_default[POLICY_SDK_INDICES],
                                     low["dq"][POLICY_SDK_INDICES], previous_action))
             obs = history.push(frame)
@@ -281,7 +304,7 @@ def main():
             values = (now,t,obs,action,target,low["q"],low["dq"],low["quat"],low["gyro"],now-low["wall"],
                       ph["wall"],ph["sim"],ph["body_pose"],ph["foot_force"],infer_ms,
                       [2*np.arccos(np.clip(abs(np.dot(low["quat"],ph["body_pose"][1,3:])),0,1)),
-                       np.linalg.norm(low["gyro"]-ph["torso_velocity"][:3])])
+                       np.linalg.norm(low["gyro"]-ph["torso_velocity"][:3])], velocity, label)
             for key, value in zip(rows, values): rows[key].append(value)
             previous_action = action.copy()
             if ph["body_pose"][0,2] < .65 or gravity_in_body(low["quat"])[2] > -.7:
@@ -298,6 +321,7 @@ def main():
             return
         intervals = np.diff(arrays["wall"])
         result = {"stop_reason":stop_reason,"requested_duration_s":args.duration,"speed_m_s":args.speed,
+                  "command_keys":args.command,"sequence":keys,"command_speeds":args.command_speeds,
                   "startup":args.startup,"deployment_contract_compliant":args.startup == "contract",
                   "observed_duration_s":float(arrays["t"][-1]),"samples":len(arrays["t"]),
                   "onnx_sha256":spec["onnx_sha256"],"policy_hz":float(1/intervals.mean()),
