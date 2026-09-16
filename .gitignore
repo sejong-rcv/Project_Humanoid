@@ -2,9 +2,12 @@
 /.claude/
 /.worktrees/
 /.agent/
-/.agents/
+# Share the project-specific skill; other agent state stays local.
+/.agents/*
+!/.agents/skills/
+/.agents/skills/*
+!/.agents/skills/graphify/
 /.codex/
-/AGENTS.md
 
 # Build, install, runtime logs, caches, and generated workspace metadata.
 **/build/
