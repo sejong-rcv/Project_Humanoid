@@ -509,6 +509,9 @@ def vr_teleop() -> None:
     from igris_ik.realtime.vr_teleop import run_vr_teleop
 
     parser = argparse.ArgumentParser(description="Torso-frame arm IK + independent HMD waist yaw in WALK_LOW")
+    parser.add_argument("--ik-backend", choices=("hlik", "curobo"), default="hlik",
+                        help="arm solver (default: learned HL-IK, torso root, 30 Hz)")
+    parser.add_argument("--hlik-checkpoint", help="HL-IK checkpoint (default: full/seed_42/best.pt)")
     parser.add_argument("--sim", action="store_true",
                         help="SIMULATION ONLY: stiff arm gains; legs remain with WALK_LOW; use sim bridge endpoints")
     parser.add_argument("--mujoco", action="store_true", help="show measured joints and targets in MuJoCo")
@@ -541,7 +544,8 @@ def vr_teleop() -> None:
                   arm_tracking=args.arm_tracking, elbow_weight=args.elbow_weight,
                   simulation=args.sim, mujoco_view=args.mujoco, hold_waist=args.hold_waist,
                   separate_waist=args.separate_waist, log_dir=args.log_dir,
-                  feedback_endpoint=args.vr_feedback, feedback_guide=args.vr_guide)
+                  feedback_endpoint=args.vr_feedback, feedback_guide=args.vr_guide,
+                  ik_backend=args.ik_backend, hlik_checkpoint=args.hlik_checkpoint)
 
 
 def vr_teleop_sim() -> None:

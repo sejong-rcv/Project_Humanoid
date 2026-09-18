@@ -1,0 +1,35 @@
+[workspace]
+name = "hand"
+authors = ["tjkim"]
+channels = ["conda-forge"]
+platforms = ["linux-64"]
+
+[dependencies]
+python = "3.10.*"
+
+[pypi-dependencies]
+xc330-minimalist-compliance = { path = ".", editable = true, extras = ["hardware"] }
+
+[feature.plot.pypi-dependencies]
+matplotlib = ">=3.7"
+
+[feature.dev.pypi-dependencies]
+pytest = ">=8.0"
+
+[environments]
+default = { features = [], solve-group = "default" }
+plot = { features = ["plot"], solve-group = "default" }
+dev = { features = ["dev"], solve-group = "default" }
+
+[tasks]
+# Always-on Current-based Position hold (default forever=true)
+boot-pose = "python scripts/boot_hand_pose.py --forever"
+boot-pose-now = "python scripts/boot_hand_pose.py --forever --no-delay"
+boot-pose-once = "python scripts/boot_hand_pose.py --once --no-delay"
+boot-pose-dry = "python scripts/boot_hand_pose.py --dry-run --no-delay --forever"
+
+# Always-on compliance runtime
+serve = "gripper-compliance serve --profile config/robot_runtime.json"
+
+# Convenience
+sync = { cmd = "python -c \"import dynamixel_sdk; import compliance_control; print('ok')\"" }

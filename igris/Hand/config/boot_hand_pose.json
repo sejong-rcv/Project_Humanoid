@@ -1,0 +1,21 @@
+{
+  "device": "/dev/igris_c_hand",
+  "baud_rate": 2000000,
+  "startup_delay_s": 5.0,
+  "operating_mode": 5,
+  "goal_current_mA": 500,
+  "profile_velocity": 50,
+  "profile_acceleration": 20,
+  "forever": true,
+  "control_dt": 0.05,
+  "status_every_s": 5.0,
+  "settle_s": 2.0,
+  "joints": [
+    {"hand": "left", "name": "mcp", "joint": "mcp", "motor_id": 4, "goal_deg": 136},
+    {"hand": "left", "name": "thumb_cmc", "joint": "cmc", "motor_id": 5, "goal_deg": 270},
+    {"hand": "left", "name": "thumb_ip", "joint": "ip", "motor_id": 6, "goal_deg": 260},
+    {"hand": "right", "name": "mcp", "joint": "mcp", "motor_id": 1, "goal_deg": 60},
+    {"hand": "right", "name": "thumb_cmc", "joint": "cmc", "motor_id": 2, "goal_deg": 310},
+    {"hand": "right", "name": "thumb_ip", "joint": "ip", "motor_id": 3, "goal_deg": 140}
+  ]
+}

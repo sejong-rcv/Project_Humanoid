@@ -60,6 +60,18 @@ def prepare(campaign,seed=None):
         ('soft',200,[150,150,100,150],80,3.),
     ]:
         profiles[name]=[[waist,damp]]*3+([[x,damp] for x in arm]+[[wrist,damp]]*3)*2
+    for name,waist,arm in [
+        ('hybrid',350,[400,250,300,350,150,150,400]),
+        ('precision',400,[500,300,400,500,200,200,400]),
+        ('balanced_w400',350,[400,250,300,350,400,400,400]),
+        ('precision_w400',400,[500,300,400,500,400,400,400]),
+        ('upper_bound',500,[600,500,600,600,600,600,600]),
+    ]:
+        profiles[name]=[[waist,5.]]*3+[[x,5.] for x in arm]*2
+    for kd in (2.,3.):
+        gains=[pair.copy() for pair in profiles['precision_w400']]
+        for j in (7,8,9,14,15,16):gains[j][1]=kd
+        profiles[f'precision_wd{int(kd)}']=gains
     (campaign/'profiles.json').write_text(json.dumps(profiles,indent=2))
     original_files=[source,IGRIS/'real_client/replay_gains.toml',IGRIS/'sim_local/igris_c_v2_rcv_hand.xml',IGRIS/'sim_local/robot.yaml',IGRIS/'configs/controller/params.yaml',IGRIS/'igris_c_description_public/urdf/igris_c_rcv_hand_ctrl.urdf']
     manifest=dict(source=str(source),hashes={str(p):sha(p) for p in original_files},
@@ -119,7 +131,7 @@ def prepare_trial(campaign,name,mass,gains,z=None,offset=0.):
     assert c['description']['mujoco']['fixed']=='false' and c['controller']['GravityCompensationModule']['enabled']
     assert c['network']['cyclonedds']['namespace']['user_suffix']=='001'
     (out/'robot.yaml').write_text(yaml.safe_dump(config))
-    (out/'trial.json').write_text(json.dumps(dict(name=name,mass_kg=mass,gains=gains,initial_q=initial.tolist(),payload_offset_m=offset),indent=2))
+    (out/'trial.json').write_text(json.dumps(dict(name=name,mass_kg=mass,gains=gains,initial_q=initial.tolist(),payload_offset_m=offset,hold_seconds=30),indent=2))
     return out
 
 def trial(out):

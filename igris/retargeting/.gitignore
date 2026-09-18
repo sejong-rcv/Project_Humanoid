@@ -1,4 +1,4 @@
-# Retargeting outputs, datasets, caches, and helper files are local-only by default.
+# Retargeting datasets and generated outputs are local-only by default.
 *
 
 # Keep the retargeting source and entry points under version control.
@@ -6,3 +6,31 @@
 !README.md
 !retarget_shard.py
 !run_full_retarget.sh
+
+# Source, tests, robot geometry, and codec coefficients needed for experiments.
+!tools/
+!tools/*.py
+!tests/
+!tests/*.py
+!g1_urdf/
+!g1_urdf/**/
+!g1_urdf/**/*.xml
+!g1_urdf/**/*.STL
+!phi/
+!phi/phi_igris.json
+!phi/phi_igris_enc.json
+!phi/phi_igris_29dof.json
+!phi/pair_clips.txt
+!phi/pairs.json
+!phi/new_codec*/
+!phi/new_codec*/any2any-igris-codec/
+!phi/new_codec*/any2any-igris-codec/.gitignore
+!phi/new_codec*/any2any-igris-codec/README.md
+!phi/new_codec*/any2any-igris-codec/pytest.ini
+!phi/new_codec*/any2any-igris-codec/run_tests.sh
+!phi/new_codec*/any2any-igris-codec/any2any_codec/
+!phi/new_codec*/any2any-igris-codec/any2any_codec/*.py
+!phi/new_codec*/any2any-igris-codec/tests/
+!phi/new_codec*/any2any-igris-codec/tests/*.py
+!phi/new_codec*/any2any-igris-codec/codec/
+!phi/new_codec*/any2any-igris-codec/codec/*.json
