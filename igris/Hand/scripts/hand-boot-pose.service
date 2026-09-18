@@ -1,0 +1,19 @@
+[Unit]
+Description=Humanoid hand always-on pose hold (Dynamixel current-based position)
+After=network-online.target
+After=dev-ttyUSB0.device
+Wants=dev-ttyUSB0.device
+
+[Service]
+Type=simple
+User=igrisc
+Group=dialout
+WorkingDirectory=/home/igrisc/Hand
+Environment=HOME=/home/igrisc
+Environment=PATH=/home/igrisc/.pixi/bin:/home/igrisc/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/home/igrisc/Hand/scripts/boot_hand_pose.sh
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

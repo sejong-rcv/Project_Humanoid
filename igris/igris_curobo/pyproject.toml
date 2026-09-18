@@ -41,6 +41,9 @@ igris-real-palm-align-viser = "igris_ik.cli:real_palm_align_viser"
 sim = ["mujoco>=3,<4"]
 viz = ["viser>=1.0", "trimesh"]
 dev = ["build>=1.2", "pytest>=8"]
+# HL-IK source/checkpoints live in the parent Project_Humanoid checkout.
+# Reuse the environment's installed PyTorch; do not replace its CUDA build.
+hlik = ["mink==1.3.0", "proxsuite==0.7.3", "daqp==0.9.1", "qpsolvers==4.13.0", "osqp>=1,<2"]
 
 [tool.setuptools]
 package-dir = {"" = "src"}

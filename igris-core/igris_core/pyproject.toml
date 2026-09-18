@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "igris-core"
+version = "0.3.1"
+description = "Small IGRIS-C Robot/Motion API backed by the manufacturer's Python SDK"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = ["numpy>=1.26,<3", "websockets>=14,<17"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8,<10"]
+trajectory = ["scipy>=1.12"]
+hand = ["dynamixel-sdk>=4.0.5"]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["igris_core*"]
+
+[tool.setuptools.package-data]
+igris_core = ["data/safe_set_polygons/*.json"]

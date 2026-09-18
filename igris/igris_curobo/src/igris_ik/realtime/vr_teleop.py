@@ -62,14 +62,18 @@ def run_vr_teleop(address: str, port: int, *, state_endpoint: str, cmd_endpoint:
                   simulation=False, mujoco_view=False, hold_waist=False,
                   duration_s: float | None = None, log_dir="~/igris_monitor_logs", target_feedback=None, stop_event=None, wrist_kp=None,
                   ready_event=None, separate_waist=False, feedback_endpoint=None, feedback_guide=None,
-                  sim_arm_gains=None, elbow_out_weight=.05, elbow_out_offset_m=.06):
+                  sim_arm_gains=None, elbow_out_weight=.05, elbow_out_offset_m=.06,
+                  ik_backend="curobo", hlik_checkpoint=None):
     from igris_ik.gui.robot_monitor import RobotMonitor
 
     if feedback_guide is not None and (not simulation or feedback_endpoint is None):
         raise ValueError("native simulator guide requires --sim and a feedback endpoint")
-    from igris_ik.realtime.torso_arms import TorsoArmIK
-    # --separate-waist remains an accepted legacy flag; separation is now unconditional.
-    solver_class = TorsoArmIK
+    if ik_backend not in ("hlik", "curobo"):
+        raise ValueError("ik_backend must be hlik or curobo")
+    if ik_backend == "hlik" and arm_tracking != "off":
+        raise ValueError("HL-IK uses the learned elbow prior; select --arm-tracking off")
+    if ik_backend != "hlik" and hlik_checkpoint is not None:
+        raise ValueError("hlik_checkpoint requires the hlik backend")
 
     if wrist_kp is not None and (not simulation or wrist_kp not in (30.,60.)):
         raise ValueError("wrist_kp comparison requires simulation and Kp 30 or 60")
@@ -107,8 +111,8 @@ def run_vr_teleop(address: str, port: int, *, state_endpoint: str, cmd_endpoint:
         reference_timeout_s=.3, ik_orientation_gate_rad=math.radians(orientation_gate_deg),
         ik_residual_gate_frames=1, ik_relative_gate_m=.02 if preserve_relative else None,
     )
-    print('VR startup [1/3]: building cuRobo model and IK solvers (may take about a minute)...', flush=True)
-    ik = solver_class(IKConfig(waist_mode="fixed", neck_mode="fixed", third_keypoint="torso",
+    print(f'VR startup [1/3]: building {ik_backend} torso arm solver...', flush=True)
+    config = IKConfig(waist_mode="fixed", neck_mode="fixed", third_keypoint="torso",
                              # Controller-only replay: free the arms from the home bias;
                              # preserve waist posture and penalize step-bound violations.
                              null_space_weight={"waist_yaw": .1, "waist_pitch": .2, "waist_roll": .2,
@@ -126,14 +130,21 @@ def run_vr_teleop(address: str, port: int, *, state_endpoint: str, cmd_endpoint:
                              # Jointly prioritize URDF tool position and orientation;
                              # local solves retain the original motion/pose constraints.
                              hand_axes_weight=(1.,) * 3 + (orientation_weight,) * 3,
-                             recovery_after_frames=0))
-    print('VR startup [2/3]: warming up CUDA IK...', flush=True)
+                             recovery_after_frames=0)
+    if ik_backend == "hlik":
+        from igris.hl_ik.vr_adapter import HLIKTeleopIK, DEFAULT_CHECKPOINT
+        ik = HLIKTeleopIK(config, checkpoint=DEFAULT_CHECKPOINT if hlik_checkpoint is None else hlik_checkpoint)
+        print(f'HL-IK prior: {ik.solver.prior.checkpoint}; sha256={ik.solver.prior.sha256}; history=30 Hz', flush=True)
+    else:
+        from igris_ik.realtime.torso_arms import TorsoArmIK
+        ik = TorsoArmIK(config)
+    print(f'VR startup [2/3]: warming up {ik_backend}...', flush=True)
     ik.warmup(ik.default_configuration())
     print('VR startup [3/3]: opening monitor and connecting to the robot bridge...', flush=True)
     wrist_offsets = np.array([-t[:3, :3].T @ t[:3, 3] for t in hand_tool_transforms()])
     monitor = RobotMonitor(ik, state_endpoint, cmd_endpoint, port=viser_port, control=control,
                            log_dir=log_dir, gravity_align=False, branch_guard_rad=.1,
-                           allow_manual_follow=False)
+                           allow_manual_follow=False, resolve_on_failure=ik_backend != "hlik")
     subscriber = None
     clutch, checker, head_checker = Clutch(), ReferenceJumpChecker(), ReferenceJumpChecker()
     fixed_indices = UPPER_BODY_FIXED_SDK_INDICES
@@ -162,6 +173,7 @@ def run_vr_teleop(address: str, port: int, *, state_endpoint: str, cmd_endpoint:
     vr_feedback = None
     requested_target = None
     progress = dict(state="WAITING_FOR_CLUTCH", reasons=[], reach_clamped=False)
+    next_ik_at = last_ik_at = None
     try:
         if feedback_endpoint is not None:
             from igris_ik.gui.vr_feedback import VrFeedback
@@ -235,6 +247,8 @@ def run_vr_teleop(address: str, port: int, *, state_endpoint: str, cmd_endpoint:
                     observed_offsets = state.joint_offsets.copy()
                     offset_updates += 1
                     max_offset_rad = max(max_offset_rad, float(np.max(np.abs(observed_offsets))))
+            if ik_backend == "hlik":
+                ik.observe(reference, now)
             if message.hmd is None:
                 monitor.set_reference_active(False)
                 monitor.stop("head_missing")
@@ -323,6 +337,18 @@ def run_vr_teleop(address: str, port: int, *, state_endpoint: str, cmd_endpoint:
                 clutch.trip()
                 trips += 1
                 continue
+            if ik_backend == "hlik":
+                # Read/validate every VR frame and grip release. Only IK is 30 Hz;
+                # the independent command loop and deadman retain their own clocks.
+                if action != "start" and next_ik_at is not None and now < next_ik_at:
+                    monitor.set_reference_active(True)
+                    continue
+                if action == "start" or next_ik_at is None:
+                    next_ik_at = now + 1./30
+                else:
+                    next_ik_at += (math.floor((now-next_ik_at)*30)+1)/30
+                dt = 1./30 if last_ik_at is None or action == "start" else now-last_ik_at
+                last_ik_at = now
             targets = calibration.map(sample.targets, dt)
             anchor_q = reference.q_sdk.copy()
             if not hold_waist:
@@ -432,12 +458,17 @@ def run_vr_teleop(address: str, port: int, *, state_endpoint: str, cmd_endpoint:
                 vr_feedback.close()
         finally:
             monitor.close()
-    return dict(separate_waist=True, target_frame="torso", active_ik_joints=list(ik.model.active_joint_names),
+    return dict(ik_backend=ik_backend,
+                hlik=None if ik_backend != "hlik" else dict(checkpoint=ik.solver.prior.checkpoint,
+                    checkpoint_sha256=ik.solver.prior.sha256, solver="PipelineIK", history_hz=30,
+                    history_updates=ik.history_updates, history_resets=ik.history_resets,
+                    solve_count=ik.solve_count),
+                separate_waist=True, target_frame="torso", active_ik_joints=list(ik.model.active_joint_names),
                 joint_offset_updates=offset_updates, max_observed_joint_offset_rad=max_offset_rad,
                 tools=list(HAND_TOOL_FRAMES), vr_frames=frames, starts=starts, trips=trips, reach_clamped=clamped,
                 coupled_limit_steps=monitor.controller.coupled_limit_steps,
                 joint_limits="URDF/config bounds + vendor wrist/waist polygons at 0.95",
-                ik_cost=dict(rest_weight=ik.config.rest_weight,
+                ik_cost=None if ik_backend == "hlik" else dict(rest_weight=ik.config.rest_weight,
                              joint_posture_weight=dict(ik.config.null_space_weight),
                              acceleration_weight=ik.config.local_acceleration_weight,
                              local_num_iters=ik.config.local_num_iters,

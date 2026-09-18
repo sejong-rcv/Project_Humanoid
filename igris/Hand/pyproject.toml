@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "xc330-minimalist-compliance"
+version = "0.1.0"
+description = "Dry-run-first 1-DoF minimalist compliance control for an XC330-M288-T gripper"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.optional-dependencies]
+plot = ["matplotlib>=3.7"]
+hardware = [
+    "dynamixel-sdk>=4.0.5",
+]
+
+[project.scripts]
+gripper-compliance = "compliance_control.cli:main"
+gripper-tests = "compliance_control.test_runner:main"
+
+[tool.setuptools]
+packages = ["compliance_control"]

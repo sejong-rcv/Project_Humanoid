@@ -1,0 +1,32 @@
+# IG17 head-camera / left-wrist-board calibration profile.
+#
+# The left wrist group is joint-space because the calibration poses come from
+# PyRoki/FK.  Every other parallel-link group remains motor-space so entering a
+# session does not replace the controller's frozen final motor targets with
+# measured joint positions.
+# tools/run_igris_core_calibration.py layers STABLE_ARM_GAINS over this
+# manufacturer base so calibration uses the tuned bilateral arm gains.
+
+[robot]
+namespace = "igris_c_IG17"
+domain_id = 0
+cyclonedds_xml = "../vendor/cyclonedds.xml"
+status_url = "ws://192.168.99.17:18765"
+service_timeout_ms = 5000
+stale_after_s = 0.25
+writer_quiet_s = 3.0
+
+[motion]
+control_rate_hz = 100.0
+duration_unit = "s"
+gain_profile = "manufacturer"
+kinematic_modes = [0, 0, 0, 1, 0]
+# Mixed motor/joint space cannot be checked by the current PyRoki adapter.
+# The core's mandatory scalar and manufacturer polygon checks still run, and
+# the runner additionally requires the reviewed mounted-board path record.
+safety = "none"
+safety_collision_margin_m = 0.005
+max_velocity_rad_s = 0.5
+minimum_motion_duration_s = 3.0
+tracking_error_limit_rad = 0.15
+fixed_axis_drift_limit_rad = 0.05

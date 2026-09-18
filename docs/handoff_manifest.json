@@ -1,0 +1,337 @@
+{
+  "schema_version": 1,
+  "captured_on": "2026-09-16",
+  "source_commit": "eaad9e9b8c810b9890a91cf00b2f61ae2ee09d52",
+  "scope": "Allowlisted handoff metadata, not a complete environment lock, dataset transfer, or fresh-machine validation.",
+  "external_repositories": [
+    {
+      "source_machine_path": "igris/igris_c_description_public",
+      "present": true,
+      "origin": "https://github.com/robrosinc/igris_c_description_public.git",
+      "commit": "784616e20a273a7a460689c11b83fd728e53100c",
+      "tracked_changes": false,
+      "tracked_change_count": 0,
+      "local_changes_included_in_this_manifest": false
+    },
+    {
+      "source_machine_path": "igris/retargeting/GMR",
+      "present": true,
+      "origin": "https://github.com/YanjieZe/GMR.git",
+      "commit": "bb1bbe40774794fceb2a7c579a3464a28e68c844",
+      "tracked_changes": true,
+      "tracked_change_count": 4,
+      "local_changes_included_in_this_manifest": false
+    },
+    {
+      "source_machine_path": "igris/robros_lab_public",
+      "present": true,
+      "origin": "https://github.com/robrosinc/robros_lab_public.git",
+      "commit": "b72d87190ee6893cf6f3db8dc417d1750518040a",
+      "tracked_changes": false,
+      "tracked_change_count": 0,
+      "local_changes_included_in_this_manifest": false
+    },
+    {
+      "source_machine_path": "igris/igris_c_pixi_env",
+      "present": true,
+      "origin": "https://github.com/robrosinc/igris_c_pixi_env.git",
+      "commit": "d29da31fc2499b917c337850a3f0c885f448ad1b",
+      "tracked_changes": true,
+      "tracked_change_count": 3,
+      "local_changes_included_in_this_manifest": false
+    },
+    {
+      "source_machine_path": "igris/igris_c_sdk_public",
+      "present": true,
+      "origin": "https://github.com/robrosinc/igris_c_sdk_public.git",
+      "commit": "540a77ac0ca78bbe263b9d0689bbc9d218adcaf3",
+      "tracked_changes": false,
+      "tracked_change_count": 0,
+      "local_changes_included_in_this_manifest": false
+    },
+    {
+      "source_machine_path": "igris/igris_c_gmt_public",
+      "present": true,
+      "origin": "https://github.com/robrosinc/igris_c_gmt_public.git",
+      "commit": "20ee814ccbc8cf763e5f8f5e380ee7fe0fe929ac",
+      "tracked_changes": true,
+      "tracked_change_count": 2,
+      "local_changes_included_in_this_manifest": false
+    },
+    {
+      "source_machine_path": "igris/igris_c_isaacsim_public",
+      "present": true,
+      "origin": "https://github.com/robrosinc/igris_c_isaacsim_public.git",
+      "commit": "77dca5a39679aec0c0aab75a25465825ec7eb6bc",
+      "tracked_changes": false,
+      "tracked_change_count": 0,
+      "local_changes_included_in_this_manifest": false
+    },
+    {
+      "source_machine_path": "/home/rcv/workspace/curobo",
+      "present": true,
+      "origin": "https://github.com/NVlabs/curobo",
+      "commit": "87260212b9ad5ebe486427cbf168611145232884",
+      "tracked_changes": true,
+      "tracked_change_count": 2,
+      "local_changes_included_in_this_manifest": false
+    },
+    {
+      "source_machine_path": "/home/rcv/IsaacLab",
+      "present": true,
+      "origin": "https://github.com/isaac-sim/IsaacLab.git",
+      "commit": "8ed341f5401623a49168efc961f150d2aea65071",
+      "tracked_changes": true,
+      "tracked_change_count": 1,
+      "local_changes_included_in_this_manifest": false
+    },
+    {
+      "source_machine_path": "outputs/wbc_slowwalk_20260915/runtime/IsaacLab_exact",
+      "present": true,
+      "git_metadata_present": false
+    }
+  ],
+  "python_environments": {
+    "hl_ik_qp": {
+      "source_machine_interpreter": "/home/rcv/miniconda3/envs/gmr/bin/python",
+      "python": "3.10.20",
+      "packages": {
+        "numpy": "2.2.6",
+        "scipy": "1.15.3",
+        "torch": "2.13.0",
+        "mujoco": "3.11.0",
+        "mink": "1.3.0",
+        "proxsuite": "0.7.3",
+        "daqp": "0.9.1",
+        "xacro": "2.1.1",
+        "PyYAML": "6.0.3",
+        "pytest": "9.1.1",
+        "Pillow": "11.3.0",
+        "smplx": "0.1.28"
+      }
+    },
+    "curobo_core": {
+      "source_machine_interpreter": "/home/rcv/workspace/curobo/.venv/bin/python",
+      "python": "3.11.12",
+      "packages": {
+        "numpy": "2.4.4",
+        "scipy": "1.17.1",
+        "torch": "2.11.0+cu128",
+        "mujoco": "3.12.0",
+        "PyYAML": "6.0.3",
+        "pytest": "9.0.3",
+        "Pillow": "12.2.0",
+        "matplotlib": "3.10.9",
+        "yourdfpy": "0.0.60",
+        "pyarrow": "24.0.0",
+        "websockets": "16.0"
+      }
+    },
+    "lerobot": {
+      "source_machine_interpreter": "/home/rcv/workspace/Project_Humanoid/igris/igris-lerobot/lerobot/.venv/bin/python",
+      "python": "3.12.10",
+      "packages": {
+        "numpy": "2.2.6",
+        "torch": "2.11.0+cu128",
+        "PyYAML": "6.0.3",
+        "Pillow": "12.3.0",
+        "cyclonedds": "11.0.1",
+        "rerun-sdk": "0.33.1",
+        "pyarrow": "25.0.0"
+      }
+    },
+    "wbc_isaac": {
+      "source_machine_interpreter": "/home/rcv/workspace/Project_Humanoid/outputs/wbc_slowwalk_20260915/runtime/venv/bin/python",
+      "python": "3.11.15",
+      "packages": {
+        "numpy": "1.26.4",
+        "scipy": "1.15.3",
+        "torch": "2.7.0+cu128",
+        "mujoco": "3.3.7",
+        "daqp": "0.7.2",
+        "PyYAML": "6.0.2",
+        "pytest": "9.0.3",
+        "Pillow": "11.3.0",
+        "matplotlib": "3.10.3",
+        "yourdfpy": "0.0.60",
+        "rerun-sdk": "0.26.2",
+        "pyarrow": "24.0.0",
+        "websockets": "12.0",
+        "onnxruntime": "1.28.0",
+        "smplx": "0.1.28"
+      }
+    }
+  },
+  "submodules": [
+    {
+      "path": "UMI/VR_UMI_data_converter/universal_manipulation_interface",
+      "commit": "d095ba9590df789df5189eea5ee7e431689038a6"
+    },
+    {
+      "path": "UMI/third_party/curobo",
+      "commit": "87260212b9ad5ebe486427cbf168611145232884"
+    },
+    {
+      "path": "igris/igris_c_masterarm_public",
+      "commit": "27c9a006611f6ff54e1a41ed58424e184b827317"
+    }
+  ],
+  "local_inputs": [
+    {
+      "path": "outputs/hl_ik_20260915/model/igris_c_rcv_hand_torso.xml",
+      "purpose": "HL-IK and independent QP kinematic model; contains source-machine paths",
+      "present": true,
+      "content_in_git": false,
+      "bytes": 80498,
+      "sha256": "cb6ce3395f1d7830dadb8437e98d589be7074d958b7c78840e998f7b4396e076"
+    },
+    {
+      "path": "outputs/hl_ik_20260915/model/igris_c_rcv_hand_torso.urdf",
+      "purpose": "HL-IK torso-root RCV-hand URDF; rebuild or relocate meshes",
+      "present": true,
+      "content_in_git": false,
+      "bytes": 120894,
+      "sha256": "5f778c24f1e567d35e5efcb127397d3c7ccfb34cb291129337cca0af17ca074e"
+    },
+    {
+      "path": "outputs/hl_ik_20260915/model/provenance.json",
+      "purpose": "Generated model provenance",
+      "present": true,
+      "content_in_git": false,
+      "bytes": 5025,
+      "sha256": "79d3f4bb1481005695b11b86dbce470d235444722aa30288646f8b30071cac30"
+    },
+    {
+      "path": "outputs/hl_ik_20260915/training/full/seed_42/best.pt",
+      "purpose": "Full-data elbow prior checkpoint",
+      "present": true,
+      "content_in_git": false,
+      "bytes": 2064713,
+      "sha256": "a2f683d0846239ba733666e6c1b53ce6ac05da29cc91d4bcaa53c9680c8ff0d1"
+    },
+    {
+      "path": "outputs/hl_ik_refined_training_20260915/snapshot_v1/training/refined_retimed/seed_42/best.pt",
+      "purpose": "Alternative prior used in ablations",
+      "present": true,
+      "content_in_git": false,
+      "bytes": 2064713,
+      "sha256": "e3789760a0193ca687803682ab11070e4ce7a1a2af3aff425b757599ec5233a7"
+    },
+    {
+      "path": "outputs/hl_ik_20260915/box_plans/full_guarded/ik.npz",
+      "purpose": "Seed consumed by test_pipeline.py",
+      "present": true,
+      "content_in_git": false,
+      "bytes": 850575,
+      "sha256": "080c901c2ee6fc1f186ff16ac0945c0ba8a902e61e8d2f96266523ed39de1832"
+    },
+    {
+      "path": "outputs/hl_ik_pipeline_20260915/final/manifest.json",
+      "purpose": "Paired IK experiment inputs and configuration",
+      "present": true,
+      "content_in_git": false,
+      "bytes": 6696,
+      "sha256": "c063814a40aee4f68d901f789608ef1b8748f4425729d48c5fc1952dc853af03"
+    },
+    {
+      "path": "outputs/hl_ik_core_online_20260915/comparison.json",
+      "purpose": "Historical online-execution evidence; not current C3 validation",
+      "present": true,
+      "content_in_git": false,
+      "bytes": 14746,
+      "sha256": "0c540006d88d6366bfb6144b2ba40c6732ae0ed02a69f20c22ff090f37d129c9"
+    },
+    {
+      "path": "igris/docs/hl_ik_core_online_results_2026-09-15.md",
+      "purpose": "Historical simulation report consulted for handoff",
+      "present": true,
+      "content_in_git": false,
+      "bytes": 12804,
+      "sha256": "242eabc1b157d4be6483bc939cf39e7c5048034f08f9b0fe81621ec19ae90d77"
+    },
+    {
+      "path": "igris/docs/wbc_forward_liftoff_fix_2026-09-15.md",
+      "purpose": "Later WBC liftoff report consulted for handoff",
+      "present": true,
+      "content_in_git": false,
+      "bytes": 11447,
+      "sha256": "b71694c66a02fdc34c04fe203768484288276f735c0c3da0443efef59a96b7aa"
+    },
+    {
+      "path": "outputs/wbc_liftoff_20260915/results.json",
+      "purpose": "Later vendor simulation metrics",
+      "present": true,
+      "content_in_git": false,
+      "bytes": 12893,
+      "sha256": "19389c20295088210bb423e7ece1734628e8f4a4b06c567a50a63c28a5c56532"
+    },
+    {
+      "path": "outputs/wbc_liftoff_20260915/robot_rcv_no_gc.yaml",
+      "purpose": "Selected simulation-only GC-off configuration",
+      "present": true,
+      "content_in_git": false,
+      "bytes": 7077,
+      "sha256": "7eef926417e46531eab3d8932ba1f5859d338b8bec48825a1861715c3e2517a0"
+    },
+    {
+      "path": "outputs/wbc_knee_20260915/isaac_final/deployment.json",
+      "purpose": "Observation/action/gain contract paired with policy.onnx",
+      "present": true,
+      "content_in_git": false,
+      "bytes": 7106,
+      "sha256": "cff53aa619f7de05ef1cdae6749c5cc25fa282b33d1800201b37e13d658b7850"
+    },
+    {
+      "path": "outputs/wbc_knee_20260915/isaac_final/policy.onnx",
+      "purpose": "Knee-v2 WBC inference model",
+      "present": true,
+      "content_in_git": false,
+      "bytes": 906597,
+      "sha256": "5d6ebf4b3656794ba0518b520d03baabc6687a1d4cdf80db97a5a9a339363c9f"
+    },
+    {
+      "path": "igris/sim_local/vr_box_eval/results/20260914_synthetic_motion100_1kg/compliance.json",
+      "purpose": "Contact envelope consumed by box and pipeline experiments",
+      "present": true,
+      "content_in_git": false,
+      "bytes": 26165,
+      "sha256": "2aa34179ba018cd2389cdae9a2be1729b65b27186407737d7739651fbde4aed1"
+    },
+    {
+      "path": "igris/retargeting/GMR/general_motion_retargeting/ik_configs/smplx_to_robros_igris_c_v2_pelvis.json",
+      "purpose": "IGRIS-specific GMR configuration consumed by build_models.py",
+      "present": true,
+      "content_in_git": false,
+      "bytes": 6895,
+      "sha256": "7aa7fb060a4ec2bccc17872e2e4f6109aeb840ef74394b0c5604fb4bd127a7db"
+    }
+  ],
+  "additional_local_directories": [
+    {
+      "path": "igris/retargeting/AMASS_dataset",
+      "purpose": "Source motion corpus; separate data transfer"
+    },
+    {
+      "path": "igris/retargeting/GMR/assets/body_models",
+      "purpose": "SMPL-X source body models; separate authorized transfer"
+    },
+    {
+      "path": "outputs/hl_ik_pipeline_20260915/final",
+      "purpose": "Full comparison fixtures/runs, beyond the manifest file"
+    },
+    {
+      "path": "igris/sim_local/vr_box_eval/results/20260914_synthetic_motion100_1kg",
+      "purpose": "Native scene/config/motions reused as runtime input"
+    }
+  ],
+  "checks_at_source_commit": {
+    "pytest": {
+      "core": 8,
+      "hl_ik": 15,
+      "wbc": 8
+    },
+    "umi_self_checks": 2,
+    "figure_generators": 4,
+    "scope": "Targeted offline source-publication checks on the original host; no new training/simulation/hardware validation."
+  }
+}
