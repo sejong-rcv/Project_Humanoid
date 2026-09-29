@@ -3,6 +3,7 @@
 # IGRIS-C(31 DOF 휴머노이드) 를 LeRobot 로봇으로 쓰기 위한 설정.
 # 관측/제어는 DDS(cyclonedds) 로 로봇 NUC 과 주고받는다.
 
+import math
 from dataclasses import dataclass, field
 
 from lerobot.cameras import CameraConfig
@@ -35,6 +36,10 @@ class IgrisCConfig(RobotConfig):
     # 각 채널은 observation.<이름>_raw (float32 384) + observation.images.<이름>_heatmap 이 된다.
     tactile_channels: tuple = ("rcv_tactile_left", "rcv_tactile_right")
 
+    # Separate torque arrays; observation.state/action remain position-only.
+    record_joint_torque: bool = False
+    lowstate_timeout_s: float = 0.5
+
     # --- 안전장치 -------------------------------------------------------
     # True 여야 send_action 이 실제로 로봇에 관절 명령을 발행한다.
     # 수집(record)은 사람이 마스터암으로 조작하므로 False 로 둔다.
@@ -47,11 +52,22 @@ class IgrisCConfig(RobotConfig):
 
     def __post_init__(self):
         super().__post_init__()
+        if not math.isfinite(self.lowstate_timeout_s) or self.lowstate_timeout_s <= 0:
+            raise ValueError("lowstate_timeout_s must be finite and positive")
+        if self.record_joint_torque and self.type == "igris_c_umi":
+            raise ValueError("record_joint_torque requires a robot LowState subscription")
         ports = [sensor.port for sensor in self.tactile.values()]
         if len(ports) != len(set(ports)):
             raise ValueError("Each tactile sensor requires a distinct serial port")
-        if any(not name.isidentifier() for name in self.tactile):
-            raise ValueError("Tactile names must be identifiers, e.g. tactile_left")
+        dds_names = {
+            channel.removeprefix("rcv_") if channel in ("rcv_tactile_left", "rcv_tactile_right") else channel
+            for channel in self.tactile_channels
+        }
+        for name in self.tactile:
+            if not name.isidentifier():
+                raise ValueError("Tactile names must be identifiers, e.g. tactile_left")
+            if name in dds_names:
+                raise ValueError(f"Local and DDS tactile feature collision: {name}")
 
 
 @RobotConfig.register_subclass("igris_c_upper")

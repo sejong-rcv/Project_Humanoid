@@ -8,11 +8,10 @@ import logging
 import time
 from collections.abc import Iterator
 from typing import TYPE_CHECKING, Any
-from urllib.error import HTTPError, URLError
+from urllib.error import URLError
 from urllib.parse import urlencode
 from urllib.request import ProxyHandler, build_opener
 
-import cv2
 from numpy.typing import NDArray
 
 from lerobot.utils.decorators import check_if_already_connected
@@ -41,7 +40,6 @@ class GoProCamera(OpenCVCamera):
         self.gopro_config = config
         self._http = build_opener(ProxyHandler({}))
         self._stream_started = False
-        self._default_stream = False
         self._container: av.container.InputContainer | None = None
         self._frames: Iterator[av.VideoFrame] | None = None
 
@@ -99,23 +97,8 @@ class GoProCamera(OpenCVCamera):
             self._command("camera/control/wired_usb", p=0)
             # Mark before sending so a timed-out start is also stopped during cleanup.
             self._stream_started = True
-            self._default_stream = False
-            try:
-                self._command("webcam/start", res={480: 7, 720: 7, 1080: 12}[self.height], protocol="RTSP")
-            except HTTPError as error:
-                with error:
-                    if error.code != 400 or json.load(error).get("error") != 6:
-                        raise
-                # HERO13 firmware rejects res even for 1080p; its default stream is 1080p.
-                logger.info(
-                    "GoPro rejected resolution selection; receiving default 1080p "
-                    "and resizing to %sx%s on the host if needed.",
-                    self.width,
-                    self.height,
-                )
-                self._default_stream = True
-                self._wait_ready()
-                self._command("webcam/start", protocol="RTSP")
+            # HERO13's default USB stream is native 1920x1080. Keep frames unchanged.
+            self._command("webcam/start", protocol="RTSP")
             url = f"rtsp://{self.gopro_config.ip_address}:{self.gopro_config.port}/live"
             deadline = time.monotonic() + 10
             while True:
@@ -169,21 +152,6 @@ class GoProCamera(OpenCVCamera):
         container, self._container = self._container, None
         if container is not None:
             container.close()
-
-    def _postprocess_image(self, image: NDArray[Any]) -> NDArray[Any]:
-        if self.height == 480:
-            expected = (1080, 1920, 3) if self._default_stream else (720, 1280, 3)
-            if image.shape != expected:
-                raise RuntimeError(f"Unexpected GoPro stream shape: {image.shape}; expected {expected}")
-            image = cv2.resize(image, (640, 360), interpolation=cv2.INTER_AREA)
-            image = cv2.copyMakeBorder(image, 60, 60, 0, 0, cv2.BORDER_CONSTANT, value=(0, 0, 0))
-            return super()._postprocess_image(image)
-        if self._default_stream:
-            if image.shape != (1080, 1920, 3):
-                raise RuntimeError(f"Unexpected GoPro default stream shape: {image.shape}")
-            if self.height == 720:
-                image = cv2.resize(image, (1280, 720), interpolation=cv2.INTER_AREA)
-        return super()._postprocess_image(image)
 
     def disconnect(self) -> None:
         try:

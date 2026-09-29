@@ -21,7 +21,7 @@ def test_upper_contract():
         teleop._latest = list(range(31))
         obs = robot.get_observation()
         action = teleop.get_action()
-        assert robot.name == robot.config.type
+        assert robot.name == robot.robot_type == robot.config.type
         assert list(obs) == list(action) == list(robot.action_features)
         assert list(obs.values()) == list(action.values()) == list(indices)
         for prefix, features, values, key in (

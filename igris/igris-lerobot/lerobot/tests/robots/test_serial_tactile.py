@@ -17,8 +17,8 @@ from lerobot.robots.igris_c.umi import IgrisCUmi, IgrisCUmiConfig
 from lerobot.teleoperators.igris_c import IgrisCTeleop, IgrisCTeleopConfig
 
 
-def packet(value=100, all_high=523):
-    data = np.full((12, 33), value, dtype="<u2")
+def packet(value=100, all_high=523, rows=12):
+    data = np.full((rows, 33), value, dtype="<u2")
     data[:, -1] = all_high * 16
     return b"\xaa\x55" + data.tobytes()
 
@@ -91,26 +91,26 @@ def check_timing_report():
         assert "recorded fresh samples=10.00 Hz; reused=1/2" in output.getvalue()
 
 
-def check_serial_and_record(sensor_only=False):
+def check_serial_and_record(sensor_only=False, rows=12):
     master, slave = pty.openpty()
     stop = threading.Event()
-    cfg = SerialTactileConfig(port=os.ttyname(slave), init_frames=3, timeout_s=0.2)
+    cfg = SerialTactileConfig(port=os.ttyname(slave), init_frames=3, timeout_s=0.2, rows=rows)
     sensor = SerialTactile(cfg)
     value = [100]
 
     def produce():
         while not stop.wait(0.01):
-            os.write(master, packet(value[0]))
+            os.write(master, packet(value[0], rows=rows))
 
     thread = threading.Thread(target=produce)
     thread.start()
     robot = None
     try:
         sensor.connect()
-        assert sensor.get()[0].shape == (12, 32)
+        assert sensor.get()[0].shape == (rows, 32)
         if sensor_only:
             raw, visual, stamp = sensor.get_with_timestamp()
-            assert raw.shape == visual.shape == (12, 32)
+            assert raw.shape == visual.shape == (rows, 32)
             assert 0 <= time.perf_counter() - stamp < cfg.timeout_s
         sensor.disconnect()
         from lerobot.cameras.opencv import OpenCVCameraConfig
@@ -147,9 +147,9 @@ def check_serial_and_record(sensor_only=False):
         time.sleep(0.06)
         assert robot._rx is None, "Local UMI must not connect DDS"
         obs = robot.get_observation()
-        assert obs["tactile_left_raw"].shape == (384,)
+        assert obs["tactile_left_raw"].shape == (rows * 32,)
         assert obs["tactile_left_raw"].max() > 0.1
-        assert obs["tactile_left_heatmap"].shape == (120, 320, 3)
+        assert obs["tactile_left_heatmap"].shape == (rows * 10, 320, 3)
         assert obs["tactile_left_heatmap"].dtype == np.uint8
         from lerobot.scripts.lerobot_record import make_default_processors, record_loop
         from lerobot.teleoperators.vive import ViveTeleop, ViveTeleopConfig
@@ -217,10 +217,9 @@ def check_serial_and_record(sensor_only=False):
             writer.finalize()
             reader = LeRobotDataset("local/serial_tactile", root=root)
             sample = reader[0]
-            np.testing.assert_array_equal(
-                sample["observation.tactile_left_raw"], frames[0]["observation.tactile_left_raw"]
-            )
-            assert sample["observation.images.tactile_left_heatmap"].shape == (3, 120, 320)
+            np.testing.assert_array_equal(sample["observation.tactile_left_raw"],
+                                          frames[0]["observation.tactile_left_raw"])
+            assert sample["observation.images.tactile_left_heatmap"].shape == (3, rows * 10, 320)
             assert sample["observation.images.head_cam"].shape == (3, 24, 32)
             if sensor_only:
                 assert not {"action", "observation.state"}.intersection(sample)
@@ -331,4 +330,5 @@ if __name__ == "__main__":
     check_serial_and_record()
     check_serial_and_record(sensor_only=True)
     check_dds_robot_with_local_tactile()
+    check_serial_and_record(sensor_only=True, rows=8)
     print("Tactile firmware framing, correction, serial recording and stale checks passed")

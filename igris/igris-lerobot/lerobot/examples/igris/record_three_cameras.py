@@ -40,16 +40,20 @@ def main():
     root = Path("outputs") / f"three_cameras_{datetime.now():%Y%m%d_%H%M%S}"
     root.mkdir(parents=True, exist_ok=False)
     cameras = {}
+    camera_shapes = {}
     if not args.usb_only:
         cameras["observation.head_cam"] = GoProCamera(
-            GoProCameraConfig(ip_address=args.ip_address, width=640, height=480)
+            GoProCameraConfig(ip_address=args.ip_address)
         )
+        camera_shapes["observation.head_cam"] = (1080, 1920, 3)
     for side in ("left", "right"):
-        cameras[f"observation.{side}_cam"] = OpenCVCamera(
+        key = f"observation.{side}_cam"
+        cameras[key] = OpenCVCamera(
             OpenCVCameraConfig(
                 index_or_path=getattr(args, side), width=640, height=480, fps=30, fourcc="MJPG"
             )
         )
+        camera_shapes[key] = (480, 640, 3)
     sources = {
         "observation.head_cam": args.ip_address,
         "observation.left_cam": str(args.left),
@@ -57,7 +61,7 @@ def main():
     }
     sources = {key: sources[key] for key in cameras}
     features = {
-        key: {"dtype": "video", "shape": (480, 640, 3), "names": ["height", "width", "channels"]}
+        key: {"dtype": "video", "shape": camera_shapes[key], "names": ["height", "width", "channels"]}
         for key in cameras
     }
     dataset = LeRobotDataset.create(
@@ -83,18 +87,17 @@ def main():
                 for key, camera in cameras.items():
                     rgb = camera.async_read(timeout_ms=2000)
                     times[key] = time.perf_counter() - start
-                    assert rgb.shape == (480, 640, 3) and rgb.dtype == np.uint8
+                    assert rgb.shape == camera_shapes[key] and rgb.dtype == np.uint8
                     assert rgb.std() > 1, f"Blank image: {key}"
                     hashes[key].add(hashlib.sha256(rgb.tobytes()).hexdigest())
                     frame[key] = rgb
                 read_times.append(times)
                 if index in (0, args.frames - 1):
-                    panels = []
                     for key, rgb in frame.items():
                         panel = cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
                         cv2.putText(panel, key, (12, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 0), 2)
-                        panels.append(panel)
-                    assert cv2.imwrite(str(root / f"preview_{index:03d}.jpg"), np.hstack(panels))
+                        name = key.removeprefix("observation.")
+                        assert cv2.imwrite(str(root / f"preview_{index:03d}_{name}.jpg"), panel)
                 dataset.add_frame({**frame, "task": "Real cameras only; no robot state or actions"})
                 if (index + 1) % 30 == 0:
                     print(f"CAPTURED {index + 1}/{args.frames}", flush=True)
@@ -107,11 +110,12 @@ def main():
     for key in cameras:
         assert hashes[key] and len(hashes[key]) > 1, f"Frozen image: {key}"
         for index in (0, args.frames - 1):
-            assert tuple(loaded[index][key].shape) == (3, 480, 640)
+            height, width, channels = camera_shapes[key]
+            assert tuple(loaded[index][key].shape) == (channels, height, width)
     report = {
         "sources": sources,
         "frames_per_camera": len(loaded),
-        "size": [640, 480],
+        "sizes": {key: [shape[1], shape[0]] for key, shape in camera_shapes.items()},
         "dataset_fps": 30,
         "capture_elapsed_s": elapsed,
         "capture_frames_per_s": args.frames / elapsed,

@@ -5,7 +5,7 @@ import subprocess
 import sys
 import unittest
 from unittest.mock import MagicMock, Mock, patch
-from urllib.error import HTTPError, URLError
+from urllib.error import URLError
 
 import av
 import draccus
@@ -68,23 +68,10 @@ av.logging.log(av.logging.ERROR, "h264", "error while decoding MB\\n")
             self.assertNotIn("webcam/stop", [c.args[0] for c in command.call_args_list])
             camera.disconnect()
 
-    def test_letterboxed_640x480(self):
-        config = GoProCameraConfig(ip_address="172.28.170.51", width=640, height=480)
-        robot = IgrisC(IgrisCConfig(cameras={"cam_gopro": config}))
-        camera = robot.cameras["cam_gopro"]
-        self.assertEqual(robot.observation_features["cam_gopro"], (480, 640, 3))
-        for default_stream, shape in [(False, (720, 1280, 3)), (True, (1080, 1920, 3))]:
-            camera._default_stream = default_stream
-            bgr = np.zeros(shape, dtype=np.uint8)
-            bgr[:, :, 2] = 255
-            rgb = camera._postprocess_image(bgr)
-            self.assertEqual(rgb.shape, (480, 640, 3))
-            self.assertEqual(rgb.dtype, np.uint8)
-            self.assertTrue((rgb[:60] == 0).all())
-            self.assertTrue((rgb[420:] == 0).all())
-            self.assertTrue((rgb[60:420] == [255, 0, 0]).all())
-            with self.assertRaises(RuntimeError):
-                camera._postprocess_image(bgr[:100])
+    def test_non_native_resolution_is_rejected(self):
+        for width, height in ((640, 480), (1280, 720)):
+            with self.assertRaisesRegex(ValueError, "native 1920x1080"):
+                GoProCameraConfig(ip_address="127.0.0.1", width=width, height=height)
 
     def test_http_status_and_errors(self):
         camera = GoProCamera(GoProCameraConfig(ip_address="172.28.170.51"))
@@ -118,9 +105,9 @@ av.logging.log(av.logging.ERROR, "h264", "error while decoding MB\\n")
         )
         robot = IgrisC(config)
         self.assertIsInstance(robot.cameras["cam_gopro"], GoProCamera)
-        self.assertEqual(robot.observation_features["cam_gopro"], (720, 1280, 3))
+        self.assertEqual(robot.observation_features["cam_gopro"], (1080, 1920, 3))
         camera = robot.cameras["cam_gopro"]
-        bgr = np.zeros((720, 1280, 3), dtype=np.uint8)
+        bgr = np.zeros((1080, 1920, 3), dtype=np.uint8)
         bgr[:, :, 2] = 255
         rgb = camera._postprocess_image(bgr)
         self.assertEqual(rgb[0, 0].tolist(), [255, 0, 0])
@@ -160,13 +147,12 @@ av.logging.log(av.logging.ERROR, "h264", "error while decoding MB\\n")
         self.assertFalse(camera.is_connected)
         self.assertFalse(camera._stream_started)
 
-    def test_hero13_resolution_fallback(self):
+    def test_hero13_native_stream(self):
         camera = GoProCamera(GoProCameraConfig(ip_address="172.28.170.51"))
-        invalid_res = HTTPError("http://camera", 400, "Bad Request", {}, io.BytesIO(b'{"error":6}'))
         ready = {"status": {"8": 0, "10": 0}}
         with (
             patch.object(
-                camera, "_command", side_effect=[ready, {}, invalid_res, ready, {}, {}, {}]
+                camera, "_command", side_effect=[ready, {}, {}, {}, {}]
             ) as command,
             patch("lerobot.cameras.gopro.camera_gopro.av.open") as capture,
             patch.object(camera, "_start_read_thread"),
@@ -176,18 +162,17 @@ av.logging.log(av.logging.ERROR, "h264", "error while decoding MB\\n")
                 "rtsp://172.28.170.51:554/live", options={"rtsp_transport": "tcp"}, timeout=(10.0, 1.0)
             )
             self.assertEqual(capture.return_value.streams.video[0].codec_context.thread_count, 1)
-            self.assertEqual(command.call_args_list[2].kwargs, {"res": 7, "protocol": "RTSP"})
-            self.assertEqual(command.call_args_list[4].kwargs, {"protocol": "RTSP"})
+            self.assertEqual(command.call_args_list[2].kwargs, {"protocol": "RTSP"})
             bgr = np.zeros((1080, 1920, 3), dtype=np.uint8)
             bgr[:, :, 2] = 255
             rgb = camera._postprocess_image(bgr)
-            self.assertEqual(rgb.shape, (720, 1280, 3))
+            self.assertEqual(rgb.shape, (1080, 1920, 3))
             self.assertEqual(rgb[0, 0].tolist(), [255, 0, 0])
             camera.disconnect()
 
     def test_rtsp_frames_and_disconnect(self):
         camera = GoProCamera(GoProCameraConfig(ip_address="127.0.0.1", port=18554))
-        bgr = np.zeros((720, 1280, 3), dtype=np.uint8)
+        bgr = np.zeros((1080, 1920, 3), dtype=np.uint8)
         bgr[:, :, 2] = 255
         with (
             patch.object(camera, "_wait_ready"),
@@ -202,7 +187,7 @@ av.logging.log(av.logging.ERROR, "h264", "error while decoding MB\\n")
             capture.assert_called_once_with(
                 "rtsp://127.0.0.1:18554/live", options={"rtsp_transport": "tcp"}, timeout=(10.0, 1.0)
             )
-            command.assert_any_call("webcam/start", res=7, protocol="RTSP")
+            command.assert_any_call("webcam/start", protocol="RTSP")
             rgb = camera._postprocess_image(camera._read_from_hardware())
             self.assertEqual(rgb[0, 0].tolist(), [255, 0, 0])
             with self.assertRaisesRegex(Exception, "RTSP stream ended"):
@@ -229,7 +214,7 @@ av.logging.log(av.logging.ERROR, "h264", "error while decoding MB\\n")
             self.assertEqual(capture.call_count, 2)
             self.assertEqual(
                 [c for c in command.call_args_list if c.args[0] == "webcam/start"][0].kwargs,
-                {"res": 7, "protocol": "RTSP"},
+                {"protocol": "RTSP"},
             )
             self.assertFalse(camera.is_connected)
             self.assertFalse(camera._stream_started)

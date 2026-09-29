@@ -14,8 +14,8 @@ robot:
     head_cam:
       type: gopro
       ip_address: 172.28.170.51
-      width: 640
-      height: 480
+      width: 1920
+      height: 1080
       fps: 30
     left_cam:
       type: opencv

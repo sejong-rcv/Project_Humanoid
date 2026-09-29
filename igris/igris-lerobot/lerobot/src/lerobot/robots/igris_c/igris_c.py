@@ -13,6 +13,7 @@ import io
 import logging
 import time
 
+import cv2
 import numpy as np
 from PIL import Image
 
@@ -89,21 +90,21 @@ class IgrisC(Robot):
         super().__init__(config)
         self.config = config
         self.name = config.type
-        self._joint_indices = (
-            UPPER_JOINT_INDICES if config.type == "igris_c_upper" else tuple(range(N_JOINTS))
-        )
-        self._rx = None  # igris_io.IgrisReceiver (관측 수신)
-        self._lowcmd_pub = None  # SDK LowCmdPublisher (제어 발행)
-        self._client = None  # SDK IgrisC_Client (토크/제어모드)
+        self.robot_type = config.type
+        self._joint_indices = UPPER_JOINT_INDICES if config.type == "igris_c_upper" else tuple(range(N_JOINTS))
+        self._rx = None            # igris_io.IgrisReceiver (관측 수신)
+        self._lowcmd_pub = None    # SDK LowCmdPublisher (제어 발행)
+        self._client = None        # SDK IgrisC_Client (토크/제어모드)
         self._connected = False
+        self._telemetry_origin = time.monotonic()
         self._joint_names = [joint_names()[i] for i in self._joint_indices]
-        self._tactile = {name: SerialTactile(sensor) for name, sensor in config.tactile.items()}
         duplicate_tactile = set(config.tactile).intersection(
             TACTILE_FEATURE.get(channel, channel) for channel in config.tactile_channels
         )
         if duplicate_tactile:
             raise ValueError(f"Local and DDS tactile feature collision: {sorted(duplicate_tactile)}")
         self._local_cameras = {}
+        self._tactile = {name: SerialTactile(sensor) for name, sensor in config.tactile.items()}
         reserved = set(self.observation_features)
         duplicates = reserved.intersection(config.cameras)
         if duplicates:
@@ -114,6 +115,11 @@ class IgrisC(Robot):
     @property
     def observation_features(self) -> dict:
         feat: dict = {f"{n}.pos": float for n in self._joint_names}
+        if self.config.record_joint_torque:
+            feat.update(joint_tau_est_Nm=(len(self._joint_indices),),
+                        motor_tau_est_Nm=(len(self._joint_indices),),
+                        lowstate_receive_time_s=(1,), lowstate_source_time_s=(1,),
+                        lowstate_age_s=(1,))
         for cam in self.config.cam_channels:
             h, w = CAM_HW.get(cam, (480, 640))
             feat[CAM_FEATURE.get(cam, cam)] = (h, w, 3)
@@ -123,7 +129,8 @@ class IgrisC(Robot):
             base = TACTILE_FEATURE.get(ch, ch)
             feat[f"{base}_raw"] = (th * tw,)  # float32 384, row-major (12×32)
             feat[f"{base}_heatmap"] = (th * s, tw * s, 3)
-        for name in self.config.tactile:
+        for name, sensor in self.config.tactile.items():
+            th, tw = sensor.rows, sensor.cols
             feat[f"{name}_raw"] = (th * tw,)
             feat[f"{name}_heatmap"] = (th * s, tw * s, 3)
         for name, camera in self._local_cameras.items():
@@ -151,6 +158,7 @@ class IgrisC(Robot):
         return self._connected
 
     def connect(self, calibrate: bool = True) -> None:
+        self._telemetry_origin = time.monotonic()
         if self.name == "igris_c_upper" and self.config.allow_control:
             raise NotImplementedError(
                 "IGRIS command publishing is not implemented; use allow_control=False for recording."
@@ -223,6 +231,26 @@ class IgrisC(Robot):
             for name, index in zip(self._joint_names, self._joint_indices, strict=False):
                 out[f"{name}.pos"] = float(jp[index])
 
+        if self.config.record_joint_torque:
+            received = obs.get("lowstate_receive_monotonic_s")
+            source_time = obs.get("lowstate_source_time_s")
+            if received is None or source_time is None:
+                raise RuntimeError("LowState torque timestamps missing; use the updated igris_io.py")
+            age = time.monotonic() - received
+            if not np.isfinite(age) or not 0 <= age <= self.config.lowstate_timeout_s:
+                raise TimeoutError(f"LowState torque sample is stale: age={age:.3f}s")
+            for source, target in (("joint_tau_est", "joint_tau_est_Nm"),
+                                   ("motor_tau_est", "motor_tau_est_Nm")):
+                values = np.asarray(obs.get(source), dtype=np.float32)
+                if values.shape != (N_JOINTS,) or not np.isfinite(values).all():
+                    raise ValueError(f"{source} requires 31 finite torque values")
+                out[target] = values[list(self._joint_indices)].copy()
+            for name, value in (("lowstate_receive_time_s", received - self._telemetry_origin),
+                                ("lowstate_source_time_s", source_time), ("lowstate_age_s", age)):
+                if not np.isfinite(value):
+                    raise ValueError(f"Invalid {name}")
+                out[name] = np.array([value], dtype=np.float32)
+
         for cam, buf in obs.get("images", {}).items():
             if cam not in self.config.cam_channels:
                 continue
@@ -238,13 +266,10 @@ class IgrisC(Robot):
         for name, camera in self._local_cameras.items():
             out[name] = camera.async_read()
 
-        if self._tactile:
-            import cv2
-
-            for name, sensor in self._tactile.items():
-                raw, visual = sensor.get()
-                out[f"{name}_raw"] = raw.reshape(-1)
-                out[f"{name}_heatmap"] = _tactile_heatmap(visual, cv2.COLORMAP_VIRIDIS)
+        for name, sensor in self._tactile.items():
+            raw, visual, _ = sensor.get_with_timestamp()
+            out[f"{name}_raw"] = raw.reshape(-1)
+            out[f"{name}_heatmap"] = _tactile_heatmap(visual, cv2.COLORMAP_VIRIDIS)
 
         return out
 

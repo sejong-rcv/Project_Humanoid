@@ -184,6 +184,13 @@ echo "$(cd .. && pwd)" > .venv/lib/python3.12/site-packages/igris_ws.pth
 
 ## 사용
 
+DDS 랜카드는 로봇과 연결된 인터페이스로 지정한다. `ip -brief address`로
+실제 이름과 연결 상태를 확인한 뒤, 예를 들어 내장 유선 연결이면
+`export IGRIS_DDS_INTERFACE=eno1`을 실행한다. Wi-Fi로 로봇에 연결한 경우에는
+해당 Wi-Fi 인터페이스 이름을 사용한다. 이 설정은 `rt/lowstate`와
+`rt/lowcmd` 수신에 공통 적용된다. 생략하면 현재 기록용 노트북의
+`eno1`을 사용하므로 랜카드 이름이 다른 PC에서는 지정이 필요하다.
+
 수신 확인 (로봇 켜진 상태, 관절/카메라 fps 1초마다 출력):
 
 ```bash
@@ -432,7 +439,8 @@ uv run --no-sync python examples/igris/check_sensor_timing.py "$sensor_run"
 ```
 
 이 설정은 `record_vive: false`로 EE pose/state/action을 제외하고 `teleop`도 생략한다.
-640×480 카메라 3대, tactile raw 2개와 heatmap 영상 2개를 60초 1 episode로 저장한다.
+GoPro 1920×1080 1대와 USB 640×480 카메라 2대, tactile raw 2개와 heatmap 영상 2개를
+60초 1 episode로 저장한다.
 카메라는 현재 연결 위치에 따라 video0(허브 7.3)를 왼쪽, video2(허브 7.4)를 오른쪽으로
 임시 지정했다. 시작 시 tactile 기준값을 잡는 동안 두 센서에서 손을 뗀다.
 
@@ -490,23 +498,21 @@ uv run --no-sync python tests/robots/test_igris_upper.py
 GoPro를 수집 PC에 USB로 연결하고, 기존 record 명령에 다음 옵션을 추가한다:
 
 ```bash
---robot.cameras='{cam_gopro: {type: gopro, ip_address: "172.28.170.51", width: 1280, height: 720, fps: 30}}'
+--robot.cameras='{cam_gopro: {type: gopro, ip_address: "172.28.170.51", width: 1920, height: 1080, fps: 30}}'
 ```
 
 `ip_address`는 카메라의 USB 네트워크 IP다(위 주소는 예시이며 카메라마다 다르다).
 기존 DDS 카메라에 **추가**되며 `observation.images.cam_gopro`로 기록된다.
 DDS 카메라를 대체하려면 `--robot.cam_channels='[]'`도 지정한다.
 관절 DDS 연결은 여전히 필요하다. tactile도 끄려면 `--robot.tactile_channels='[]'`를 쓴다.
-1080p 출력은 `width: 1920, height: 1080`으로 설정한다. FPS는 30이다.
-640×480 출력은 `width: 640, height: 480`으로 설정한다. 전체 16:9 영상을
-640×360으로 축소하고 위아래에 검은 여백을 각각 60픽셀 추가한다(자르기·왜곡 없음).
-이 변환은 PC에서 수행하므로 카메라의 전송 대역폭은 줄지 않는다.
+현재 출력은 원본 1920×1080, 30 FPS다. 리사이즈·크롭·패딩 없이 저장하며,
+640×480 및 1280×720 설정은 허용하지 않는다. 이전 해상도의 데이터셋을 이어 쓰지 말고
+새 데이터셋으로 기록한다.
 
 - GoPro HTTP API로 RTSP를 시작/종료하고 PyAV로 TCP 수신해 RGB uint8 H×W×3을 반환한다.
   이 PC에는 PyAV가 이미 설치되어 있다. 다른 환경에서 없으면 `lerobot[av-dep]`가 필요하다.
 - **HERO13 펌웨어 H24.01.02.10.00은 `res=7`/`res=12`를 error=6으로 거부한다.**
-  이 경우 INFO 로그를 남기고 기본 1080p 스트림을 받는다. 720p 출력은 PC에서 축소하므로
-  USB 전송 해상도/대역폭은 줄지 않는다. 해상도 인자를 지원하는 모델에는 원래 값을 보낸다.
+  현재 코드는 해상도 인자를 생략하고 기본 1080p 스트림을 받는다.
   [공식 API 명세](https://gopro.github.io/OpenGoPro/http/http.html)의 `webcam/start` 참고.
 - `status=4` 때문에 SDK 파싱이 실패하는 문제는 직접 HTTP 응답을 처리해 피하지만,
   `error=7`(웹캠 사용 불가) 등 실제 카메라 오류는 실패로 처리한다. 렌즈 설정은 변경하지 않는다.
@@ -544,9 +550,10 @@ uv run --no-sync python examples/igris/check_gopro.py --ip_address=172.28.170.51
 uv run --no-sync python tests/cameras/test_gopro.py
 ```
 
-검증: HERO13에서 720p 출력(호스트 축소)·1080p 출력 각각 2회 연결/종료,
-매회 60프레임 RGB uint8 수신 및 30fps 확인. 단위 검사 4개는 CLI/설정,
-관측→데이터셋 feature, 해상도 호환 처리, 실패 시 종료를 검사한다.
+이전 버전 실기 검증: HERO13에서 720p 출력(호스트 축소)·1080p 출력 각각 2회 연결/종료,
+매회 60프레임 RGB uint8 수신 및 30fps 확인. 현재 통합본은 GoPro 단위 검사 12개로
+원본 해상도, CLI/설정, 관측→데이터셋 feature, RTSP 재시도와 종료를 검사했다.
+현재 통합본의 물리 카메라 재검증은 수행하지 않았다.
 현재 머신에 로봇 직결 인터페이스가 없어 DDS와 함께 record하는 실기 검증은 미실시.
 
 ### 기존 DDS 검증

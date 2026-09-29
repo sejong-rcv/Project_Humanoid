@@ -1,6 +1,6 @@
 """Headless adapter of Tactile 2.zip/multi_thread_contact.py.
 
-Matches sketch_nov27a: AA55 + 12*(32 one-hot ADC + all-HIGH sum) uint16 LE.
+Matches sketch_nov27a: AA55 + rows*(cols one-hot ADC + all-HIGH sum) uint16 LE.
 Preserves the supplied denominator EMA, median baseline and fixed-scale delta-g.
 """
 import logging
@@ -35,8 +35,13 @@ class SerialTactileConfig:
     heatmap_alpha: float = 0.2
     timeout_s: float = 1.0
     startup_timeout_s: float = 10.0
+    rows: int = ROWS
+    cols: int = COLS
 
     def __post_init__(self):
+        for name in ("rows", "cols"):
+            if type(getattr(self, name)) is not int or getattr(self, name) < 1:
+                raise ValueError(f"{name} must be a positive integer")
         if not self.port or type(self.baud) is not int or self.baud <= 0:
             raise ValueError("Tactile requires a port and positive integer baud")
         if type(self.init_frames) is not int or self.init_frames < 1:
@@ -51,9 +56,10 @@ class SerialTactileConfig:
             raise ValueError("threshold_g must be finite and non-negative")
 
 
-def frame_iter(device, stop: threading.Event):
+def frame_iter(device, stop: threading.Event, *, rows: int = ROWS, cols: int = COLS):
     """Resynchronize fragmented serial frames; reject values outside the firmware ADC range."""
     buf = bytearray()
+    frame_bytes = rows * (cols + 1) * 2
     while not stop.is_set():
         buf += device.read(min(device.in_waiting, 4096) or 1)
         while True:
@@ -61,15 +67,15 @@ def frame_iter(device, stop: threading.Event):
             if idx < 0:
                 del buf[:-1]
                 break
-            if len(buf) < idx + 2 + FRAME_BYTES:
+            if len(buf) < idx + 2 + frame_bytes:
                 del buf[:idx]
                 break
-            data = np.frombuffer(bytes(buf[idx + 2:idx + 2 + FRAME_BYTES]), dtype="<u2").reshape(ROWS, COLS + 1)
-            if np.any(data[:, :COLS] > ADC_FULL) or np.any(data[:, COLS] > ADC_FULL * OVERSAMPLE):
+            data = np.frombuffer(bytes(buf[idx + 2:idx + 2 + frame_bytes]), dtype="<u2").reshape(rows, cols + 1)
+            if np.any(data[:, :cols] > ADC_FULL) or np.any(data[:, cols] > ADC_FULL * OVERSAMPLE):
                 del buf[:idx + 2]
                 continue
-            del buf[:idx + 2 + FRAME_BYTES]
-            yield data[:, :COLS].astype(np.float64), data[:, COLS].astype(np.float64) / OVERSAMPLE
+            del buf[:idx + 2 + frame_bytes]
+            yield data[:, :cols].astype(np.float64), data[:, cols].astype(np.float64) / OVERSAMPLE
 
 
 class TactileProcessor:
@@ -78,7 +84,7 @@ class TactileProcessor:
         self._denom = None
         self._init = []
         self.baseline = None
-        self._visual = np.zeros((ROWS, COLS))
+        self._visual = np.zeros((config.rows, config.cols))
 
     def update(self, raw, raw_all):
         c = self.config
@@ -122,7 +128,11 @@ class SerialTactile:
             self._thread = threading.Thread(target=self._read_loop, daemon=True)
             self._thread.start()
             if not self._ready.wait(self.config.startup_timeout_s):
-                raise TimeoutError(f"Tactile {self.config.port}: no calibrated frame; check firmware/baud/port")
+                raise TimeoutError(
+                    f"Tactile {self.config.port}: no calibrated frame; "
+                    f"expected {self.config.rows}x{self.config.cols} at {self.config.baud} baud; "
+                    "check firmware dimensions/baud/port"
+                )
             self.get()
         except BaseException:
             self.disconnect()
@@ -131,7 +141,9 @@ class SerialTactile:
     def _read_loop(self):
         processor = TactileProcessor(self.config)
         try:
-            for raw, raw_all in frame_iter(self._serial, self._stop):
+            for raw, raw_all in frame_iter(
+                self._serial, self._stop, rows=self.config.rows, cols=self.config.cols
+            ):
                 maps = processor.update(raw, raw_all)
                 if maps is not None:
                     with self._lock:

@@ -7,6 +7,8 @@
     #   obs["joint_pos"]    (31,) PJS 관절 위치 (rad) — 검증 기준
     #   obs["joint_pos_ms"] (31,) MS  관절 위치
     #   obs["joint_vel"]    (31,)
+    #   obs["joint_tau_est"], obs["motor_tau_est"] (31,) estimated torque, Nm
+    #   obs["lowstate_receive_monotonic_s"], obs["lowstate_source_time_s"]
     #   obs["images"]       {"d435_color": jpeg_bytes, "eyes_stereo": jpeg_bytes}
     #   obs["seq"], obs["stamp"]
     rx.stop()
@@ -26,9 +28,10 @@ from cyclonedds.topic import Topic
 from messages.igris_c_msgs import LowState, CompressedMessage, ImageFrame
 
 # --- 17호기 고정 설정 --------------------------------------------------------
-# 로봇 직결 랜카드(192.168.99.x 전용선). 사무실망(enp4s0)을 거치지 않아
-# 남의 트래픽에 밀리지 않는다 — 카메라 대용량 프레임이 안정적으로 온다.
-IFACE = "enx00051bc21a5b"
+# Current recording laptop: wired eno1. The robot must be reachable on this network.
+# Override per PC: IGRIS_DDS_INTERFACE=eno1 uv run --no-sync lerobot-record ...
+# This URI is shared by the lowstate receiver and the lowcmd subscriber.
+IFACE = os.environ.get("IGRIS_DDS_INTERFACE", "eno1")
 DOMAIN = 0
 NS = "igris_c_IG17"              # 17호기 네임스페이스
 CAMERAS = ["eyes_stereo", "rcv_wrist_left", "rcv_wrist_right"]   # 쓰는 카메라 채널 (2026-09-01 실기 30fps 확인)
@@ -59,6 +62,7 @@ class IgrisReceiver:
         self._cam_times = {c: [] for c in CAMERAS + TACTILE}   # 최근 프레임 도착 시각(순간 fps 계산용)
         self._run = False
         self._threads = []
+        self._lowstate_source_origin_ns = None
 
     def _low_loop(self, low):
         """관절(lowstate) 전용 스레드."""
@@ -67,6 +71,10 @@ class IgrisReceiver:
             for m in low.take(N=50):
                 ls = m
             if ls is not None:
+                received = time.monotonic()
+                source_ns = int(ls.header.sec) * 1_000_000_000 + int(ls.header.nanosec)
+                if self._lowstate_source_origin_ns is None:
+                    self._lowstate_source_origin_ns = source_ns
                 pjs, ms = ls.joint_state, ls.motor_state
                 with self._lock:
                     self._obs.update(
@@ -75,6 +83,10 @@ class IgrisReceiver:
                         joint_pos=np.array([j.q for j in pjs], np.float32),
                         joint_vel=np.array([j.dq for j in pjs], np.float32),
                         joint_pos_ms=np.array([j.q for j in ms], np.float32),
+                        joint_tau_est=np.array([j.tau_est for j in pjs], np.float32),
+                        motor_tau_est=np.array([j.tau_est for j in ms], np.float32),
+                        lowstate_receive_monotonic_s=received,
+                        lowstate_source_time_s=(source_ns - self._lowstate_source_origin_ns) / 1e9,
                     )
             time.sleep(0.001)
 

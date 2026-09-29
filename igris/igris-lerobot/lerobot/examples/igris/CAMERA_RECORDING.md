@@ -17,13 +17,14 @@ Rerun Viewer가 열리고 연결 완료 후 녹화가 바로 시작된다.
 
 | 입력 | Rerun 표시 | LeRobot 데이터셋 키 |
 |---|---|---|
-| GoPro, 172.28.170.51 | observation.head_cam | observation.images.head_cam |
+| GoPro, 172.28.170.51 (native 1920×1080) | observation.head_cam | observation.images.head_cam |
 | USB 포트 7.3 (현재 video0) | observation.left_cam | observation.images.left_cam |
 | USB 포트 7.2 (현재 video2) | observation.right_cam | observation.images.right_cam |
 
 좌우는 포트 기준 임시 배정이다. 실제 장착 방향을 보고 YAML에서 경로를 교환한다.
 두 USB 카메라의 serial이 같아서 by-id 대신 by-path를 사용한다.
-모든 출력은 RGB 640×480이다. GoPro는 전체 16:9 영상을 유지하도록 상하 여백을 넣는다.
+USB 카메라 출력은 RGB 640×480이고, GoPro USB Webcam 원본은 RGB 1920×1080이다.
+GoPro 영상은 리사이즈·크롭·패딩 없이 그대로 저장한다.
 각 카메라 최신 프레임을 취득하며 하드웨어 동기화는 하지 않는다.
 아래 지연 보정 설정을 사용하면 최신 프레임 대신 추정 촬영 시각이 가까운 프레임을 선택한다.
 
