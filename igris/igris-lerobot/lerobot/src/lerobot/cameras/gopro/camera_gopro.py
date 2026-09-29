@@ -1,10 +1,14 @@
-"""Control a USB GoPro over HTTP and receive its MPEG-TS stream as RGB frames."""
+"""Control a USB GoPro over HTTP and receive RTSP over TCP as RGB frames."""
 
+from __future__ import annotations
+
+import errno
 import json
 import logging
 import time
-from typing import Any
-from urllib.error import HTTPError
+from collections.abc import Iterator
+from typing import TYPE_CHECKING, Any
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import ProxyHandler, build_opener
 
@@ -12,9 +16,14 @@ import cv2
 from numpy.typing import NDArray
 
 from lerobot.utils.decorators import check_if_already_connected
+from lerobot.utils.errors import DeviceNotConnectedError
+from lerobot.utils.import_utils import _av_available, require_package
 
 from ..opencv import OpenCVCamera, OpenCVCameraConfig
 from .configuration_gopro import GoProCameraConfig
+
+if TYPE_CHECKING or _av_available:
+    import av
 
 logger = logging.getLogger(__name__)
 
@@ -33,21 +42,35 @@ class GoProCamera(OpenCVCamera):
         self._http = build_opener(ProxyHandler({}))
         self._stream_started = False
         self._default_stream = False
+        self._container: av.container.InputContainer | None = None
+        self._frames: Iterator[av.VideoFrame] | None = None
 
     def __str__(self) -> str:
         return f"GoProCamera({self.gopro_config.ip_address}:{self.gopro_config.port})"
+
+    @property
+    def is_connected(self) -> bool:
+        return self._container is not None
 
     @staticmethod
     def find_cameras() -> list[dict[str, Any]]:
         # Explicit USB IP selection; never enumerate unrelated /dev/video devices.
         return []
 
-    def _command(self, endpoint: str, **params: int) -> dict[str, Any]:
+    def _command(self, endpoint: str, **params: int | str) -> dict[str, Any]:
         url = f"http://{self.gopro_config.ip_address}:8080/gopro/{endpoint}"
         if params:
             url += "?" + urlencode(params)
-        with self._http.open(url, timeout=5) as response:
-            result = json.load(response)
+        try:
+            with self._http.open(url, timeout=5) as response:
+                result = json.load(response)
+        except (TimeoutError, URLError) as error:
+            if isinstance(error, URLError) and not isinstance(error.reason, TimeoutError):
+                raise
+            raise TimeoutError(
+                f"GoPro HTTP {endpoint} timed out after 5s ({self.gopro_config.ip_address}:8080). "
+                "Power-cycle the camera if repeated."
+            ) from error
         # HERO13 can report undocumented status=4. Preserve it, but always check error.
         if not isinstance(result, dict) or (endpoint.startswith("webcam/") and result.get("error") != 0):
             raise RuntimeError(
@@ -67,6 +90,10 @@ class GoProCamera(OpenCVCamera):
 
     @check_if_already_connected
     def connect(self, warmup: bool = True) -> None:
+        require_package("av", extra="av-dep")
+        # Also applies when the recorder restores FFmpeg's native stderr callback.
+        # Silence native FFmpeg output; Python exceptions still propagate.
+        av.logging.set_libav_level(-8)  # AV_LOG_QUIET
         try:
             self._wait_ready()
             self._command("camera/control/wired_usb", p=0)
@@ -74,15 +101,13 @@ class GoProCamera(OpenCVCamera):
             self._stream_started = True
             self._default_stream = False
             try:
-                self._command(
-                    "webcam/start", res={480: 7, 720: 7, 1080: 12}[self.height], port=self.gopro_config.port
-                )
+                self._command("webcam/start", res={480: 7, 720: 7, 1080: 12}[self.height], protocol="RTSP")
             except HTTPError as error:
                 with error:
                     if error.code != 400 or json.load(error).get("error") != 6:
                         raise
                 # HERO13 firmware rejects res even for 1080p; its default stream is 1080p.
-                logger.warning(
+                logger.info(
                     "GoPro rejected resolution selection; receiving default 1080p "
                     "and resizing to %sx%s on the host if needed.",
                     self.width,
@@ -90,25 +115,30 @@ class GoProCamera(OpenCVCamera):
                 )
                 self._default_stream = True
                 self._wait_ready()
-                self._command("webcam/start", port=self.gopro_config.port)
-            url = f"udp://0.0.0.0:{self.gopro_config.port}?overrun_nonfatal=1&fifo_size=1000000"
-            self.videocapture = cv2.VideoCapture(
-                url,
-                cv2.CAP_FFMPEG,
-                [
-                    # FFmpeg frame threading adds queued frames (16 threads ~= 500ms at 30fps).
-                    cv2.CAP_PROP_N_THREADS,
-                    1,
-                    cv2.CAP_PROP_OPEN_TIMEOUT_MSEC,
-                    10000,
-                    cv2.CAP_PROP_READ_TIMEOUT_MSEC,
-                    1000,
-                ],
-            )
-            if not self.videocapture.isOpened():
-                raise ConnectionError(f"Cannot receive {self}; check USB routing and UDP port ownership.")
-            # Stream resolution is set via HTTP, not CAP_PROP_FRAME_WIDTH/HEIGHT.
-            # Inherited postprocessing validates every frame and converts BGR to RGB.
+                self._command("webcam/start", protocol="RTSP")
+            url = f"rtsp://{self.gopro_config.ip_address}:{self.gopro_config.port}/live"
+            deadline = time.monotonic() + 10
+            while True:
+                try:
+                    # HTTP start returns before the RTSP listener/path is necessarily ready.
+                    # Keep webcam running while retrying, or each attempt restarts that startup.
+                    self._container = av.open(url, options={"rtsp_transport": "tcp"}, timeout=(10.0, 1.0))
+                    break
+                except av.error.FFmpegError as error:
+                    starting = error.errno == errno.ECONNREFUSED or isinstance(
+                        error, av.error.HTTPNotFoundError
+                    )
+                    if not starting:
+                        raise ConnectionError(f"Cannot receive {url} over TCP: {error}") from error
+                    if time.monotonic() >= deadline:
+                        raise ConnectionError(
+                            f"RTSP TCP :{self.gopro_config.port} not ready after 10s. "
+                            f"Restart GoPro and check RTSP support. {url}: {error}"
+                        ) from error
+                    time.sleep(0.25)
+            # One decoder thread avoids frame-threading latency.
+            self._container.streams.video[0].codec_context.thread_count = 1
+            self._frames = self._container.decode(video=0)
             self._start_read_thread()
             if warmup:
                 deadline = time.monotonic() + 1
@@ -117,6 +147,28 @@ class GoProCamera(OpenCVCamera):
         except BaseException:
             self.disconnect()
             raise
+
+    def _read_from_hardware(self) -> NDArray[Any]:
+        if self._frames is None:
+            raise DeviceNotConnectedError(f"{self} RTSP decoder is not initialized")
+        try:
+            return next(self._frames).to_ndarray(format="bgr24")
+        except StopIteration as error:
+            raise DeviceNotConnectedError(f"{self} RTSP stream ended") from error
+
+    def _cleanup_resources(self) -> None:
+        if self.stop_event is not None:
+            self.stop_event.set()
+        if self.thread is not None and self.thread.is_alive():
+            self.thread.join(timeout=2.0)
+            if self.thread.is_alive():
+                # Closing a PyAV container while another thread decodes it is unsafe.
+                raise TimeoutError(f"{self} RTSP reader has not stopped; retaining decoder for cleanup.")
+        self._stop_read_thread()
+        self._frames = None
+        container, self._container = self._container, None
+        if container is not None:
+            container.close()
 
     def _postprocess_image(self, image: NDArray[Any]) -> NDArray[Any]:
         if self.height == 480:

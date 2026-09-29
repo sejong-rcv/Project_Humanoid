@@ -4,6 +4,102 @@ IGRIS-C(31 DOF 휴머노이드) 실기에서 DDS 로 상태·카메라를 받아
 기록하는 워크스페이스. 업스트림 [huggingface/lerobot](https://github.com/huggingface/lerobot)
 (0.6.2, 8b256a6) 에 `igris_c` robot/teleoperator 가 추가된 형태다.
 
+[용도별 실행 명령어](README_COMMANDS.md)
+
+## USB Port Visualizer
+
+USB 카메라 2대, GoPro 1대, Arduino tactile 2개를 **하나의 창**에서 확인하는
+[Python 도구](lerobot/examples/igris/port_visualizer.py). 각 패널에 영상/12×32 heatmap,
+USB 물리 경로, 장치 경로, 시리얼 번호, 관측 수신 Hz, 마지막 수신 후 경과 시간을 표시한다.
+별도 GUI 패키지 설치 없이 Tkinter/Pillow와 기존 LeRobot 센서 어댑터를 사용한다.
+
+```bash
+# 센서 없이 가상 입력 5개로 실행
+bash /home/rcv/workspace/Project_Humanoid/igris/igris-lerobot/port_visualizer.sh --demo
+
+# 센서를 연결하고 켠 뒤 실행
+bash /home/rcv/workspace/Project_Humanoid/igris/igris-lerobot/port_visualizer.sh
+```
+
+- 3초마다 USB 목록을 갱신하고 빈 패널에 발견한 장치를 자동 배정·시작한다.
+  `--no-autostart`는 목록만 찾고 **Start all** 또는 개별 **Start**로 시작한다.
+- 포트 선택을 바꾸려면 해당 패널을 **Stop**한 뒤 드롭다운에서 선택한다.
+  두 패널을 교환할 때는 먼저 한쪽을 `(unassigned)`로 비운다. 번호 01/02는
+  화면 슬롯이며 왼손/오른손을 자동 판별한 결과가 아니다. 매핑은 실행 중에만 유지된다.
+- **Stop all**은 새 장치의 자동 시작도 멈춘다. **Start all**로 다시 활성화한다.
+  동일 USB 소켓으로 재연결하면 `/dev/*/by-path`를 통해 재시도한다.
+  허브나 소켓을 옮기면 이전 경로를 해제하고 새 경로로 다시 연결한다.
+- `USB 1-7.2`는 USB bus 1 → root port 7 → hub port 2이다.
+  케이스에 인쇄된 포트 번호와는 다를 수 있다. 포트 텍스트를 클릭하면 경로를 복사한다.
+- tactile은 기존 `AA 55` + little-endian uint16 `12×33`, **2,000,000 baud**
+  펌웨어용이다. 연결/재연결마다 **처음 30프레임 동안 손을 뗀다**.
+  Stop → Start로 baseline을 다시 잡는다. 색은 보정된 접촉 크기 0~1이며 Newton 단위가 아니다.
+- 수신이 끊기면 과거 이미지를 지우고 상태·오류를 표시한다. 연결 정리 후 3초 간격으로
+  재시도하며 다른 센서 화면은 계속 동작한다. Hz는 프로그램이 관측한 새 프레임 수이며,
+  `age`는 호스트에서 디코딩/보정된 시점 이후 시간이다. 노출·전송 지연은 포함하지 않는다.
+
+GoPro는 USB 네트워크와 IP를 자동 탐색한다. 필요하면 `--gopro-ip 172.28.170.51`
+처럼 **현재 카메라의 IP**를 지정한다. 위 주소는 예시다. USB HTTP 주소 규칙은
+[Open GoPro 공식 답변](https://github.com/gopro/OpenGoPro/discussions/282)을 따른다.
+GoPro가 V4L2 장치로 제공되면 GOPRO 패널에서 해당 `/dev/video*`를 선택할 수도 있다.
+일반 카메라 기본값은 640×480, 30 fps, MJPG이며 `--width`, `--height`,
+`--camera-fps`, `--fourcc`로 바꾼다. 장치 기본 코덱을 쓰려면 `--fourcc ''`.
+tactile 감도는 `--tactile-scale`, `--tactile-threshold`, 통신 속도는 `--baud`로 조정한다.
+권한 오류가 뜨면 현재 사용자의 `video`/`dialout` 접근 권한과 다른 프로그램의 포트 점유를 확인한다.
+
+`PERMISSION` / `Permission denied`가 뜨는 경우, 현재 연결된 두 포트에 즉시 접근권한을
+주고 다음 로그인부터 사용할 `dialout` 그룹을 추가한다. 아래 장치 번호는 먼저 현재
+화면의 포트와 대조한다. 관리자 비밀번호는 터미널에서 입력한다.
+
+```bash
+sudo setfacl -m "u:$(id -un):rw" /dev/ttyUSB0 /dev/ttyUSB1
+sudo usermod -aG dialout "$(id -un)"
+```
+
+ACL은 현재 연결된 장치에 즉시 적용되지만 재연결하면 사라질 수 있다.
+`dialout` 그룹은 로그아웃 후 다시 로그인하면 적용되며 USB 재연결 후에도 유지된다.
+권한 복구 후 패널이 자동 재시도할 때 tactile을 누르지 않는다.
+
+GoPro의 `rejected resolution selection`은 HERO13의 지원하지 않는 해상도 옵션을
+건너뛰고 기본 1080p를 호스트에서 축소하는 정상 대체 동작으로, INFO 로그에 남긴다.
+GoPro 수신은 **RTSP over TCP**를 사용한다. HTTP `webcam/start?protocol=RTSP`로 시작하고
+`rtsp://카메라IP:554/live`를 PyAV의 `rtsp_transport=tcp` 옵션으로 연다.
+[Open GoPro 공식 SDK](https://github.com/gopro/OpenGoPro/blob/main/demos/python/sdk_wireless_camera_control/open_gopro/features/streaming/webcam_stream.py)의 주소 규칙을 따른다.
+`--gopro-port`는 카메라의 RTSP 서버 포트이며 기본 554다. 이전 UDP 버퍼 옵션은 제거했다.
+HTTP 시작 응답 뒤에도 RTSP 서버가 준비되지 않을 수 있다. 연결 거부/스트림 404는 웹캠을
+종료하지 않고 250ms 간격으로 최대 10초 재시도한다. 계속 실패하면 준비 시간 초과를
+표시하고 정리한다. 해상도 대체 시에도 RTSP를 유지한다.
+가상 검증에서는 UDP를 비활성화한 로컬 RTSP 서버의 1080p 영상을 약 30fps로 수신하고
+720p RGB 출력, 송신 종료·정지 후 재연결, 오래된 화면 제거와 종료를 확인했다.
+서버를 1.5초 늦게 시작하는 추가 검사에서도 실제 연결 거부 7회 후 정상 수신했다.
+위 가상 검사에서 GoPro HTTP 응답은 모의 응답이다.
+2026-09-17 실물 HERO13(`H24.01.02.10.00`)에서는 USB 재연결 후 RTSP/TCP 연결·종료를
+2회 반복해 총 360프레임을 29.94fps로 수신했고 FFmpeg 디코딩 오류는 없었다.
+PC와 카메라 사이 `TCP :554` 연결도 확인했다. 실제 촬영 시점부터의 지연은 별도 측정이 필요하다.
+
+실행기는 기존 `lerobot/.venv`를 사용한다. 이 PC의 구형 uv Python 3.12.10은
+[정적 Tk/X11 충돌](https://github.com/astral-sh/python-build-standalone/issues/503)이 있어,
+같은 Python 3.12 ABI의 기존 `$HOME/miniconda3/envs/lerobot/bin/python`에서
+LeRobot 의존성을 재사용한다. 기존 환경 파일은 변경하지 않는다.
+다른 PC에서는 GUI와 LeRobot 의존성이 준비된 Python을 `PORT_VISUALIZER_PYTHON`으로 지정할 수 있다.
+
+가상 검증은 실제 센서를 열지 않는다. 가상 USB/sysfs, Xvfb의 실제 Tk 창,
+가상 Arduino 두 대(PTY 시리얼), 카메라 mock으로 포트 구분·프레임 분할·baseline·
+단절·재연결·종료를 검사한다. 데모는 카메라 영상과 tactile 접촉을 합성한다.
+
+```bash
+xvfb-run -a -s '-screen 0 1600x1100x24' \
+  bash /home/rcv/workspace/Project_Humanoid/igris/igris-lerobot/port_visualizer.sh \
+  --self-test --artifacts /tmp/port-visualizer-check
+```
+
+결과는 `validation.json`, GUI 캡처는 `demo.png`에 저장한다.
+실물 카메라 3대와 tactile 2대의 동시 `5 / 5 LIVE`도 확인했다.
+진단 시작 때는 커널에 GoPro USB 제거 기록이 있었고 USB 네트워크도 사라져 있었다.
+USB 재연결 뒤 기존 RTSP 코드로 정상 수신됐다. 이전 연결 거부의 카메라 내부 원인은 확정하지 않았다.
+같은 증상이면 도구를 종료하고 GoPro 전원·USB 재연결 후 재실행한다.
+장시간 안정성과 USB 대역폭 한계는 별도 검증이 필요하다.
+
 ## 구성
 
 ```
@@ -397,7 +493,7 @@ GoPro를 수집 PC에 USB로 연결하고, 기존 record 명령에 다음 옵션
 --robot.cameras='{cam_gopro: {type: gopro, ip_address: "172.28.170.51", width: 1280, height: 720, fps: 30}}'
 ```
 
-`ip_address`는 카메라의 USB 네트워크 IP다(위 주소는 이 머신의 HERO13).
+`ip_address`는 카메라의 USB 네트워크 IP다(위 주소는 예시이며 카메라마다 다르다).
 기존 DDS 카메라에 **추가**되며 `observation.images.cam_gopro`로 기록된다.
 DDS 카메라를 대체하려면 `--robot.cam_channels='[]'`도 지정한다.
 관절 DDS 연결은 여전히 필요하다. tactile도 끄려면 `--robot.tactile_channels='[]'`를 쓴다.
@@ -406,18 +502,18 @@ DDS 카메라를 대체하려면 `--robot.cam_channels='[]'`도 지정한다.
 640×360으로 축소하고 위아래에 검은 여백을 각각 60픽셀 추가한다(자르기·왜곡 없음).
 이 변환은 PC에서 수행하므로 카메라의 전송 대역폭은 줄지 않는다.
 
-- GoPro HTTP API로 시작/종료하고 OpenCV로 MPEG-TS를 받아 RGB uint8 H×W×3을 반환한다.
-  새 의존성 설치나 `gopro-webcam` 동시 실행은 필요 없다.
+- GoPro HTTP API로 RTSP를 시작/종료하고 PyAV로 TCP 수신해 RGB uint8 H×W×3을 반환한다.
+  이 PC에는 PyAV가 이미 설치되어 있다. 다른 환경에서 없으면 `lerobot[av-dep]`가 필요하다.
 - **HERO13 펌웨어 H24.01.02.10.00은 `res=7`/`res=12`를 error=6으로 거부한다.**
-  이 경우 경고를 출력하고 기본 1080p 스트림을 받는다. 720p 출력은 PC에서 축소하므로
+  이 경우 INFO 로그를 남기고 기본 1080p 스트림을 받는다. 720p 출력은 PC에서 축소하므로
   USB 전송 해상도/대역폭은 줄지 않는다. 해상도 인자를 지원하는 모델에는 원래 값을 보낸다.
   [공식 API 명세](https://gopro.github.io/OpenGoPro/http/http.html)의 `webcam/start` 참고.
 - `status=4` 때문에 SDK 파싱이 실패하는 문제는 직접 HTTP 응답을 처리해 피하지만,
   `error=7`(웹캠 사용 불가) 등 실제 카메라 오류는 실패로 처리한다. 렌즈 설정은 변경하지 않는다.
 - 연결 시 BUSY/ENCODING 해제를 기다리고 첫 정상 프레임을 확인한다.
   수신 단절 시 읽기가 실패하며, 과거 프레임을 계속 기록하지 않는다.
-- `port` 기본값은 8554. 여러 카메라는 서로 다른 IP와 UDP 포트를 지정해야 한다.
-  다른 뷰어가 같은 카메라/UDP 포트를 점유하지 않도록 종료한다.
+- `port` 기본값은 RTSP 서버 포트 554다. 여러 카메라는 각각의 USB IP를 지정한다.
+  다른 뷰어가 같은 카메라의 웹캠 모드를 제어하지 않도록 종료한다.
 - 프레임 도착 기준으로 최신 이미지를 제공한다. DDS와 GoPro의 하드웨어 시간 동기화는 하지 않는다.
 
 지연 수정(2026-09-09): OpenCV/FFmpeg 자동 설정은 이 PC에서 디코딩 스레드를 16개 사용해
@@ -427,6 +523,8 @@ DDS 카메라를 대체하려면 `--robot.cam_channels='[]'`도 지정한다.
 이는 화면 마커 표시 요청부터 RGB 프레임 준비까지의 측정이며, 마커 갱신 간격에 따른
 약 0~50ms가 포함되고 최종 뷰어의 화면 출력 지연은 제외된다.
 [FFmpeg 프레임 스레딩 설명](https://ffmpeg.org/doxygen/8.0/multithreading_8txt.html).
+현재 RTSP/PyAV 경로도 디코더 스레드를 1개로 제한한다. 위 실측 수치는 이전 UDP 경로이며,
+RTSP 전환 후 실물 지연은 다시 측정해야 한다.
 
 지연 재측정(마커 창 전체를 GoPro로 촬영):
 

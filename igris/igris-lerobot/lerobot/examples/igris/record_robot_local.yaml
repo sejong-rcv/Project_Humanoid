@@ -1,0 +1,62 @@
+# Robot dataset: DDS lowstate/action plus local cameras and serial tactile.
+# TOW/robot IPs are discovered by DDS; only the GoPro needs an IP here.
+# Check camera/tactile roles in port_visualizer before recording.
+# /dev/.../by-path/... also works and survives device numbering changes at the same USB socket.
+# Stop port_visualizer before recording; leave tactile untouched during baseline calibration.
+robot:
+  type: igris_c
+  namespace: igris_c_IG17
+  domain: 0
+  cam_channels: []
+  tactile_channels: []
+  allow_control: false
+  tactile:
+    tactile_left:
+      port: "/dev/ttyUSB0"
+    tactile_right:
+      port: "/dev/ttyUSB1"
+  cameras:
+    head_cam:
+      type: gopro
+      ip_address: "172.28.170.51"
+      port: 554
+      width: 1920
+      height: 1080
+      fps: 30
+    left_cam:
+      type: opencv
+      index_or_path: "/dev/video2"
+      width: 640
+      height: 480
+      fps: 30
+      fourcc: MJPG
+    right_cam:
+      type: opencv
+      index_or_path: "/dev/video0"
+      width: 640
+      height: 480
+      fps: 30
+      fourcc: MJPG
+teleop:
+  type: igris_c
+  namespace: igris_c_IG17
+  domain: 0
+  require_lowcmd: true
+dataset:
+  repo_id: kimyg119/Box_Palletizing_260929
+  single_task: Pick up the box in front with both hands and place it on the left container
+  fps: 30
+  num_episodes: 10
+  episode_time_s: 300
+  reset_time_s: 200
+  video: true
+  streaming_encoding: true
+  encoder_threads: 2
+  push_to_hub: true
+  private: false
+  rgb_encoder:
+    vcodec: h264
+display_data: true
+display_mode: rerun
+play_sounds: false
+warning_fps: 0  # Hide loop-speed warnings; recording still targets 30 fps.

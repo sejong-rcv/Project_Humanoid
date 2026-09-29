@@ -1,50 +1,56 @@
-# Tactile roles measured on 2026-09-10: pressed board at USB location 1-1.1 is left.
-# Both FTDI adapters report serial A50285BI and chip ID 7f9ccfdd; keep hub sockets fixed.
-# by-path survives ttyUSB numbering changes but cannot follow a swap of hub sockets.
-# Hub moved from upstream USB 1 to 7; keep the same downstream sockets for left/right.
-# Camera roles are provisional: video0 at hub 7.3=left, video2 at hub 7.4=right.
+# UMI dataset: Vive poses plus local cameras and serial tactile.
+# Check camera/tactile roles and the Vive publisher endpoint before recording.
+# /dev/.../by-path/... also works and survives device numbering changes at the same USB socket.
+# Stop port_visualizer before recording; leave tactile untouched during baseline calibration.
 robot:
   type: igris_c_umi
   record_hmd_yaw: true
   record_timing: true
   tactile:
     tactile_left:
-      port: /dev/serial/by-path/pci-0000:07:00.3-usb-0:1.1:1.0-port0 
+      port: "/dev/ttyUSB1"
     tactile_right:
-      port: /dev/serial/by-path/pci-0000:07:00.3-usb-0:1.2:1.0-port0
+      port: "/dev/ttyUSB0"
   cameras:
     head_cam:
       type: gopro
-      ip_address: 172.28.170.51
-      width: 640
-      height: 480
+      ip_address: "172.28.170.51"
+      port: 554
+      width: 1920
+      height: 1080
       fps: 30
     left_cam:
       type: opencv
-      index_or_path: /dev/v4l/by-path/pci-0000:07:00.3-usb-0:1.3:1.0-video-index0
+      index_or_path: "/dev/video2"
       width: 640
       height: 480
       fps: 30
       fourcc: MJPG
     right_cam:
       type: opencv
-      index_or_path: /dev/v4l/by-path/pci-0000:07:00.3-usb-0:1.4:1.0-video-index0
+      index_or_path: "/dev/video0"
       width: 640
       height: 480
       fps: 30
       fourcc: MJPG
 teleop:
   type: vive
-  endpoint: tcp://localhost:5557
+  endpoint: tcp://192.168.50.58:5557
 dataset:
-  repo_id: local/umi_local
-  single_task: UMI demonstration with local cameras and tactile
+  repo_id: kimyg119/Box_palletizing_UMI_ep_143_170
+  single_task: Pick up the box in front with both hands and place it on the left container
   fps: 30
-  num_episodes: 5
-  episode_time_s: 30
-  reset_time_s: 10
-  push_to_hub: false
+  num_episodes: 28
+  episode_time_s: 200
+  reset_time_s: 20
+  video: true
+  streaming_encoding: true
+  encoder_threads: 2
+  push_to_hub: true
+  private: false
   rgb_encoder:
     vcodec: h264
-display_data: false
+display_data: true
+display_mode: rerun
 play_sounds: false
+warning_fps: 0  # Hide loop-speed warnings; recording still targets 30 fps.

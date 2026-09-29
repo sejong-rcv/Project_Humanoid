@@ -20,6 +20,7 @@ from lerobot.cameras.utils import make_cameras_from_configs
 
 from ..robot import Robot
 from .config_igris_c import IgrisCConfig
+from .tactile import SerialTactile
 
 logger = logging.getLogger(__name__)
 
@@ -57,8 +58,8 @@ TACTILE_FEATURE = {
     "rcv_tactile_left": "tactile_left",
     "rcv_tactile_right": "tactile_right",
 }
-TACTILE_HW = (12, 32)          # taxel rows × cols (32FC1, 값 0~1 정규화 확인)
-TACTILE_HEATMAP_SCALE = 10     # 히트맵 업스케일 배율 → 120×320 영상
+TACTILE_HW = (12, 32)  # taxel rows × cols (32FC1, 값 0~1 정규화 확인)
+TACTILE_HEATMAP_SCALE = 10  # 히트맵 업스케일 배율 → 120×320 영상
 
 
 def joint_names() -> list[str]:
@@ -88,12 +89,20 @@ class IgrisC(Robot):
         super().__init__(config)
         self.config = config
         self.name = config.type
-        self._joint_indices = UPPER_JOINT_INDICES if config.type == "igris_c_upper" else tuple(range(N_JOINTS))
-        self._rx = None            # igris_io.IgrisReceiver (관측 수신)
-        self._lowcmd_pub = None    # SDK LowCmdPublisher (제어 발행)
-        self._client = None        # SDK IgrisC_Client (토크/제어모드)
+        self._joint_indices = (
+            UPPER_JOINT_INDICES if config.type == "igris_c_upper" else tuple(range(N_JOINTS))
+        )
+        self._rx = None  # igris_io.IgrisReceiver (관측 수신)
+        self._lowcmd_pub = None  # SDK LowCmdPublisher (제어 발행)
+        self._client = None  # SDK IgrisC_Client (토크/제어모드)
         self._connected = False
         self._joint_names = [joint_names()[i] for i in self._joint_indices]
+        self._tactile = {name: SerialTactile(sensor) for name, sensor in config.tactile.items()}
+        duplicate_tactile = set(config.tactile).intersection(
+            TACTILE_FEATURE.get(channel, channel) for channel in config.tactile_channels
+        )
+        if duplicate_tactile:
+            raise ValueError(f"Local and DDS tactile feature collision: {sorted(duplicate_tactile)}")
         self._local_cameras = {}
         reserved = set(self.observation_features)
         duplicates = reserved.intersection(config.cameras)
@@ -112,8 +121,11 @@ class IgrisC(Robot):
         s = TACTILE_HEATMAP_SCALE
         for ch in self.config.tactile_channels:
             base = TACTILE_FEATURE.get(ch, ch)
-            feat[f"{base}_raw"] = (th * tw,)          # float32 384, row-major (12×32)
+            feat[f"{base}_raw"] = (th * tw,)  # float32 384, row-major (12×32)
             feat[f"{base}_heatmap"] = (th * s, tw * s, 3)
+        for name in self.config.tactile:
+            feat[f"{name}_raw"] = (th * tw,)
+            feat[f"{name}_heatmap"] = (th * s, tw * s, 3)
         for name, camera in self._local_cameras.items():
             feat[name] = (camera.height, camera.width, 3)
         return feat
@@ -126,6 +138,7 @@ class IgrisC(Robot):
         cams.update(self._local_cameras)
         for ch in self.config.tactile_channels:
             cams[f"{TACTILE_FEATURE.get(ch, ch)}_heatmap"] = None
+        cams.update({f"{name}_heatmap": None for name in self.config.tactile})
         return cams
 
     @property
@@ -139,7 +152,9 @@ class IgrisC(Robot):
 
     def connect(self, calibrate: bool = True) -> None:
         if self.name == "igris_c_upper" and self.config.allow_control:
-            raise NotImplementedError("IGRIS command publishing is not implemented; use allow_control=False for recording.")
+            raise NotImplementedError(
+                "IGRIS command publishing is not implemented; use allow_control=False for recording."
+            )
         # UMI has no joint subscription; local-camera-only UMI needs no DDS at all.
         if self._joint_indices or self.config.cam_channels or self.config.tactile_channels:
             from igris_io import IgrisReceiver
@@ -157,13 +172,15 @@ class IgrisC(Robot):
         end = time.time() + 10
         while time.time() < end:
             o = self._rx.get() if self._rx else {"images": {}, "tactile": {}}
-            if all(c in o["images"] for c in self.config.cam_channels) and \
-               all(c in o["tactile"] for c in self.config.tactile_channels):
+            if all(c in o["images"] for c in self.config.cam_channels) and all(
+                c in o["tactile"] for c in self.config.tactile_channels
+            ):
                 break
         else:
             o = self._rx.get()
-            missing = [c for c in self.config.cam_channels if c not in o["images"]] + \
-                      [c for c in self.config.tactile_channels if c not in o["tactile"]]
+            missing = [c for c in self.config.cam_channels if c not in o["images"]] + [
+                c for c in self.config.tactile_channels if c not in o["tactile"]
+            ]
             raise RuntimeError(f"카메라/tactile 첫 프레임이 오지 않음: {missing}")
 
         if self.config.allow_control:
@@ -172,6 +189,8 @@ class IgrisC(Robot):
         try:
             for camera in self._local_cameras.values():
                 camera.connect()
+            for sensor in self._tactile.values():
+                sensor.connect()
         except BaseException:
             self.disconnect()
             raise
@@ -199,9 +218,9 @@ class IgrisC(Robot):
         obs = self._rx.get() if self._rx else {}
         out: dict = {}
 
-        jp = obs.get("joint_pos")   # PJS 관절 위치 (검증 기준 좌표계)
+        jp = obs.get("joint_pos")  # PJS 관절 위치 (검증 기준 좌표계)
         if jp is not None:
-            for name, index in zip(self._joint_names, self._joint_indices):
+            for name, index in zip(self._joint_names, self._joint_indices, strict=False):
                 out[f"{name}.pos"] = float(jp[index])
 
         for cam, buf in obs.get("images", {}).items():
@@ -219,6 +238,14 @@ class IgrisC(Robot):
         for name, camera in self._local_cameras.items():
             out[name] = camera.async_read()
 
+        if self._tactile:
+            import cv2
+
+            for name, sensor in self._tactile.items():
+                raw, visual = sensor.get()
+                out[f"{name}_raw"] = raw.reshape(-1)
+                out[f"{name}_heatmap"] = _tactile_heatmap(visual, cv2.COLORMAP_VIRIDIS)
+
         return out
 
     # ---- 제어 -----------------------------------------------------------
@@ -231,9 +258,13 @@ class IgrisC(Robot):
         """
         if self.name == "igris_c_upper":
             if set(action) != set(self.action_features) or not all(np.isfinite(v) for v in action.values()):
-                raise ValueError("igris_c_upper requires exactly 14 finite arm positions (left_arm_0..6, right_arm_0..6).")
+                raise ValueError(
+                    "igris_c_upper requires exactly 14 finite arm positions (left_arm_0..6, right_arm_0..6)."
+                )
             if self.config.allow_control:
-                raise NotImplementedError("IGRIS command publishing is not implemented; use allow_control=False for recording.")
+                raise NotImplementedError(
+                    "IGRIS command publishing is not implemented; use allow_control=False for recording."
+                )
         if not (self.config.allow_control and self._lowcmd_pub is not None):
             return action
 
@@ -259,6 +290,8 @@ class IgrisC(Robot):
         pass
 
     def disconnect(self) -> None:
+        for sensor in self._tactile.values():
+            sensor.disconnect()
         for camera in self._local_cameras.values():
             if camera.is_connected:
                 camera.disconnect()

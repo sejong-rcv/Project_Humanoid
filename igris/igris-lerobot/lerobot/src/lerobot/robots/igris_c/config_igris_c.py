@@ -9,6 +9,7 @@ from lerobot.cameras import CameraConfig
 from lerobot.cameras.gopro import GoProCameraConfig  # noqa: F401 - register CLI camera type
 
 from ..config import RobotConfig
+from .tactile import SerialTactileConfig
 
 
 @RobotConfig.register_subclass("igris_c")
@@ -16,7 +17,7 @@ from ..config import RobotConfig
 class IgrisCConfig(RobotConfig):
     # DDS 네트워크 (제어 발행용).
     #  관측 수신 쪽 설정(랜카드·피어 주소)은 igris_io.py 가 소유한다.
-    namespace: str = "igris_c_IG17"    # 호기 네임스페이스
+    namespace: str = "igris_c_IG17"  # 호기 네임스페이스
     domain: int = 0
 
     # 사용할 카메라 채널 (로봇이 발행하는 sensor/* 이름, 2026-09-01 실기 30fps 확인 세트)
@@ -26,6 +27,9 @@ class IgrisCConfig(RobotConfig):
 
     # Local cameras, e.g. GoPro USB streams, in addition to the DDS channels.
     cameras: dict[str, CameraConfig] = field(default_factory=dict)
+
+    # Local serial tactile sensors, in addition to the DDS tactile channels.
+    tactile: dict[str, SerialTactileConfig] = field(default_factory=dict)
 
     # tactile 채널 (sensor/* ImageFrame 12×32 32FC1, 100 Hz).
     # 각 채널은 observation.<이름>_raw (float32 384) + observation.images.<이름>_heatmap 이 된다.
@@ -40,6 +44,14 @@ class IgrisCConfig(RobotConfig):
     # 저수준 제어 게인 (검증 전까지 0 = 토크 없음)
     default_kp: float = 0.0
     default_kd: float = 0.0
+
+    def __post_init__(self):
+        super().__post_init__()
+        ports = [sensor.port for sensor in self.tactile.values()]
+        if len(ports) != len(set(ports)):
+            raise ValueError("Each tactile sensor requires a distinct serial port")
+        if any(not name.isidentifier() for name in self.tactile):
+            raise ValueError("Tactile names must be identifiers, e.g. tactile_left")
 
 
 @RobotConfig.register_subclass("igris_c_upper")
