@@ -1,0 +1,6 @@
+# 데이터셋 폴더 (task_decomposition 기준 경로)
+data: datasets/box_palletizing_ACT_inference_2kg
+# 관절 토크 컬럼 설정 (텔레옵 녹화: configs/joint.yaml, ACT 추론 녹화: configs/joint_act.yaml)
+joint: configs/joint_act.yaml
+# DART 검출에 쓸 GPU 번호 (연구실 공유라 nvidia-smi로 빈 GPU를 확인하고 지정)
+gpu: 0

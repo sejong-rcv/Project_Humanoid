@@ -1,0 +1,12 @@
+# Stage 4 놓은/집은 위치 판정 설정 (src/stage4_zone)
+
+zone:
+  # 롤테이너 검출 이름 (DART), 검증에서 점수 0.90~0.93으로 가장 잘 잡힘
+  container_class: wire cage cart
+  min_score: 0.5
+  # 롤테이너 외곽선 영역이 화면에서 차지하는 최소 비율 (멀리 있는 다른 롤테이너 제외)
+  min_area: 0.05
+  # 박스 마스크 중 롤테이너 영역 안에 있어야 하는 비율
+  min_inside: 0.5
+  # 이벤트 프레임에 박스 마스크가 없으면 이만큼 이전 프레임까지 찾아봄 (초)
+  lookback_s: 1.0

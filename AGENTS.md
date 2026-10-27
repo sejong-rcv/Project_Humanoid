@@ -6,6 +6,7 @@ Use the environment and instructions belonging to the module being changed. This
 - For Robot Agent workflow selection, use `agent/docs/SKILL_CATALOG.md` and the selected skill in `agent/skills/`. Consult `agent/robot_agent_skill.md` when wrist/palm alignment or Stage-A interface contracts apply.
 - For Quest UMI calibration and trajectory streaming, read `UMI/VR_Unity/AGENTS.md`.
 - For LeRobot dataset, camera, or recording changes, read `igris/igris-lerobot/lerobot/AGENTS.md`.
+- For box-task decomposition (offline stage pipeline on A100, online DDS judgment next to the robot), read `task_decomposition/AGENTS.md`.
 - For an explicitly requested knowledge-graph build, update, or query, use `.agents/skills/graphify/SKILL.md`. A graph's presence alone does not route ordinary code questions through Graphify.
 
 Keep Git integration at this repository root unless the user explicitly targets a nested repository. Keep generated environments, caches, datasets, and validation outputs out of source commits. Report configuration, offline checks, simulator results, and physical-hardware evidence at their actual verification level.

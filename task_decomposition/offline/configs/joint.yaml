@@ -1,0 +1,49 @@
+# Stage 1 관절 토크 조임 판정 설정 (src/stage1_perception/joint)
+
+dataset:
+  # parquet 컬럼 이름, 관절 이름은 meta/info.json의 names에서 찾음
+  columns:
+    torque: observation.joint_tau_est_Nm
+    position: observation.state
+    frame_time: timestamp
+
+joint:
+  # 조임 점수 = 아래 관절 토크 x 부호의 평균 (양팔이 박스를 안쪽으로 조이면 +)
+  # roll: 팔을 옆으로 벌리고 모으는 축, yaw: 팔을 안쪽으로 돌리는 축
+  # 좌우 대칭이라 같은 '안쪽'이 부호가 반대 -> 왼쪽에 -1
+  # 잡기 전·놓은 뒤 약 -2~0 Nm, 조이는 동안 약 +5~12 Nm
+  squeeze_joints:
+    l_shoulder_roll: -1
+    r_shoulder_roll: 1
+    l_shoulder_yaw: -1
+    r_shoulder_yaw: 1
+  smooth_frames: 5      # 최근 몇 프레임 평균으로 평활화
+  # 기준을 둘로 나눠 경계에서 깜빡이지 않게 함 (사이 값이면 지금 상태 유지)
+  on_nm: 1.0            # 이 값 초과가 이어지면 GRASP
+  off_nm: 0.5           # 이 값 미만이 이어지면 FREE
+  dwell_frames: 3       # 몇 프레임 연속이어야 상태를 바꿀지 (15fps 기준 0.2초)
+  # 어깨 안쪽 각도 = 아래 관절 위치(rad) x 부호의 평균을 도로 (조임 점수와 같은 방향, 팔이 안으로 모이면 +)
+  position_joints:
+    l_shoulder_roll.pos: -1
+    r_shoulder_roll.pos: 1
+    l_shoulder_yaw.pos: -1
+    r_shoulder_yaw.pos: 1
+  # 들어올림 판정에 쓰는 팔 관절 위치 (events/transport.py)
+  arm_joints: [l_shoulder_pitch.pos, l_elbow_pitch.pos, r_shoulder_pitch.pos, r_elbow_pitch.pos]
+  # 꽉 쥔 채 박스가 손에서 빠짐 (events/sudden_slip.py): 잡고 있는 중 window_s 동안
+  # 어깨 안쪽 각도가 jump_deg 이상 튀고 조임 점수가 drop_nm 이상 떨어지면 박스가 빠진 것,
+  # 그 직전 flat_s 동안 팔 움직임이 flat_deg 이하(평평)였으면 SUDDEN_SLIP
+  # 2kg ACT 놓음 11개 중 6·8번만 해당 (8번은 박스가 떨어져 사람이 바로잡음), 텔레옵 ep1~4는 0개
+  sudden_slip:
+    window_s: 0.2
+    jump_deg: 2.0
+    drop_nm: 1.5
+    flat_s: 0.5
+    flat_deg: 0.5
+  # 들어올림·놓기 시작 (events/transport.py, 8상태 분석 규칙 그대로)
+  # LIFT: 잡은 뒤 arm_joints 자세가 arm_move_deg(도, 4관절 변화의 크기) 넘게 바뀜
+  # RELEASE_START: FREE 직전 peak_s 동안(LIFT 이후) 조임 점수 최고값 - drop_nm 이상인 마지막 프레임
+  transport:
+    arm_move_deg: 5.0
+    peak_s: 3.0
+    drop_nm: 1.0

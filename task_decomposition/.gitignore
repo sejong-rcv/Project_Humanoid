@@ -1,0 +1,6 @@
+# 실행 결과, 환경 (체크포인트·__pycache__는 저장소 루트 .gitignore가 처리)
+**/output/
+**/.venv/
+# A100 데이터셋과 외부 저장소 (README 준비 절차로 받음)
+offline/datasets/
+offline/third_party/
