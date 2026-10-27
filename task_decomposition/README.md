@@ -17,7 +17,7 @@ IGRIS-C가 양 손바닥으로 박스를 조여 잡아 옮기는 작업을 관�
 
 | 폴더 | 실행 위치 | 입력 | 내용 |
 |---|---|---|---|
-| `offline/` | A100 서버 | 녹화된 LeRobot v3 데이터셋 | 단계별 판정 파이프라인 (stage1 → 3 → 4 → 5 → 6) |
+| `offline/` | GPU 서버 | 녹화된 LeRobot v3 데이터셋 | 단계별 판정 파이프라인 (stage1 → 3 → 4 → 5 → 6) |
 | `online/` | 로봇 옆 4090 / Mac | 로봇 DDS 실시간 토픽 | 관절 판정 + tactile + GoPro 화면, DART 검출 발행·보기 |
 
 판정 규칙(`events/*.py`, `grasp_fusion.py`, `cycle.py`)은 과거 값만 쓴다. 그래서 녹화 데이터와 실시간 입력에 같은 코드를 그대로 쓸 수 있다.
@@ -34,11 +34,11 @@ IGRIS-C는 손가락으로 쥐지 않고 양 손바닥으로 박스 양옆을 �
 
 자세한 설명은 `offline/src/stage1_perception/joint/events/grasp.py` 맨 위에 있다.
 
-## offline (A100)
+## offline (GPU 서버)
 
 ### 폴더 구조
 
-`offline/`은 A100 작업 폴더(`/home/wjson/workspace/task_decomposition`)와 같은 구조다. 아래에서 `(git 밖)` 표시는 직접 준비해야 한다.
+코드는 `offline/`을 기준 폴더로 경로를 찾는다. 아래에서 `(git 밖)` 표시는 직접 준비해야 한다.
 
 ```
 offline/
@@ -51,7 +51,7 @@ offline/
 
 ### 환경
 
-A100에서는 도커 컨테이너 `wjson_task_decomposition` 안의 conda 환경(같은 이름)에서 실행한다. 새로 만들 때 아래 버전에 맞춘다.
+아래 버전에서 동작을 확인했다. 새로 만들 때 이 버전에 맞춘다.
 
 | 항목 | 버전 |
 |---|---|
@@ -76,7 +76,7 @@ DART와 tapnet은 패키지로 설치하지 않는다. 코드가 `third_party/` 
 | SAM3 `sam3.pt` | Hugging Face `facebook/sam3` (접근 승인 필요), snapshot `3c879f39826c281e95690f02c7821c4de09afae7` | `detection_probe.py`, `zone_probe.py`의 `CHECKPOINT` 경로 | detection, zone |
 | BootsTAP | https://storage.googleapis.com/dm-tapnet/bootstap/causal_bootstapir_checkpoint.pt | `offline/checkpoints/causal_bootstapir_checkpoint.pt` | scene |
 
-`CHECKPOINT`는 지금 A100의 HF 캐시 경로(`/data7/hf_cache/...`)로 적혀 있다. 다른 서버에서는 이 줄을 고친다.
+`CHECKPOINT`는 코드에 절대 경로로 적혀 있다. 받은 `sam3.pt` 위치로 이 줄을 고친다.
 
 ### 장소 기준 이미지 (scene 단계만)
 
@@ -113,9 +113,9 @@ stage4 zone은 기준 jpg가 필요 없다. 잡음·놓음 순간 프레임에�
 | 6 | `src/stage6_task/final_video.py` | 전체 결과를 합친 영상 |
 
 ```bash
-# A100: 컨테이너 안에서
-docker exec -it wjson_task_decomposition bash
-cd /home/wjson/workspace/task_decomposition/src/stage1_perception/joint && python joint_probe.py && python visualize.py
+cd offline/src/stage1_perception/joint
+python joint_probe.py    # 판정 → output/<데이터셋 이름>/
+python visualize.py      # 확인 영상
 ```
 
 설정은 `configs/<단계>.yaml`에 있다. 결과 폴더가 이미 있으면 지우기 전에 묻는다.
@@ -204,7 +204,7 @@ scene을 뺀 나머지는 텔레옵 ep1이다. ep1에서는 13.2초에 박스를
 - **4090**: `cd online && uv sync --locked` → `online/.venv` (Python 3.12, torch 2.11 cu128, cyclonedds 11.0.1, DART)
   - 버전은 `pyproject.toml`, `uv.lock`에 고정돼 있다.
   - lerobot `.venv`(numpy>=2)와 DART(numpy<2)가 충돌해 따로 만든다. **lerobot `.venv`에 설치하지 않는다.**
-  - SAM3 가중치는 `online/checkpoints/sam3.pt`로 링크한다 (A100 파일과 같은 sha256).
+  - SAM3 가중치는 `online/checkpoints/sam3.pt`로 링크한다 (offline에서 쓰는 파일과 같은 sha256).
 - **Mac**: conda Python 3.12 + `cyclonedds==11.0.1 numpy omegaconf opencv-python`. DART 없이 관절 판정·화면 보기만 한다.
 
 ### 네트워크 (17호기 기준)
