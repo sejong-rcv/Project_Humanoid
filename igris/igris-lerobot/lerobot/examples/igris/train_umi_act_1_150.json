@@ -1,0 +1,59 @@
+{
+  "dataset": {
+    "repo_id": "kimyg119/Box_palletizing_UMI_ep_1_150_filtered_20260919",
+    "root": "/home/rcv/.cache/huggingface/lerobot/kimyg119/Box_palletizing_UMI_ep_1_150_filtered_20260919",
+    "eval_split": 0.1,
+    "action_offset_frames": 1,
+    "video_backend": "pyav",
+    "use_imagenet_stats": true,
+    "image_transforms": {
+      "enable": true,
+      "max_num_transforms": 1,
+      "random_order": false,
+      "tfs": {
+        "resize": {
+          "weight": 1.0,
+          "type": "Resize",
+          "kwargs": {
+            "size": [
+              224,
+              224
+            ],
+            "antialias": true
+          }
+        }
+      }
+    }
+  },
+  "policy": {
+    "type": "act",
+    "device": "cuda",
+    "push_to_hub": false,
+    "repo_id": "kimyg119/act_Box_palletizing_UMI_ep_1_150_filtered_20260919",
+    "chunk_size": 60,
+    "n_action_steps": 15,
+    "vision_backbone": "resnet18",
+    "pretrained_backbone_weights": "ResNet18_Weights.IMAGENET1K_V1"
+  },
+  "output_dir": "/home/rcv/workspace/Project_Humanoid/outputs/act_umi_ep_1_150_20260919",
+  "job_name": "act_umi_ep_1_150",
+  "seed": 1000,
+  "num_workers": 8,
+  "batch_size": 15,
+  "prefetch_factor": 4,
+  "persistent_workers": true,
+  "dataloader_multiprocessing_context": "spawn",
+  "steps": 50000,
+  "env_eval_freq": 0,
+  "log_freq": 100,
+  "eval_steps": 0,
+  "max_eval_samples": 512,
+  "save_checkpoint": true,
+  "save_freq": 5000,
+  "accelerator": {
+    "mixed_precision": "bf16"
+  },
+  "wandb": {
+    "enable": false
+  }
+}

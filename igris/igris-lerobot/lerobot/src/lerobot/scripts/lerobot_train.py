@@ -321,7 +321,9 @@ def make_dataloaders(
                     f"with batch_size={saved_batch_size}. The data order resumes at the right "
                     "epoch/offset, but per-rank sample-exactness requires the same batch size."
                 )
-            sampler_state = compute_sampler_state(step, len(sampler), ckpt_batch_size, ckpt_dp_world)
+            sampler_state = compute_sampler_state(
+                step, len(sampler), ckpt_batch_size, ckpt_dp_world, drop_last=True
+            )
             sampler.load_state_dict(sampler_state)
             if is_main_process():
                 logging.info(
@@ -344,7 +346,7 @@ def make_dataloaders(
         shuffle=shuffle and not cfg.dataset.streaming,
         sampler=sampler,
         pin_memory=device_type == "cuda",
-        drop_last=False,
+        drop_last=True,
         collate_fn=collate_fn,
         prefetch_factor=cfg.prefetch_factor if cfg.num_workers > 0 else None,
         persistent_workers=cfg.persistent_workers and cfg.num_workers > 0,

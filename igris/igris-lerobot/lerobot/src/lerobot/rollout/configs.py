@@ -294,6 +294,10 @@ class RolloutConfig:
 
     def __post_init__(self):
         """Validate config invariants and load the policy config from ``--policy.path``."""
+        if getattr(self.robot, "ros2_bundle", None) is not None and (
+            self.fps != 15 or (self.dataset is not None and self.dataset.fps != 15)
+        ):
+            raise ValueError("ROS2 CameraTactileBundle rollout requires fps=15 and dataset.fps=15")
         if self.interpolation_multiplier < 1:
             raise ValueError(f"interpolation_multiplier must be >= 1, got {self.interpolation_multiplier}")
 

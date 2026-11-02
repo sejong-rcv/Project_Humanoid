@@ -1,4 +1,4 @@
-"""One-window Linux USB sensor monitor. Run port_visualizer.sh [--demo]."""
+"""Five-sensor web monitor. Run port_visualizer.sh [--config YAML] [--demo]."""
 
 import argparse
 import errno
@@ -9,23 +9,40 @@ import signal
 import subprocess
 import threading
 import time
-import tkinter as tk
-from dataclasses import dataclass
+from contextlib import nullcontext
+from dataclasses import dataclass, field, replace
 from ipaddress import IPv4Address
 from pathlib import Path
-from tkinter import ttk
 
 import cv2
+import draccus
 import numpy as np
-from PIL import Image, ImageTk
+import yaml
+from PIL import Image
+
+try:
+    import tkinter as tk
+    from tkinter import ttk
+
+    from PIL import ImageTk
+except ImportError:
+    tk = ttk = ImageTk = None
 
 from lerobot.cameras.gopro import GoProCamera, GoProCameraConfig
 from lerobot.cameras.opencv import OpenCVCamera, OpenCVCameraConfig
+from lerobot.cameras.ros2 import Ros2Camera, Ros2CameraConfig
+from lerobot.robots.igris_c.ros2_tactile import Ros2Tactile, Ros2TactileConfig
 from lerobot.robots.igris_c.tactile import SerialTactile, SerialTactileConfig, TactileProcessor
+from lerobot.utils.ros2_bundle import SENSOR_NAMES, Ros2Bundle
+from lerobot.utils.ros2_sensor import Ros2SensorConfig
 
 BG, CARD, FG, MUTED = "#101820", "#1b2834", "#edf4fa", "#a8bac9"
 GREEN, AMBER = "#70e2b4", "#ffc277"
-TITLES = ("USB CAMERA 01", "USB CAMERA 02", "GOPRO", "TACTILE 01", "TACTILE 02")
+TITLES = ("CAMERA 0 / LEFT", "CAMERA 1 / RIGHT", "GOPRO", "TACTILE 0 / LEFT", "TACTILE 1 / RIGHT")
+
+
+def next_view_tick(previous, now):
+    return max(previous + 1 / 15, now + 0.001)
 
 
 @dataclass(frozen=True)
@@ -36,10 +53,55 @@ class Source:
     usb: str = "unknown"
     node: str = ""
     serial: str = ""
+    config: Ros2CameraConfig | Ros2TactileConfig | None = field(default=None, compare=False, hash=False)
 
     @property
     def label(self):
+        if self.config is not None:
+            return f"{self.name} | {self.address} | ROS2"
         return f"{self.name} | {self.node or self.address} | USB {self.usb}"
+
+
+def ros2_sources(args):
+    settings = yaml.safe_load(args.config.read_text())
+    sensors = settings.get("robot", settings)
+    sources = []
+    for key, kind, group, config_type in (
+        ("left_cam", "camera", "cameras", Ros2CameraConfig),
+        ("right_cam", "camera", "cameras", Ros2CameraConfig),
+        ("head_cam", "gopro", "cameras", Ros2CameraConfig),
+        ("tactile_left", "tactile", "tactile", Ros2TactileConfig),
+        ("tactile_right", "tactile", "tactile", Ros2TactileConfig),
+        ("usb_tactile_left", "tactile", "tactile", Ros2TactileConfig),
+        ("usb_tactile_right", "tactile", "tactile", Ros2TactileConfig),
+    ):
+        if key not in sensors.get(group, {}):
+            continue
+        values = dict(sensors[group][key])
+        if group == "cameras" and values.pop("type", None) != "ros2":
+            raise ValueError(f"{key}: use type: ros2 or select --transport usb")
+        config = draccus.decode(config_type, values)
+        if args.domain_id is not None:
+            config = replace(config, domain_id=args.domain_id)
+        sources.append(Source(kind, config.topic, key, config=config))
+    if not sources:
+        raise ValueError("No named ROS2 sensors in config")
+    identities = [(s.config.domain_id, s.address) for s in sources]
+    if len(identities) != len(set(identities)):
+        raise ValueError("Each visualizer input requires a distinct ROS2 domain/topic")
+    return sources
+
+
+def bundle_sources(args):
+    sources = ros2_sources(args)
+    namespace = args.bundle_topic.rsplit("/", 1)[0]
+    topics = [f"{namespace}/{name}/image_raw/compressed" for name in SENSOR_NAMES[:3]]
+    topics += [f"{namespace}/{name}/pressure" for name in SENSOR_NAMES[3:]]
+    by_topic = {s.address: s for s in sources}
+    if set(by_topic) != set(topics) or len({s.config.domain_id for s in sources}) != 1:
+        raise ValueError("Bundle mode requires all five sensor configs in one domain; "
+                         "use --ros2-input individual for a subset YAML")
+    return [by_topic[topic] for topic in topics]
 
 
 def read_text(path):
@@ -195,7 +257,7 @@ def demo_camera(index, elapsed):
 
 
 class Stream:
-    """One owner for connect/read/disconnect; Tk only consumes immutable snapshots."""
+    """One owner for connect/read/disconnect; viewers consume immutable snapshots."""
 
     def __init__(self, source, args, index):
         self.source, self.args, self.index = source, args, index
@@ -219,7 +281,7 @@ class Stream:
         with self.lock:
             if stamp == self.stamp:
                 return
-            now = time.perf_counter()
+            now = stamp
             if self.status != "LIVE":
                 self.rate_start, self.rate_count = now, 0
             self.image, self.stamp, self.peak = image, stamp, peak
@@ -232,10 +294,16 @@ class Stream:
 
     def make_sensor(self):
         s, a = self.source, self.args
+        if s.config is not None:
+            return Ros2Tactile(s.config) if s.kind == "tactile" else Ros2Camera(s.config)
         if s.kind == "tactile":
             return SerialTactile(
                 SerialTactileConfig(
-                    port=s.address, baud=a.baud, g_scale=a.tactile_scale, threshold_g=a.tactile_threshold
+                    port=s.address,
+                    baud=a.baud,
+                    rows=a.tactile_rows,
+                    g_scale=a.tactile_scale,
+                    threshold_g=a.tactile_threshold,
                 )
             )
         if s.kind == "gopro":
@@ -256,20 +324,24 @@ class Stream:
         tactile = self.source.kind == "tactile"
         processor = TactileProcessor(
             SerialTactileConfig(
-                port="demo", g_scale=self.args.tactile_scale, threshold_g=self.args.tactile_threshold
+                port="demo",
+                rows=self.args.tactile_rows,
+                g_scale=self.args.tactile_scale,
+                threshold_g=self.args.tactile_threshold,
             )
         )
-        yy, xx = np.mgrid[:12, :32]
+        rows = self.args.tactile_rows
+        yy, xx = np.mgrid[:rows, :32]
         frames = 0
         self.state("CALIBRATING" if tactile else "CONNECTING")
         while not self.stop.wait(0.01 if tactile else 1 / 30):
             elapsed = time.perf_counter() - start
             if tactile:
                 contact = np.exp(
-                    -((xx - (16 + 9 * np.sin(elapsed + self.index))) ** 2 / 17 + (yy - 6) ** 2 / 4)
+                    -((xx - (16 + 9 * np.sin(elapsed + self.index))) ** 2 / 17 + (yy - rows // 2) ** 2 / 4)
                 )
                 raw = 100 + (0 if frames < 30 else 600 * contact)
-                maps = processor.update(np.full((12, 32), raw), np.full(12, 800.0))
+                maps = processor.update(np.full((rows, 32), raw), np.full(rows, 800.0))
                 frames += 1
                 if maps is None:
                     continue
@@ -287,21 +359,29 @@ class Stream:
         while not self.stop.is_set():
             sensor = None
             try:
-                self.state("CALIBRATING" if self.source.kind == "tactile" else "CONNECTING")
+                self.state("CALIBRATING" if self.source.kind == "tactile" and self.source.config is None
+                           else "CONNECTING")
                 sensor = self.make_sensor()
                 sensor.connect()
                 self.rate_start, self.rate_count = time.perf_counter(), 0
                 while not self.stop.is_set():
-                    if self.source.kind == "tactile":
-                        raw, visual, stamp = sensor.get_with_timestamp()
-                        if stamp != self.stamp:
-                            self.publish(tactile_rgb(visual), stamp, float(raw.max()))
-                        self.stop.wait(0.004)
-                    else:
-                        frame, stamp = sensor.async_read_with_timestamp(timeout_ms=1200)
-                        if time.perf_counter() - stamp > 1.5:
-                            raise TimeoutError("No fresh camera frame")
-                        self.publish(frame, stamp)
+                    try:
+                        if self.source.kind == "tactile":
+                            raw, visual, stamp = sensor.get_with_timestamp()
+                            if stamp != self.stamp:
+                                self.publish(tactile_rgb(visual), stamp, float(raw.max()))
+                            self.stop.wait(0.004)
+                        else:
+                            frame, stamp = sensor.async_read_with_timestamp(timeout_ms=1200)
+                            if time.perf_counter() - stamp > 1.5:
+                                raise TimeoutError("No fresh camera frame")
+                            self.publish(frame, stamp)
+                    except TimeoutError as exc:
+                        if self.source.config is None:
+                            raise
+                        # DDS subscriptions recover on the next sample; rebuilding them adds a discovery gap.
+                        self.state("STALE", str(exc))
+                        self.stop.wait(0.02)
             except Exception as exc:
                 if self.source.kind == "tactile" and getattr(exc, "errno", None) in (
                     errno.EACCES,
@@ -320,6 +400,57 @@ class Stream:
                         sensor.disconnect()
                     except Exception as exc:
                         logging.warning("Cleanup failed for %s: %s", self.source.address, exc)
+            if not self.stop.is_set():
+                self.stop.wait(3)
+        self.state("STOPPED")
+
+
+class BundleStream:
+    """One subscriber and one lock keep all five panels on the same accepted bundle."""
+
+    def __init__(self, sources, args):
+        self.lock, self.stop = threading.RLock(), threading.Event()
+        self.thread = threading.Thread(target=self.run, name="bundle-view", daemon=True)
+        self.views = [Stream(source, args, i) for i, source in enumerate(sources)]
+        for view in self.views:
+            view.lock, view.stop, view.thread = self.lock, self.stop, self.thread
+        settings = yaml.safe_load(args.config.read_text())
+        values = dict(settings.get("robot", settings).get("ros2_bundle") or {})
+        values.update(topic=args.bundle_topic, domain_id=sources[0].config.domain_id)
+        config = draccus.decode(Ros2SensorConfig, values)
+        self.sensor = Ros2Bundle(config, [s.config for s in sources[:3]], [s.config for s in sources[3:]])
+        self.sequence = self.span_ns = self.aligned_span_ns = 0
+
+    def state(self, status, error=""):
+        with self.lock:
+            for view in self.views:
+                view.state(status, error)
+
+    def run(self):
+        while not self.stop.is_set():
+            try:
+                self.state("CONNECTING")
+                self.sensor.connect()
+                while not self.stop.is_set():
+                    try:
+                        data, stamp = self.sensor.subscription.get(0.5, new=True)
+                        maps = [(tactile_rgb(visual), float(raw.max())) for raw, visual in data["pressures"]]
+                        with self.lock:
+                            for view, image in zip(self.views[:3], data["images"], strict=True):
+                                view.publish(image, stamp)
+                            for view, (image, peak) in zip(self.views[3:], maps, strict=True):
+                                view.publish(image, stamp, peak)
+                            self.sequence, self.span_ns = data["sequence"], data["span_ns"]
+                            self.aligned_span_ns = data["aligned_span_ns"]
+                    except TimeoutError as exc:
+                        self.state("STALE", str(exc))
+            except Exception as exc:
+                self.state("RETRY", f"{type(exc).__name__}: {exc}")
+            finally:
+                try:
+                    self.sensor.disconnect()
+                except Exception as exc:
+                    logging.warning("Bundle cleanup failed: %s", exc)
             if not self.stop.is_set():
                 self.stop.wait(3)
         self.state("STOPPED")
@@ -347,7 +478,7 @@ class Panel:
         self.select.bind("<<ComboboxSelected>>", self.choose)
         self.port = tk.Label(
             box,
-            text="USB port: waiting for device",
+            text="Waiting for sensor source",
             bg=CARD,
             fg=MUTED,
             anchor="w",
@@ -388,6 +519,15 @@ class Panel:
     def assign(self, source):
         self.source = source
         self.select.set(source.label)
+        if source.config is not None:
+            domain = source.config.domain_id
+            address = source.address
+            if self.app.bundle_mode:
+                field = f"images[{self.index}]" if self.index < 3 else f"pressures[{self.index - 3}]"
+                address = f"{self.app.args.bundle_topic} / {field}"
+            self.port.configure(text=f"ROS2 | {source.name}\n{address}\n"
+                                     f"domain: {domain if domain is not None else 'ROS_DOMAIN_ID (default 0)'}")
+            return
         self.port.configure(
             text=f"USB {source.usb}  |  {source.node or source.address}\n"
             f"{source.address}\nS/N {source.serial or 'not reported'}"
@@ -396,10 +536,12 @@ class Panel:
     def clear(self):
         self.source, self.stream = None, None
         self.select.set("(unassigned)")
-        self.port.configure(text="USB port: waiting for device")
+        self.port.configure(text="Waiting for sensor source")
         self.drawn = None
 
     def choose(self, _event=None):
+        if self.app.bundle_mode:
+            return
         if self.stream and self.stream.thread.is_alive():
             return
         if self.select.get() == "(unassigned)":
@@ -422,18 +564,21 @@ class Panel:
     def copy_port(self, _event=None):
         if self.source:
             self.app.root.clipboard_clear()
-            self.app.root.clipboard_append(
-                f"USB {self.source.usb}\n{self.source.node}\n{self.source.address}"
-            )
-            self.app.footer.configure(text="Copied USB port and device path to clipboard")
+            self.app.root.clipboard_append(self.source.address)
+            self.app.footer.configure(text="Copied sensor source to clipboard")
 
     def start(self):
+        if self.app.bundle_mode:
+            self.app.start_all()
+            return
         if self.source is None or (self.stream and self.stream.thread.is_alive()):
             return
         self.stream = Stream(self.source, self.app.args, self.index)
         self.stream.thread.start()
 
     def stop(self):
+        if self.app.bundle_mode:
+            self.app.autostart = False
         if self.stream:
             self.stream.stop.set()
 
@@ -447,7 +592,7 @@ class Panel:
             state, image, error = "STALE", None, "No fresh data; waiting for reconnect"
         if alive and self.stream.stop.is_set():
             state, image = "STOPPING", None
-        self.select.configure(state="disabled" if alive else "readonly")
+        self.select.configure(state="disabled" if alive or self.app.bundle_mode else "readonly")
         self.start_button.configure(state="disabled" if alive or self.source is None else "normal")
         self.state_label.configure(text=state, fg=GREEN if state == "LIVE" else AMBER)
         extra = f"    peak {peak:.2f}" if self.index >= 3 else ""
@@ -461,7 +606,8 @@ class Panel:
             or (
                 "Keep unloaded during the first 30 baseline frames"
                 if state == "CALIBRATING"
-                else "12 x 32 | normalized contact 0..1 (not Newtons)"
+                else f"{getattr(self.source.config if self.source else None, 'rows', self.app.args.tactile_rows)}"
+                     " x 32 | normalized contact 0..1 (not Newtons)"
                 if self.index >= 3
                 else ""
             ),
@@ -489,11 +635,15 @@ class Panel:
 class App:
     def __init__(self, root, args):
         self.root, self.args, self.closing = root, args, False
+        self.bundle_mode = args.transport == "ros2" and args.ros2_input == "bundle" and not args.demo
+        self.bundle = None
+        self.displayed_bundle = None
+        self.next_tick = time.monotonic()
         self.autostart = not args.no_autostart
         self.scan_thread = None
         self.scan_results = queue.Queue()
         self.last_scan = 0.0
-        root.title("USB Port Visualizer" + (" — DEMO / NO HARDWARE" if args.demo else ""))
+        root.title("Sensor Visualizer" + (" — DEMO / NO HARDWARE" if args.demo else ""))
         root.geometry("1440x930")
         root.minsize(1080, 760)
         root.configure(bg=BG)
@@ -503,13 +653,13 @@ class App:
         style.configure("TButton", padding=(10, 6))
         header = tk.Frame(root, bg=BG, padx=18, pady=12)
         header.pack(fill="x")
-        tk.Label(header, text="USB PORT VISUALIZER", bg=BG, fg=FG, font=("DejaVu Sans", 20, "bold")).pack(
+        tk.Label(header, text="SENSOR VISUALIZER", bg=BG, fg=FG, font=("DejaVu Sans", 20, "bold")).pack(
             side="left"
         )
         badge = "DEMO / SIMULATED" if args.demo else "LIVE INPUTS"
         tk.Label(header, text=badge, bg=BG, fg=GREEN, padx=20).pack(side="left")
         for text, action in (
-            ("Scan USB", self.scan),
+            ("Reload sources", self.scan),
             ("Start all", self.start_all),
             ("Stop all", self.stop_all),
         ):
@@ -541,6 +691,31 @@ class App:
             "Hz = observed fresh frames; age = host receive age.\n"
             "Age excludes exposure / transport latency."
         )
+        if args.transport == "ros2" and not args.demo:
+            guide = (
+                "Sources come from the recording/sensor YAML.\n"
+                "Left/right map to publisher sensor 0/1.\n"
+                "Verify the physical mounting sides.\n\n"
+                "Pressure is calibrated by the publisher.\n"
+                "Reconnect does not recalibrate the pads.\n"
+                "Heatmaps use local display smoothing.\n\n"
+                "Hz = new source timestamps received.\n"
+                "Age = receiver arrival age, not exposure age.\n"
+                "Individual topics: no 40 ms bundle guarantee."
+            )
+        if self.bundle_mode:
+            guide = (
+                f"{args.bundle_topic}\nCameraTactileBundle | BEST_EFFORT / depth 1\n\n"
+                "images: camera 0, camera 1, GoPro\n"
+                "pressures: tactile 0 LEFT, tactile 1 RIGHT\n"
+                "All five panels use the same bundle.\n"
+                "Calibrated timestamp span must be <= 40 ms.\n"
+                "Original timestamps remain unchanged.\n\n"
+                "Displays each new 15 Hz bundle.\n"
+                "Hz = observed new bundles; age = receive age.\n"
+                "Pressure calibration belongs to the publisher.\n"
+                "Viewer restart only resets display smoothing."
+            )
         tk.Label(
             info,
             text=guide,
@@ -569,10 +744,13 @@ class App:
 
         def work():
             try:
-                sources = demo_sources() if self.args.demo else discover()
+                sources = (demo_sources() if self.args.demo else bundle_sources(self.args) if self.bundle_mode
+                           else ros2_sources(self.args)
+                           if self.args.transport == "ros2" else discover())
                 # Match a discovered device to keep its USB metadata where possible.
                 if (
                     self.args.gopro_ip
+                    and self.args.transport == "usb"
                     and not self.args.demo
                     and not any(s.kind == "gopro" and s.address == self.args.gopro_ip for s in sources)
                 ):
@@ -585,6 +763,24 @@ class App:
         self.scan_thread.start()
 
     def apply_sources(self, sources):
+        if getattr(self, "bundle_mode", False):
+            changed = len(sources) != 5 or any(
+                p.source != s or p.source.config != s.config
+                for p, s in zip(self.panels, sources, strict=False)
+            )
+            if changed and self.bundle and self.bundle.thread.is_alive():
+                self.bundle.stop.set()
+                return
+            if changed:
+                for panel in self.panels:
+                    panel.clear()
+                self.bundle = None
+            for panel, source in zip(self.panels, sources, strict=False):
+                panel.available(sources)
+                panel.assign(source)
+            if self.autostart and len(sources) == 5:
+                self.start_all()
+            return
         for panel in self.panels:
             panel.available(sources)
         # Reserve GoPro candidates before assigning ordinary UVC cameras.
@@ -599,6 +795,14 @@ class App:
                     None,
                 )
                 if refreshed is not None:
+                    if refreshed.config != panel.source.config:
+                        if panel.stream and panel.stream.thread.is_alive():
+                            panel.stop()
+                            continue
+                        panel.assign(refreshed)
+                        if self.autostart:
+                            panel.start()
+                        continue
                     panel.assign(refreshed)
                     continue
                 if panel.stream and panel.stream.thread.is_alive():
@@ -620,6 +824,16 @@ class App:
     def start_all(self):
         if not self.closing:
             self.autostart = True
+            if self.bundle_mode:
+                if any(p.source is None for p in self.panels) or (
+                    self.bundle and self.bundle.thread.is_alive()
+                ):
+                    return
+                self.bundle = BundleStream([p.source for p in self.panels], self.args)
+                for panel, view in zip(self.panels, self.bundle.views, strict=True):
+                    panel.stream = view
+                self.bundle.thread.start()
+                return
             for panel in self.panels:
                 panel.start()
 
@@ -631,27 +845,45 @@ class App:
     def tick(self):
         if self.closing:
             return
+        if self.bundle_mode and time.monotonic() < self.next_tick:
+            current = (self.bundle, self.bundle.sequence) if self.bundle else None
+            if current == self.displayed_bundle:
+                self.root.after(5, self.tick)
+                return
         try:
             sources, error = self.scan_results.get_nowait()
             self.apply_sources(sources)
             self.footer.configure(
                 text=error
-                or f"{len(sources)} inputs found | USB scan every 3 s | "
-                "Select a port when stopped; Start reconnects. "
+                or f"{len(sources)} inputs configured | source refresh every 3 s | "
+                "Select a source when stopped; Start reconnects. "
                 + ("DEMO: all inputs and USB paths are simulated." if self.args.demo else "")
             )
         except queue.Empty:
             pass
-        live = sum(panel.refresh() for panel in self.panels)
+        with self.bundle.lock if self.bundle else nullcontext():
+            live = sum(panel.refresh() for panel in self.panels)
+            if self.bundle:
+                self.footer.configure(text=f"{self.args.bundle_topic} | bundle #{self.bundle.sequence} | "
+                                      f"aligned {self.bundle.aligned_span_ns / 1e6:.1f} ms | "
+                                      f"raw {self.bundle.span_ns / 1e6:.1f} ms | display 15 Hz")
+                self.displayed_bundle = (self.bundle, self.bundle.sequence)
         self.summary.configure(text=f"{live} / 5 LIVE")
         if time.monotonic() - self.last_scan > 3:
             self.scan()
-        self.root.after(40, self.tick)
+        now = time.monotonic()
+        if self.bundle_mode:
+            # The sender paces at 15 Hz; a second independent frame clock adds latency.
+            self.next_tick = now + 1 / 15
+            self.root.after(5, self.tick)
+            return
+        self.next_tick = next_view_tick(self.next_tick, now)
+        self.root.after(max(1, round((self.next_tick - now) * 1000)), self.tick)
 
     def close(self):
         self.closing = True
         self.stop_all()
-        self.footer.configure(text="Closing sensor connections; waiting for readers and GoPro cleanup...")
+        self.footer.configure(text="Closing sensor connections; waiting for readers...")
         if any(p.stream and p.stream.thread.is_alive() for p in self.panels):
             self.root.after(100, self.close)
         else:
@@ -660,6 +892,15 @@ class App:
 
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--desktop", action="store_true", help="Use the legacy Tk window")
+    parser.add_argument("--host", default="0.0.0.0", help="Web bind address (default: all interfaces)")
+    parser.add_argument("--port", type=int, default=8130, help="Web TCP port (default: 8130)")
+    parser.add_argument("--transport", choices=("ros2", "usb"), default="ros2",
+                        help="ROS2 is the default; usb is the legacy local diagnostic path")
+    parser.add_argument("--config", type=Path, default=Path(__file__).with_name("record_sensors_30hz.yaml"))
+    parser.add_argument("--domain-id", type=int, help="Override YAML/ROS_DOMAIN_ID for this viewer")
+    parser.add_argument("--ros2-input", choices=("bundle", "individual"), default="bundle")
+    parser.add_argument("--bundle-topic", default="/sensors/bundle")
     parser.add_argument("--demo", action="store_true", help="Synthetic inputs only; never access sensors")
     parser.add_argument(
         "--no-autostart", action="store_true", help="Discover devices; start only with buttons"
@@ -676,15 +917,28 @@ def parse_args(argv=None):
     parser.add_argument("--camera-fps", type=int, default=30)
     parser.add_argument("--fourcc", default="MJPG", help="UVC codec; use an empty string for device default")
     parser.add_argument("--tactile-scale", type=float, default=3.0)
+    parser.add_argument(
+        "--tactile-rows", type=int, choices=(8,), default=8, help="Tactile output rows (fixed: 8)"
+    )
     parser.add_argument("--tactile-threshold", type=float, default=0.05)
     args = parser.parse_args(argv)
+    if not 1 <= args.port <= 65535:
+        parser.error("port must be in [1, 65535]")
+    if args.domain_id is not None and not 0 <= args.domain_id <= 232:
+        parser.error("domain-id must be in [0, 232]")
     if min(args.baud, args.width, args.height, args.camera_fps) <= 0:
         parser.error("baud, width, height and camera-fps must be positive")
     if args.fourcc and len(args.fourcc) != 4:
         parser.error("fourcc must have four characters or be empty")
     try:
+        Ros2SensorConfig(topic=args.bundle_topic, domain_id=args.domain_id)
         GoProCameraConfig(ip_address=args.gopro_ip or "127.0.0.1", port=args.gopro_port)
-        SerialTactileConfig(port="validate", g_scale=args.tactile_scale, threshold_g=args.tactile_threshold)
+        SerialTactileConfig(
+            port="validate",
+            rows=args.tactile_rows,
+            g_scale=args.tactile_scale,
+            threshold_g=args.tactile_threshold,
+        )
     except ValueError as exc:
         parser.error(str(exc))
     return args
@@ -694,6 +948,15 @@ def main():
     args = parse_args()
     logging.basicConfig(level=logging.WARNING)
     cv2.setNumThreads(1)
+    if not args.desktop and args.transport != "usb":
+        if args.no_autostart:
+            raise SystemExit("--no-autostart requires --desktop; the web viewer starts receiving immediately")
+        from port_visualizer_web import run
+
+        run(args)
+        return
+    if tk is None:
+        raise SystemExit("The desktop/USB viewer requires tkinter; omit --desktop for the ROS2 web viewer")
     root = tk.Tk()
     app = App(root, args)
     for sig in (signal.SIGINT, signal.SIGTERM):

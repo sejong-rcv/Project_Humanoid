@@ -18,6 +18,7 @@ from lerobot.utils.feature_utils import build_dataset_frame, hw_to_dataset_featu
 def test_yaml_and_mixed_sensor_frame():
     config_path = Path(__file__).resolve().parents[2] / "examples/igris/record_robot_local.yaml"
     cfg = draccus.parse(RecordConfig, config_path=str(config_path), args=[])
+    cfg.robot.ros2_bundle = None  # Legacy independent inputs still work when explicitly selected.
     robot = IgrisC(cfg.robot)
     teleop = IgrisCTeleop(cfg.teleop)
     joints = np.arange(31, dtype=np.float32)
@@ -68,7 +69,7 @@ def test_yaml_and_mixed_sensor_frame():
         assert features[f"observation.images.{name}_heatmap"]["shape"] == (80, 320, 3)
         sensors[name].get_with_timestamp.assert_called_once()
     assert robot.send_action(action) == action
-    assert robot._lowcmd_pub is None and not cfg.robot.allow_control
+    assert not cfg.robot.allow_control
     robot.disconnect()
     receiver.stop.assert_called_once()
     for device in (*cameras.values(), *sensors.values()):
@@ -102,14 +103,14 @@ def test_umi_local_tactile_regression():
                              tactile={"tactile_left": SerialTactileConfig(port="/dev/mock_left")})
         robot = IgrisCUmi(cfg)
         sensor = Mock()
-        values = np.full((12, 32), 0.5, dtype=np.float32)
+        values = np.full((8, 32), 0.5, dtype=np.float32)
         sensor.get_with_timestamp.return_value = (values, values, 10.0)
         robot._tactile = {"tactile_left": sensor}
         with patch.dict(sys.modules, {"igris_io": None}):
             robot.connect()  # UMI with local inputs must not need DDS.
             obs = robot.get_observation()
         assert set(obs) == set(robot.observation_features)
-        assert obs["tactile_left_raw"].shape == (384,)
+        assert obs["tactile_left_raw"].shape == (256,)
         assert len(robot.cameras) == 1
         sensor.connect.assert_called_once()
         sensor.get_with_timestamp.assert_called_once()
@@ -132,4 +133,4 @@ if __name__ == "__main__":
     test_yaml_and_mixed_sensor_frame()
     test_failed_tactile_connect_releases_devices()
     test_umi_local_tactile_regression()
-    print("YAML, DDS joint/action + local sensor frames, cleanup and UMI regression checks passed")
+    print("ROS2 YAML, DDS joint/action + sensor frames, cleanup and legacy UMI regression checks passed")

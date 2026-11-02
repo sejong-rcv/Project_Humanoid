@@ -2,11 +2,13 @@
 
 기존 `lerobot-record`의 녹화 루프, Rerun, 키보드 조작, 영상 인코딩,
 재개 및 Hugging Face 업로드를 사용한다. `camera_only` 입력은 카메라만
-연결하며 DDS, 로봇 상태, teleoperator, action은 사용하지 않는다.
+ROS2로 구독하며 관절 DDS, 로봇 상태, teleoperator, action은 사용하지 않는다.
+[ROS2 환경 설정](ROS2_SENSORS.md)을 먼저 적용한다.
 
 ```bash
+export ROS_DOMAIN_ID=0
 cd /home/rcv/workspace/Project_Humanoid/igris/igris-lerobot/lerobot
-uv run --no-sync lerobot-record --config_path=examples/igris/record_cameras.yaml
+bash ../ros2/run.sh python -m lerobot.scripts.lerobot_record --config_path=examples/igris/record_cameras.yaml
 ```
 
 Rerun Viewer가 열리고 연결 완료 후 녹화가 바로 시작된다.
@@ -17,16 +19,14 @@ Rerun Viewer가 열리고 연결 완료 후 녹화가 바로 시작된다.
 
 | 입력 | Rerun 표시 | LeRobot 데이터셋 키 |
 |---|---|---|
-| GoPro, 172.28.170.51 (native 1920×1080) | observation.head_cam | observation.images.head_cam |
-| USB 포트 7.3 (현재 video0) | observation.left_cam | observation.images.left_cam |
-| USB 포트 7.2 (현재 video2) | observation.right_cam | observation.images.right_cam |
+| `/sensors/gopro/image_raw/compressed` (1280×720) | observation.head_cam | observation.images.head_cam |
+| `/sensors/usb_camera_0/image_raw/compressed` (640×480) | observation.left_cam | observation.images.left_cam |
+| `/sensors/usb_camera_1/image_raw/compressed` (640×480) | observation.right_cam | observation.images.right_cam |
 
-좌우는 포트 기준 임시 배정이다. 실제 장착 방향을 보고 YAML에서 경로를 교환한다.
-두 USB 카메라의 serial이 같아서 by-id 대신 by-path를 사용한다.
-USB 카메라 출력은 RGB 640×480이고, GoPro USB Webcam 원본은 RGB 1920×1080이다.
-GoPro 영상은 리사이즈·크롭·패딩 없이 그대로 저장한다.
-각 카메라 최신 프레임을 취득하며 하드웨어 동기화는 하지 않는다.
-아래 지연 보정 설정을 사용하면 최신 프레임 대신 추정 촬영 시각이 가까운 프레임을 선택한다.
+좌우는 센서 0/1 기준 배정이다. 실제 장착 방향을 보고 YAML의 topic을 교환한다.
+수신 RGB를 리사이즈·크롭·패딩 없이 저장한다. 크기가 YAML과 다르면 오류다.
+개별 토픽의 최신 프레임을 취득하며 `/sensors/bundle`의 40ms 조건이나 하드웨어 동기화를 적용하지 않는다.
+기존 1080p 데이터셋과 크기가 다르므로 새 데이터셋으로 기록한다.
 
 - 오른쪽 화살표: 현재 녹화/정리 구간을 끝낸다.
 - 왼쪽 화살표: 현재 에피소드를 버리고 다시 녹화한다.
@@ -34,7 +34,8 @@ GoPro 영상은 리사이즈·크롭·패딩 없이 그대로 저장한다.
 - Ctrl+C는 정상 에피소드 저장 경계가 아니다. 저장하려면 Esc를 사용한다.
 
 터미널 키보드 백엔드라면 실행 터미널에 포커스를 두고 누른다.
-`gopro-webcam`과 동시 실행하지 않는다. 같은 GoPro 스트림을 각각 시작/종료한다.
+현재 네트워크에서는 별도 ROS2 시각화기를 종료한 뒤 녹화한다. 동시 구독 시 영상 유실이 재현됐다.
+화면 확인은 녹화기의 Rerun을 사용한다. GoPro 시작/종료와 USB 포트는 송신 PC에서 관리한다.
 
 ## 녹화 후 업로드
 
@@ -42,7 +43,7 @@ GoPro 영상은 리사이즈·크롭·패딩 없이 그대로 저장한다.
 
 ```bash
 uv run --no-sync hf auth login
-uv run --no-sync lerobot-record \
+bash ../ros2/run.sh python -m lerobot.scripts.lerobot_record \
   --config_path=examples/igris/record_cameras.yaml \
   --dataset.repo_id=YOUR_HF_USERNAME/igris_cameras \
   --dataset.push_to_hub=true \
@@ -58,48 +59,30 @@ uv run --no-sync hf upload YOUR_HF_USERNAME/igris_cameras \
   /absolute/path/to/saved/dataset --repo-type=dataset --private
 ```
 
-## GoPro가 시작을 거부할 때
+## 토픽 수신 실패
 
-2026-09-09 HERO13에서 `status=4, error=7`이 재현됐다.
-Auto Detect(설정 189=100)에서 Standard Lens(189=10)로 변경하면
-`webcam/start`가 `status=2, error=0`으로 성공했다. 디지털 화각만 Wide로
-변경하는 것으로는 해결되지 않았다. 실제 장착 렌즈와 모드를 확인한다.
-드라이버는 렌즈 설정을 자동 변경하지 않는다.
+`ros2 topic list -t`, `ros2 topic info -v <topic>`으로 도메인·타입·발행자·QoS를 확인한다.
+수신 QoS는 BEST_EFFORT / VOLATILE이다. 연결 시 기본 10초 안에 유효 프레임이 없거나
+수신 나이가 0.5초를 넘으면 오류다. 한 카메라라도 실패하면 세션 시작을 중단하고 구독기를 정리한다.
+사용하지 않을 카메라는 복사한 YAML에서 제거한다. USB/GoPro 장치 진단은 송신 PC에서 수행한다.
 
-`gopro-webcam`의 `Input should be 0, 1, 2 or 3 ... input_value=4`는
-Python SDK 상태값 파싱 오류이다. LeRobot GoPro 드라이버는 이를 우회하지만,
-카메라가 반환한 error=7이나 실제 프레임 수신 실패까지 성공으로 처리하지 않는다.
-
-USB만 확인하려면 YAML을 복사하고 `head_cam` 항목을 제거한 뒤 그 파일로 실행한다.
-카메라 하나라도 연결되지 않으면 세션 시작은 실패한다.
-
-같은 날 GoPro의 상위 Genesys USB 3.2 허브(`2-6`)가 반복해서
-disconnect/reconnect되는 현상도 확인됐다. 이때 HTTP 시작이 성공해도
-영상 수신이 타임아웃되므로 케이블/포트/허브 연결을 확인해야 한다.
-`journalctl -k --since '2 minutes ago'`로 USB 연결 끊김을 확인할 수 있다.
-
-검증: USB 2대는 기존 recorder로 10초 297프레임을 저장하고 양쪽 영상의
-첫/끝 프레임을 재로딩했다. Rerun 카메라 로그의 `static=True`를 제거해
-시간축을 복구하고, `camera_only` 세션에서 두 영상 표시를 직접 확인했다.
-GoPro 3대 동시 취득과 실제 Hub 업로드는 아직 검증되지 않았다.
-
-## head/wrist 영상의 시간 차이 보정
+## head/wrist 영상의 시간 차이 보정 (선택)
 
 기본 설정은 서로 다른 카메라의 최신 프레임을 묶는다. GoPro의 인코딩·전송·디코딩
-지연이 USB 카메라보다 크면, 같은 데이터셋 프레임에서도 head가 더 과거의 장면이다.
+지연이 다른 카메라보다 크면, 같은 데이터셋 프레임에서도 head가 더 과거의 장면이다.
 읽기를 병렬화하거나 영상 FPS만 변경하는 것으로 이 차이를 없앨 수 없다.
 
-1. 다른 카메라 프로그램을 종료하고 세 카메라 모두 같은 모니터를 향하게 둔다.
+1. ROS2 송신기를 실행하고 세 카메라 모두 같은 모니터를 향하게 둔다.
 2. 다음 명령을 실행하고 세 카메라가 마커의 흰 테두리까지 볼 수 있도록 조정한다.
 
    ```bash
-   uv run --no-sync python examples/igris/measure_camera_alignment.py
+   bash ../ros2/run.sh python examples/igris/measure_camera_alignment.py
    ```
 
 3. 출력된 `record_cameras_aligned.yaml` 경로로 **새 데이터셋**을 녹화한다.
 
    ```bash
-   uv run --no-sync lerobot-record --config_path=/absolute/path/to/record_cameras_aligned.yaml
+   bash ../ros2/run.sh python -m lerobot.scripts.lerobot_record --config_path=/absolute/path/to/record_cameras_aligned.yaml
    ```
 
 도구는 공통 마커 최소 60개(목표 120개)를 이용해 카메라 간 상대 지연을 추정한다.
@@ -122,7 +105,7 @@ LeRobot의 공통 `timestamp`는 기존처럼 프레임 번호/FPS를 유지한�
 카메라 모드·해상도·전송 경로를 바꾸면 재측정한다. 변동 지연과 노출 타이밍 차이는
 남을 수 있어 하드웨어 동기화를 보장하지 않는다. 이미 저장된 영상은 변경하지 않는다.
 
-보정 경로의 실제 USB 테스트: 6초 180프레임 저장/재로딩 통과, 선택된 두 프레임의
+전환 이전 보정 경로의 실제 USB 테스트(ROS2 물리 검증 아님): 6초 180프레임 저장/재로딩 통과, 선택된 두 프레임의
 호스트 수신 시각 차이 최대 10.71ms. 이 테스트는 두 지연값을 0으로 설정한 버퍼 검증이며,
 실제 노출 동기화 또는 head–wrist 보정 성공을 의미하지 않는다. GoPro를 연결하고 위 마커
-측정과 보정 후 영상 비교를 마쳐야 한다. USB 포트를 바꾸면 YAML의 by-path도 갱신한다.
+측정과 보정 후 영상 비교를 마쳐야 한다. ROS2 송신 설정/토픽이 바뀌면 측정을 다시 확인한다.

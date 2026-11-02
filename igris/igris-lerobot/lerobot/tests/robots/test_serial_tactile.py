@@ -17,7 +17,7 @@ from lerobot.robots.igris_c.umi import IgrisCUmi, IgrisCUmiConfig
 from lerobot.teleoperators.igris_c import IgrisCTeleop, IgrisCTeleopConfig
 
 
-def packet(value=100, all_high=523, rows=12):
+def packet(value=100, all_high=523, rows=8):
     data = np.full((rows, 33), value, dtype="<u2")
     data[:, -1] = all_high * 16
     return b"\xaa\x55" + data.tobytes()
@@ -26,8 +26,8 @@ def packet(value=100, all_high=523, rows=12):
 def check_math_and_parser():
     cfg = SerialTactileConfig(port="test", init_frames=2)
     proc = TactileProcessor(cfg)
-    raw = np.full((12, 32), 100.0)
-    reference = np.full(12, 523.0)  # denominator=500, baseline g=0.2
+    raw = np.full((8, 32), 100.0)
+    reference = np.full(8, 523.0)  # denominator=500, baseline g=0.2
     assert proc.update(raw, reference) is None
     assert proc.update(raw, reference) is None
     norm, visual = proc.update(raw + 300, reference)
@@ -55,6 +55,40 @@ def check_math_and_parser():
     np.testing.assert_array_equal(decoded[0][0], raw)
     np.testing.assert_array_equal(decoded[0][1], reference)
     assert decoded[1][0][0, 0] == 200
+    for invalid in (
+        lambda: list(frame_iter(None, threading.Event(), rows=12)),
+        lambda: proc.update(np.zeros((12, 32)), np.zeros(12)),
+    ):
+        try:
+            invalid()
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("Non-8x32 serial input accepted")
+
+
+def check_legacy_dds_tactile_shape():
+    from igris_io import IgrisReceiver
+
+    for rows in (8, 12):
+        receiver = IgrisReceiver(want_cameras=False, want_lowstate=False)
+        values = np.full((rows, 32), 0.5, np.float32)
+        message = SimpleNamespace(height=rows, width=32, image_data=values.tobytes(),
+                                  header=SimpleNamespace(sec=1, nanosec=0))
+
+        def take(*, rx=receiver, frame=message, **_):
+            rx._run = False
+            return [frame]
+
+        receiver._run = True
+        with patch("igris_io.DomainParticipant", side_effect=AssertionError("No DDS I/O in this test")):
+            try:
+                receiver._tactile_loop("rcv_tactile_left", SimpleNamespace(take=take))
+            except ValueError:
+                assert rows != 8
+            else:
+                assert rows == 8
+                np.testing.assert_array_equal(receiver._obs["tactile"]["rcv_tactile_left"], values)
 
 
 def check_timing_report():
@@ -91,7 +125,7 @@ def check_timing_report():
         assert "recorded fresh samples=10.00 Hz; reused=1/2" in output.getvalue()
 
 
-def check_serial_and_record(sensor_only=False, rows=12):
+def check_serial_and_record(sensor_only=False, rows=8):
     master, slave = pty.openpty()
     stop = threading.Event()
     cfg = SerialTactileConfig(port=os.ttyname(slave), init_frames=3, timeout_s=0.2, rows=rows)
@@ -301,10 +335,10 @@ def check_dds_robot_with_local_tactile():
             robot = IgrisC(config)
             robot.connect()
         observation = robot.get_observation()
-        assert observation["waist_0.pos"] == 0
-        assert observation["neck_1.pos"] == 30
-        assert observation["tactile_left_raw"].shape == (384,)
-        assert observation["tactile_left_heatmap"].shape == (120, 320, 3)
+        assert observation["waist_yaw.pos"] == 0
+        assert observation["neck_pitch.pos"] == 30
+        assert observation["tactile_left_raw"].shape == (256,)
+        assert observation["tactile_left_heatmap"].shape == (80, 320, 3)
 
         teleop = IgrisCTeleop(IgrisCTeleopConfig())
         assert set(robot.action_features) == set(teleop.action_features)
@@ -314,7 +348,7 @@ def check_dds_robot_with_local_tactile():
         features.update(hw_to_dataset_features(teleop.action_features, "action"))
         frame = build_dataset_frame(features, observation, "observation")
         assert frame["observation.state"].shape == (31,)
-        assert frame["observation.tactile_left_raw"].shape == (384,)
+        assert frame["observation.tactile_left_raw"].shape == (256,)
     finally:
         stop.set()
         thread.join()
@@ -326,9 +360,9 @@ def check_dds_robot_with_local_tactile():
 
 if __name__ == "__main__":
     check_math_and_parser()
+    check_legacy_dds_tactile_shape()
     check_timing_report()
     check_serial_and_record()
     check_serial_and_record(sensor_only=True)
     check_dds_robot_with_local_tactile()
-    check_serial_and_record(sensor_only=True, rows=8)
     print("Tactile firmware framing, correction, serial recording and stale checks passed")

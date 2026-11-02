@@ -1,0 +1,75 @@
+# Box_Pickup_pallete_261020 / all_sensors / validation best epoch 124 of 200.
+# Sensor mapping matches this dataset: tactile_left=sensor1, tactile_right=sensor0; bottom 8 rows.
+checkpoint: outputs/act_box_pickup_all_sensors_e124_20261026/pretrained_model
+dataset_info: outputs/act_box_pickup_all_sensors_e124_20261026/dataset_info.json
+device: cuda
+inference_server: /home/rcv/.cache/igris-act/box-pickup-all-sensors-e124.sock
+input_mode: sample
+output_mode: shadow
+sample: outputs/act_box_pickup_all_sensors_e124_20261026/sample.npz
+seconds: 30
+pregrasp_pose: examples/igris/pre_grasp_pose.json
+display_data: true
+record_dataset: true
+head_cam_attention: true
+tactile_attention: true
+dataset_repo_id: rcv/rollout_box_pickup_all_sensors_e124
+dataset_task: Pick up the stacked boxes with both hands.
+output_dir: /tmp/igris-act-box-pickup-e124-new
+joints: model
+temporal_ensemble_coeff: null
+policy_stale_behavior: hold
+tracking_error_gate: false
+sender_gap_gate: false
+boundary_policy: project
+endpoint_velocity: zero
+interpolation_delay: 0.8
+max_velocity: 3.5
+max_acceleration: 3.0
+max_jerk: 100.0
+start_tolerance: 0.2
+max_action_step: 0.25
+max_tracking_error: 0.3
+namespace: igris_c_IG17
+domain: 0
+cyclonedds_xml: examples/igris/act_ig17.xml
+status_url: ws://192.168.50.247:18765
+controller_params: ../../configs/controller/params.yaml
+stop_file: /tmp/igris-act-direct.stop
+pjs_provenance_confirmed: true
+gains: {}
+ros2_bundle:
+  topic: /sensors/bundle
+  timeout_s: 0.7
+  bundle_time_offsets_ms:
+    usb_camera_1: 90.0
+cameras:
+  head_cam:
+    type: ros2
+    topic: /sensors/gopro/image_raw/compressed
+    width: 1280
+    height: 720
+    fps: 15
+  left_cam:
+    type: ros2
+    topic: /sensors/usb_camera_0/image_raw/compressed
+    width: 640
+    height: 480
+    fps: 15
+  right_cam:
+    type: ros2
+    topic: /sensors/usb_camera_1/image_raw/compressed
+    width: 640
+    height: 480
+    fps: 15
+tactile:
+  tactile_left:
+    topic: /sensors/tactile_1/pressure
+    rows: 8
+    cols: 32
+    heatmap_alpha: 0.2
+  tactile_right:
+    topic: /sensors/tactile_0/pressure
+    rows: 8
+    cols: 32
+    heatmap_alpha: 0.2

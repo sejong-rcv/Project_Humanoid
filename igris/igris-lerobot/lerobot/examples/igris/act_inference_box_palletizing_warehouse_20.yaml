@@ -1,0 +1,46 @@
+# policy_web.sh catalog overlay; shared controls come from control_config.
+# kimyg119/BoxPalletizingPickWarehouse01_20_ACT_17D @ 4bf8555d547f46a76cec5737d1738b575cb56bb6
+# Local deployment config: fresh inference with ensemble 0.01; weights/processors unchanged.
+checkpoint: outputs/act_box_palletizing_warehouse_20_17d_e50_20261027/pretrained_model
+dataset_info: outputs/act_box_palletizing_warehouse_20_17d_e50_20261027/dataset_info.json
+sample: outputs/act_box_palletizing_warehouse_20_17d_e50_20261027/sample.npz
+inference_server: /home/rcv/.cache/igris-act/box-palletizing-warehouse-20-17d-e50.sock
+pregrasp_pose: examples/igris/init_pose_box_palletizing_warehouse.json
+temporal_ensemble_coeff: 0.01
+dataset_repo_id: rcv/rollout_box_palletizing_warehouse_20_17d_e50
+dataset_task: Pick up the stacked boxes with both hands and place them on the left shelf
+ros2_bundle:
+  topic: /sensors/bundle
+  timeout_s: 0.7
+  bundle_time_offsets_ms:
+    usb_camera_1: 90.0
+cameras:
+  head_cam:
+    type: ros2
+    topic: /sensors/gopro/image_raw/compressed
+    width: 1280
+    height: 720
+    fps: 15
+  left_cam:
+    type: ros2
+    topic: /sensors/usb_camera_0/image_raw/compressed
+    width: 640
+    height: 480
+    fps: 15
+  right_cam:
+    type: ros2
+    topic: /sensors/usb_camera_1/image_raw/compressed
+    width: 640
+    height: 480
+    fps: 15
+tactile:
+  tactile_left:
+    topic: /sensors/tactile_1/pressure
+    rows: 8
+    cols: 32
+    heatmap_alpha: 0.2
+  tactile_right:
+    topic: /sensors/tactile_0/pressure
+    rows: 8
+    cols: 32
+    heatmap_alpha: 0.2

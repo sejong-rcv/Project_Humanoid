@@ -1,0 +1,36 @@
+# Paths use the lerobot working directory, like the individual ACT YAML files.
+control_config: examples/igris/act_inference_1kg40.yaml
+policies:
+  ego_wrist:
+    name: "1kg40 · Ego + Wrist · e20"
+    config: examples/igris/act_inference_1kg40.yaml
+  ego_tactile:
+    name: "1kg40 · Ego + Tactile · e25"
+    config: examples/igris/act_inference_1kg40_ego_tactile.yaml
+  ego_wrist_tactile:
+    name: "new200 · Ego + Wrist + Tactile · e50"
+    config: examples/igris/act_inference.yaml
+  pi05_ego_wrist:
+    name: "1kg40 · Pi0.5 Ego + Wrist · step 9000"
+    config: examples/igris/act_inference_1kg40_pi05.yaml
+  groot17_ego_wrist_tactile:
+    name: "1kg40 · GR00T N1.7 · 5센서 · step 18220"
+    config: examples/igris/act_inference_1kg40_groot17.yaml
+  ego_wrist_tactile_aug:
+    name: "1kg40 · RGB 증강 + 5센서 · best e50"
+    config: examples/igris/act_inference_1kg40_aug.yaml
+  ego_wrist_tactile_v7_mix:
+    name: "1kg40 + v7 혼합 · 5센서 · e30"
+    config: examples/igris/act_inference_1kg40_v7_mix.yaml
+  box_pickup_head_tactile:
+    name: "Box Pickup 261020 · Ego + Tactile · best e169"
+    config: examples/igris/act_inference_box_pickup_head_tactile_e169.yaml
+  box_pickup_all_sensors:
+    name: "Box Pickup 261020 · Ego + Wrist + Tactile · best e124"
+    config: examples/igris/act_inference_box_pickup_all_sensors_e124.yaml
+  box_pickup_merged60_e050:
+    name: "Box Pickup merged60 · ACT 5센서 · 최신 저장 e50 / step 34250"
+    config: examples/igris/act_inference_box_pickup_merged60_e050.yaml
+  box_palletizing_warehouse_20:
+    name: "Box Palletizing Warehouse 01–20 · ACT 17D · e50"
+    config: examples/igris/act_inference_box_palletizing_warehouse_20.yaml

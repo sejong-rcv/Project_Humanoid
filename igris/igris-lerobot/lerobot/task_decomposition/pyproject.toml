@@ -1,0 +1,30 @@
+# 4090 실행 환경 (lerobot/task_decomposition): 이 폴더에서 uv sync -> .venv
+# lerobot(numpy>=2)과 DART(numpy<2)가 충돌해 lerobot .venv와 따로 만든다. torch는 lerobot과 같은 버전이라 uv 캐시에서 설치됨
+[project]
+name = "task-decomposition"
+version = "0.1.0"
+description = "IGRIS-C 박스 물류 실시간 판정: 관절 GRASP/FREE/SUDDEN_SLIP + GoPro + tactile + D435 + DART 검출"
+requires-python = "==3.12.*"
+dependencies = [
+    "torch==2.11.0",
+    "torchvision==0.26.0",
+    "cyclonedds==11.0.1",
+    "omegaconf",
+    "dart-detect",
+]
+
+[tool.uv]
+# 스크립트 모음이라 패키지로 설치하지 않음, 4090(Linux)용으로만 고정 (Mac은 conda igris 환경)
+package = false
+environments = ["sys_platform == 'linux'"]
+
+[[tool.uv.index]]
+name = "pytorch-cu128"
+url = "https://download.pytorch.org/whl/cu128"
+explicit = true
+
+[tool.uv.sources]
+torch = { index = "pytorch-cu128" }
+torchvision = { index = "pytorch-cu128" }
+# SAM3 기반 다중 클래스 검출기, sam3 모듈이 여기 들어 있음
+dart-detect = { git = "https://github.com/mkturkcan/DART", rev = "6a32cab77784c0d8786ca29332fefcf74374e99f" }

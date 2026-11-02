@@ -163,7 +163,7 @@ def check_gui(artifacts):
             snapshots = [p.stream.snapshot() for p in app.panels]
             assert all(s[0].dtype == np.uint8 and s[0].ndim == 3 for s in snapshots)
             assert all(p.photo is not None for p in app.panels)
-            assert all(s[4] > 0.5 and s[0].shape == (12, 32, 3) for s in snapshots[3:])
+            assert all(s[4] > 0.5 and s[0].shape == (8, 32, 3) for s in snapshots[3:])
             assert len({p.source.address for p in app.panels}) == 5
             if artifacts:
                 root.update()
@@ -225,8 +225,8 @@ def check_gui(artifacts):
             assert not any(p.stream and p.stream.thread.is_alive() for p in app.panels)
 
 
-def check_serial():
-    args = pv.parse_args([])
+def check_serial(rows=8):
+    args = pv.parse_args(["--transport", "usb", "--tactile-rows", str(rows)])
     pairs = [pty.openpty(), pty.openpty()]
     stop = threading.Event()
     paused = [False, False]
@@ -241,7 +241,7 @@ def check_serial():
             for i, (master, _) in enumerate(pairs):
                 if paused[i]:
                     continue
-                packet = np.full((12, 33), values[i], dtype="<u2")
+                packet = np.full((rows, 33), values[i], dtype="<u2")
                 packet[:, -1] = 800 * 16
                 wire = b"noise\xaa\x55" + packet.tobytes()
                 # Real OS serial I/O with a split header/payload, plus junk to resynchronize.
@@ -254,6 +254,7 @@ def check_serial():
         for stream in streams:
             stream.thread.start()
         wait_for(lambda: all(s.snapshot()[5] == "LIVE" for s in streams))
+        assert all(s.snapshot()[0].shape == (rows, 32, 3) for s in streams)
         values[:] = [650, 430]
         wait_for(lambda: streams[0].snapshot()[4] > 0.7 and streams[1].snapshot()[4] > 0.4)
         old_count = streams[0].snapshot()[2]
@@ -316,7 +317,7 @@ def check_camera_recovery():
         factories.append(sensor)
         return sensor
 
-    stream = pv.Stream(pv.Source("camera", "/virtual/video0", "virtual camera"), pv.parse_args([]), 0)
+    stream = pv.Stream(pv.Source("camera", "/virtual/video0", "virtual camera"), pv.parse_args(["--transport", "usb"]), 0)
     with patch.object(stream, "make_sensor", side_effect=factory):
         stream.thread.start()
         try:
@@ -332,7 +333,7 @@ def check_camera_recovery():
 
 
 def check_serial_permission():
-    stream = pv.Stream(pv.Source("tactile", "/virtual/ttyUSB0", "virtual denied port"), pv.parse_args([]), 3)
+    stream = pv.Stream(pv.Source("tactile", "/virtual/ttyUSB0", "virtual denied port"), pv.parse_args(["--transport", "usb"]), 3)
     with patch(
         "lerobot.robots.igris_c.tactile.serial.Serial",
         side_effect=SerialException(errno.EACCES, "Permission denied"),

@@ -122,7 +122,7 @@ av.logging.log(av.logging.ERROR, "h264", "error while decoding MB\\n")
             frame = build_dataset_frame(features, observation, "observation")
             self.assertIs(frame["observation.images.cam_gopro"], rgb)
         with self.assertRaisesRegex(ValueError, "collide"):
-            IgrisC(IgrisCConfig(cameras={"cam_egoview": camera.gopro_config}))
+            IgrisC(IgrisCConfig(cameras={"cam_egoview": camera.gopro_config}, cam_channels=("eyes_stereo",)))
         for changes in ({"width": 640}, {"fps": 60}, {"port": 0}, {"ip_address": "invalid"}):
             with self.assertRaises(ValueError):
                 GoProCameraConfig(**({"ip_address": "172.28.170.51"} | changes))

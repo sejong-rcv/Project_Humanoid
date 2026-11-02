@@ -5,15 +5,15 @@
 // structure, without modifying the original script.
 //
 // Pipeline (updated for the current binary firmware):
-//   0xAA 0x55 + 12 rows * (32 one-hot uint16 + 1 all-high-sum uint16)
+//   0xAA 0x55 + 8 rows * (32 one-hot uint16 + 1 all-high-sum uint16)
 //   raw_all = all_high_sum / 16
 //   denom = EMA(max(1023 - raw_all, 2)), alpha=0.3
 //   g = one_hot / denom
 //   -> initial 31-frame per-pixel median baseline
 //   -> normalized = clip((g - median - THRESHOLD) / NOISE_SCALE, 0, 1)
-//   -> float32 12x32 in [0,1]
+//   -> float32 8x32 in [0,1]
 //
-// Published as igris_c::msg::dds::ImageFrame (encoding "32FC1", height=12,
+// Published as igris_c::msg::dds::ImageFrame (encoding "32FC1", height=8,
 // width=32, step=128) on <namespace>/sensor/<worker>, BEST_EFFORT/VOLATILE —
 // same QoS family as the stock camera streams.
 //
@@ -67,7 +67,7 @@ struct Options {
     std::string ns;               // DDS namespace prefix, e.g. igris_c_IG17
     int domain       = 0;
     int baud         = 2000000;
-    int rows         = 12;
+    int rows         = 8;
     int cols         = 32;
     double threshold = 0.05;
     double noise_scale = 3.0;

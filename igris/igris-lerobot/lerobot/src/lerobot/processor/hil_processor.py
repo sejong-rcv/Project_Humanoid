@@ -176,22 +176,24 @@ class ImageCropResizeProcessorStep(ObservationProcessorStep):
     """
     Crops and/or resizes image observations.
 
-    This step iterates through all image keys in an observation dictionary and applies
-    the specified transformations. It handles device placement, moving tensors to the
+    This step applies transformations to all image keys or a selected subset.
+    It handles device placement, moving tensors to the
     CPU if necessary for operations not supported on certain accelerators like MPS.
 
     Attributes:
         crop_params_dict: A dictionary mapping image keys to cropping parameters
                           (top, left, height, width).
-        resize_size: A tuple (height, width) to resize all images to.
+        resize_size: A tuple (height, width) to resize selected images to.
+        image_keys: Optional image keys to process. None processes every image key.
     """
 
     crop_params_dict: dict[str, tuple[int, int, int, int]] | None = None
     resize_size: tuple[int, int] | None = None
+    image_keys: list[str] | None = None
 
     def observation(self, observation: dict) -> dict:
         """
-        Applies cropping and resizing to all images in the observation dictionary.
+        Applies cropping and resizing to selected images in the observation dictionary.
 
         Args:
             observation: The observation dictionary, potentially containing image tensors.
@@ -204,9 +206,8 @@ class ImageCropResizeProcessorStep(ObservationProcessorStep):
 
         new_observation = dict(observation)
 
-        # Process all image keys in the observation
         for key in observation:
-            if "image" not in key:
+            if "image" not in key or (self.image_keys is not None and key not in self.image_keys):
                 continue
 
             image = observation[key]
@@ -232,10 +233,13 @@ class ImageCropResizeProcessorStep(ObservationProcessorStep):
         Returns:
             A dictionary with the crop parameters and resize dimensions.
         """
-        return {
+        config = {
             "crop_params_dict": self.crop_params_dict,
             "resize_size": self.resize_size,
         }
+        if self.image_keys is not None:
+            config["image_keys"] = self.image_keys
+        return config
 
     def transform_features(
         self, features: dict[PipelineFeatureType, dict[str, PolicyFeature]]
@@ -252,7 +256,7 @@ class ImageCropResizeProcessorStep(ObservationProcessorStep):
         if self.resize_size is None:
             return features
         for key in features[PipelineFeatureType.OBSERVATION]:
-            if "image" in key:
+            if "image" in key and (self.image_keys is None or key in self.image_keys):
                 nb_channel = features[PipelineFeatureType.OBSERVATION][key].shape[0]
                 features[PipelineFeatureType.OBSERVATION][key] = PolicyFeature(
                     type=features[PipelineFeatureType.OBSERVATION][key].type,

@@ -4,6 +4,7 @@ Matches sketch_nov27a: AA55 + rows*(cols one-hot ADC + all-HIGH sum) uint16 LE.
 Preserves the supplied denominator EMA, median baseline and fixed-scale delta-g.
 """
 import logging
+import os
 import threading
 import time
 from dataclasses import dataclass
@@ -13,11 +14,13 @@ import numpy as np
 
 from lerobot.utils.import_utils import _serial_available, require_package
 
+from .ros2_tactile import Ros2Tactile, Ros2TactileConfig
+
 if TYPE_CHECKING or _serial_available:
     import serial
 
 logger = logging.getLogger(__name__)
-ROWS, COLS, OVERSAMPLE = 12, 32, 16
+ROWS, COLS, OVERSAMPLE = 8, 32, 16
 ADC_FULL = 1023.0
 HEADER = b"\xaa\x55"
 FRAME_BYTES = ROWS * (COLS + 1) * 2
@@ -42,6 +45,8 @@ class SerialTactileConfig:
         for name in ("rows", "cols"):
             if type(getattr(self, name)) is not int or getattr(self, name) < 1:
                 raise ValueError(f"{name} must be a positive integer")
+        if (self.rows, self.cols) != (ROWS, COLS):
+            raise ValueError("Serial tactile firmware must emit 8x32")
         if not self.port or type(self.baud) is not int or self.baud <= 0:
             raise ValueError("Tactile requires a port and positive integer baud")
         if type(self.init_frames) is not int or self.init_frames < 1:
@@ -56,8 +61,26 @@ class SerialTactileConfig:
             raise ValueError("threshold_g must be finite and non-negative")
 
 
+def validate_tactile_sources(configs):
+    sources = [
+        ("ros2", c.domain_id if c.domain_id is not None else int(os.environ.get("ROS_DOMAIN_ID", 0)), c.topic)
+        if isinstance(c, Ros2TactileConfig) else ("serial", c.port)
+        for c in configs.values()
+    ]
+    if len(sources) != len(set(sources)):
+        raise ValueError("Each tactile sensor requires a distinct serial port or ROS2 domain/topic")
+
+
+def make_tactile_sensors(configs):
+    validate_tactile_sources(configs)
+    return {name: Ros2Tactile(c) if isinstance(c, Ros2TactileConfig) else SerialTactile(c)
+            for name, c in configs.items()}
+
+
 def frame_iter(device, stop: threading.Event, *, rows: int = ROWS, cols: int = COLS):
     """Resynchronize fragmented serial frames; reject values outside the firmware ADC range."""
+    if (rows, cols) != (ROWS, COLS):
+        raise ValueError("Serial tactile firmware must emit 8x32")
     buf = bytearray()
     frame_bytes = rows * (cols + 1) * 2
     while not stop.is_set():
@@ -88,6 +111,8 @@ class TactileProcessor:
 
     def update(self, raw, raw_all):
         c = self.config
+        if raw.shape != (ROWS, COLS) or raw_all.shape != (ROWS,):
+            raise ValueError("Expected 8x32 ADC values and eight all-HIGH row values")
         denom = np.maximum(ADC_FULL - raw_all, c.denom_min)
         self._denom = denom if self._denom is None else c.denom_alpha * denom + (1 - c.denom_alpha) * self._denom
         g = raw / self._denom[:, None]

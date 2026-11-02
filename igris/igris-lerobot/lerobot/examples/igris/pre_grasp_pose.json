@@ -1,0 +1,39 @@
+{
+  "schema": "igris-pre-grasp-pose-v1",
+  "coordinate_space": "joint",
+  "unit": "rad",
+  "joint_names": [
+    "l_shoulder_pitch",
+    "l_shoulder_roll",
+    "l_shoulder_yaw",
+    "l_elbow_pitch",
+    "l_wrist_yaw",
+    "l_wrist_roll",
+    "l_wrist_pitch",
+    "r_shoulder_pitch",
+    "r_shoulder_roll",
+    "r_shoulder_yaw",
+    "r_elbow_pitch",
+    "r_wrist_yaw",
+    "r_wrist_roll",
+    "r_wrist_pitch"
+  ],
+  "positions": [
+    0.10585975646972656,
+    0.3541994094848633,
+    -0.034905433654785156,
+    -1.9007015228271484,
+    0.2573060989379883,
+    0.10693510621786118,
+    0.1663394421339035,
+    0.20008373260498047,
+    -0.3065156936645508,
+    -0.06694889068603516,
+    -1.9838638305664062,
+    -0.3461885452270508,
+    0.05213124677538872,
+    0.10197718441486359
+  ],
+  "captured_at": "2026-10-14T12:56:22.611296+00:00",
+  "source": "../artifacts/pre_grasp_pose_20261014/captured_robot_state.json"
+}

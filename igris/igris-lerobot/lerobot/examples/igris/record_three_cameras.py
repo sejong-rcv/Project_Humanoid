@@ -1,7 +1,7 @@
 """Record and reload a camera-only episode; never connect to the robot.
 
-Run: uv run --no-sync python examples/igris/record_three_cameras.py
-USB left/right defaults identify ports, not verified physical mounting sides.
+Run: bash ../ros2/run.sh python examples/igris/record_three_cameras.py
+ROS2 left/right mapping comes from the same YAML as lerobot-record.
 """
 
 import argparse
@@ -13,53 +13,33 @@ from datetime import datetime
 from pathlib import Path
 
 import cv2
+import draccus
 import numpy as np
+import yaml
 
-from lerobot.cameras.gopro import GoProCamera, GoProCameraConfig
-from lerobot.cameras.opencv import OpenCVCamera, OpenCVCameraConfig
+from lerobot.cameras import CameraConfig, make_cameras_from_configs
+from lerobot.cameras.ros2 import Ros2CameraConfig  # noqa: F401 - registry
 from lerobot.configs.video import RGBEncoderConfig
 from lerobot.datasets.lerobot_dataset import LeRobotDataset
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--ip-address", default="172.28.170.51")
-    parser.add_argument(
-        "--left", type=Path, default=Path("/dev/v4l/by-path/pci-0000:00:14.0-usb-0:7.3:1.0-video-index0")
-    )
-    parser.add_argument(
-        "--right", type=Path, default=Path("/dev/v4l/by-path/pci-0000:00:14.0-usb-0:7.2:1.0-video-index0")
-    )
+    parser.add_argument("--config", type=Path, default=Path(__file__).with_name("record_cameras.yaml"))
     parser.add_argument("--frames", type=int, default=300)
-    parser.add_argument(
-        "--usb-only", action="store_true", help="Diagnose USB cameras while GoPro is unavailable"
-    )
     args = parser.parse_args()
-    if args.frames < 2 or args.left.resolve() == args.right.resolve():
-        parser.error("Need at least two frames and two distinct USB devices")
+    if args.frames < 2:
+        parser.error("Need at least two frames")
+    configs = yaml.safe_load(args.config.read_text())["robot"]["cameras"]
+    if not configs or any(c.get("type") != "ros2" for c in configs.values()):
+        parser.error("Use a ROS2 cameras YAML")
     root = Path("outputs") / f"three_cameras_{datetime.now():%Y%m%d_%H%M%S}"
     root.mkdir(parents=True, exist_ok=False)
-    cameras = {}
-    camera_shapes = {}
-    if not args.usb_only:
-        cameras["observation.head_cam"] = GoProCamera(
-            GoProCameraConfig(ip_address=args.ip_address)
-        )
-        camera_shapes["observation.head_cam"] = (1080, 1920, 3)
-    for side in ("left", "right"):
-        key = f"observation.{side}_cam"
-        cameras[key] = OpenCVCamera(
-            OpenCVCameraConfig(
-                index_or_path=getattr(args, side), width=640, height=480, fps=30, fourcc="MJPG"
-            )
-        )
-        camera_shapes[key] = (480, 640, 3)
-    sources = {
-        "observation.head_cam": args.ip_address,
-        "observation.left_cam": str(args.left),
-        "observation.right_cam": str(args.right),
-    }
-    sources = {key: sources[key] for key in cameras}
+    cameras = make_cameras_from_configs(
+        {f"observation.{key}": draccus.decode(CameraConfig, value) for key, value in configs.items()}
+    )
+    camera_shapes = {key: (c.height, c.width, 3) for key, c in cameras.items()}
+    sources = {key: c.config.topic for key, c in cameras.items()}
     features = {
         key: {"dtype": "video", "shape": camera_shapes[key], "names": ["height", "width", "channels"]}
         for key in cameras

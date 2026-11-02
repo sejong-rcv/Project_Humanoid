@@ -15,7 +15,7 @@ from .vive import ACTION_FEATURES
 @RobotConfig.register_subclass("igris_c_umi")
 @dataclass
 class IgrisCUmiConfig(IgrisCConfig):
-    # UMI sensors are local by default. DDS is opt-in for existing remote setups.
+    # Sensors come from cameras/tactile configs; legacy proprietary DDS is opt-in.
     cam_channels: tuple = ()
     tactile_channels: tuple = ()
     record_vive: bool = True
@@ -33,9 +33,9 @@ class IgrisCUmiConfig(IgrisCConfig):
         if self.record_timing and (
             self.cam_channels
             or self.tactile_channels
-            or any(camera.type not in ("opencv", "gopro") for camera in self.cameras.values())
+            or any(camera.type not in ("opencv", "gopro", "ros2") for camera in self.cameras.values())
         ):
-            raise ValueError("record_timing supports local OpenCV/GoPro cameras and serial tactile only")
+            raise ValueError("record_timing supports OpenCV/GoPro/ROS2 cameras and serial/ROS2 tactile")
 
 
 class IgrisCUmi(IgrisC):
@@ -65,6 +65,14 @@ class IgrisCUmi(IgrisC):
     def get_observation(self) -> dict:
         if not self.config.record_timing:
             return super().get_observation()
+        if self._sensor_bundle is not None:
+            observation, stamp = self._bundle_observation()
+            observation.update({
+                f"{name}_receive_time_s": np.array([stamp - self._clock_origin], dtype=np.float32)
+                for name in (*self.config.cameras, *self.config.tactile)
+            })
+            observation["sensor_bundle_time_s"] = np.array([stamp - self._clock_origin], dtype=np.float32)
+            return observation
         stamps = {}
         observation = {}
         for name, camera in self._local_cameras.items():

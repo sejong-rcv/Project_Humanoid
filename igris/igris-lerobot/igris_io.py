@@ -35,7 +35,7 @@ IFACE = os.environ.get("IGRIS_DDS_INTERFACE", "eno1")
 DOMAIN = 0
 NS = "igris_c_IG17"              # 17호기 네임스페이스
 CAMERAS = ["eyes_stereo", "rcv_wrist_left", "rcv_wrist_right"]   # 쓰는 카메라 채널 (2026-09-01 실기 30fps 확인)
-TACTILE = ["rcv_tactile_left", "rcv_tactile_right"]   # tactile 채널 (ImageFrame 12×32 32FC1, 100Hz 확인)
+TACTILE = ["rcv_tactile_left", "rcv_tactile_right"]   # tactile 채널 (ImageFrame 8×32 32FC1)
 
 
 # AllowMulticast 미지정 = 기본값 spdp(디스커버리만 멀티캐스트).
@@ -109,13 +109,15 @@ class IgrisReceiver:
             time.sleep(0.0005)
 
     def _tactile_loop(self, channel, rd):
-        """tactile 채널 스레드 — 32FC1 ImageFrame 을 (h, w) float32 로 저장."""
+        """tactile 채널 스레드 — 32FC1 ImageFrame 을 (8, 32) float32 로 저장."""
         while self._run:
             m = None
             for s in rd.take(N=40):
                 m = s
             if m is not None:
-                arr = np.frombuffer(bytes(m.image_data), np.float32).reshape(m.height, m.width).copy()
+                if (m.height, m.width) != (8, 32):
+                    raise ValueError("Legacy DDS tactile must emit 8x32")
+                arr = np.frombuffer(bytes(m.image_data), np.float32).reshape(8, 32).copy()
                 now = time.time()
                 with self._lock:
                     self._obs["tactile"][channel] = arr

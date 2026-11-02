@@ -1,17 +1,25 @@
-# DDS: 31 joint positions from rt/lowstate, 31 commanded positions from rt/lowcmd.
-# Local USB: two wrist cameras, GoPro webcam, two serial tactile boards.
-# Run from lerobot/: uv run --no-sync lerobot-record --config_path=examples/igris/record_robot_local.yaml
-# Record at 15 Hz using the latest samples from 30 FPS cameras; disable live display to reduce loop load.
-# Check USB by-path entries on this PC before running. These follow record_umi_local.yaml.
+# Run from igris-lerobot/:
+# IGRIS_DDS_INTERFACE=enp3s0 bash ros2/run.sh python -m lerobot.scripts.lerobot_record --config_path=lerobot/examples/igris/record_robot_local.yaml
+# ros2/run.sh loads ROS2 and five_sensor_msgs alongside LeRobot; plain uv run does not.
+# One 15 Hz CameraTactileBundle; BEST_EFFORT / VOLATILE receiver. ROS_DOMAIN_ID defaults to 0.
+# Confirmed tactile mapping: sensor 0 = left hand, sensor 1 = right hand.
+# Pressure output: calibrated 0..1, 8x32. Uncropped ROS2 input drops the top four rows.
+# DDS remains 31D; saved state/action select waist 0:3 and arms 15:29 (17D).
+# Tactile saves heatmap images only; both torque arrays select the same 17 SDK slots.
+# Joint torque uses joint names; coupled motor torque retains physical actuator names.
+# Record at 15 Hz using one complete camera/tactile bundle per observation.
 # DDS receiver interface/domain/namespace are configured in ../igris_io.py;
 # robot.namespace/domain alone do not change the observation receiver settings.
 # State/action contain positions only; separate joint/motor tau_est arrays use Nm.
 # State uses joint_state.q (PJS); action preserves motors.q without coordinate conversion.
 # Samples use the latest available values; this is not hardware synchronization.
-# Leave tactile boards unloaded during their initial baseline calibration.
-# These local boards emit 8x32 taxels (530-byte AA55 frames); raw features have 256 values.
 # Torque fields/timing and schema changes: ROBOT_TELEMETRY.md.
+igris_warehouse_schema: true
 robot:
+  ros2_bundle:
+    topic: /sensors/bundle
+    timeout_s: 0.7
+    bundle_time_offsets_ms: {usb_camera_1: 90.0}  # Match the sender's USB 1 alignment.
   type: igris_c
   namespace: igris_c_IG17
   domain: 0
@@ -19,50 +27,53 @@ robot:
   record_joint_torque: true
   cam_channels: []
   tactile_channels: []
+  # These topics map bundle fields to dataset features; they are not extra subscriptions.
   cameras:
     head_cam:
-      type: gopro
-      ip_address: 172.28.170.51
-      width: 1920
-      height: 1080
-      fps: 30
+      type: ros2
+      topic: /sensors/gopro/image_raw/compressed
+      width: 1280
+      height: 720
+      fps: 15
     left_cam:
-      type: opencv
-      index_or_path: /dev/video4
+      type: ros2
+      topic: /sensors/usb_camera_0/image_raw/compressed
       width: 640
       height: 480
-      fps: 30
-      fourcc: MJPG
+      fps: 15
     right_cam:
-      type: opencv
-      index_or_path: /dev/video2
+      type: ros2
+      topic: /sensors/usb_camera_1/image_raw/compressed
       width: 640
       height: 480
-      fps: 30
-      fourcc: MJPG
+      fps: 15
   tactile:
     tactile_left:
-      port: /dev/ttyUSB0
+      topic: /sensors/tactile_1/pressure
       rows: 8
       cols: 32
+      heatmap_alpha: 0.2
     tactile_right:
-      port: /dev/ttyUSB1
+      topic: /sensors/tactile_0/pressure
       rows: 8
       cols: 32
+      heatmap_alpha: 0.2
 teleop:
   type: igris_c
   namespace: igris_c_IG17
   domain: 0
   require_lowcmd: true
 dataset:
-  repo_id: kimyg119/Box_Palletizing_260929_ep1-10
-  single_task: Pick up the stacked boxes with both hands and place it on the box on the left side.
+  repo_id: kimyg119/Box_Pickup_pallete_261020_ep69-100
+  single_task: Pick up the stacked boxes with both hands.
   fps: 15
-  num_episodes: 10
-  episode_time_s: 200
-  reset_time_s: 30
+  num_episodes: 32
+  episode_time_s: 2000
+  reset_time_s: 2000
+  streaming_encoding: true
+  encoder_threads: 2
   push_to_hub: true
   rgb_encoder:
     vcodec: h264
-display_data: false
+display_data: true
 play_sounds: false

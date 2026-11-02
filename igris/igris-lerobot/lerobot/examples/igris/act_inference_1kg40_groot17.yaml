@@ -1,0 +1,44 @@
+# Portable step 18220/20000 bundle on T5_EVO. All control limits/Init Pose come from the catalog.
+# Keep all 12 tactile rows; saved processors own image resize and relative-action decoding.
+checkpoint: /media/rcv/T5_EVO/dataset/box_palletizing_1kg_01_40_GR00T_N17_17D_FULL
+dataset_info: examples/igris/groot17_1kg40_dataset_info.json
+sample: outputs/groot17_1kg40_18220/synthetic_sample.npz
+device: cuda
+inference_server: /home/rcv/.cache/igris-act/1kg40-groot17.sock
+temporal_ensemble_coeff: null
+dataset_repo_id: rcv/rollout_igris_groot17_1kg40
+dataset_task: Pick up the box in front with both hands and place it on the left container
+ros2_bundle:
+  topic: /sensors/bundle
+  bundle_time_offsets_ms:
+    usb_camera_1: 90.0
+cameras:
+  head_cam:
+    type: ros2
+    topic: /sensors/gopro/image_raw/compressed
+    width: 1280
+    height: 720
+    fps: 15
+  left_cam:
+    type: ros2
+    topic: /sensors/usb_camera_0/image_raw/compressed
+    width: 640
+    height: 480
+    fps: 15
+  right_cam:
+    type: ros2
+    topic: /sensors/usb_camera_1/image_raw/compressed
+    width: 640
+    height: 480
+    fps: 15
+tactile:
+  usb_tactile_left:
+    topic: /sensors/tactile_0/pressure
+    rows: 12
+    cols: 32
+    heatmap_alpha: 0.2
+  usb_tactile_right:
+    topic: /sensors/tactile_1/pressure
+    rows: 12
+    cols: 32
+    heatmap_alpha: 0.2

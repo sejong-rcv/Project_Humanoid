@@ -122,6 +122,7 @@ hardware = [
     "lerobot[pynput-dep]",
     "lerobot[pyserial-dep]",
     "lerobot[deepdiff-dep]",
+    "websockets>=17.0.1,<18.0.0",
 ]
 viz = [
     "rerun-sdk>=0.24.0,<0.34.0",
@@ -130,6 +131,13 @@ viz = [
 # ── User-facing composite extras (map to CLI scripts) ─────
 # lerobot-record, lerobot-replay, lerobot-calibrate, lerobot-teleoperate, etc.
 core_scripts = ["lerobot[dataset]", "lerobot[hardware]", "lerobot[viz]"]
+# IGRIS recording, ACT inference/training, DDS, and trajectory visualization.
+igris = [
+    "lerobot[core_scripts,training]",
+    "cyclonedds==11.0.1",
+    "yourdfpy==0.0.60",
+    "pyzmq>=26.2.1,<28.0.0",
+]
 # lerobot-eval -- base evaluation framework. You also need the policy's extra (e.g., lerobot[pi])
 # and the environment's extra (e.g., lerobot[pusht]) if evaluating in simulation.
 evaluation = ["lerobot[av-dep]"]
@@ -376,6 +384,7 @@ torchvision = [{ index = "pytorch-cu128", marker = "sys_platform == 'linux'" }]
 
 [tool.setuptools.package-data]
 lerobot = ["envs/*.json", "annotations/steerable_pipeline/prompts/*.txt"]
+"lerobot.robots.igris_c" = ["safe_set_polygons/*.json", "record_web.html"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

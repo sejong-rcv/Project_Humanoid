@@ -1,0 +1,22 @@
+# kimyg119/box-palletizing-act-head-joint-tau-best-20261102 @ 99ed9c4c388a267d29e8f8eab50dcd78528f77bf
+ros2_bundle:
+  topic: /sensors/bundle
+  timeout_s: 0.7
+  bundle_time_offsets_ms:
+    usb_camera_1: 90.0
+cameras:
+  head_cam:
+    type: ros2
+    topic: /sensors/gopro/image_raw/compressed
+    width: 1280
+    height: 720
+    fps: 15
+tactile: {}
+checkpoint: /home/rcv/workspace/Project_Humanoid/igris/igris-lerobot/lerobot/outputs/act_box_palletizing_head_joint_tau_best_20261102
+dataset_info: /home/rcv/workspace/Project_Humanoid/igris/igris-lerobot/lerobot/outputs/act_box_palletizing_head_joint_tau_best_20261102/dataset_info.json
+sample: /home/rcv/workspace/Project_Humanoid/igris/igris-lerobot/lerobot/outputs/act_box_palletizing_head_joint_tau_best_20261102/sample.npz
+inference_server: /home/rcv/.cache/igris-act/scenario_a_head_joint_tau_best.sock
+pregrasp_pose: /home/rcv/workspace/Project_Humanoid/igris/igris-lerobot/lerobot/examples/igris/init_pose_scenario_a_head_joint_tau_best.json
+temporal_ensemble_coeff: 0.01
+dataset_repo_id: rcv/rollout_scenario_a_head_joint_tau_best_20261102
+dataset_task: Pick up the stacked boxes with both hands and place them on the left

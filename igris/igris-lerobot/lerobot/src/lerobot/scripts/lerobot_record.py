@@ -91,7 +91,9 @@ lerobot-record \\
 
 import logging
 import time
+from contextlib import ExitStack
 from dataclasses import asdict, dataclass
+from functools import partial
 from pprint import pformat
 
 from lerobot.cameras import CameraConfig  # noqa: F401
@@ -193,10 +195,18 @@ class RecordConfig:
     # Resume recording on an existing dataset.
     resume: bool = False
     # Warn only below this loop work rate; recording still targets dataset.fps.
-    # None uses dataset.fps. Other warnings/errors are unaffected.
+    # None uses dataset.fps; 0 disables this warning. Other warnings/errors are unaffected.
     warning_fps: float | None = None
+    # Warehouse dataset: 17 waist/arm positions and named torques, tactile images only.
+    igris_warehouse_schema: bool = False
 
     def __post_init__(self):
+        if self.igris_warehouse_schema and (
+            self.robot.type != "igris_c" or self.robot.allow_control or not self.robot.record_joint_torque
+        ):
+            raise ValueError("igris_warehouse_schema requires passive igris_c with record_joint_torque=true")
+        if getattr(self.robot, "ros2_bundle", None) is not None and self.dataset.fps != 15:
+            raise ValueError("ROS2 CameraTactileBundle recording requires dataset.fps=15")
         if self.robot.type == "igris_c_umi" and not self.robot.record_vive:
             if self.teleop is not None:
                 raise ValueError("record_vive=false records sensors without a teleoperator; remove --teleop")
@@ -266,6 +276,7 @@ def record_loop(
     display_mode: str = "rerun",
     display_compressed_images: bool = False,
     timer: CycleTimer | None = None,
+    observation_callback=None,
 ):
     """Drive the robot from the teleoperator at *fps*, optionally recording each frame.
 
@@ -357,7 +368,9 @@ def record_loop(
                 act_processed_teleop = teleop_action_processor((act, obs))
                 action_values = act_processed_teleop
                 robot_action_to_send = robot_action_processor((act_processed_teleop, obs))
-            elif robot.name == "camera_only" or (robot.name == "igris_c_umi" and not robot.config.record_vive):
+            elif robot.name == "camera_only" or (
+                robot.name == "igris_c_umi" and not robot.config.record_vive
+            ):
                 action_values = {}
                 robot_action_to_send = {}
             else:
@@ -392,6 +405,9 @@ def record_loop(
                 frame = {**observation_frame, **action_frame, "task": single_task}
                 dataset.add_frame(frame)
 
+        if observation_callback is not None:
+            observation_callback(obs_processed, action_values, dataset is not None)
+
         if display_data:
             with timer.section("telemetry"):
                 log_visualization_data(
@@ -412,6 +428,8 @@ def record(
     teleop_action_processor: RobotProcessorPipeline | None = None,
     robot_action_processor: RobotProcessorPipeline | None = None,
     robot_observation_processor: RobotProcessorPipeline | None = None,
+    *,
+    web_control=None,
 ) -> LeRobotDataset:
     init_logging()
     logging.info(pformat(asdict(cfg)))
@@ -456,9 +474,14 @@ def record(
             use_videos=cfg.dataset.video,
         ),
     )
+    if cfg.igris_warehouse_schema:
+        from lerobot.datasets.igris_schema import project_features
+
+        dataset_features = project_features(dataset_features)
 
     dataset = None
     listener = None
+    recording_succeeded = False
     # One timer for the whole session, so its statistics describe the recording rather
     # than one episode's slice of it.  The reset phases below deliberately run on their
     # own private timers: they write no frames, so folding their ticks in would dilute
@@ -515,7 +538,10 @@ def record(
             teleop.connect()
         robot.connect()
 
-        listener, events = init_keyboard_listener()
+        if web_control is None:
+            listener, events = init_keyboard_listener()
+        else:
+            events = web_control.events
 
         if not cfg.dataset.streaming_encoding:
             logging.info(
@@ -523,6 +549,25 @@ def record(
             )
 
         with VideoEncodingManager(dataset):
+            if web_control is not None:
+                web_control.record_episodes(
+                    partial(
+                        record_loop,
+                        robot=robot,
+                        events=events,
+                        fps=cfg.dataset.fps,
+                        teleop_action_processor=teleop_action_processor,
+                        robot_action_processor=robot_action_processor,
+                        robot_observation_processor=robot_observation_processor,
+                        teleop=teleop,
+                        single_task=cfg.dataset.single_task,
+                        observation_callback=web_control.observe,
+                    ),
+                    dataset,
+                    cfg,
+                    timer,
+                )
+                return dataset
             recorded_episodes = 0
             while recorded_episodes < cfg.dataset.num_episodes and not events["stop_recording"]:
                 episode_index = dataset.num_episodes
@@ -584,6 +629,7 @@ def record(
                 # exempts that first tick, whose cameras have been idle for seconds.
                 timer.log_episode_summary(f"episode {episode_index}")
                 timer.restart()
+        recording_succeeded = True
     finally:
         # First, and in `finally`: ^C is how most recording sessions end, and the summary
         # is most useful before the video encoding and the hub upload scroll it away.
@@ -591,23 +637,34 @@ def record(
 
         log_say("Stop recording", cfg.play_sounds, blocking=True)
 
-        if dataset:
-            dataset.finalize()
-
-        if robot.is_connected:
-            robot.disconnect()
-        if teleop and teleop.is_connected:
-            teleop.disconnect()
-
-        if listener is not None:
-            listener.stop()
-
-        if cfg.display_data:
-            shutdown_visualization(cfg.display_mode)
+        with ExitStack() as cleanup:
+            if cfg.display_data:
+                cleanup.callback(shutdown_visualization, cfg.display_mode)
+            if listener is not None:
+                cleanup.callback(listener.stop)
+            if teleop and (teleop.is_connected or web_control is not None):
+                cleanup.callback(teleop.disconnect)
+            if robot.is_connected or web_control is not None:
+                cleanup.callback(robot.disconnect)
+            if dataset is not None:
+                dataset.finalize()
 
         if cfg.dataset.push_to_hub:
             if dataset and dataset.num_episodes > 0:
-                dataset.push_to_hub(tags=cfg.dataset.tags, private=cfg.dataset.private)
+                if cfg.igris_warehouse_schema:
+                    if recording_succeeded:
+                        from lerobot.datasets.cumulative import DEFAULT_REPO_ID, append_dataset
+
+                        receipt = append_dataset(
+                            dataset.root,
+                            DEFAULT_REPO_ID,
+                            private=True if cfg.dataset.private is None else cfg.dataset.private,
+                        )
+                        logging.info("Cumulative dataset commit: %s", receipt)
+                    else:
+                        logging.warning("Recording failed; local data retained without a cumulative commit")
+                else:
+                    dataset.push_to_hub(tags=cfg.dataset.tags, private=cfg.dataset.private)
             else:
                 logging.warning("No episodes saved — skipping push to hub")
 

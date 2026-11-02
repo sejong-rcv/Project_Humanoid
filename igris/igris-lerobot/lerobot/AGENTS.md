@@ -55,3 +55,14 @@ pre-commit run --all-files                           # Lint + format (ruff, typo
 - **Optional dependencies**: many policies, envs, and robots are behind extras (e.g., `lerobot[aloha]`, see `pyproject.toml`). Guard optional imports with `TYPE_CHECKING or _foo_available` at module top + a `require_package(...)` check at use time. Reuse the `_foo_available` flags in `utils/import_utils.py`; don't call `is_package_available`.
 - **Video decoding**: datasets can store observations as video files. `LeRobotDataset` handles frame extraction, but tests need ffmpeg installed.
 - **Prioritize use of `uv run`** to execute Python commands (not raw `python` or `pip`).
+
+## IGRIS workflow
+
+- This fork is tracked by the parent Project_Humanoid repository. Keep commits scoped to `igris/igris-lerobot` for IGRIS-only work.
+- Read `../README.md` for setup and commands. Preserve `CLAUDE.md` as a symlink to this file.
+- Data collection, inference, and web changes require a separate Git worktree and branch. Keep the active checkout and its services available.
+- Use `uv run --no-sync` on existing environments; sensor commands use `../ros2/run.sh`.
+- Run `bash ../check.sh` for CPU/offline regression checks. Optional WALK_LOW and live ROS2 integration require their external runtimes.
+- Never overwrite recordings, checkpoints, or the active catalog. Generated state belongs in ignored runtime directories.
+- Source publication and offline tests do not authorize physical robot motion or dataset upload. Preserve DDS writer ownership, freshness, and trajectory checks.
+- Report in Korean and distinguish offline, GPU, simulation, and physical-hardware evidence.
