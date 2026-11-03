@@ -59,8 +59,8 @@ def test_yaml_and_mixed_sensor_frame():
     np.testing.assert_array_equal(frame["action"], joints + 1)
     np.testing.assert_array_equal(frame["observation.joint_tau_est_Nm"], joints / 10)
     np.testing.assert_array_equal(frame["observation.motor_tau_est_Nm"], -joints / 10)
-    assert len(robot.cameras) == 5  # Three video inputs plus two tactile heatmaps.
-    for name in ("head_cam", "left_cam", "right_cam"):
+    assert len(robot.cameras) == 6  # Four RGB inputs plus two tactile heatmaps.
+    for name in ("head_cam", "left_cam", "right_cam", "realsense"):
         assert f"observation.images.{name}" in frame
     for i, name in enumerate(sensors):
         np.testing.assert_array_equal(frame[f"observation.{name}_raw"], np.full(256, (i + 1) / 4))

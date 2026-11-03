@@ -25,8 +25,13 @@ class Ros2SensorConfig:
     timeout_s: float = 0.5
     startup_timeout_s: float = 10.0
     bundle_time_offsets_ms: dict[str, float] = field(default_factory=dict)
+    bundle_message_type: str = "five_sensor_msgs/msg/CameraTactileBundle"
 
     def __post_init__(self):
+        if self.bundle_message_type not in (
+            "five_sensor_msgs/msg/CameraTactileBundle", "five_sensor_msgs/msg/CameraTactileBundle6"
+        ):
+            raise ValueError("Unsupported camera/tactile bundle message type")
         if not self.topic.startswith("/") or self.topic == "/" or any(c.isspace() for c in self.topic):
             raise ValueError("ROS2 sensor topic must be an absolute, nonempty topic name")
         if self.domain_id is not None and (type(self.domain_id) is not int or not 0 <= self.domain_id <= 232):

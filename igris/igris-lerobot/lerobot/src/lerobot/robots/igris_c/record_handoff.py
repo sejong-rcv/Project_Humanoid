@@ -132,6 +132,7 @@ class ViserTowHandoff:
         )
         self._write("command.json", command)
         self.sent = True
+        self.update(phase_handoff={"directory": str(self.directory), "id": identity, "lease": self.lease})
         self.events.append(dict(action="motion", id=identity, at=command["at"]))
         self.update(init_phase="checking", tow_phase="Viser 연결 유지 · 저장 모션으로 전환 중")
         deadline = time.monotonic() + 95

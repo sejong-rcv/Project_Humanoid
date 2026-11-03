@@ -1,9 +1,10 @@
-"""Five-sensor web monitor. Run port_visualizer.sh [--config YAML] [--demo]."""
+"""Synchronized sensor web monitor. Run port_visualizer.sh [--config YAML] [--demo]."""
 
 import argparse
 import errno
 import json
 import logging
+import os
 import queue
 import signal
 import subprocess
@@ -70,6 +71,7 @@ def ros2_sources(args):
         ("left_cam", "camera", "cameras", Ros2CameraConfig),
         ("right_cam", "camera", "cameras", Ros2CameraConfig),
         ("head_cam", "gopro", "cameras", Ros2CameraConfig),
+        ("realsense", "camera", "cameras", Ros2CameraConfig),
         ("tactile_left", "tactile", "tactile", Ros2TactileConfig),
         ("tactile_right", "tactile", "tactile", Ros2TactileConfig),
         ("usb_tactile_left", "tactile", "tactile", Ros2TactileConfig),
@@ -92,14 +94,31 @@ def ros2_sources(args):
     return sources
 
 
+def bundle_config(args):
+    settings = yaml.safe_load(args.config.read_text())
+    values = dict(settings.get("robot", settings).get("ros2_bundle") or {})
+    if args.bundle_topic is not None:
+        values["topic"] = args.bundle_topic
+    if args.domain_id is not None:
+        values["domain_id"] = args.domain_id
+    values.setdefault("topic", "/sensors/bundle")
+    return draccus.decode(Ros2SensorConfig, values)
+
+
 def bundle_sources(args):
     sources = ros2_sources(args)
+    config = bundle_config(args)
     namespace = args.bundle_topic.rsplit("/", 1)[0]
-    topics = [f"{namespace}/{name}/image_raw/compressed" for name in SENSOR_NAMES[:3]]
+    camera_names = list(SENSOR_NAMES[:3])
+    if config.bundle_message_type.endswith("/CameraTactileBundle6"):
+        camera_names.append("realsense")
+    topics = [f"{namespace}/{name}/image_raw/compressed" for name in camera_names]
     topics += [f"{namespace}/{name}/pressure" for name in SENSOR_NAMES[3:]]
     by_topic = {s.address: s for s in sources}
-    if set(by_topic) != set(topics) or len({s.config.domain_id for s in sources}) != 1:
-        raise ValueError("Bundle mode requires all five sensor configs in one domain; "
+    domains = {c.domain_id if c.domain_id is not None else int(os.environ.get("ROS_DOMAIN_ID", "0"))
+               for c in [config, *(s.config for s in sources)]}
+    if set(by_topic) != set(topics) or len(domains) != 1:
+        raise ValueError(f"Bundle mode requires all {len(topics)} sensor configs in one domain; "
                          "use --ros2-input individual for a subset YAML")
     return [by_topic[topic] for topic in topics]
 
@@ -406,7 +425,7 @@ class Stream:
 
 
 class BundleStream:
-    """One subscriber and one lock keep all five panels on the same accepted bundle."""
+    """One subscriber and one lock keep every panel on the same accepted bundle."""
 
     def __init__(self, sources, args):
         self.lock, self.stop = threading.RLock(), threading.Event()
@@ -414,11 +433,10 @@ class BundleStream:
         self.views = [Stream(source, args, i) for i, source in enumerate(sources)]
         for view in self.views:
             view.lock, view.stop, view.thread = self.lock, self.stop, self.thread
-        settings = yaml.safe_load(args.config.read_text())
-        values = dict(settings.get("robot", settings).get("ros2_bundle") or {})
-        values.update(topic=args.bundle_topic, domain_id=sources[0].config.domain_id)
-        config = draccus.decode(Ros2SensorConfig, values)
-        self.sensor = Ros2Bundle(config, [s.config for s in sources[:3]], [s.config for s in sources[3:]])
+        config = bundle_config(args)
+        self.camera_count = sum(s.kind != "tactile" for s in sources)
+        self.sensor = Ros2Bundle(config, [s.config for s in sources[:self.camera_count]],
+                                [s.config for s in sources[self.camera_count:]])
         self.sequence = self.span_ns = self.aligned_span_ns = 0
 
     def state(self, status, error=""):
@@ -436,9 +454,9 @@ class BundleStream:
                         data, stamp = self.sensor.subscription.get(0.5, new=True)
                         maps = [(tactile_rgb(visual), float(raw.max())) for raw, visual in data["pressures"]]
                         with self.lock:
-                            for view, image in zip(self.views[:3], data["images"], strict=True):
+                            for view, image in zip(self.views[:self.camera_count], data["images"], strict=True):
                                 view.publish(image, stamp)
-                            for view, (image, peak) in zip(self.views[3:], maps, strict=True):
+                            for view, (image, peak) in zip(self.views[self.camera_count:], maps, strict=True):
                                 view.publish(image, stamp, peak)
                             self.sequence, self.span_ns = data["sequence"], data["span_ns"]
                             self.aligned_span_ns = data["aligned_span_ns"]
@@ -900,7 +918,7 @@ def parse_args(argv=None):
     parser.add_argument("--config", type=Path, default=Path(__file__).with_name("record_sensors_30hz.yaml"))
     parser.add_argument("--domain-id", type=int, help="Override YAML/ROS_DOMAIN_ID for this viewer")
     parser.add_argument("--ros2-input", choices=("bundle", "individual"), default="bundle")
-    parser.add_argument("--bundle-topic", default="/sensors/bundle")
+    parser.add_argument("--bundle-topic", help="Override the bundle topic from YAML")
     parser.add_argument("--demo", action="store_true", help="Synthetic inputs only; never access sensors")
     parser.add_argument(
         "--no-autostart", action="store_true", help="Discover devices; start only with buttons"
@@ -922,6 +940,13 @@ def parse_args(argv=None):
     )
     parser.add_argument("--tactile-threshold", type=float, default=0.05)
     args = parser.parse_args(argv)
+    if args.bundle_topic is None:
+        args.bundle_topic = (bundle_config(args).topic
+                             if args.transport == "ros2" and not args.demo else "/sensors/bundle")
+    # shortcut: the legacy Tk layout has five slots; extend it if six-sensor desktop use is needed.
+    if (args.desktop and args.transport == "ros2" and not args.demo
+            and len(ros2_sources(args)) > 5):
+        parser.error("Six-sensor monitoring uses the web viewer; omit --desktop")
     if not 1 <= args.port <= 65535:
         parser.error("port must be in [1, 65535]")
     if args.domain_id is not None and not 0 <= args.domain_id <= 232:

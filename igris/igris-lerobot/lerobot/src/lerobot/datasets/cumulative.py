@@ -14,6 +14,7 @@ from huggingface_hub.utils import WeakFileLock
 from lerobot.datasets.aggregate import aggregate_datasets
 from lerobot.datasets.igris_schema import project_dataset, project_features, validate_features
 from lerobot.datasets.io_utils import load_stats, write_stats
+from lerobot.datasets.record_phases import PHASE_FEATURE, PHASE_KEY
 from lerobot.datasets.utils import DEFAULT_EPISODES_PATH
 from lerobot.utils.constants import HF_LEROBOT_HOME
 
@@ -43,6 +44,8 @@ def validate_dataset(root: Path) -> dict:
     """Reject incomplete sessions, invalid indices and non-finite numeric observations before publication."""
     dataset_files(root)
     info = json.loads((root / "meta/info.json").read_text())
+    if PHASE_KEY in info["features"] and info["features"][PHASE_KEY] != {**PHASE_FEATURE, "shape": [1]}:
+        raise ValueError(f"Invalid recording phase schema: {root}")
     if info["total_episodes"] <= 0 or info["total_frames"] <= 0:
         raise ValueError(f"Empty dataset: {root}")
     shards = sorted((root / "data").rglob("*.parquet"))
@@ -62,6 +65,8 @@ def validate_dataset(root: Path) -> dict:
                 raise ValueError(f"Wrong feature shape for {key}: {path}")
             if not np.isfinite(values).all():
                 raise ValueError(f"Non-finite {key}: {path}")
+            if key == PHASE_KEY and (values.dtype.kind not in "iu" or not np.isin(values, range(7)).all()):
+                raise ValueError(f"Invalid recording phase values: {path}")
         indices.append(frame[["index", "episode_index", "frame_index", "task_index"]])
     frames = pd.concat(indices, ignore_index=True)
     metadata = []
@@ -234,9 +239,16 @@ def append_datasets(
             (cache_dir / "last_commit.json").write_text(json.dumps(result, indent=2) + "\n")
             return result
         with tempfile.TemporaryDirectory(prefix="append-", dir=cache_dir) as work:
+            annotated = any(PHASE_KEY in source[1]["features"] for source in pending) or (
+                PHASE_KEY in previous_info.get("features", {})
+            )
+            if roots and annotated and PHASE_KEY not in previous_info["features"]:
+                previous_projected = Path(work) / "previous"
+                project_dataset(roots[0], previous_projected, add_unknown_phase=True)
+                roots[0] = previous_projected
             for index, source in enumerate(pending):
                 projected = Path(work) / f"source-{index}"
-                project_dataset(source[0], projected)
+                project_dataset(source[0], projected, add_unknown_phase=annotated)
                 validate_features(validate_dataset(projected)["features"])
                 roots.append(projected)
             target = Path(work) / "dataset"

@@ -10,6 +10,7 @@ import pytest
 from lerobot.datasets import cumulative
 from lerobot.datasets.igris_schema import MOTOR_NAMES, POSITION_NAMES, TORQUE_KEYS, TORQUE_NAMES
 from lerobot.datasets.lerobot_dataset import LeRobotDataset
+from lerobot.datasets.record_phases import PHASE_FEATURE, PHASE_KEY
 
 REPO_ID = "test/cumulative"
 
@@ -81,12 +82,13 @@ def hub(tmp_path, monkeypatch):
     return hub
 
 
-def make_session(tmp_path, name, tasks=("pick",), *, fps=15, width=17, named_tau=False):
+def make_session(tmp_path, name, tasks=("pick",), *, fps=15, width=17, named_tau=False, phases=None):
     dataset = LeRobotDataset.create(
         repo_id=f"test/{name}",
         root=tmp_path / name,
         fps=fps,
         features={
+            **({PHASE_KEY: PHASE_FEATURE} if phases else {}),
             "observation.state": {
                 "dtype": "float32",
                 "shape": (width,),
@@ -111,6 +113,7 @@ def make_session(tmp_path, name, tasks=("pick",), *, fps=15, width=17, named_tau
                     "observation.state": values,
                     "action": values + 1,
                     "task": task,
+                    **({PHASE_KEY: np.array([phases[index]], dtype=np.int64)} if phases else {}),
                     **{
                         key: np.arange(31, dtype=np.float32)[[0, 1, 2, *range(15, 29)]]
                         if named_tau
@@ -177,6 +180,39 @@ def test_replay_is_deduplicated_even_after_source_is_moved(tmp_path, hub):
     assert result["revision"] == first["revision"]
     assert result["total_episodes"] == 1
     assert len(hub.uploads) == 1
+
+
+def test_phase_annotations_append_to_legacy_without_changing_sources(tmp_path, hub):
+    first = make_session(tmp_path, "legacy")
+    second = make_session(tmp_path, "annotated", phases=[1, 4, 6])
+    third = make_session(tmp_path, "later_legacy", tasks=("stack",))
+    original = {root: cumulative.file_hashes(root) for root in (first, second, third)}
+    initial = append([first], tmp_path)
+    baseline = hub.revisions[initial["revision"]]
+    baseline_hashes = cumulative.file_hashes(baseline)
+    result = append([second], tmp_path)
+    assert read_frames(hub.revisions[result["revision"]])[PHASE_KEY].tolist() == [0, 0, 0, 1, 4, 6]
+    result = append([third], tmp_path)
+    root = hub.revisions[result["revision"]]
+    cumulative.validate_dataset(root)
+    assert read_frames(root)[PHASE_KEY].tolist() == [0, 0, 0, 1, 4, 6, 0, 0, 0]
+    assert cumulative.file_hashes(baseline) == baseline_hashes
+    assert {root: cumulative.file_hashes(root) for root in original} == original
+    assert append([second], tmp_path)["already_present"]
+    dataset = LeRobotDataset(REPO_ID, root=root)
+    assert dataset[3][PHASE_KEY].item() == 1
+    assert dataset[0][PHASE_KEY].item() == 0
+    assert dataset.meta.stats[PHASE_KEY]["count"].item() == 9
+    episode_stats = pd.concat([pd.read_parquet(p) for p in (root / "meta/episodes").rglob("*.parquet")])
+    assert [int(v[0]) for v in episode_stats[f"stats/{PHASE_KEY}/count"]] == [3, 3, 3]
+    assert [int(v[0]) for v in episode_stats[f"stats/{PHASE_KEY}/max"]] == [0, 6, 0]
+
+
+def test_invalid_phase_never_publishes(tmp_path, hub):
+    invalid = make_session(tmp_path, "invalid_phase", phases=[1, 4, 7])
+    with pytest.raises(ValueError, match="Invalid recording phase values"):
+        append([invalid], tmp_path)
+    assert not hub.uploads
 
 
 @pytest.mark.parametrize("change", [{"fps": 30}, {"width": 3}])

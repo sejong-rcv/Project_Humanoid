@@ -22,6 +22,9 @@ for argument in "$@"; do
     ros2=false
   fi
 done
+if "$ros2" && ! "$desktop" && [[ -z "${PORT_VISUALIZER_PYTHON:-}" ]]; then
+  exec bash "$tool_dir/lerobot/examples/igris/port_visualizer.sh" "$@"
+fi
 if "$ros2" && [[ -z "${PORT_VISUALIZER_PYTHON:-}" && -x "$tool_dir/ros2/.pixi/envs/default/bin/python" ]]; then
   exec bash "$tool_dir/ros2/run.sh" python "$tool_dir/lerobot/examples/igris/$tool_script" "$@"
 fi

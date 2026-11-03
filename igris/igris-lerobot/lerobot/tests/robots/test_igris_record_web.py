@@ -4,6 +4,8 @@ import copy
 import http.client
 import importlib.util
 import json
+import os
+import subprocess
 import sys
 import tempfile
 import threading
@@ -19,7 +21,9 @@ import pandas as pd
 
 from lerobot.datasets.igris_schema import MOTOR_NAMES, POSITION_NAMES, TORQUE_NAMES
 from lerobot.datasets.lerobot_dataset import LeRobotDataset
+from lerobot.datasets.record_phases import PHASE_KEY, PHASE_LABELS
 from lerobot.robots.igris_c.igris_c import joint_names
+from lerobot.robots.igris_c.record_handoff import write_packet
 from lerobot.robots.igris_c.record_web import DEFAULT_CUMULATIVE_REPO, RecordWebControl
 from lerobot.scripts.lerobot_record import RecordConfig, record
 from lerobot.teleoperators.igris_c.igris_c import IgrisCTeleop
@@ -51,6 +55,40 @@ def request(web, method, path, data=None, **headers):
         return response.status, response.read()
     finally:
         connection.close()
+
+
+def test_worktree_launcher_keeps_runtime_assets_and_prioritizes_worktree_source(tmp_path):
+    runtime = tmp_path / "runtime"
+    runtime.mkdir()
+    ros2 = tmp_path / "ros2"
+    ros2.mkdir()
+    (ros2 / "run.sh").write_text('export PYTHONPATH="$PWD/src"\nexec "$@"\n')
+    fake_python = tmp_path / "bin/python"
+    fake_python.parent.mkdir()
+    fake_python.write_text('#!/bin/bash\nprintf "%s\\n" "$PWD" "$PYTHONPATH" "$@"\n')
+    fake_python.chmod(0o755)
+    result = subprocess.run(
+        ["bash", str(STAGED / "examples/igris/record_web.sh"), "--web-port", "8131"],
+        env=os.environ
+        | {
+            "PATH": f"{fake_python.parent}:{os.environ['PATH']}",
+            "IGRIS_RUNTIME_LEROBOT": str(runtime),
+            "IGRIS_DDS_INTERFACE": "test",
+        },
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert result.stdout.splitlines() == [
+        str(runtime),
+        f"{STAGED}/src:{runtime}/src",
+        str(STAGED / "examples/igris/run_record_web.py"),
+        "--config_path",
+        str(STAGED / "examples/igris/record_robot_local.yaml"),
+        "--open-browser",
+        "--web-port",
+        "8131",
+    ]
 
 
 class FakeRobot:
@@ -173,7 +211,7 @@ class WebTests(unittest.TestCase):
         self.assertTrue(cfg.dataset.no_stamp)
         self.assertEqual(cfg.dataset.single_task, self.start["instruction"])
         self.assertEqual(Path(cfg.dataset.root).parent, Path(self.folder.name))
-        self.assertTrue(self.cfg.dataset.push_to_hub, "original YAML defaults must remain unchanged")
+        self.assertFalse(self.cfg.dataset.push_to_hub, "standalone six-sensor recording defaults to local storage")
         self.assertEqual(request(self.web, "POST", "/command", self.start, **self.headers)[0], 409)
 
     def test_round_trip_next_reset_and_episode_count_without_web_previews(self):
@@ -249,6 +287,45 @@ class WebTests(unittest.TestCase):
             self.web.poses = RecordPoses(ROOT / "examples/igris/record_poses.json")
             self.web.state["pose_steps"] = self.web.poses.descriptors()
 
+            def wait_frames():
+                start_frame = self.web.snapshot()["frames"]
+                wait_for(lambda: self.web.snapshot()["frames"] >= start_frame + 3 or errors)
+                self.assertFalse(errors, errors)
+
+            mailbox = Path(self.folder.name) / "status.json"
+
+            def automatic_phases(action, stopped, update):
+                update(phase_handoff={"directory": self.folder.name, "id": action, "lease": "test"})
+                if action == "post_grasp_place":
+                    update(pose_segment=1)
+                    wait_frames()
+                    update(pose_segment=2)
+                    wait_frames()
+                write_packet(
+                    mailbox,
+                    {
+                        "at": time.monotonic(),
+                        "active": True,
+                        "phase": "enabled",
+                        "session_status": "TOW3_BLENDING",
+                        "reply": {"id": action, "lease": "test", "ok": True, "phase": "enabled"},
+                    },
+                )
+
+            self.web.init_pose = SimpleNamespace(move=automatic_phases)
+            for action, before, after in (("pre_pick", 1, 2), ("post_grasp_place", 4, 5)):
+                self.send({"action": "pose", "pose": action})
+                self.web.pose_thread.join(5)
+                self.assertEqual(self.web.snapshot()["init_phase"], "complete")
+                wait_frames()
+                self.assertEqual(self.web.snapshot()["record_phase"], before)
+                state = json.loads(mailbox.read_text())
+                write_packet(
+                    mailbox, state | {"at": time.monotonic(), "session_status": "TOW3_CONTINUOUS_TRACKING"}
+                )
+                wait_for(lambda expected=after: self.web.snapshot()["record_phase"] == expected or errors)
+                wait_frames()
+
             def automatic_move(action, stopped, update):
                 teleop._extract_lowcmd(SimpleNamespace(motors=[SimpleNamespace(q=0.75)] * 31))
                 start_frame = self.web.snapshot()["frames"]
@@ -276,6 +353,7 @@ class WebTests(unittest.TestCase):
             self.assertFalse(errors, errors)
             self.assertEqual(self.web.snapshot()["phase"], "complete")
             self.assertEqual(self.web.snapshot()["saved_episodes"], 2)
+            self.assertEqual(self.web.snapshot()["record_phase"], 1)
             self.assertEqual(uploads, [(DEFAULT_CUMULATIVE_REPO, {"private": True})])
             self.assertEqual(self.web.snapshot()["upload_phase"], "complete")
             self.assertEqual(
@@ -289,6 +367,8 @@ class WebTests(unittest.TestCase):
             self.assertEqual(dataset.num_episodes, 2)
             row = dataset[0]
             self.assertEqual(row["task"], self.start["instruction"])
+            self.assertEqual(row[PHASE_KEY].item(), 1)
+            self.assertEqual(dataset.features[PHASE_KEY]["info"]["phase_labels"], PHASE_LABELS)
             axes = np.array([0, 1, 2, *range(15, 29)])
             self.assertEqual(tuple(row["observation.state"].shape), (17,))
             self.assertEqual(tuple(row["action"].shape), (17,))
@@ -300,6 +380,12 @@ class WebTests(unittest.TestCase):
                 self.assertEqual(len(dataset.meta.stats[key]["mean"]), 17)
             self.assertTrue(all(len(action) == 31 for action in robot.sent_actions))
             first_episode = [dataset[i] for i in range(len(dataset)) if int(dataset[i]["episode_index"]) == 0]
+            phases = [frame[PHASE_KEY].item() for frame in first_episode]
+            self.assertEqual(sorted(set(phases)), [1, 2, 3, 4, 5, 6])
+            self.assertEqual(phases, sorted(phases))
+            self.assertTrue(
+                all(dataset[i][PHASE_KEY].item() == 1 for i in range(len(first_episode), len(dataset)))
+            )
             actions = np.stack([frame["action"].numpy() for frame in first_episode])
             for expected in (axes / 100 + 0.25, 0.75, 0.4):
                 self.assertTrue(np.any(np.all(np.isclose(actions, expected), axis=1)))
@@ -320,6 +406,53 @@ class WebTests(unittest.TestCase):
         finally:
             self.web.stop()
             worker.join(20)
+
+    def test_phase_handover_requires_fresh_matching_tracking_and_ignores_old_episode(self):
+        self.web._begin_phase("recording")
+        generation = self.web.episode_generation
+        handoff = {"directory": self.folder.name, "id": "pre_pick", "lease": "test"}
+        self.web.update(episode_generation=generation, phase_handoff=handoff)
+        valid = {
+            "at": time.monotonic(),
+            "active": True,
+            "phase": "enabled",
+            "session_status": "TOW3_CONTINUOUS_TRACKING",
+            "reply": {"id": "pre_pick", "lease": "test", "ok": True, "phase": "enabled"},
+        }
+        for change in (
+            {"at": time.monotonic() - 3},
+            {"active": False},
+            {"phase": "wait_c"},
+            {"session_status": "TOW3_BLENDING"},
+            {"reply": "invalid"},
+            {"reply": valid["reply"] | {"id": "previous"}},
+            {"reply": valid["reply"] | {"lease": "other"}},
+            {"reply": valid["reply"] | {"ok": False}},
+        ):
+            write_packet(Path(self.folder.name) / "status.json", valid | change)
+            self.assertEqual(self.web.frame_annotations()[PHASE_KEY].item(), 1)
+        write_packet(Path(self.folder.name) / "status.json", valid)
+        self.assertEqual(self.web.frame_annotations()[PHASE_KEY].item(), 2)
+        self.web._begin_phase("recording")
+        self.web.update(episode_generation=generation, phase_handoff=handoff, pose_segment=2)
+        self.assertEqual(self.web.frame_annotations()[PHASE_KEY].item(), 1)
+        self.assertIsNone(self.web.phase_handoff)
+        self.web.update(phase_handoff=handoff, init_phase="error")
+        self.assertEqual(self.web.frame_annotations()[PHASE_KEY].item(), 1)
+
+    def test_home_phase_latches_until_next_episode(self):
+        from lerobot.robots.igris_c.record_poses import RecordPoses
+
+        self.web.poses = RecordPoses(ROOT / "examples/igris/record_poses.json")
+        self.web.state["pose_steps"] = self.web.poses.descriptors()
+        self.web.init_pose = SimpleNamespace(move=lambda action, stopped, update: update(pose_segment=2))
+        self.web._begin_phase("recording")
+        for action in ("return_home", "pre_pick", "post_grasp_place"):
+            self.send({"action": "pose", "pose": action})
+            self.web.pose_thread.join(2)
+            self.assertEqual(self.web.frame_annotations()[PHASE_KEY].item(), 6)
+        self.web._begin_phase("recording")
+        self.assertEqual(self.web.frame_annotations()[PHASE_KEY].item(), 1)
 
     def test_explicit_hub_visibility_is_preserved(self):
         for private in (False, True):
@@ -425,9 +558,12 @@ class WebTests(unittest.TestCase):
                 web.close.assert_called_once()
 
     def test_standalone_warehouse_record_commits_only_after_successful_cleanup(self):
+        from lerobot.datasets.cumulative import DEFAULT_REPO_ID
+
         for failure in (False, True):
             with self.subTest(failure=failure):
                 cfg = copy.deepcopy(self.cfg)
+                cfg.dataset.push_to_hub = True
                 cfg.dataset.root = Path(self.folder.name) / f"standalone_{failure}"
                 cfg.dataset.num_episodes = 2 if failure else 1
                 cfg.dataset.episode_time_s = 0.1
@@ -445,7 +581,7 @@ class WebTests(unittest.TestCase):
 
                 def upload(source_root, repo_id, cfg=cfg, robot=robot, teleop=teleop, **kwargs):
                     self.assertEqual(source_root, cfg.dataset.root)
-                    self.assertEqual(repo_id, DEFAULT_CUMULATIVE_REPO)
+                    self.assertEqual(repo_id, DEFAULT_REPO_ID)
                     self.assertEqual(kwargs, {"private": True})
                     self.assertFalse(robot.is_connected)
                     self.assertFalse(teleop.is_connected)

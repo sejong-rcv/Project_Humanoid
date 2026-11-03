@@ -22,19 +22,21 @@ def stamp_ns(header):
 
 class Ros2Bundle:
     def __init__(self, config, cameras, tactile):
-        if len(cameras) != 3 or len(tactile) != 2:
-            raise ValueError("CameraTactileBundle requires three cameras and two tactile pads")
-        if set(config.bundle_time_offsets_ms) - set(SENSOR_NAMES):
+        self.camera_count = 4 if config.bundle_message_type.endswith("/CameraTactileBundle6") else 3
+        self.sensor_names = (*SENSOR_NAMES[:3], "realsense", *SENSOR_NAMES[3:]) if self.camera_count == 4 else SENSOR_NAMES
+        if len(cameras) != self.camera_count or len(tactile) != 2:
+            raise ValueError(f"Bundle requires {self.camera_count} cameras and two tactile pads")
+        if set(config.bundle_time_offsets_ms) - set(self.sensor_names):
             raise ValueError("Unknown bundle sensor in time offsets")
-        self.offsets_ns = tuple(round(config.bundle_time_offsets_ms.get(n, 0) * 1e6) for n in SENSOR_NAMES)
+        self.offsets_ns = tuple(round(config.bundle_time_offsets_ms.get(n, 0) * 1e6) for n in self.sensor_names)
         self.cameras = [Ros2Camera(c) for c in cameras]
         self.tactile = [Ros2Tactile(c) for c in tactile]
-        self.camera_features = dict(zip(SENSOR_NAMES[:3], range(3), strict=True))
-        self.tactile_features = dict(zip(SENSOR_NAMES[3:], range(2), strict=True))
-        self.sequence, self.stamps = 0, (0,) * 5
+        self.camera_features = dict(zip(self.sensor_names[:self.camera_count], range(self.camera_count), strict=True))
+        self.tactile_features = dict(zip(self.sensor_names[self.camera_count:], range(2), strict=True))
+        self.sequence, self.stamps = 0, (0,) * len(self.sensor_names)
         # Latest-only observations must not saturate the link with reliable retransmissions.
         self.subscription = Ros2Subscription(
-            config, "five_sensor_msgs/msg/CameraTactileBundle", self.decode, reliable=False
+            config, config.bundle_message_type, self.decode, reliable=False
         )
 
     @classmethod
@@ -44,11 +46,12 @@ class Ros2Bundle:
         domain = config.domain_id
         if domain is None:
             domain = int(os.environ.get("ROS_DOMAIN_ID", "0"))
+        camera_names = (*SENSOR_NAMES[:3], "realsense") if config.bundle_message_type.endswith("/CameraTactileBundle6") else SENSOR_NAMES[:3]
         camera_configs = [
             Ros2CameraConfig(topic=f"{namespace}/{name}/image_raw/compressed",
                              width=1280 if name == "gopro" else 640,
                              height=720 if name == "gopro" else 480, fps=BUNDLE_FPS)
-            for name in SENSOR_NAMES[:3]
+            for name in camera_names
         ]
         tactile_configs = [Ros2TactileConfig(topic=f"{namespace}/{name}/pressure")
                            for name in SENSOR_NAMES[3:]]
@@ -98,7 +101,7 @@ class Ros2Bundle:
         if diagnostics is not None:
             sensors = {}
             for features, offset, kind in (
-                (self.camera_features, 0, "camera"), (tactile_features, 3, "tactile")
+                (self.camera_features, 0, "camera"), (tactile_features, self.camera_count, "tactile")
             ):
                 for name, index in features.items():
                     source_stamp = data["source_stamps_ns"][offset + index]
@@ -109,7 +112,7 @@ class Ros2Bundle:
                         "source_stamp_ns": source_stamp,
                         "received_at": stamp,
                         "kind": kind,
-                        "source": SENSOR_NAMES[offset + index],
+                        "source": self.sensor_names[offset + index],
                     }
             diagnostics.clear()
             diagnostics.update(mode="ros2_bundle", bundle_sequence=data["sequence"],
@@ -121,15 +124,15 @@ class Ros2Bundle:
         )
 
     def decode(self, message):
-        if len(message.images) != 3 or len(message.pressures) != 2:
-            raise ValueError("Expected images[3] and pressures[2]")
+        if len(message.images) != self.camera_count or len(message.pressures) != 2:
+            raise ValueError(f"Expected images[{self.camera_count}] and pressures[2]")
         samples = [*message.images, *message.pressures]
-        if tuple(s.header.frame_id for s in samples) != SENSOR_NAMES:
-            raise ValueError(f"Bundle sensor order must be {SENSOR_NAMES}")
+        if tuple(s.header.frame_id for s in samples) != self.sensor_names:
+            raise ValueError(f"Bundle sensor order must be {self.sensor_names}")
         stamps = tuple(stamp_ns(s.header) for s in samples)
-        if message.reference_sensor not in SENSOR_NAMES:
+        if message.reference_sensor not in self.sensor_names:
             raise ValueError("Unknown bundle reference_sensor")
-        if stamp_ns(message.header) != stamps[SENSOR_NAMES.index(message.reference_sensor)]:
+        if stamp_ns(message.header) != stamps[self.sensor_names.index(message.reference_sensor)]:
             raise ValueError("Bundle header timestamp differs from reference sensor")
         aligned = tuple(s + o for s, o in zip(stamps, self.offsets_ns, strict=True))
         aligned_span = max(aligned) - min(aligned)
@@ -157,7 +160,7 @@ class Ros2Bundle:
         }
 
     def connect(self):
-        self.sequence, self.stamps = 0, (0,) * 5
+        self.sequence, self.stamps = 0, (0,) * len(self.sensor_names)
         for tactile in self.tactile:
             tactile._visual.fill(0)
         self.subscription.connect()

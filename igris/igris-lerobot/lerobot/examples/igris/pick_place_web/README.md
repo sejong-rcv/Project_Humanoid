@@ -37,3 +37,11 @@ bash run.sh -m pytest -q examples/igris/pick_place_web
 ```
 
 추론 기록·업로드 형식은 [RECORDING.md](RECORDING.md)를 따른다.
+
+## ROS2 compatibility review (2026-11-03)
+
+The shared ROS2 receiver now also accepts an explicit `CameraTactileBundle6` configuration.
+Existing policy YAMLs retain the default five-sensor message type, topic and slot order.
+The two receiver hashes in `upstream_sha256.json` were updated after reviewing this opt-in
+extension and checking the five-sensor, six-sensor and overlay regressions. This does not
+change an existing policy's image contract or select RealSense for that policy.

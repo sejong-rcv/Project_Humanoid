@@ -19,6 +19,7 @@ button{font:600 14px system-ui;color:var(--text);background:#273349;border:1px s
  <div class="pose-row" id="pose-steps" role="group" aria-label="실제 로봇 자세 이동"></div>
  <div class="top"><span id="tow-state" class="tow-status" role="status">Viser LowCmd/TOW3를 한 번 연결하세요</span><button data-action="pose_stop" class="danger" disabled>동작만 중단</button></div>
  <p class="sub">처음에는 ③으로 Home 준비 · ① 이후 자동 TOW → 접근·파지 · ② 이후 자동 TOW → 내려놓기·파지 해제 · 손을 뺀 뒤 ③</p>
+ <p id="record-phase" class="sub" role="status">기록 단계 대기</p>
  <p class="sub note">①/②: 이동 완료 0.2초 이후 연결 준비·최신 입력 확인 시 자동 TOW 추종. ③은 C로 시작합니다. 자동 추종 중 C로 일시정지할 수 있고, 모든 동작은 같은 에피소드에 기록됩니다.</p>
 </section>
 <aside class="stack">
@@ -55,6 +56,7 @@ function draw(s){
  document.querySelectorAll('[data-action]').forEach(b=>b.disabled=pending||!s.actions.includes(b.dataset.action));
  for(const id of ['name','count','instruction'])$(id).disabled=!s.actions.includes('start')||pending;
  put('connection','서버 연결됨');$('connection').classList.remove('stale');put('phase',phases[s.phase]||s.phase);
+ put('record-phase',s.record_phase?'Phase '+s.record_phase+' / 6 · '+s.record_phase_labels[s.record_phase]:'기록 단계 대기');
  const poseName=(s.pose_steps||[]).find(item=>item.id===s.pose_action)?.name||'Init Pose';
  put('pose-state',poseName+' · '+(poses[s.init_phase]||s.init_phase)+(s.pose_segments?' · '+s.pose_segment+'/'+s.pose_segments:''));
  put('hint',s.phase==='recording'?'기록 중입니다. 동작이 끝나면 Next를 누르세요.':s.phase==='ready'?'환경을 정리하고 필요하면 Init Pose로 복귀한 다음 Next를 누르세요.':s.phase==='uploading'?'로컬 저장을 마쳤습니다. Hub 커밋이 끝날 때까지 기다려 주세요.':s.phase==='complete'?'저장 경로와 Hub 커밋 결과를 확인하세요. 새 이름과 설정으로 다시 취득할 수 있습니다.':s.upload_phase==='error'?'로컬 저장은 완료됐지만 Hub 업로드에 실패했습니다. 아래 오류와 저장 경로를 확인한 후 Hub 커밋 재시도를 누르세요.':s.phase==='error'?'오류를 확인하세요. 이전에 저장한 에피소드는 보존됩니다.':'설정을 입력하고 취득 시작을 누르세요.');

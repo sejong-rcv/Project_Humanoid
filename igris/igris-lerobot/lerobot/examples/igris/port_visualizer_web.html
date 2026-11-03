@@ -25,6 +25,11 @@
     #panels { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 18px; }
     article { grid-column: span 2; background: #16212d; border: 1px solid #2c3947; border-radius: 14px; overflow: hidden; min-width: 0; }
     article.tactile { grid-column: span 3; }
+    @media (min-width: 1001px) {
+      #panels.six-sensors { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+      .six-sensors article { grid-column: span 1; }
+      .six-sensors article.tactile { grid-column: span 2; }
+    }
     .card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 16px; }
     .state { font-size: 11px; font-weight: 700; }
     .viewport { aspect-ratio: 4 / 3; position: relative; background: #080f17; display: grid; place-items: center; }
@@ -78,8 +83,9 @@
   const timing = document.querySelector('#timing');
   const cards = [];
   const names = {left_cam: 'CAMERA 0 / LEFT', right_cam: 'CAMERA 1 / RIGHT', head_cam: 'GOPRO',
-    tactile_left: 'TACTILE 0 / LEFT', usb_tactile_left: 'TACTILE 0 / LEFT',
-    tactile_right: 'TACTILE 1 / RIGHT', usb_tactile_right: 'TACTILE 1 / RIGHT'};
+    realsense: 'REALSENSE / D435',
+    tactile_left: 'TACTILE / LEFT', usb_tactile_left: 'TACTILE / LEFT',
+    tactile_right: 'TACTILE / RIGHT', usb_tactile_right: 'TACTILE / RIGHT'};
 
   function cardFor(index, panel) {
     if (cards[index]) return cards[index];
@@ -120,7 +126,7 @@
       const response = await fetch('/frame', {cache: 'no-store', signal: controller.signal});
       if (!response.ok) throw new Error('HTTP ' + response.status);
       const data = await response.json();
-      // Decode the whole bundle before showing its five images together.
+      // Decode the whole bundle before showing its images together.
       await Promise.all(data.panels.map(async panel => {
         if (panel.image) {
           const image = new Image();
@@ -129,6 +135,7 @@
         }
       }));
       let live = 0;
+      panels.classList.toggle('six-sensors', data.panels.length === 6);
       data.panels.forEach((panel, index) => {
         const card = cardFor(index, panel);
         const fresh = panel.state === 'LIVE' && Boolean(panel.image);

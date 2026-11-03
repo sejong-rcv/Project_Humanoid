@@ -11,6 +11,7 @@ import pyarrow.parquet as pq
 
 from .feature_utils import get_hf_features_from_features
 from .io_utils import load_stats, write_stats, write_table_one_row_group_per_episode
+from .record_phases import PHASE_FEATURE, PHASE_KEY, unknown_phase_stats
 
 POSITION_NAMES = (
     "waist_yaw.pos",
@@ -146,13 +147,16 @@ def _slice_stat(value, indices: list[int], dimension: int, name: str):
     return values[indices]
 
 
-def project_dataset(source: Path, target: Path) -> None:
+def project_dataset(source: Path, target: Path, *, add_unknown_phase: bool = False) -> None:
     """Create a separate canonical dataset, retaining images and all unrelated columns verbatim."""
     source, target = Path(source), Path(target)
     if target.exists() or target.resolve().is_relative_to(source.resolve()):
         raise ValueError("Projection target must be a new directory outside the source dataset")
     info = json.loads((source / "meta/info.json").read_text())
     features = project_features(info["features"])
+    fill_phase = add_unknown_phase and PHASE_KEY not in features
+    if fill_phase:
+        features[PHASE_KEY] = PHASE_FEATURE
     indices = {key: _joint_indices(info["features"], key) for key in PROJECTED_KEYS}
     dimensions = {key: info["features"][key]["shape"][0] for key in PROJECTED_KEYS}
     hf_features = get_hf_features_from_features(
@@ -162,6 +166,8 @@ def project_dataset(source: Path, target: Path) -> None:
     if stats is None:
         raise ValueError("Finalized source dataset requires statistics")
     stats = {key: value for key, value in stats.items() if not _is_raw_tactile(key)}
+    if fill_phase:
+        stats[PHASE_KEY] = unknown_phase_stats(info["total_frames"])
     for key in PROJECTED_KEYS:
         stats[key] = {
             name: _slice_stat(value, indices[key], dimensions[key], name)
@@ -172,6 +178,8 @@ def project_dataset(source: Path, target: Path) -> None:
     for path in sorted((source / "data").rglob("*.parquet")):
         table = pq.read_table(path)
         table = table.drop([key for key in table.column_names if _is_raw_tactile(key)])
+        if fill_phase:
+            table = table.append_column(PHASE_KEY, pa.array(np.zeros(len(table), dtype=np.int64)))
         for key in PROJECTED_KEYS:
             values = np.asarray(table[key].to_pylist(), dtype=np.float32)
             if values.shape != (len(table), dimensions[key]) or not np.isfinite(values).all():
@@ -186,6 +194,12 @@ def project_dataset(source: Path, target: Path) -> None:
 
     for path in sorted((source / "meta/episodes").rglob("*.parquet")):
         table = pq.read_table(path)
+        if fill_phase:
+            phase_stats = [unknown_phase_stats(length) for length in table["length"].to_pylist()]
+            for name in unknown_phase_stats(0):
+                table = table.append_column(
+                    f"stats/{PHASE_KEY}/{name}", pa.array([stats[name] for stats in phase_stats])
+                )
         table = table.drop(
             [
                 key

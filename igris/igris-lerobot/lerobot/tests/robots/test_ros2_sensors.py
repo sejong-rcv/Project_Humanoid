@@ -168,7 +168,11 @@ class SensorTest(unittest.TestCase):
             "record_sensors_30hz.yaml",
         ):
             config = draccus.parse(RecordConfig, config_path=str(ROOT / "examples/igris" / name), args=[])
-            self.assertEqual(config.robot.ros2_bundle.topic, "/sensors/bundle")
+            six = name == "record_robot_local.yaml"
+            self.assertEqual(config.robot.ros2_bundle.topic, "/sensors/bundle6" if six else "/sensors/bundle")
+            self.assertEqual(config.robot.ros2_bundle.bundle_message_type,
+                             "five_sensor_msgs/msg/CameraTactileBundle6" if six
+                             else "five_sensor_msgs/msg/CameraTactileBundle")
             self.assertEqual(config.dataset.fps, 15)
             self.assertTrue(all(isinstance(c, Ros2CameraConfig) for c in config.robot.cameras.values()))
             self.assertTrue(

@@ -95,6 +95,14 @@ class HandoffTests(unittest.TestCase):
             self.assertTrue(client.state["active"])
             self.assertEqual(client.state["phase"], "enabled" if automatic else "wait_c")
             self.assertFalse(client.thread.is_alive())
+            request = self.commands[-1]
+            client.update.assert_any_call(
+                phase_handoff={
+                    "directory": str(self.directory),
+                    "id": request["id"],
+                    "lease": request["lease"],
+                }
+            )
         self.assertEqual([c["action"] for c in self.commands], ["motion", "motion"])
         self.assertTrue(all(c["motion"] == {"targets": "fake worker handles this"} for c in self.commands))
 

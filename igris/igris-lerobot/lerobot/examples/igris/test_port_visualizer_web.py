@@ -18,10 +18,13 @@ import port_visualizer as pv
 from port_visualizer_web import WebMonitor, make_server
 
 
-def check_bundle():
-    monitor = WebMonitor(pv.parse_args([]))
+def check_bundle(config=None):
+    monitor = WebMonitor(pv.parse_args([] if config is None else ["--config", str(config)]))
     assert monitor.args.host == "0.0.0.0" and monitor.args.port == 8130
     assert monitor.bundle is not None and len(monitor.workers) == 1
+    count = 5 if config is None else 6
+    cameras = count - 2
+    assert len(monitor.views) == count
     now = time.perf_counter()
     with monitor.bundle.lock:
         for index, view in enumerate(monitor.views):
@@ -30,15 +33,15 @@ def check_bundle():
         monitor.bundle.span_ns, monitor.bundle.aligned_span_ns = 90_000_000, 10_000_000
     with patch("port_visualizer_web.cv2.imencode", wraps=cv2.imencode) as encoder:
         data = monitor.snapshot(images=True)
-        assert len(data["panels"]) == 5 and data["bundle"]["sequence"] == 42
+        assert len(data["panels"]) == count and data["bundle"]["sequence"] == 42
         assert data["bundle"]["aligned_ms"] == 10 and data["bundle"]["raw_ms"] == 90
         assert all(panel["state"] == "LIVE" and panel["image"] for panel in data["panels"])
         monitor.snapshot(images=True)
-        assert encoder.call_count == 5, "Browsers must share encoded frames"
-    tactile = base64.b64decode(data["panels"][3]["image"].split(",", 1)[1])
+        assert encoder.call_count == count, "Browsers must share encoded frames"
+    tactile = base64.b64decode(data["panels"][cameras]["image"].split(",", 1)[1])
     decoded = cv2.imdecode(np.frombuffer(tactile, np.uint8), cv2.IMREAD_COLOR)
     assert decoded.shape == (8, 32, 3)
-    np.testing.assert_array_equal(decoded[0, 0], [200, 100, 60])
+    np.testing.assert_array_equal(decoded[0, 0], [200, 100, cameras * 20])
     with patch("port_visualizer_web.time.perf_counter", return_value=now + 2):
         stale = monitor.snapshot(images=True)
     assert all(p["state"] == "STALE" and p["image"] is None and p["fps"] == 0 for p in stale["panels"])
@@ -50,6 +53,42 @@ def check_bundle():
         view.publish(np.zeros((8, 32, 3), np.uint8), time.perf_counter(), 0)
     assert all(p["state"] == "LIVE" for p in monitor.snapshot()["panels"])
     monitor.close()
+
+
+def check_six_sensor_receiver():
+    config = Path(__file__).with_name("record_robot_local.yaml")
+    args = pv.parse_args(["--config", str(config)])
+    assert args.bundle_topic == "/sensors/bundle6"
+    monitor = WebMonitor(args)
+    assert [v.source.name for v in monitor.views] == [
+        "left_cam", "right_cam", "head_cam", "realsense", "tactile_right", "tactile_left"
+    ]
+    stream = monitor.bundle
+    now = time.perf_counter()
+    data = {
+        "images": [np.full((8, 32, 3), i, np.uint8) for i in range(4)],
+        "pressures": [(np.full((8, 32), v), np.full((8, 32), v)) for v in (0.2, 0.8)],
+        "sequence": 43, "span_ns": 90_000_000, "aligned_span_ns": 20_000_000,
+    }
+
+    snapshots = []
+
+    def receive(*_args, **_kwargs):
+        if stream.sequence == 43:
+            snapshots.extend(v.snapshot() for v in stream.views)
+            stream.stop.set()
+            raise TimeoutError("test complete")
+        return data, now
+
+    with patch.object(stream.sensor, "connect"), patch.object(stream.sensor, "disconnect"), \
+            patch.object(stream.sensor.subscription, "get", side_effect=receive):
+        stream.run()
+    assert stream.sequence == 43
+    assert all(v.count == 1 and v.stamp == now for v in stream.views)
+    np.testing.assert_array_equal(snapshots[3][0], data["images"][3])
+    assert [v[4] for v in snapshots[4:]] == [0.2, 0.8]
+    monitor.close()
+    check_bundle(config)
 
 
 def check_http():
@@ -113,10 +152,12 @@ def main():
     args = parser.parse_args()
     cv2.setNumThreads(1)
     check_bundle()
+    check_six_sensor_receiver()
     check_http()
     report = {
         "hardware_executed": False,
         "bundle_snapshot": "pass",
+        "six_sensor_receive_and_snapshot": "pass",
         "shared_encoding": "pass",
         "tactile_png": "pass",
         "stale_recovery": "pass",

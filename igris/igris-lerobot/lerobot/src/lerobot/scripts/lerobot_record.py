@@ -277,6 +277,7 @@ def record_loop(
     display_compressed_images: bool = False,
     timer: CycleTimer | None = None,
     observation_callback=None,
+    frame_annotation_callback=None,
 ):
     """Drive the robot from the teleoperator at *fps*, optionally recording each frame.
 
@@ -329,6 +330,7 @@ def record_loop(
             break
 
         timer.tick()
+        annotations = frame_annotation_callback() if dataset is not None and frame_annotation_callback else {}
 
         with timer.section("observe"):
             # Get robot observation
@@ -402,7 +404,7 @@ def record_loop(
         if dataset is not None:
             with timer.section("record"):
                 action_frame = build_dataset_frame(dataset.features, action_values, prefix=ACTION)
-                frame = {**observation_frame, **action_frame, "task": single_task}
+                frame = {**observation_frame, **action_frame, **annotations, "task": single_task}
                 dataset.add_frame(frame)
 
         if observation_callback is not None:
@@ -478,6 +480,9 @@ def record(
         from lerobot.datasets.igris_schema import project_features
 
         dataset_features = project_features(dataset_features)
+
+    if web_control is not None:
+        dataset_features.update(web_control.annotation_features)
 
     dataset = None
     listener = None
@@ -562,6 +567,7 @@ def record(
                         teleop=teleop,
                         single_task=cfg.dataset.single_task,
                         observation_callback=web_control.observe,
+                        frame_annotation_callback=web_control.frame_annotations,
                     ),
                     dataset,
                     cfg,

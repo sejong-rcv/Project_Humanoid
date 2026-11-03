@@ -6,13 +6,19 @@ import queue
 import re
 import secrets
 import threading
+import time
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import numpy as np
+
+from lerobot.datasets.record_phases import PHASE_FEATURE, PHASE_KEY, PHASE_LABELS
 from lerobot.utils.cycle_timer import CycleTimer
 
-DEFAULT_CUMULATIVE_REPO = "kimyg119/Box_Palletizing_Scenario-A_Bucheon_Warehouse"
+from .record_handoff import read_packet
+
+DEFAULT_CUMULATIVE_REPO = "kimyg119/Box_Palletizing_Scenario-A_Bucheon_Warehouse_Realsense"
 
 
 class RecordWebControl:
@@ -50,9 +56,13 @@ class RecordWebControl:
         self.upload_thread = None
         self.failed_upload = None
         self.pending = None
+        self.episode_generation = 0
+        self.phase_handoff = None
         self.token = secrets.token_urlsafe(32)
         self.state = {
             "phase": "idle",
+            "record_phase": 0,
+            "record_phase_labels": PHASE_LABELS,
             "saved_episodes": 0,
             "frames": 0,
             "discarded_episodes": 0,
@@ -187,9 +197,48 @@ class RecordWebControl:
             result["actions"] = self.actions()
         return result
 
-    def update(self, **values):
+    def update(self, *, episode_generation=None, phase_handoff=None, **values):
         with self.lock:
+            if episode_generation is not None and episode_generation != self.episode_generation:
+                return
             self.state.update(values)
+            if self.state["phase"] == "recording":
+                if phase_handoff is not None and self.state["record_phase"] in (1, 3, 4):
+                    self.phase_handoff = phase_handoff
+                if (
+                    self.state["pose_action"] == "post_grasp_place"
+                    and self.state["record_phase"] == 3
+                    and values.get("pose_segment", 0) >= 2
+                ):
+                    self.state["record_phase"] = 4
+            if values.get("init_phase") == "error":
+                self.phase_handoff = None
+
+    @property
+    def annotation_features(self):
+        return {PHASE_KEY: copy.deepcopy(PHASE_FEATURE)}
+
+    def frame_annotations(self):
+        with self.lock:
+            handoff = self.phase_handoff
+            if handoff is not None and not self.pose_stop.is_set() and self.state["record_phase"] in (1, 4):
+                status = read_packet(Path(handoff["directory"]) / "status.json")
+                stamp, reply = status.get("at"), status.get("reply") or {}
+                if (
+                    type(stamp) in (int, float)
+                    and 0 <= time.monotonic() - stamp <= 2
+                    and status.get("active") is True
+                    and status.get("phase") == "enabled"
+                    and status.get("session_status") == "TOW3_CONTINUOUS_TRACKING"
+                    and isinstance(reply, dict)
+                    and reply.get("id") == handoff["id"]
+                    and reply.get("lease") == handoff["lease"]
+                    and reply.get("ok") is True
+                    and reply.get("phase") == "enabled"
+                ):
+                    self.state["record_phase"] += 1
+                    self.phase_handoff = None
+            return {PHASE_KEY: np.array([self.state["record_phase"]], dtype=np.int64)}
 
     def command(self, data):
         if not isinstance(data, dict) or not isinstance(data.get("action"), str):
@@ -261,6 +310,11 @@ class RecordWebControl:
                 self.upload_thread.start()
             elif action in ("init_pose", "pose"):
                 self.pose_stop.clear()
+                self.phase_handoff = None
+                if self.state["phase"] == "recording" and self.state["record_phase"] != 6:
+                    self.state["record_phase"] = {"pre_pick": 1, "post_grasp_place": 3, "return_home": 6}[
+                        data["pose"]
+                    ]
                 self.state.update(
                     init_phase="checking",
                     init_error=None,
@@ -272,11 +326,14 @@ class RecordWebControl:
                     pose_segments=0,
                 )
                 self.pose_thread = threading.Thread(
-                    target=self._move_to_pose, args=(data.get("pose"),), daemon=True
+                    target=self._move_to_pose,
+                    args=(data.get("pose"), self.episode_generation),
+                    daemon=True,
                 )
                 self.pose_thread.start()
             elif action == "pose_stop":
                 self.pose_stop.set()
+                self.phase_handoff = None
             elif action == "stop":
                 self.pose_stop.set()
                 if self.state["phase"] not in ("idle", "complete", "error"):
@@ -287,16 +344,19 @@ class RecordWebControl:
                 self.events["exit_early"] = True
                 self.state["phase"] = "ending_episode"
 
-    def _move_to_pose(self, action=None):
+    def _move_to_pose(self, action=None, episode_generation=None):
+        def update(**values):
+            self.update(episode_generation=episode_generation, **values)
+
         try:
             if action:
-                self.init_pose.move(action, self.pose_stop, self.update)
+                self.init_pose.move(action, self.pose_stop, update)
             else:
-                self.init_pose(self.pose_stop, self.update)
+                self.init_pose(self.pose_stop, update)
         except Exception as exc:
-            self.update(init_phase="error", init_error=f"{type(exc).__name__}: {exc}")
+            update(init_phase="error", init_error=f"{type(exc).__name__}: {exc}")
         else:
-            self.update(init_phase="complete")
+            update(init_phase="complete")
 
     def _begin_phase(self, phase):
         with self.lock:
@@ -307,6 +367,9 @@ class RecordWebControl:
             self.state["phase"] = phase
             if phase == "recording":
                 self.state["frames"] = 0
+                self.state["record_phase"] = 1
+                self.episode_generation += 1
+                self.phase_handoff = None
             return True
 
     def record_episodes(self, loop, dataset, cfg, timer):

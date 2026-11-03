@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<dds xmlns="http://www.eprosima.com/XMLSchemas/fastRTPS_Profiles">
+  <profiles>
+    <transport_descriptors>
+      <transport_descriptor>
+        <transport_id>sensor_wired_udp</transport_id>
+        <type>UDPv4</type>
+        <!-- UDP payload + IPv4/UDP headers = at most 1428 bytes on MTU 1500.
+             Fragment large ROS samples at RTPS, not in the IP reassembly queue. -->
+        <maxMessageSize>1400</maxMessageSize>
+        <interfaceWhiteList>
+          <interface>enp87s0</interface>
+          <interface>lo</interface>
+        </interfaceWhiteList>
+      </transport_descriptor>
+      <transport_descriptor>
+        <transport_id>sensor_local_shm</transport_id>
+        <type>SHM</type>
+        <segment_size>16777216</segment_size>
+        <port_queue_capacity>4096</port_queue_capacity>
+      </transport_descriptor>
+    </transport_descriptors>
+    <participant profile_name="sensor_sender" is_default_profile="true">
+      <rtps>
+        <useBuiltinTransports>false</useBuiltinTransports>
+        <userTransports>
+          <transport_id>sensor_wired_udp</transport_id>
+          <transport_id>sensor_local_shm</transport_id>
+        </userTransports>
+      </rtps>
+    </participant>
+  </profiles>
+</dds>
