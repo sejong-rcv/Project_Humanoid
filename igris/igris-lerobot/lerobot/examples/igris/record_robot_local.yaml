@@ -1,0 +1,89 @@
+# Run from igris-lerobot/:
+# IGRIS_DDS_INTERFACE=enp3s0 bash ros2/run.sh python -m lerobot.scripts.lerobot_record --config_path=lerobot/examples/igris/record_robot_local.yaml
+# ros2/run.sh loads ROS2 and five_sensor_msgs alongside LeRobot; plain uv run does not.
+# One 15 Hz CameraTactileBundle6; BEST_EFFORT / VOLATILE receiver. ROS_DOMAIN_ID defaults to 0.
+# Recording feature mapping: tactile_0 = right, tactile_1 = left (see tactile below).
+# Pressure output: calibrated 0..1, 8x32. Uncropped ROS2 input drops the top four rows.
+# DDS remains 31D; saved state/action select waist 0:3 and arms 15:29 (17D).
+# Tactile saves heatmap images only; both torque arrays select the same 17 SDK slots.
+# Joint torque uses joint names; coupled motor torque retains physical actuator names.
+# Record at 15 Hz using one complete camera/tactile bundle per observation.
+# DDS receiver interface/domain/namespace are configured in ../igris_io.py;
+# robot.namespace/domain alone do not change the observation receiver settings.
+# State/action contain positions only; separate joint/motor tau_est arrays use Nm.
+# State uses joint_state.q (PJS); action preserves motors.q without coordinate conversion.
+# Samples use the latest available values; this is not hardware synchronization.
+# Torque fields/timing and schema changes: ROBOT_TELEMETRY.md.
+igris_warehouse_schema: true
+robot:
+  ros2_bundle:
+    topic: /sensors/bundle6
+    bundle_message_type: five_sensor_msgs/msg/CameraTactileBundle6
+    timeout_s: 0.7
+    bundle_time_offsets_ms: {usb_camera_1: 90.0}  # Match the sender's USB 1 alignment.
+  type: igris_c
+  namespace: igris_c_IG17
+  domain: 0
+  allow_control: false
+  record_joint_torque: true
+  cam_channels: []
+  tactile_channels: []
+  # All six sensors come from one synchronized bundle; topics below identify its slots.
+  cameras:
+    realsense:
+      type: ros2
+      topic: /sensors/realsense/image_raw/compressed
+      domain_id: 0
+      width: 640
+      height: 480
+      fps: 15
+    head_cam:
+      type: ros2
+      topic: /sensors/gopro/image_raw/compressed
+      width: 1280
+      height: 720
+      fps: 15
+    left_cam:
+      type: ros2
+      topic: /sensors/usb_camera_0/image_raw/compressed
+      width: 640
+      height: 480
+      fps: 15
+    right_cam:
+      type: ros2
+      topic: /sensors/usb_camera_1/image_raw/compressed
+      width: 640
+      height: 480
+      fps: 15
+  tactile:
+    tactile_left:
+      topic: /sensors/tactile_1/pressure
+      rows: 8
+      cols: 32
+      heatmap_alpha: 0.2
+    tactile_right:
+      topic: /sensors/tactile_0/pressure
+      rows: 8
+      cols: 32
+      heatmap_alpha: 0.2
+teleop:
+  type: igris_c
+  namespace: igris_c_IG17
+  domain: 0
+  require_lowcmd: true
+dataset:
+  repo_id: kimyg119/Box_Pickup_pallete_261020_ep69-100
+  single_task: Pick up the stacked boxes with both hands.
+  fps: 15
+  num_episodes: 32
+  episode_time_s: 2000
+  reset_time_s: 2000
+  streaming_encoding: true
+  encoder_threads: 2
+  # Record Web uploads to Warehouse_Realsense after finalization. Direct CLI stays local.
+  push_to_hub: false
+  private: true
+  rgb_encoder:
+    vcodec: h264
+display_data: true
+play_sounds: false

@@ -1,0 +1,32 @@
+# Pi0.5 best validation checkpoint: pro6000, 1kg40, step_009000.
+# Policy-specific inputs; act_web_policies.yaml supplies the shared control settings.
+# Native weights are exported with the model's selective BF16 inference cast.
+checkpoint: outputs/pi05_1kg40_20261025/pretrained_model
+dataset_info: outputs/pi05_1kg40_20261025/dataset_info.json
+sample: outputs/pi05_1kg40_20261025/sample.npz
+device: cuda
+inference_server: /home/rcv/.cache/igris-act/1kg40-pi05.sock
+temporal_ensemble_coeff: null
+dataset_repo_id: rcv/rollout_igris_pi05_1kg40
+dataset_task: Pick up the box in front with both hands and place it on the left container
+ros2_bundle: {topic: /sensors/bundle, bundle_time_offsets_ms: {usb_camera_1: 90.0}}
+cameras:
+  head_cam:
+    type: ros2
+    topic: /sensors/gopro/image_raw/compressed
+    width: 1280
+    height: 720
+    fps: 15
+  left_cam:
+    type: ros2
+    topic: /sensors/usb_camera_0/image_raw/compressed
+    width: 640
+    height: 480
+    fps: 15
+  right_cam:
+    type: ros2
+    topic: /sensors/usb_camera_1/image_raw/compressed
+    width: 640
+    height: 480
+    fps: 15
+tactile: {}

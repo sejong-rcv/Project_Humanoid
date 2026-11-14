@@ -1,0 +1,65 @@
+{
+  "schema": "igris-record-poses-v1",
+  "unit": "rad",
+  "joint_names": [
+    "l_shoulder_pitch",
+    "l_shoulder_roll",
+    "l_shoulder_yaw",
+    "l_elbow_pitch",
+    "l_wrist_yaw",
+    "l_wrist_roll",
+    "l_wrist_pitch",
+    "r_shoulder_pitch",
+    "r_shoulder_roll",
+    "r_shoulder_yaw",
+    "r_elbow_pitch",
+    "r_wrist_yaw",
+    "r_wrist_roll",
+    "r_wrist_pitch"
+  ],
+  "home_positions": [
+    -1.115870719926304,
+    0.3541994094848633,
+    -0.034905433654785156,
+    -1.9007015228271484,
+    0.2573060989379883,
+    0.10693510621786118,
+    0.1663394421339035,
+    -1.0216467437910501,
+    -0.3065156936645508,
+    -0.06694889068603516,
+    -1.9838638305664062,
+    -0.3461885452270508,
+    0.05213124677538872,
+    0.10197718441486359
+  ],
+  "post_grasp_positions": [
+    -0.7700176239013672,
+    0.32559508085250854,
+    -0.6383102536201477,
+    -1.9286167621612549,
+    0.5709036588668823,
+    0.06442718952894211,
+    0.43633198738098145,
+    -0.6852719783782959,
+    -0.36983323097229004,
+    0.5553010702133179,
+    -2.0,
+    -0.5148668885231018,
+    -0.02147573046386242,
+    0.43104860186576843
+  ],
+  "pre_pick_yaw": 0.844,
+  "place_yaw": -1.266,
+  "shoulder_lift_deg": 70.0,
+  "source": {
+    "pre_grasp_pose.json": {
+      "path": "/home/rcv/workspace/igris_operator_20261007/config/pre_grasp_pose.json",
+      "sha256": "d3ffe2517ac4e3eba0e6e1521450f49b9c5ee62e45b58e8c66c2fa0d85c5639e"
+    },
+    "post_grasp_pose.json": {
+      "path": "/home/rcv/workspace/igris_operator_20261007/config/post_grasp_pose.json",
+      "sha256": "029e86c3a19f111445c1233113315e9fb5b48cc6945429e20e80eca94562ee24"
+    }
+  }
+}

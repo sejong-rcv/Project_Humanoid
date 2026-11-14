@@ -32,7 +32,7 @@ from lerobot.configs import VIDEO_ENCODER_INFO_KEYS
 from lerobot.datasets.aggregate import aggregate_datasets, merge_video_feature_info_for_aggregate
 from lerobot.datasets.feature_utils import features_equal_for_merge
 from lerobot.datasets.lerobot_dataset import LeRobotDataset
-from lerobot.datasets.utils import EPISODES_DIR
+from lerobot.datasets.utils import DEFAULT_EPISODES_PATH, EPISODES_DIR
 from tests.fixtures.constants import (
     DUMMY_CAMERA_FEATURES_WITH_DEPTH,
     DUMMY_DEPTH_FEATURES,
@@ -917,6 +917,53 @@ def test_aggregate_already_merged_dataset(tmp_path, lerobot_dataset_factory):
 
     # This would raise FileNotFoundError before the fix
     assert_dataset_iteration_works(ds_abc)
+
+
+def test_repeated_aggregate_preserves_metadata_shard_locations_after_rollover(tmp_path):
+    features = {"observation.state": {"dtype": "float32", "shape": (1,), "names": None}}
+    sources = []
+    for index in range(3):
+        dataset = LeRobotDataset.create(
+            f"{DUMMY_REPO_ID}_{index}", fps=10, features=features, root=tmp_path / f"source_{index}"
+        )
+        for _ in range(2):
+            dataset.add_frame({"observation.state": np.array([index], dtype=np.float32), "task": "move"})
+        dataset.save_episode()
+        dataset.finalize()
+        sources.append(dataset)
+
+    roots = [source.root for source in sources[:2]]
+    for expected_episodes in (2, 3):
+        target = tmp_path / f"merged_{expected_episodes}"
+        with (
+            patch("lerobot.datasets.aggregate.DEFAULT_DATA_FILE_SIZE_IN_MB", 0),
+            patch("lerobot.datasets.aggregate.DEFAULT_CHUNK_SIZE", 1),
+        ):
+            aggregate_datasets(
+                repo_ids=[DUMMY_REPO_ID] * len(roots),
+                roots=roots,
+                aggr_repo_id=DUMMY_REPO_ID,
+                aggr_root=target,
+                concatenate_data=False,
+                concatenate_videos=False,
+            )
+        shards = sorted((target / EPISODES_DIR).rglob("*.parquet"))
+        assert len(shards) == expected_episodes
+        episodes = []
+        for shard in shards:
+            for row in pd.read_parquet(shard).to_dict("records"):
+                location = DEFAULT_EPISODES_PATH.format(
+                    chunk_index=row["meta/episodes/chunk_index"],
+                    file_index=row["meta/episodes/file_index"],
+                )
+                assert target / location == shard
+                episodes.append(row["episode_index"])
+        assert episodes == list(range(expected_episodes))
+        loaded = LeRobotDataset(DUMMY_REPO_ID, root=target)
+        assert loaded.num_frames == 2 * expected_episodes
+        for index in range(loaded.num_frames):
+            assert loaded[index]["observation.state"].item() == index // 2
+        roots = [target, sources[2].root]
 
 
 def test_aggregate_updates_per_episode_stats(tmp_path):

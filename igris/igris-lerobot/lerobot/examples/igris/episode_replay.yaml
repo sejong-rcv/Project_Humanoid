@@ -1,0 +1,26 @@
+# Run from igris/igris-lerobot/lerobot. Checkpoint config.json supplies the joint schema;
+# replay loads no model weights and opens no cameras/tactile devices.
+checkpoint: ../../../outputs/act_walk_low_20261012/17d_with_tactile
+dataset_info: ../../../outputs/act_direct_100hz_20261012/dataset_info.json
+input_mode: episode
+episode_file: ../../../outputs/act_walk_low_20261012/episode0_numeric.json
+output_mode: shadow
+output_dir: /tmp/igris-episode-shadow-new
+# Maximum duration. Ends earlier after the last frame plus 2 * interpolation_delay.
+seconds: 60
+joints: model
+interpolation_delay: 0.35
+max_velocity: 0.5
+max_acceleration: 3.0
+max_jerk: 100.0
+start_tolerance: 0.1
+max_action_step: 0.05
+max_tracking_error: 0.15
+namespace: igris_c_IG17
+domain: 0
+cyclonedds_xml: examples/igris/act_ig17.xml
+status_url: ws://192.168.50.247:18765
+controller_params: ../../configs/controller/params.yaml
+stop_file: /tmp/igris-act-direct.stop
+pjs_provenance_confirmed: false
+gains: {}

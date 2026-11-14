@@ -1,0 +1,15 @@
+# Machine-local environments, run records, and generated inspection output.
+.local/
+.pixi/
+.ruff_cache/
+.mypy_cache/
+__pycache__/
+.pytest_cache/
+*.py[cod]
+*.log
+*.bak
+*.bak.*
+*.tmp
+CLAUDE.md
+CODEX_HANDOFF*.md
+!lerobot/CLAUDE.md

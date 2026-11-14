@@ -1,0 +1,19 @@
+[Unit]
+Description=Six synchronized Record Web sensors including IGRIS RealSense
+Requires=five-sensors.service
+After=five-sensors.service
+PartOf=five-sensors.service
+
+[Service]
+Type=simple
+WorkingDirectory=%h/worktrees/igris-six-sensor-sender
+ExecStart=/usr/bin/bash %h/worktrees/igris-six-sensor-sender/run_six_sensor_sync.sh
+Environment=PYTHONUNBUFFERED=1
+Environment=RMW_IMPLEMENTATION=rmw_fastrtps_cpp
+Restart=on-failure
+RestartSec=5
+KillSignal=SIGINT
+TimeoutStopSec=15
+
+[Install]
+WantedBy=default.target

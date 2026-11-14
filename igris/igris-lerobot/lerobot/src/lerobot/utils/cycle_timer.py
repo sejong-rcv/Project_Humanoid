@@ -213,14 +213,16 @@ class CycleTimer:
             raise ValueError(f"fps must be > 0, got {fps}")
         if multiplier < 1:
             raise ValueError(f"multiplier must be >= 1, got {multiplier}")
-        if warning_fps is not None and not 0 < warning_fps <= fps:
-            raise ValueError(f"warning_fps must be positive and no greater than target fps ({fps})")
+        if warning_fps is not None and not 0 <= warning_fps <= fps:
+            raise ValueError(f"warning_fps must be nonnegative and no greater than target fps ({fps})")
         self.fps = fps
         self.multiplier = multiplier
         self.tick_interval = 1.0 / (fps * multiplier)
         self.cycle_interval = 1.0 / fps
         # Only the warning threshold changes; pacing and summaries retain the target FPS.
-        self.warning_interval = 1.0 / warning_fps if warning_fps is not None else self.cycle_interval
+        self.warning_interval = self.cycle_interval
+        if warning_fps is not None:
+            self.warning_interval = 1.0 / warning_fps if warning_fps else float("inf")
         self.records_data = records_data
         self._report = report if report is not None else logger.info
         # Pacing anchor — re-anchored by ``new_cycle``.
@@ -360,6 +362,7 @@ class CycleTimer:
 
         A group of ``multiplier`` ticks warns when its work exceeds the warning
         interval (``1/fps`` by default, or ``1/warning_fps`` when supplied).
+        ``warning_fps=0`` disables this warning without changing pacing or statistics.
         """
         now = time.perf_counter()
         if self._cycle_start is None or self._tick_start is None:

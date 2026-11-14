@@ -1,0 +1,56 @@
+# Epoch 150 best; GoPro + both tactile; 17D; source 12x32 -> bottom 8x32.
+# Paths refer to 4090. Runtime settings inherited from the last-used act_inference_1kg40.yaml.
+checkpoint: /home/rcv/workspace/Project_Humanoid/outputs/act_walk_grasp15_ego_tactile_20261016/epoch_150
+dataset_info: /home/rcv/workspace/Project_Humanoid/outputs/act_walk_grasp15_ego_tactile_20261016/dataset_info.json
+device: cuda
+inference_server: /home/rcv/.cache/igris-act/walk-grasp15-ego-tactile-e150.sock
+input_mode: sample
+output_mode: shadow
+sample: /home/rcv/workspace/Project_Humanoid/outputs/act_walk_grasp15_ego_tactile_20261016/sample.npz
+seconds: 3000
+display_data: true
+record_dataset: true
+dataset_repo_id: rcv/rollout_igris_act_walk_grasp15_ego_tactile
+dataset_task: box palletizing walk grasp
+output_dir: /tmp/igris-act-walk-grasp15-ego-tactile-new
+joints: model
+temporal_ensemble_coeff: null
+policy_stale_behavior: hold
+tracking_error_gate: false
+sender_gap_gate: false
+boundary_policy: project
+endpoint_velocity: zero
+interpolation_delay: 0.8
+max_velocity: 3.5
+max_acceleration: 3.0
+max_jerk: 100.0
+start_tolerance: 0.2
+max_action_step: 0.05
+max_tracking_error: 0.3
+namespace: igris_c_IG17
+domain: 0
+cyclonedds_xml: examples/igris/act_ig17.xml
+status_url: ws://192.168.50.247:18765
+controller_params: ../../configs/controller/params.yaml
+stop_file: /tmp/igris-act-direct.stop
+pjs_provenance_confirmed: false
+gains: {}
+ros2_bundle: {topic: /sensors/bundle, bundle_time_offsets_ms: {usb_camera_1: 90.0}}
+cameras:
+  head_cam:
+    type: ros2
+    topic: /sensors/gopro/image_raw/compressed
+    width: 1280
+    height: 720
+    fps: 15
+tactile:
+  usb_tactile_left:
+    topic: /sensors/tactile_0/pressure
+    rows: 8
+    cols: 32
+    heatmap_alpha: 0.2
+  usb_tactile_right:
+    topic: /sensors/tactile_1/pressure
+    rows: 8
+    cols: 32
+    heatmap_alpha: 0.2

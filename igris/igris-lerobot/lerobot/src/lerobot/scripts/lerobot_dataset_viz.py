@@ -110,6 +110,32 @@ def get_feature_names(dataset: LeRobotDataset, key: str) -> list[str]:
     return [f"{key}_{d}" for d in range(dim)]
 
 
+def get_joint_series(dataset: LeRobotDataset) -> dict[str, tuple[str, int]]:
+    """Group named joint telemetry; coupled motor measurements keep physical motor names."""
+    torque_keys = ("observation.joint_tau_est_Nm", "observation.motor_tau_est_Nm")
+    if not any(dataset.features.get(key, {}).get("names") for key in torque_keys):
+        return {}
+    series = {}
+    for key, label in (
+        (ACTION, "action"),
+        (OBS_STATE, "state"),
+        (torque_keys[0], "joint_tau_est_Nm"),
+        (torque_keys[1], "motor_tau_est_Nm"),
+    ):
+        feature = dataset.features.get(key, {})
+        names = feature.get("names")
+        if (
+            not isinstance(names, list | tuple)
+            or not all(isinstance(name, str) for name in names)
+            or list(feature.get("shape", [])) != [len(names)]
+        ):
+            continue
+        group = "motors" if key == torque_keys[1] else "joints"
+        for index, name in enumerate(names):
+            series[f"{group}/{name.removesuffix('.pos')}/{label}"] = (key, index)
+    return series
+
+
 def check_chw_float32(frame: torch.Tensor) -> None:
     """
     Check if a frame is a channel-first, float32 tensor.
@@ -153,6 +179,16 @@ def build_blueprint_from_dataset(dataset: LeRobotDataset):
     for key in (DONE, REWARD, SUCCESS):
         if key in dataset.features:
             views.append(rrb.TimeSeriesView(origin=key, name=key))
+    series = get_joint_series(dataset)
+    for group in ("joints", "motors"):
+        origins = dict.fromkeys(path.rsplit("/", 1)[0] for path in series if path.startswith(f"{group}/"))
+        if origins:
+            views.append(
+                rrb.Tabs(
+                    *(rrb.TimeSeriesView(origin=origin, name=origin.split("/")[-1]) for origin in origins),
+                    name=group,
+                )
+            )
 
     return rrb.Blueprint(rrb.Grid(*views))
 
@@ -244,6 +280,7 @@ def visualize_dataset(
         hi = stats["q99"] if "q99" in stats else stats["max"]
         depth_ranges[key] = (float(np.asarray(lo).item()), float(np.asarray(hi).item()))
 
+    joint_series = get_joint_series(dataset)
     first_index = None
     for batch in tqdm.tqdm(dataloader, total=len(dataloader)):
         if first_index is None:
@@ -277,6 +314,9 @@ def visualize_dataset(
             # display the observed state space (e.g. agent position in joint space)
             if OBS_STATE in batch:
                 rr.log("state", rr.Scalars(batch[OBS_STATE][i].numpy()))
+            for path, (key, index) in joint_series.items():
+                if key in batch:
+                    rr.log(path, rr.Scalars(batch[key][i][index].item()))
 
             if DONE in batch:
                 rr.log(DONE, rr.Scalars(batch[DONE][i].item()))

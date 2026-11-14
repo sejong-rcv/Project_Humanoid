@@ -98,7 +98,7 @@ def hw_to_dataset_features(
                 "info": {"is_depth_map": shape[2] == 1},
             }
         # [wjson] Igris 코드 추가 — 1D tuple 은 독립 float32 배열 feature
-        # (예: tactile raw (384,) → observation.tactile_left_raw). names 를 아예
+        # (예: tactile raw (256,) → observation.tactile_left_raw). names 를 아예
         # 두지 않아 combine_feature_dicts 의 per-name 병합을 타지 않고,
         # build_dataset_frame 은 값(배열)을 통째로 넣는다.
         elif len(shape) == 1:
@@ -141,6 +141,14 @@ def build_dataset_frame(
             # [wjson] Igris 코드 추가 — names 없는 배열 feature 는 값 통째로
             if ft.get("names") is None:
                 frame[key] = np.asarray(values[key.removeprefix(f"{prefix}.")], dtype=np.float32)
+            elif key in ("observation.joint_tau_est_Nm", "observation.motor_tau_est_Nm"):
+                from lerobot.datasets.igris_schema import SDK_MOTOR_NAMES, SDK_TORQUE_NAMES
+
+                source = np.asarray(values[key.removeprefix(f"{prefix}.")], dtype=np.float32)
+                source_names = SDK_MOTOR_NAMES if key.endswith("motor_tau_est_Nm") else SDK_TORQUE_NAMES
+                if source.shape != (len(source_names),) or not np.isfinite(source).all():
+                    raise ValueError(f"{key}: expected finite 31D SDK torque values")
+                frame[key] = source[[source_names.index(name) for name in ft["names"]]]
             else:
                 frame[key] = np.array([values[name] for name in ft["names"]], dtype=np.float32)
         elif ft["dtype"] in ["image", "video"]:

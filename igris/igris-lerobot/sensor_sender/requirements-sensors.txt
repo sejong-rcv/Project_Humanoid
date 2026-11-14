@@ -1,0 +1,2 @@
+# /usr/bin/python3 -m pip install --target .sensor-deps -r requirements-sensors.txt
+av==15.1.0

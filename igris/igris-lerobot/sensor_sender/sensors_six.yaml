@@ -1,0 +1,96 @@
+# Host reception timestamps; these six sources are not hardware synchronized.
+namespace: /sensors
+domain_id: 0
+jpeg_quality: 85
+publish_raw: false
+# Send calibrated numeric tactile arrays; receivers render their own heatmaps.
+publish_tactile_images: false
+max_frame_age: 0.2
+
+# Capture + synchronization: bash run_sensors.sh (optional --record-root bags)
+sync:
+  target_hz: 15.0
+  reference: gopro
+  max_skew_ms: 30.0
+  # USB 1 / GoPro optical calibration, 2026-10-20; other sensors uncalibrated.
+  time_offsets_ms: {usb_camera_1: 90.0}
+  queue_size: 20
+  stale_ms: 500.0
+  # Keep only the newest complete set; source gaps remain visible at the output.
+  startup_buffer_ms: 1.0
+  ready_queue_size: 1
+  max_bundle_age_ms: 400.0
+
+sensors:
+  # Both Innomaker cameras advertise SN0001: by-id cannot distinguish them.
+  # USB-port paths below were read from this machine's udev database.
+  - name: usb_camera_0
+    kind: usb
+    device: /dev/v4l/by-path/pci-0000:00:14.0-usb-0:1.1:1.0-video-index0
+    width: 640
+    height: 480
+    fps: 30
+    publish_hz: 30
+  - name: usb_camera_1
+    kind: usb
+    # Updated from udev after reconnecting on 2026-10-16.
+    device: /dev/v4l/by-path/pci-0000:00:14.0-usb-0:3.2:1.0-video-index0
+    width: 640
+    height: 480
+    fps: 30
+    publish_hz: 30
+  # Numbering identifies USB serial numbers, not a verified left/right side.
+  # This PC's live log confirms both boards send 792-byte payloads:
+  # 12 rows * 33 uint16 values, plus AA55 = 794 bytes/frame.
+  # The copied RCV rows=8 setting would reject/crop these 12-row frames.
+  - name: tactile_0
+    kind: tactile
+    device: /dev/serial/by-id/usb-FTDI_FT232R_USB_UART_A50285BI-if00-port0
+    baud: 2000000
+    protocol: aa55
+    rows: 12
+    cols: 32
+    calibration_frames: 30
+    denom_min: 2.0
+    denom_alpha: 0.3
+    threshold_g: 0.05
+    g_scale: 3.0
+    heatmap_alpha: 0.2
+    publish_hz: 100
+  - name: tactile_1
+    kind: tactile
+    device: /dev/serial/by-id/usb-FTDI_FT232R_USB_UART_BG003OWW-if00-port0
+    baud: 2000000
+    protocol: aa55
+    rows: 12
+    cols: 32
+    calibration_frames: 30
+    denom_min: 2.0
+    denom_alpha: 0.3
+    threshold_g: 0.05
+    g_scale: 3.0
+    heatmap_alpha: 0.2
+    publish_hz: 100
+  - name: gopro
+    kind: gopro
+    serial: C3531325798717
+    # Derived USB address: 172.27.117.51. Override with host: if necessary.
+    resolution: 720
+    fov: 0
+    udp_port: 8554
+    http_timeout: 3.0
+    # Stream probing is capped at 1 s, below this decoder-open deadline.
+    open_timeout_ms: 10000
+    read_timeout_ms: 3000
+    decoder_retries: 2
+    publish_hz: 30
+
+  - name: realsense
+    kind: igris_dds
+    topic: igris_c_IG17/sensor/d435_color
+    domain_id: 0
+    interface: enp87s0
+    publish_hz: 30
+
+# Reuse existing five capture publishers; the synchronizer alone reads this DDS stream.
+bundle_topic: /sensors/bundle6
