@@ -1,0 +1,48 @@
+# Latest saved checkpoint from the stopped merged60 run: epoch 50 / step 34250, not best epoch 42.
+# Shared control settings come from the catalog. Checkpoint weights and processors stay unchanged.
+checkpoint: /home/rcv/workspace/Project_Humanoid/outputs/act_box_pickup_two_versions_20261029/runs/merged60/checkpoints/epoch_050/pretrained_model
+dataset_info: outputs/act_box_pickup_merged60_e050_20261029/dataset_info.json
+sample: outputs/act_box_pickup_merged60_e050_20261029/sample.npz
+device: cuda
+inference_server: /home/rcv/.cache/igris-act/box-pickup-merged60-e050.sock
+temporal_ensemble_coeff: 0.01
+# Only successive waist-yaw target steps are exempt; start/position/derivative guards remain.
+waist_yaw_step_gate: false
+pregrasp_pose: examples/igris/init_pose_box_pickup_ep171_200.json
+dataset_repo_id: rcv/rollout_box_pickup_merged60_e050
+dataset_task: Pick up the stacked boxes with both hands.
+ros2_bundle:
+  topic: /sensors/bundle
+  bundle_time_offsets_ms:
+    usb_camera_1: 90.0
+cameras:
+  head_cam:
+    type: ros2
+    topic: /sensors/gopro/image_raw/compressed
+    width: 1280
+    height: 720
+    fps: 15
+  left_cam:
+    type: ros2
+    topic: /sensors/usb_camera_0/image_raw/compressed
+    width: 640
+    height: 480
+    fps: 15
+  right_cam:
+    type: ros2
+    topic: /sensors/usb_camera_1/image_raw/compressed
+    width: 640
+    height: 480
+    fps: 15
+# Preserve the Box Pickup recording mapping and bottom-eight-row tactile inputs.
+tactile:
+  tactile_left:
+    topic: /sensors/tactile_1/pressure
+    rows: 8
+    cols: 32
+    heatmap_alpha: 0.2
+  tactile_right:
+    topic: /sensors/tactile_0/pressure
+    rows: 8
+    cols: 32
+    heatmap_alpha: 0.2

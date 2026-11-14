@@ -1,0 +1,34 @@
+# Match igris_object_qp's WALK_LOW gate/target policy; paths are relative to lerobot/.
+# The recorded positions/timing, PJS mapping and 100 Hz interpolation are unchanged.
+checkpoint: ../../../outputs/act_walk_low_20261012/17d_with_tactile
+dataset_info: ../../../outputs/act_direct_100hz_20261012/dataset_info.json
+input_mode: episode
+episode_file: ../../../outputs/episode_replay_100hz_20261012/episode5_run_185139/episode5_numeric.json
+output_mode: shadow
+output_dir: /tmp/episode5-object-qp-shadow
+seconds: 60
+joints: model
+
+# walk_low_session.py robot.motion(...) and config/ig17.walk_low_object_qp.toml.
+tracking_error_gate: false
+sender_gap_gate: false
+boundary_policy: project
+max_velocity: 3.5
+max_tracking_error: 0.15  # Logged threshold; does not stop while the gate is false.
+
+# Preserve the independently validated C3 replay and first-target constraints.
+endpoint_velocity: zero
+interpolation_delay: 0.8
+max_acceleration: 3.0
+max_jerk: 100.0
+start_tolerance: 0.1
+max_action_step: 0.05
+
+namespace: igris_c_IG17
+domain: 0
+cyclonedds_xml: examples/igris/act_ig17.xml
+status_url: ws://192.168.50.247:18765
+controller_params: ../../configs/controller/params.yaml
+stop_file: /tmp/igris-act-direct.stop
+pjs_provenance_confirmed: false
+gains: {}  # Keep live controller gains; Object-QP's different gains are not copied.

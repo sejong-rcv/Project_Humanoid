@@ -11,6 +11,19 @@ from lerobot.utils.feature_utils import build_dataset_frame, dataset_to_policy_f
 
 
 def test_upper_contract():
+    sdk_names = (
+        "Waist_Yaw Waist_Roll Waist_Pitch "
+        "Hip_Pitch_L Hip_Roll_L Hip_Yaw_L Knee_Pitch_L Ankle_Pitch_L Ankle_Roll_L "
+        "Hip_Pitch_R Hip_Roll_R Hip_Yaw_R Knee_Pitch_R Ankle_Pitch_R Ankle_Roll_R "
+        "Shoulder_Pitch_L Shoulder_Roll_L Shoulder_Yaw_L Elbow_Pitch_L Wrist_Yaw_L Wrist_Roll_L Wrist_Pitch_L "
+        "Shoulder_Pitch_R Shoulder_Roll_R Shoulder_Yaw_R Elbow_Pitch_R Wrist_Yaw_R Wrist_Roll_R Wrist_Pitch_R "
+        "Neck_Yaw Neck_Pitch"
+    ).split()
+    expected = [
+        ("left_" + n[:-2].lower() if n.endswith("_L") else
+         "right_" + n[:-2].lower() if n.endswith("_R") else n.lower()) + ".pos"
+        for n in sdk_names
+    ]
     for rc, tc, indices in (
         (IgrisCConfig, IgrisCTeleopConfig, range(31)),
         (IgrisCUpperConfig, IgrisCUpperTeleopConfig, range(15, 29)),
@@ -21,8 +34,9 @@ def test_upper_contract():
         teleop._latest = list(range(31))
         obs = robot.get_observation()
         action = teleop.get_action()
-        assert robot.name == robot.config.type
+        assert robot.name == robot.robot_type == robot.config.type
         assert list(obs) == list(action) == list(robot.action_features)
+        assert list(obs) == [expected[i] for i in indices]
         assert list(obs.values()) == list(action.values()) == list(indices)
         for prefix, features, values, key in (
             ("observation", robot.observation_features, obs, "observation.state"),
@@ -31,11 +45,12 @@ def test_upper_contract():
             schema = hw_to_dataset_features(features, prefix)
             frame = build_dataset_frame(schema, values, prefix)
             assert schema[key]["shape"] == (len(indices),)
+            assert schema[key]["names"] == [expected[i] for i in indices]
             assert dataset_to_policy_features(schema)[key].shape == (len(indices),)
             np.testing.assert_array_equal(frame[key], list(indices))
         assert robot.send_action(action) == action
         if rc is IgrisCUpperConfig:
-            for invalid in ({}, {**action, "waist_0.pos": 0}, {**action, "left_arm_0.pos": float("nan")}):
+            for invalid in ({}, {**action, "waist_yaw.pos": 0}, {**action, "left_shoulder_pitch.pos": float("nan")}):
                 try:
                     robot.send_action(invalid)
                 except ValueError:
@@ -50,9 +65,13 @@ def test_upper_contract():
             else:
                 raise AssertionError("Unimplemented deployment silently accepted")
 
-    robot = make_robot_from_config(IgrisCUpperConfig())
-    assert robot.observation_features["tactile_left_raw"] == (384,)
-    assert robot.observation_features["tactile_right_heatmap"] == (120, 320, 3)
+    assert IgrisCUpperConfig().cam_channels == IgrisCUpperConfig().tactile_channels == ()
+    # Legacy proprietary DDS sensors remain available through explicit channel selection.
+    robot = make_robot_from_config(IgrisCUpperConfig(
+        cam_channels=("eyes_stereo",), tactile_channels=("rcv_tactile_left", "rcv_tactile_right")
+    ))
+    assert robot.observation_features["tactile_left_raw"] == (256,)
+    assert robot.observation_features["tactile_right_heatmap"] == (80, 320, 3)
     assert robot.observation_features["cam_egoview"] == (240, 640, 3)
     teleop = make_teleoperator_from_config(IgrisCUpperTeleopConfig())
     msg = SimpleNamespace(motors=[SimpleNamespace(q=i) for i in range(31)],

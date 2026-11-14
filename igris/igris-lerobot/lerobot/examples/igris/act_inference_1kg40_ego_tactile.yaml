@@ -1,0 +1,58 @@
+# 1kg40 / 25-epoch run: final best checkpoint is installed by prepare_1kg40_tactile.py.
+# Run from lerobot/ with bash ../ros2/run.sh python ...; sample/shadow never sends commands.
+# Source: kimyg119/box_palletizing_1kg_01_40@389840cca6f8edefc50f478eda8873910ba86210.
+checkpoint: outputs/act_1kg40_ego_tactile_20261016/pretrained_model
+dataset_info: outputs/act_1kg40_ego_tactile_20261016/dataset_info.json
+sample: outputs/act_1kg40_ego_tactile_20261016/sample.npz
+device: cuda
+inference_server: /home/rcv/.cache/igris-act/1kg40-ego-tactile.sock
+input_mode: sample
+output_mode: shadow
+seconds: 3000
+display_data: true
+record_dataset: true
+dataset_repo_id: rcv/rollout_igris_act_1kg40_ego_tactile
+dataset_task: box palletizing 1kg
+output_dir: /tmp/igris-act-1kg40-ego-tactile-new
+joints: model
+temporal_ensemble_coeff: null
+# Preserve the existing operator's 1kg40 interpolation settings.
+policy_stale_behavior: hold
+tracking_error_gate: false
+sender_gap_gate: false
+boundary_policy: project
+endpoint_velocity: zero
+interpolation_delay: 0.8
+max_velocity: 3.5
+max_acceleration: 3.0
+max_jerk: 100.0
+start_tolerance: 0.2
+max_action_step: 0.25
+max_tracking_error: 0.3
+namespace: igris_c_IG17
+domain: 0
+cyclonedds_xml: examples/igris/act_ig17.xml
+status_url: ws://192.168.50.247:18765
+controller_params: ../../configs/controller/params.yaml
+stop_file: /tmp/igris-act-direct.stop
+pjs_provenance_confirmed: false
+gains: {}
+ros2_bundle: {topic: /sensors/bundle, bundle_time_offsets_ms: {usb_camera_1: 90.0}}
+cameras:
+  head_cam:
+    type: ros2
+    topic: /sensors/gopro/image_raw/compressed
+    width: 1280
+    height: 720
+    fps: 15
+tactile:
+  usb_tactile_left:
+    topic: /sensors/tactile_0/pressure
+    rows: 8
+    cols: 32
+    heatmap_alpha: 0.2
+  usb_tactile_right:
+    topic: /sensors/tactile_1/pressure
+    rows: 8
+    cols: 32
+    heatmap_alpha: 0.2

@@ -1,0 +1,85 @@
+# Runtime from lerobot/: bash ../ros2/run.sh python examples/igris/run_act_direct.py --config_path examples/igris/act_inference_no_tactile.yaml
+# One 15 Hz CameraTactileBundle; BEST_EFFORT / VOLATILE receiver. ROS_DOMAIN_ID defaults to 0.
+# Confirmed tactile mapping: sensor 0 = left hand, sensor 1 = right hand.
+# Pressure output: calibrated 0..1, 8x32. Uncropped ROS2 input drops the top four rows.
+# Run from igris/igris-lerobot/lerobot. All paths are relative to that working directory.
+# new200 / 17D / without_tactile / epoch_050; copied from pro6000 on 2026-10-13.
+checkpoint: ../../../outputs/act_no_tactile_20261013/17d_without_tactile
+dataset_info: ../../../outputs/act_no_tactile_20261013/dataset_info.json
+device: cuda
+# Start serve_act.py once; only weights/normalization stay resident between runs.
+inference_server: /home/rcv/.cache/igris-act/no-tactile.sock
+
+# sample + shadow: offline, no DDS participant or physical devices.
+# live + shadow: live observations/guards, no LowCmd writer.
+# live + dds: physical command output. sample + dds is rejected.
+input_mode: sample
+output_mode: shadow
+sample: ../../../outputs/act_no_tactile_20261013/sample.npz
+seconds: 3000
+display_data: true
+record_dataset: true
+dataset_repo_id: rcv/rollout_igris_act_no_tactile
+dataset_task: box palletizing
+# One run = one episode at <output_dir>/dataset; no Hub upload or existing-data overwrite.
+output_dir: /tmp/igris-act-no-tactile-shadow-new
+
+# model: all owned model axes (15D/17D/31D mapped by metadata); arms or waist: output subset.
+joints: model
+# null uses the saved coefficient; a finite nonnegative override is supported.
+temporal_ensemble_coeff: null
+
+# Fixed 100 Hz LowCmd; inference runs at the matching dataset fps (15 Hz here).
+# C3 interpolation endpoint = observation timestamp + this delay.
+# Very late results keep at least two source periods for reconnection.
+# After 150 ms without a usable observation, repeat the last command until fresh inference returns.
+policy_stale_behavior: hold
+# Match episode5_object_qp.yaml: project targets; record tracking/deadline overruns.
+tracking_error_gate: false
+sender_gap_gate: false
+boundary_policy: project  # Target projection keeps a 0.001% polygon inset for numerical stability.
+endpoint_velocity: zero
+interpolation_delay: 0.8
+max_velocity: 3.5       # rad/s, bound over the entire candidate segment
+max_acceleration: 3.0   # rad/s^2
+max_jerk: 100.0         # rad/s^3
+start_tolerance: 0.1    # rad, first ensemble target vs measured posture
+max_action_step: 0.05   # rad, successive projected targets; larger steps still stop
+max_tracking_error: 0.3  # Logged threshold; does not stop while the gate is false.
+
+namespace: igris_c_IG17
+domain: 0
+cyclonedds_xml: examples/igris/act_ig17.xml
+status_url: ws://192.168.50.247:18765
+controller_params: ../../configs/controller/params.yaml
+stop_file: /tmp/igris-act-direct.stop
+# Confirm that recording-time LowCmd actions were absolute PJS radians before live use.
+pjs_provenance_confirmed: false
+
+# Optional per-selected-joint overrides. Otherwise retain controller-reported gains.
+gains: {}
+# gains:
+#   left_elbow_pitch: {kp: 100.0, kd: 5.0}
+
+# A --sensors YAML flag may replace this cameras/tactile mapping as one unit.
+ros2_bundle: {topic: /sensors/bundle, bundle_time_offsets_ms: {usb_camera_1: 90.0}}
+cameras:
+  head_cam:
+    type: ros2
+    topic: /sensors/gopro/image_raw/compressed
+    width: 1280
+    height: 720
+    fps: 15
+  left_cam:
+    type: ros2
+    topic: /sensors/usb_camera_0/image_raw/compressed
+    width: 640
+    height: 480
+    fps: 15
+  right_cam:
+    type: ros2
+    topic: /sensors/usb_camera_1/image_raw/compressed
+    width: 640
+    height: 480
+    fps: 15
+tactile: {}

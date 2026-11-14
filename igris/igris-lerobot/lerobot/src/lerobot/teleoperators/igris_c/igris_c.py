@@ -9,26 +9,12 @@ import os
 import threading
 import time
 
-from lerobot.robots.igris_c.igris_c import UPPER_JOINT_INDICES
+from lerobot.robots.igris_c.igris_c import N_JOINTS, UPPER_JOINT_INDICES, joint_names
 
 from ..teleoperator import Teleoperator
 from .config_igris_c import IgrisCTeleopConfig
 
 logger = logging.getLogger(__name__)
-
-N_JOINTS = 31
-BODY_PARTS = [
-    ("waist", 0, 3), ("left_leg", 3, 9), ("right_leg", 9, 15),
-    ("left_arm", 15, 22), ("right_arm", 22, 29), ("neck", 29, 31),
-]
-
-
-def joint_names() -> list[str]:
-    names = []
-    for part, lo, hi in BODY_PARTS:
-        names.extend(f"{part}_{i - lo}" for i in range(lo, hi))
-    return names
-
 
 class IgrisCTeleop(Teleoperator):
     config_class = IgrisCTeleopConfig

@@ -69,9 +69,14 @@ def test_cycle_timer_paces_ticks_to_base_fps(caplog, clock):
     assert not _timer_warnings(caplog)
 
 
-@pytest.mark.parametrize(("measured_fps", "warnings"), [(29.0, 0), (27.0, 0), (26.0, 1)])
-def test_warning_threshold_keeps_target_pacing_and_statistics(caplog, clock, measured_fps, warnings):
-    timer = CycleTimer(30.0, warning_fps=27.0)
+@pytest.mark.parametrize(
+    ("threshold", "measured_fps", "warnings"),
+    [(27.0, 29.0, 0), (27.0, 27.0, 0), (27.0, 26.0, 1), (0, 29.6, 0), (0, 1.0, 0)],
+)
+def test_warning_threshold_keeps_target_pacing_and_statistics(
+    caplog, clock, threshold, measured_fps, warnings
+):
+    timer = CycleTimer(30.0, warning_fps=threshold)
     _drive(timer, clock)  # Startup still paced at 30 Hz.
     assert clock.now == pytest.approx(1 / 30)
     with caplog.at_level(logging.WARNING, logger=_TIMER_LOGGER):
@@ -81,7 +86,7 @@ def test_warning_threshold_keeps_target_pacing_and_statistics(caplog, clock, mea
     assert timer.cycle_interval == 1 / 30
 
 
-@pytest.mark.parametrize("threshold", [0, -1, 31, float("nan"), float("inf")])
+@pytest.mark.parametrize("threshold", [-1, 31, float("nan"), float("inf")])
 def test_invalid_warning_threshold(threshold):
     with pytest.raises(ValueError):
         CycleTimer(30, warning_fps=threshold)

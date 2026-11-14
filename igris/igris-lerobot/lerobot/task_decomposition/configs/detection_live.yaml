@@ -1,0 +1,22 @@
+# 실시간 검출 설정 (src/detection_live: 4090, src/viewer: Mac)
+# 모델·기준은 서버 stage1_perception/detection/detection_probe.py 그대로
+
+# 입력: GoPro (NUC 센서 스택이 ROS2 sensor_msgs/CompressedImage로 발행, NUC Wi-Fi 주소로 직접 찾아감)
+camera_topic: rt/sensors/gopro/image_raw/compressed
+sensor_host: 192.168.50.142
+
+# SAM3 가중치 (4090: BoxSense/models/sam3.pt 링크, A100 서버 파일과 같은 해시)
+checkpoint: checkpoints/sam3.pt
+resolution: 1008          # DART 입력 해상도
+presence_threshold: 0.05
+confidence: 0.8           # 이 점수 이상인 물체만
+nms: 0.7                  # 겹침(NMS) 기준
+# 검출할 물체 이름과 화면 색 (BGR, 서버 detection/visualize.py와 같음)
+classes:
+  gloved hand: [220, 80, 200]
+  cardboard box: [60, 200, 60]
+  wire cage cart: [0, 220, 255]
+
+# 출력: 마스크를 그린 화면 (너비 640 JPEG)을 ROS2 이름 규칙으로 발행
+publish_topic: rt/task_decomposition/detection/compressed
+publisher_host: 192.168.50.12   # 발행하는 4090 주소 (Mac viewer가 직접 찾아감)

@@ -10,7 +10,10 @@ import numpy as np
 
 from lerobot.cameras import CameraConfig
 from lerobot.cameras.gopro import GoProCameraConfig  # noqa: F401 - CLI registration
+from lerobot.cameras.ros2 import Ros2CameraConfig  # noqa: F401 - CLI registration
 from lerobot.cameras.utils import make_cameras_from_configs
+from lerobot.utils.ros2_bundle import Ros2Bundle
+from lerobot.utils.ros2_sensor import Ros2SensorConfig
 
 from .config import RobotConfig
 from .robot import Robot
@@ -20,6 +23,7 @@ from .robot import Robot
 @dataclass
 class CameraOnlyConfig(RobotConfig):
     cameras: dict[str, CameraConfig] = field(default_factory=dict)
+    ros2_bundle: Ros2SensorConfig | None = None
     # Measured relative decoder latency. None preserves the legacy latest-frame mode.
     camera_latency_ms: dict[str, float] | None = None
     max_camera_skew_ms: float = 40.0
@@ -31,12 +35,14 @@ class CameraOnlyConfig(RobotConfig):
         if not math.isfinite(self.max_camera_skew_ms) or not 0 < self.max_camera_skew_ms <= 1000:
             raise ValueError("max_camera_skew_ms must be in (0, 1000]")
         if self.camera_latency_ms is not None:
+            if self.ros2_bundle is not None:
+                raise ValueError("ros2_bundle cannot mix with camera_latency_ms alignment")
             if set(self.camera_latency_ms) != set(self.cameras):
                 raise ValueError("Provide measured camera_latency_ms for every camera")
             if any(not math.isfinite(v) or not 0 <= v <= 1000 for v in self.camera_latency_ms.values()):
                 raise ValueError("camera_latency_ms must contain finite values in [0, 1000]")
-            if any(c.type not in ("opencv", "gopro") for c in self.cameras.values()):
-                raise ValueError("Time alignment currently supports OpenCV and GoPro cameras")
+            if any(c.type not in ("opencv", "gopro", "ros2") for c in self.cameras.values()):
+                raise ValueError("Time alignment supports OpenCV, GoPro and ROS2 cameras")
 
 
 class CameraOnly(Robot):
@@ -46,6 +52,10 @@ class CameraOnly(Robot):
     def __init__(self, config: CameraOnlyConfig):
         super().__init__(config)
         self.cameras = make_cameras_from_configs(config.cameras)
+        self._sensor_bundle = (
+            Ros2Bundle.for_observation(config.ros2_bundle, config.cameras, {})
+            if config.ros2_bundle is not None else None
+        )
         self._connections = ExitStack()
         self.config = config
         self._last_target = -math.inf
@@ -70,19 +80,27 @@ class CameraOnly(Robot):
 
     @property
     def is_connected(self) -> bool:
+        if self._sensor_bundle is not None:
+            return self._sensor_bundle.is_connected
         return all(cam.is_connected for cam in self.cameras.values())
 
     def connect(self, calibrate: bool = True) -> None:
         self._clock_origin = time.perf_counter()
         self._last_target = -math.inf
         try:
-            for camera in self.cameras.values():
-                self._connections.enter_context(camera)
+            if self._sensor_bundle is not None:
+                self._connections.callback(self._sensor_bundle.disconnect)
+                self._sensor_bundle.connect()
+            else:
+                for camera in self.cameras.values():
+                    self._connections.enter_context(camera)
         except BaseException:
             self.disconnect()
             raise
 
     def get_observation(self) -> dict:
+        if self._sensor_bundle is not None:
+            return self._sensor_bundle.read()[0]
         if self.config.camera_latency_ms is not None:
             return self._synchronized_observation()
         return {name: cam.async_read(timeout_ms=2000) for name, cam in self.cameras.items()}

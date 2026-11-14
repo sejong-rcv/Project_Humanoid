@@ -76,7 +76,7 @@ def main() -> None:
     process = None
     issued = {}
     samples = []
-    config = GoProCameraConfig(ip_address=args.ip_address, width=640, height=480)
+    config = GoProCameraConfig(ip_address=args.ip_address)
     try:
         with GoProCamera(config) as camera:
             process = subprocess.Popen(

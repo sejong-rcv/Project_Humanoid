@@ -760,6 +760,9 @@ def append_or_create_parquet_file(
 
     if not dst_path.exists():
         dst_path.parent.mkdir(parents=True, exist_ok=True)
+        if default_path == DEFAULT_EPISODES_PATH:
+            df["meta/episodes/chunk_index"] = dst_chunk
+            df["meta/episodes/file_index"] = dst_file
         if contains_images:
             to_parquet_with_hf_images(df, dst_path, features=hf_features)
         elif one_row_group_per_episode:
@@ -788,6 +791,9 @@ def append_or_create_parquet_file(
         final_df = pd.concat([existing_df, df], ignore_index=True)
         target_path = dst_path
 
+    if default_path == DEFAULT_EPISODES_PATH:
+        final_df["meta/episodes/chunk_index"] = dst_chunk
+        final_df["meta/episodes/file_index"] = dst_file
     if contains_images:
         to_parquet_with_hf_images(final_df, target_path, features=hf_features)
     elif one_row_group_per_episode:
