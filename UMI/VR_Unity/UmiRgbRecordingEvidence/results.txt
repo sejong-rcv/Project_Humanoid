@@ -1,0 +1,47 @@
+PASS SECTION new recording scene
+PASS Countdown at 10 shows 3 and does not start early
+PASS Countdown at 10.99 shows 3 and does not start early
+PASS Countdown at 11 shows 2 and does not start early
+PASS Countdown at 12 shows 1 and does not start early
+PASS Countdown at 12.999 shows 1 and does not start early
+PASS Recording starts once at exactly 3 seconds
+PASS Y cancellation prevents a later delayed start
+PASS SECTION 3 second countdown and cancellation
+PASS Only camera exposures at or after recording start are accepted
+PASS Repeated camera frame cannot hide a 1 second camera stall
+PASS A new camera exposure refreshes the active recording timeout
+PASS SECTION camera frame freshness
+PASS Out-of-order readback waits for the missing earlier frame
+PASS A full encoder retains the next accepted frame after all GPU requests finish
+PASS Retry drains the original video/EE frame with its camera timestamp unchanged
+PASS In-flight plus ready frames bound admission even when ready readbacks are out of order
+PASS Stop drain preserves every admitted frame in order and skipped exposures consume no index
+PASS Terminal encoder/readback failure discards late callbacks and cannot strand an index gap
+PASS SECTION bounded queue retry and stop drain
+PASS Camera timestamp interpolates both positions and rotation using bracketing VIVE receive samples
+PASS Frames outside pose history never reuse a held pose
+PASS Missing left tracker marks only left EE invalid
+PASS A sample gap over 100 ms has no synchronized EE pose
+PASS SECTION camera-time EE interpolation and gaps
+PASS Serialized video PTS and camera timestamp preserve index, FLU meters and hand identity
+PASS Saved xyzw rotation converts Unity +Y to FLU -Z
+PASS Tracking gaps retain a video row with explicit null EE poses
+PASS SECTION frame trajectory contract
+PASS Image-time camera pose uses the inverse translated/rotated marker transform
+PASS Camera snapshot stays on its video row in FLU metres/xyzw even when EE tracking is missing
+PASS Unavailable/non-finite SDK camera pose is rejected instead of becoming an origin measurement
+PASS Unavailable/non-finite SDK camera pose is rejected instead of becoming an origin measurement
+PASS Unavailable camera pose has explicit null data and validity independent of EE
+PASS SECTION image-time camera pose trajectory
+PASS New scene is enabled once and is discoverable in StartScene
+PASS Scene contains its recording manager and no template calibration manager
+PASS SECTION new scene integration and rendered states
+PASS Recording scene renders both imported tracker meshes and both EE three-axis frames
+PASS EE frames follow calibrated world poses without left/right or serial labels
+PASS EE RGB axes retain the existing Trim scene basis, scale and endpoint geometry
+PASS EE position and orientation update during recording preview
+PASS A missing left tracker hides only its mesh and EE frame
+PASS Lost/focus-gated input hides stale tracker meshes and EE frames
+PASS No tracker mesh is previewed without Coordinate Calibration alignment
+PASS SECTION live tracker mesh and EE axes
+PASS ALL; synthetic Editor checks only

@@ -1,0 +1,7 @@
+PASS Out-of-order readback waits for the missing earlier frame
+PASS A full encoder retains the next accepted frame after all GPU requests finish
+PASS Retry drains the original video/EE frame with its camera timestamp unchanged
+PASS In-flight plus ready frames bound admission even when ready readbacks are out of order
+PASS Stop drain preserves every admitted frame in order and skipped exposures consume no index
+PASS Terminal encoder/readback failure discards late callbacks and cannot strand an index gap
+PASS SECTION bounded queue retry and stop drain

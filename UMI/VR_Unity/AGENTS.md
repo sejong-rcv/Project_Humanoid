@@ -1,6 +1,6 @@
 # Agent Instructions — Unity Passthrough Camera API Samples
 
-Unity Quest passthrough-camera project focused on UMI/robot calibration and trajectory streaming. The active scenes are `UMICalibration`, `TableCalibration`, `RobotMarkerCalibration`, `RobotPlacement`, and `RealTrajectorySend`, with shared support from `PassthroughCamera`, `ArucoDetection`, `CameraToWorld`, and `StartScene`.
+Unity Quest passthrough-camera project focused on UMI/robot calibration and data collection. The five active scenes are `MarkerBoard Calibration`, `Coordinate Calibration`, `UMI Calibration Trim`, `UMI Marker Calibration`, and `Data Collection`, entered through `StartScene`. Their folders use the corresponding PascalCase names; JSON artifacts use snake_case. See `docs/SCENE_ARTIFACTS.md` for canonical paths, loading order, and legacy migration.
 
 ## Task-specific references
 
@@ -10,7 +10,7 @@ Select the references needed for setup, builds, version questions, or the compon
 - `Packages/manifest.json` — Unity package versions
 - `Assets/PassthroughCameraApiSamples/` — active scenes, shared scripts, and the `StartScene` menu
 - `Assets/StreamingAssets/RobotMarkerCalibrationInputs/` — robot qpos and calibration inputs used by placement/streaming scenes
-- `Tools/RealTrajectorySend/` — local ZMQ receive/debug helpers
+- `Tools/DataCollection/` — USB connection and ZMQ receive/debug helpers
 - `Tools/OpenCVUnity/` — native OpenCV plugin build sources
 - `LICENSE.txt` and `Assets/PassthroughCameraApiSamples/LICENSE.txt` — license terms
 

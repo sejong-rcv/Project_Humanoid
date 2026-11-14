@@ -3,7 +3,7 @@ using System.IO;
 using System.Linq;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
-using PassthroughCameraSamples.HmdIgrisTrajectory;
+using PassthroughCameraSamples.DataCollection;
 using UnityEngine;
 
 namespace PassthroughCameraSamples.HmdViveCalibration

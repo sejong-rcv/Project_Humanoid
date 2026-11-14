@@ -1,3 +1,4 @@
+using PassthroughCameraSamples.CoordinateCalibration;
 using System;
 using System.Diagnostics;
 using System.IO;
@@ -8,8 +9,8 @@ using System.Threading;
 using NetMQ;
 using NetMQ.Sockets;
 using Newtonsoft.Json.Linq;
-using PassthroughCameraSamples.HmdIgrisTrajectory;
-using PassthroughCameraSamples.TrackerMarkerCalibration;
+using PassthroughCameraSamples.DataCollection;
+using PassthroughCameraSamples.MarkerBoardCalibration;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
@@ -19,7 +20,7 @@ using Object = UnityEngine.Object;
 public static class ViveTrackerVisualizationChecks
 {
     private const string Output = "Temp/ViveVisualizationChecks";
-    private const string ScenePath = "Assets/PassthroughCameraApiSamples/HmdIgrisTrajectory/Trajectory Send.unity";
+    private const string ScenePath = "Assets/PassthroughCameraApiSamples/DataCollection/Data Collection.unity";
     private const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
     private static readonly StringBuilder Report = new StringBuilder();
 
@@ -29,7 +30,7 @@ public static class ViveTrackerVisualizationChecks
         if (File.Exists(Output + "/run.request")) EditorApplication.delayCall += Run;
     }
 
-    [MenuItem("Tools/Trajectory Send/Verify VIVE Visualization")]
+    [MenuItem("Tools/Data Collection/Verify VIVE Visualization")]
     public static void Run()
     {
         if (EditorApplication.isPlayingOrWillChangePlaymode)
@@ -42,13 +43,13 @@ public static class ViveTrackerVisualizationChecks
         Report.Clear();
         Report.AppendLine(DateTime.UtcNow.ToString("O") + " Unity " + Application.unityVersion);
         Scene scene = default;
-        HmdIgrisTrajectoryManager manager = null;
+        DataCollectionManager manager = null;
         ViveTrackerStatusReceiver receiver = null;
         ViveTrackerVisualization visual = null;
         PublisherSocket publisher = null;
         try
         {
-            TrackerMarkerRuntimeAlignment.Invalidate("visualization fixture started");
+            CoordinateCalibrationRuntimeAlignment.Invalidate("visualization fixture started");
             Check(!EditorUtility.scriptCompilationFailed, "Original project script compilation");
             var shader = Resources.Load<Shader>("ViveTracker/ViveTrackerPreview");
             Check(shader != null && shader.isSupported && !ShaderUtil.ShaderHasError(shader), "Imported shader");
@@ -71,7 +72,7 @@ public static class ViveTrackerVisualizationChecks
             scene = EditorSceneManager.OpenPreviewScene(ScenePath);
             var roots = scene.GetRootGameObjects();
             foreach (var renderer in roots.SelectMany(r => r.GetComponentsInChildren<Renderer>(true))) renderer.enabled = false;
-            manager = roots.SelectMany(r => r.GetComponentsInChildren<HmdIgrisTrajectoryManager>(true)).Single();
+            manager = roots.SelectMany(r => r.GetComponentsInChildren<DataCollectionManager>(true)).Single();
             var head = roots.SelectMany(r => r.GetComponentsInChildren<Transform>(true)).First(t => t.name == "CenterEyeAnchor");
             head.SetPositionAndRotation(new Vector3(0f, 1.6f, 0f), Quaternion.identity);
             Set(manager, "m_head", head);
@@ -97,9 +98,9 @@ public static class ViveTrackerVisualizationChecks
             Update(manager);
             var origin = manager.transform.Find("ViveTrackingOrigin (unaligned preview)");
             Check(origin != null && !origin.GetComponentsInChildren<LineRenderer>().Any(),
-                "Fresh tracker data stays hidden without a Calibration2 session");
+                "Fresh tracker data stays hidden without a CoordinateCalibration session");
             var fixtureAlignment = new Pose(new Vector3(0f, 0.1f, 0.9f), Quaternion.identity);
-            Check(TrackerMarkerRuntimeAlignment.Publish(fixtureAlignment, Pose.identity, "visual-fixture", "standing"),
+            Check(CoordinateCalibrationRuntimeAlignment.Publish(fixtureAlignment, Pose.identity, "visual-fixture", "standing"),
                 "Synthetic alignment publishes for local ZMQ fixture only");
             Update(manager);
             Check(origin != null && origin.childCount == 2, "Actual scene manager creates serial-keyed visuals");
@@ -146,16 +147,16 @@ public static class ViveTrackerVisualizationChecks
             frame["sequence"] = 0;
             SendAndAwait(publisher, receiver, frame);
             Update(manager);
-            Check(!TrackerMarkerRuntimeAlignment.TryGet(out _) && !origin.GetComponentsInChildren<LineRenderer>().Any(),
+            Check(!CoordinateCalibrationRuntimeAlignment.TryGet(out _) && !origin.GetComponentsInChildren<LineRenderer>().Any(),
                 "Stream restart invalidates session and hides geometry until reapply");
-            Check(TrackerMarkerRuntimeAlignment.Publish(fixtureAlignment, Pose.identity, "restarted", "standing"),
+            Check(CoordinateCalibrationRuntimeAlignment.Publish(fixtureAlignment, Pose.identity, "restarted", "standing"),
                 "Explicit fixture reapply identifies restarted stream");
             Update(manager);
             Check(origin.childCount == 1 && origin.GetChild(0).gameObject.activeSelf, "Explicit reapply clears cache and resumes");
             Capture(scene, head, "restart");
             receiver.Dispose();
             Check(!receiver.TryGetLatestFrame(out _), "Disposed receiver provides no valid pose");
-            TrackerMarkerRuntimeAlignment.Invalidate("live LAN requires physical Calibration2 registration");
+            CoordinateCalibrationRuntimeAlignment.Invalidate("live LAN requires physical CoordinateCalibration registration");
             receiver = new ViveTrackerStatusReceiver("tcp://223.195.39.197:5555", 1);
             Set(manager, "m_viveTrackerReceiver", receiver);
             receiver.Start();
@@ -166,9 +167,9 @@ public static class ViveTrackerVisualizationChecks
                 Update(manager);
                 Capture(scene, head, "live_sender");
                 Report.AppendLine("LIVE " + receiver.GetStatusText());
-                Check(live != null && !TrackerMarkerRuntimeAlignment.TryGet(out _) &&
+                Check(live != null && !CoordinateCalibrationRuntimeAlignment.TryGet(out _) &&
                     !origin.GetComponentsInChildren<LineRenderer>().Any(),
-                    "LAN data is received but stays hidden without physical Calibration2 registration");
+                    "LAN data is received but stays hidden without physical CoordinateCalibration registration");
             }
             else Report.AppendLine("NOT VERIFIED: LAN sender unavailable. " + receiver.GetStatusText());
             Report.AppendLine("PASS VIVE visualization; no Play Mode, APK or Quest run.");
@@ -181,7 +182,7 @@ public static class ViveTrackerVisualizationChecks
         }
         finally
         {
-            TrackerMarkerRuntimeAlignment.Invalidate("visualization fixture complete");
+            CoordinateCalibrationRuntimeAlignment.Invalidate("visualization fixture complete");
             receiver?.Dispose();
             visual?.Dispose();
             if (manager != null)
@@ -214,7 +215,7 @@ public static class ViveTrackerVisualizationChecks
         }
         throw new Exception("Fixture receive timeout: " + receiver.GetStatusText());
     }
-    private static void Update(HmdIgrisTrajectoryManager manager)
+    private static void Update(DataCollectionManager manager)
     {
         Get<ViveTrackerStatusReceiver>(manager, "m_viveTrackerReceiver").TryGetLatestFrame(out var frame);
         manager.GetType().GetMethod("ApplyCalibrationFrame", Private).Invoke(manager, new object[] { frame, true });

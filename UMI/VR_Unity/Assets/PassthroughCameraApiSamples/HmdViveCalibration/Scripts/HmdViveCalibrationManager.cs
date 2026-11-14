@@ -2,7 +2,7 @@ using System;
 using System.IO;
 using System.Linq;
 using NetMQ;
-using PassthroughCameraSamples.HmdIgrisTrajectory;
+using PassthroughCameraSamples.DataCollection;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
@@ -10,7 +10,7 @@ namespace PassthroughCameraSamples.HmdViveCalibration
 {
     public sealed class HmdViveCalibrationManager : MonoBehaviour
     {
-        [SerializeField] private string m_trackerEndpoint = "tcp://223.195.39.197:5555";
+        [SerializeField] private string m_trackerEndpoint = "tcp://223.195.39.191:5555";
         private Transform m_head;
         private Transform m_left;
         private Transform m_right;

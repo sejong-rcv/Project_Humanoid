@@ -1,0 +1,28 @@
+{
+  "frame_index": 12,
+  "video_pts_us": 33333,
+  "camera_timestamp_unix_us": 1000000,
+  "observed_timestamp_unix_us": 1000010,
+  "pose_valid": false,
+  "left_ee": null,
+  "right_ee": null,
+  "camera_pose_valid": true,
+  "camera_pose": {
+    "position_m": [
+      2.999999,
+      -1.0,
+      2.0
+    ],
+    "quaternion_xyzw": [
+      0.0,
+      0.0,
+      -0.707106769,
+      0.7071068
+    ]
+  },
+  "pose_before_unix_us": null,
+  "pose_after_unix_us": null,
+  "pose_before_sequence": null,
+  "pose_after_sequence": null,
+  "pose_interpolation_fraction": null
+}

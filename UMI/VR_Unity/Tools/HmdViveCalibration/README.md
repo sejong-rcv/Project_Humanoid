@@ -1,7 +1,49 @@
 # HMD / VIVE rigid calibration
 
+This is the archived HMD/VIVE workflow, disabled in the current build. Current scenes and artifacts are documented in [scene naming rules](../../docs/SCENE_ARTIFACTS.md); the shared USB helper is in [DataCollection](../DataCollection/README.md). Historical verification receipts below retain their original paths.
+
 Scene: `Assets/PassthroughCameraApiSamples/HmdViveCalibration/HmdViveCalibration.unity`.
 The existing StartScene menu lists this scene. It receives VIVE poses only; it does not publish robot commands or alter UMI calibration.
+
+## Quest USB connection
+
+The [connection helper](../DataCollection/connect_quest_usb.sh) sets up the app's VIVE input and trajectory output over USB. Choose the calibration or streaming scene on Quest after it starts; the HMD / VIVE capture procedure below is a separate workflow.
+
+Requirements: the Windows ZMQ publisher is running on port `5555`, Quest is connected by USB with debugging authorized, and `adb`, `socat`, `nc`, `lsof`, `awk`, and `pkill` are available on the Mac's `PATH`.
+
+1. Stop any previous manually started `socat` relay with `Ctrl+C` in its terminal. The helper requires its Mac listening port to be free and does not stop an existing listener.
+2. From `UMI/VR_Unity`, run:
+
+   ```bash
+   bash Tools/DataCollection/connect_quest_usb.sh
+   ```
+
+3. Keep that terminal open. On Quest, open the desired scene and check `VIVE LIVE` and the required tracker's valid status. Successful connection setup alone does not establish live pose reception or calibration accuracy.
+4. Press `Ctrl+C` in the terminal to disconnect. The helper stops its relay and removes only the port mappings it created; matching mappings that already existed are preserved.
+
+**The helper restarts the app in USB mode (`vive_tracker_usb=true`), clearing unsaved in-app calibration samples and session state. Save needed results before running it. Saved calibration files are preserved.**
+
+It automatically configures:
+
+| Purpose | Connection |
+| --- | --- |
+| Windows tracker relay | Mac `127.0.0.1:5555` -> Windows `223.195.39.191:5555` via `socat` |
+| Quest tracker input | Quest `127.0.0.1:5555` -> Mac `127.0.0.1:5555` via `adb reverse` |
+| Mac trajectory input | Mac `127.0.0.1:5557` -> Quest port `5557` via `adb forward` |
+
+`adb reverse` reaches a port on the Mac; `socat` supplies the onward connection to Windows. A Mac subscriber's ability to receive Windows data does not itself provide that relay. For trajectory reception, connect the Mac subscriber to `tcp://127.0.0.1:5557` and enter the app's trajectory streaming scene.
+
+Defaults can be overridden with environment variables:
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `WINDOWS_HOST` | `223.195.39.191` | Windows publisher address; its port stays `5555` |
+| `QUEST_SERIAL` | `2G0YC5ZH2D01TD` | USB device selected by `adb -s` |
+| `MAC_TRACKER_PORT` | `5555` | Mac relay port; the Quest input port stays `5555` |
+
+For example, prefix the launch command with `WINDOWS_HOST=192.168.0.10` when the sender address changes. Run `bash Tools/DataCollection/connect_quest_usb.sh --help` for usage without starting a connection.
+
+If setup fails, check the reported cause: a missing command, USB authorization/device selection, Windows port reachability, an occupied Mac relay port, or a conflicting existing port mapping. The helper refuses conflicting mappings instead of replacing them. If setup fails after creating resources, it cleans up its own relay and mappings.
 
 ## Capture
 

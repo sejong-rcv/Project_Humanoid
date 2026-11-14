@@ -1,14 +1,52 @@
+# Windows → Mac → Quest USB 연결
+
+Windows의 ZMQ 송신기를 켜고 Quest를 USB로 연결한 뒤, `UMI/VR_Unity` 디렉터리에서 실행한다. 재실행하면 새 주소의 접속을 확인한 뒤 기존 중계를 자동으로 교체한다.
+
+```bash
+WINDOWS_HOST=192.168.0.65 bash Tools/DataCollection/connect_quest_usb.sh
+```
+
+Windows와 Mac을 같은 Wi-Fi에 연결해 통신하려면 `--wifi`를 붙이고 `WINDOWS_HOST`에 **Windows Wi-Fi 어댑터의 IPv4 주소**를 넣는다. 이 옵션은 Windows 통신만 Wi-Fi로 고정하며 Quest는 계속 USB로 연결한다. 예시: `WINDOWS_HOST=172.30.1.100 bash Tools/DataCollection/connect_quest_usb.sh --wifi` (주소는 실제 Windows Wi-Fi IP로 변경).
+
+Windows `5555` 중계, Quest 입력용 USB reverse(5555), 궤적 출력용 USB forward(5557), 앱의 USB 모드 재시작을 자동으로 수행한다. Quest 제어는 `hzdb`를 사용한다. **앱 재시작으로 미저장 캘리브레이션 샘플은 초기화되므로 저장 후 실행한다.** 저장된 보정 파일은 유지된다.
+
+실행한 터미널을 켜 둔 채 Quest에서 사용할 씬을 열고 `VIVE LIVE`를 확인한다. 연결을 종료할 때는 `Ctrl+C`를 누른다. 준비 사항, 주소 변경, 오류 대응은 [USB 연결 상세 안내](Tools/DataCollection/README.md)를 참고한다.
+
 # Scene 목록
 
 ```text
 StartScene
-UMICalibration
-UMICalibration2
-RobotMarkerCalibration
-TableCalibration
-RobotPlacement
-RealTrajectorySend
+MarkerBoard Calibration
+Coordinate Calibration
+UMI Calibration Trim
+UMI Marker Calibration
+Data Collection
 ```
+
+씬·소스 폴더·저장 JSON 이름과 기존 파일 이전 규칙은 [씬과 산출물 규칙](docs/SCENE_ARTIFACTS.md)을 따른다. 아래의 `UMICalibration`, `RobotMarkerCalibration`, `TableCalibration`, `RobotPlacement`, `RealTrajectorySend` 설명은 빌드에서 비활성화된 기존 씬에 대한 참고 자료다.
+
+# 저장 결과 선택
+
+다섯 씬의 위쪽 `Saved results...`를 누르면 저장된 결과를 날짜순으로 확인할 수 있다. 종류 탭에서 항목을 고른 다음 `Load selected`를 눌러 적용한다. `[Current]`는 현재 선택된 저장 원본이며, 목록을 보는 동안에는 작업 중인 값이 바뀌지 않는다. Trim의 미저장 수정은 불러올 때 교체된다.
+
+컨트롤러·손의 조준 후 트리거·핀치로 선택한다. 목록이 열린 동안 `A`는 불러오기, `B`는 닫기, `X/Y`는 이전/다음 페이지, 오른쪽 스틱 위·아래는 항목 선택이다. 닫으면 각 씬의 원래 버튼 매핑으로 돌아간다.
+
+`Latest saved`는 최신 결과를 따르고, `Use default`는 저장 보정을 사용하지 않는다. 직접 선택한 과거 결과는 앱을 다시 켜도 유지된다. 새로 저장하면 그 새 결과가 선택되며, 이전 결과는 날짜 폴더에 보관된다. MarkerBoard의 `Capture logs`는 진단용 조회만 제공한다. Coordinate의 원본을 바꾸면 현재 정렬이 해제되므로 원점을 확인하고 새로운 마커 관측으로 재적용한다. 선택 가능한 종류와 저장 규칙은 [상세 안내](docs/SCENE_ARTIFACTS.md#저장-결과-목록)를 참고한다.
+
+# Data Collection 로봇 배치
+
+Coordinate Calibration을 적용한 뒤 Data Collection을 열면 고정 마커 기준으로 로봇을 배치한다. 기본 수평 오프셋은 마커의 수평 방향 기준 X -0.5 m, Z +0.5 m이다. 저장한 Robot placement가 있으면 그 수평 위치·방향을 우선 사용한다.
+
+로봇은 Quest에서 설정한 Floor Level 기준으로 똑바로 선다. HOME 자세의 양발 메시 경계 최저점으로 골반 높이를 계산하며, 저장값·패키지 보정·수동 조절을 적용할 때도 높이와 기울기를 고정한다. 마커가 기울어져 있거나 예전 파일에 높이·기울기 보정이 있어도 수평 위치와 방향만 적용한다. 기존 관절 HOME 자세는 유지한다.
+
+| 컨트롤러 | 동작 |
+| --- | --- |
+| Y | Rotation / Translation 전환 |
+| X | Translation에서 로봇의 수평 X / Z 축 전환. Rotation은 수직 Y축 회전만 허용 |
+| A / B 길게 누르기 | 선택 축의 + / - 방향 조절. 회전 2도/초, 이동 5 mm/초 |
+| A+B | 저장 배치를 기본값으로 리셋. 과거 이력은 보존 |
+
+조절 중 0.25초 간격과 버튼을 놓을 때 자동 저장한다. 결과는 `DataCollection/data_collection_robot_placement.json`의 `T_Marker_Pelvis`이며, 현재 마커에 대한 상대변환이다. 저장된 파일의 수치가 바뀌는 것은 조절·저장했을 때이고, 예전 파일을 불러오기만 해서는 원본을 덮어쓰지 않는다. `Saved results... → Robot placement`에서 이전 배치를 선택할 수 있다. 목록이 열려 있는 동안에는 배치 조절 입력을 막는다.
 
 # 코드 구조
 
@@ -99,7 +137,7 @@ UMICalibrationCaptures/controller_marker_calibration_right_controller.json
   - physical LeftTCP/buttons -> JSON `right`
   - physical RightTCP/buttons -> JSON `left`
 
-# UMICalibration2
+# UMI Marker Calibration
 
 ### 역할
 - 기존 `UMICalibration` scene의 Quest camera/controller UI를 복사한 tracker-marker calibration scene
@@ -111,16 +149,16 @@ UMICalibrationCaptures/controller_marker_calibration_right_controller.json
 - LeftUMI tracker도 같은 방식으로 `Y Capture LeftUMI`를 반복한 뒤 `B Solve + save LeftUMI`
 - capture 횟수 quota는 없지만 강체변환을 풀기 위해 최소 3개의 서로 다른 회전이 필요하다. 같은 자세만 반복하면 solve하지 않는다.
 - HMD/camera가 움직여도 각 camera frame의 capture-time pose와 같은 시각의 tracker pose를 사용한다.
-- 같은 앱 세션에서 `Calibration2`가 적용되어 있으면 진입 즉시 그 `T_Quest_SteamVrUnity`를 tracker visualization에 사용한다.
-- stream/origin 변경, Quest recenter, tracking loss 또는 앱 재시작으로 정렬이 무효화되면 `Calibration2`에서 marker reapply가 다시 필요하다.
+- 같은 앱 세션에서 `CoordinateCalibration`가 적용되어 있으면 진입 즉시 그 `T_Quest_SteamVrUnity`를 tracker visualization에 사용한다.
+- stream/origin 변경, Quest recenter, tracking loss 또는 앱 재시작으로 정렬이 무효화되면 `CoordinateCalibration`에서 marker reapply가 다시 필요하다.
 - marker↔tracker 상수 solve에는 정렬 전 raw Lighthouse pose를 유지하므로 좌표계 정렬과 장착 상수가 섞이지 않는다.
 
 ### 결과물
-Quest의 `Application.persistentDataPath/UMITrackerMarkerCalibration/` 아래에 role별 JSON을 별도로 저장한다.
+Quest의 `Application.persistentDataPath/UMIMarkerCalibration/` 아래에 role별 JSON을 별도로 저장한다.
 
 ```text
-right_umi_marker_calibration.json
-left_umi_marker_calibration.json
+umi_marker_calibration_right.json
+umi_marker_calibration_left.json
 ```
 
 - `T_Marker_Tracker`: marker 좌표에서 tracker pose를 표현하는 재사용 상수

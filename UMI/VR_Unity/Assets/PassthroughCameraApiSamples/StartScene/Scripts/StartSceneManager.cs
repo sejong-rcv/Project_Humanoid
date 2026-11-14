@@ -6,7 +6,7 @@ using System.Collections;
 using System.Collections.Generic;
 using Meta.XR.Samples;
 using PassthroughCameraSamples;
-using PassthroughCameraSamples.TrackerMarkerCalibration;
+using PassthroughCameraSamples.MarkerBoardCalibration;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
@@ -18,14 +18,15 @@ namespace PassthroughCameraSamples.StartScene
     {
         private static readonly string[] SceneMenuOrder =
         {
-            "Coordinate Calibration", "Trajectory Send", "UMI Calibration1 Trim", "MarkerBoard Calibration"
+            "MarkerBoard Calibration", "Coordinate Calibration", "UMI Calibration Trim",
+            "UMI Marker Calibration", "Data Collection"
         };
 
         private StartSceneView m_view;
         private StartSceneHoverService m_hoverService;
         private StartSceneHoverService m_robotHoverService;
         private OVRCameraRig m_rig;
-        private TrackerMarkerHandInput m_hands;
+        private MarkerBoardCalibrationHandInput m_hands;
         private bool m_isLoading;
 
         private IEnumerator Start()
@@ -51,7 +52,7 @@ namespace PassthroughCameraSamples.StartScene
             m_rig = FindFirstObjectByType<OVRCameraRig>();
             var head = m_rig != null ? m_rig.centerEyeAnchor : null;
             head ??= GameObject.Find("CenterEyeAnchor")?.transform;
-            if (head != null) m_hands = new TrackerMarkerHandInput(head);
+            if (head != null) m_hands = new MarkerBoardCalibrationHandInput(head);
             view.Show();
         }
 

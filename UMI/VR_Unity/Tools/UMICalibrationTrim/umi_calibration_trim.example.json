@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "record_kind": "umi_calibration_trim",
+  "base_resource": "UMICalibrationTrim/umi_calibration_trim_base",
+  "RightUMI": {
+    "translation_trim_m_xyz": [0.0, 0.0, 0.0],
+    "rotation_trim_deg_xyz": [0.0, 0.0, 0.0]
+  },
+  "LeftUMI": {
+    "translation_trim_m_xyz": [0.0, 0.0, 0.0],
+    "rotation_trim_deg_xyz": [0.0, 0.0, 0.0]
+  }
+}
