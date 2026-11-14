@@ -24,25 +24,26 @@ EditorBuildSettings:
     path: Assets/PassthroughCameraApiSamples/RealTrajectorySend/RealTrajectorySend.unity
     guid: fc6a9ca3089d4fa6a47e85277982d15f
   - enabled: 1
-    path: Assets/PassthroughCameraApiSamples/HmdIgrisTrajectory/Trajectory Send.unity
+    path: Assets/PassthroughCameraApiSamples/DataCollection/Data Collection.unity
     guid: 128220b1a8d84651a488caf9a27a217f
   - enabled: 0
     path: Assets/PassthroughCameraApiSamples/HmdViveCalibration/HmdViveCalibration.unity
     guid: 29a09e8b6d22494ab5b997b945d81c59
   - enabled: 1
-    path: Assets/PassthroughCameraApiSamples/TrackerMarkerCalibration/MarkerBoard
-      Calibration.unity
+    path: Assets/PassthroughCameraApiSamples/MarkerBoardCalibration/MarkerBoard Calibration.unity
     guid: dbe77a66edb6a4d3ba3775f962961121
   - enabled: 1
-    path: Assets/PassthroughCameraApiSamples/Calibration2/Coordinate Calibration.unity
+    path: Assets/PassthroughCameraApiSamples/CoordinateCalibration/Coordinate Calibration.unity
     guid: f916f1d92f7504b78a47ade59adb7265
   - enabled: 1
-    path: Assets/PassthroughCameraApiSamples/UMICalibration2/UMI-EE Marker Calibration.unity
+    path: Assets/PassthroughCameraApiSamples/UMIMarkerCalibration/UMI Marker Calibration.unity
     guid: ba5b848427ba8417d802bd343361d2ba
   - enabled: 1
-    path: Assets/PassthroughCameraApiSamples/UMICalibration1Trim/UMI Calibration1
-      Trim.unity
+    path: Assets/PassthroughCameraApiSamples/UMICalibrationTrim/UMI Calibration Trim.unity
     guid: 6a3c97ef1bea148f68680922df7a1fa5
+  - enabled: 1
+    path: Assets/PassthroughCameraApiSamples/UMIRgbRecording/UMI RGB Recording.unity
+    guid: 7ad536bca934c4e1f88af923bc4ee714
   m_configObjects:
     Unity.XR.Oculus.Settings: {fileID: 11400000, guid: f2bf97b3acdb64248a707c407c9fc54e, type: 2}
     com.unity.dt.app-ui: {fileID: 11400000, guid: 1b1c20d82303e4b5781c3ef50ac1449f, type: 2}

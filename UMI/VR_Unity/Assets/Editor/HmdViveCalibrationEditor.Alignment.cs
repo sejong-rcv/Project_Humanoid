@@ -2,7 +2,7 @@ using System;
 using System.IO;
 using System.Linq;
 using Newtonsoft.Json.Linq;
-using PassthroughCameraSamples.HmdIgrisTrajectory;
+using PassthroughCameraSamples.DataCollection;
 using PassthroughCameraSamples.HmdViveCalibration;
 using UnityEditor.SceneManagement;
 using UnityEngine;
@@ -124,9 +124,9 @@ public static partial class HmdViveCalibrationEditor
 
     private static void CheckIgrisAlignmentUi(ViveTrackerAlignment alignment, ViveTrackerStatusFrame frame)
     {
-        var scene = EditorSceneManager.OpenPreviewScene("Assets/PassthroughCameraApiSamples/HmdIgrisTrajectory/Trajectory Send.unity");
+        var scene = EditorSceneManager.OpenPreviewScene("Assets/PassthroughCameraApiSamples/DataCollection/Data Collection.unity");
         var roots = scene.GetRootGameObjects();
-        var manager = roots.SelectMany(r => r.GetComponentsInChildren<HmdIgrisTrajectoryManager>(true)).Single();
+        var manager = roots.SelectMany(r => r.GetComponentsInChildren<DataCollectionManager>(true)).Single();
         var head = roots.SelectMany(r => r.GetComponentsInChildren<Transform>(true)).First(t => t.name == "CenterEyeAnchor");
         head.SetPositionAndRotation(new Vector3(0, 1.6f, 0), Quaternion.identity);
         using var preview = new ViveTrackerVisualization(manager.transform, head);
@@ -135,16 +135,16 @@ public static partial class HmdViveCalibrationEditor
             Set(manager, "m_head", head);
             Set(manager, "m_viveAlignment", alignment);
             Set(manager, "m_viveTrackerVisualization", preview);
-            typeof(HmdIgrisTrajectoryManager).GetMethod("CreateHeadLockedUi", Private).Invoke(manager, null);
-            var status = (TextMesh)typeof(HmdIgrisTrajectoryManager).GetField("m_statusText", Private).GetValue(manager);
+            typeof(DataCollectionManager).GetMethod("CreateHeadLockedUi", Private).Invoke(manager, null);
+            var status = (TextMesh)typeof(DataCollectionManager).GetField("m_statusText", Private).GetValue(manager);
             Require(Mathf.Abs(status.transform.localPosition.y - 0.13f) < 0.00001f, "HMD Igris status lowered 10 cm without changing size");
             preview.Update(frame, alignment.WorldFromSteamVr, true);
-            typeof(HmdIgrisTrajectoryManager).GetMethod("UpdateStatusText", Private).Invoke(manager, null);
+            typeof(DataCollectionManager).GetMethod("UpdateStatusText", Private).Invoke(manager, null);
             Require(status.richText && status.text.StartsWith("<color=#66FF99><b>VIVE calibration: APPLIED") && status.text.Contains("File:"),
                 "HMD Igris HUD highlights actual alignment application and source file");
             Capture(scene, head, "igris_alignment_applied");
-            var reapplyVisual = typeof(HmdIgrisTrajectoryManager).GetMethod("SetViveReapplyButtonVisual", Private);
-            var reapply = typeof(HmdIgrisTrajectoryManager).GetMethod("ReapplyViveCalibration", Private);
+            var reapplyVisual = typeof(DataCollectionManager).GetMethod("SetViveReapplyButtonVisual", Private);
+            var reapply = typeof(DataCollectionManager).GetMethod("ReapplyViveCalibration", Private);
             var button = head.Find("ReapplyViveCalibrationButton");
             var play = head.Find("PlayIgrisTrajectoryButton");
             Require(button.localPosition.x - button.localScale.x / 2f > play.localPosition.x + play.localScale.x / 2f &&
@@ -161,7 +161,7 @@ public static partial class HmdViveCalibrationEditor
                 "Manual button requests reanchor but retains saved mount");
             reapplyVisual.Invoke(manager, new object[] { true, 3f });
             preview.Update(frame, alignment.WorldFromSteamVr, true);
-            typeof(HmdIgrisTrajectoryManager).GetMethod("UpdateStatusText", Private).Invoke(manager, null);
+            typeof(DataCollectionManager).GetMethod("UpdateStatusText", Private).Invoke(manager, null);
             Require(status.text.StartsWith("VIVE calibration: NOT APPLIED") && !status.text.Contains("<color=#66FF99>"),
                 "HMD Igris HUD removes applied highlight when alignment becomes pending");
             Capture(scene, head, "igris_alignment_pending");
@@ -177,13 +177,13 @@ public static partial class HmdViveCalibrationEditor
                 "Manual reanchor uses same stationary AX inverse(B) rule as initial alignment");
             Require(fileBefore.SequenceEqual(File.ReadAllBytes(alignment.FilePath)), "Manual reanchor does not write calibration.json");
             preview.Update(frame, alignment.WorldFromSteamVr, true);
-            typeof(HmdIgrisTrajectoryManager).GetMethod("UpdateStatusText", Private).Invoke(manager, null);
+            typeof(DataCollectionManager).GetMethod("UpdateStatusText", Private).Invoke(manager, null);
             reapplyVisual.Invoke(manager, new object[] { false, 0f });
             Capture(scene, head, "igris_reapply_settled");
             Set(manager, "m_viveAlignment", null);
             reapply.Invoke(manager, null);
             reapplyVisual.Invoke(manager, new object[] { false, 0f });
-            typeof(HmdIgrisTrajectoryManager).GetMethod("UpdateStatusText", Private).Invoke(manager, null);
+            typeof(DataCollectionManager).GetMethod("UpdateStatusText", Private).Invoke(manager, null);
             Capture(scene, head, "igris_alignment_missing");
         }
         finally
@@ -194,7 +194,7 @@ public static partial class HmdViveCalibrationEditor
         }
     }
 
-    private static void CheckReapplyRay(HmdIgrisTrajectoryManager manager, Collider originalButton)
+    private static void CheckReapplyRay(DataCollectionManager manager, Collider originalButton)
     {
         var target = GameObject.CreatePrimitive(PrimitiveType.Cube);
         var controller = new GameObject("Reapply ray fixture").transform;
@@ -205,15 +205,15 @@ public static partial class HmdViveCalibrationEditor
             controller.position = target.transform.position - Vector3.forward;
             controller.rotation = Quaternion.identity;
             Physics.SyncTransforms();
-            var hitTest = typeof(HmdIgrisTrajectoryManager).GetMethod("IsHovering", Private | System.Reflection.BindingFlags.Static);
+            var hitTest = typeof(DataCollectionManager).GetMethod("IsHovering", Private | System.Reflection.BindingFlags.Static);
             Require((bool)hitTest.Invoke(null, new object[] { controller, target.GetComponent<Collider>() }),
                 "Controller ray hits reapply-sized button using production physics path");
             Set(manager, "m_reapplyViveButtonCollider", target.GetComponent<Collider>());
             Set(manager, "m_leftController", controller);
             Set(manager, "m_reapplyViveHoverConsumed", true);
             controller.rotation = Quaternion.Euler(0f, 180f, 0f);
-            typeof(HmdIgrisTrajectoryManager).GetMethod("UpdateViveReapplyHover", Private).Invoke(manager, null);
-            Require(!(bool)typeof(HmdIgrisTrajectoryManager).GetField("m_reapplyViveHoverConsumed", Private).GetValue(manager),
+            typeof(DataCollectionManager).GetMethod("UpdateViveReapplyHover", Private).Invoke(manager, null);
+            Require(!(bool)typeof(DataCollectionManager).GetField("m_reapplyViveHoverConsumed", Private).GetValue(manager),
                 "Looking away resets reapply one-shot latch for the next activation");
         }
         finally

@@ -116,7 +116,7 @@ namespace PassthroughCameraSamples.HmdViveCalibration
             }
             candidate.PositionRmsMeters = Mathf.Sqrt(positionSquared / samples.Count);
             candidate.RotationRmsDegrees = Mathf.Sqrt(angleSquared / samples.Count);
-            error = "Residual too high. Check rigid mount, selected tracker and stationary captures.";
+            error = $"All-pose fit RMS {candidate.PositionRmsMeters * 1000f:F1} mm / {candidate.RotationRmsDegrees:F2} deg; max {candidate.MaxPositionErrorMeters * 1000f:F1} mm / {candidate.MaxRotationErrorDegrees:F2} deg.";
             if (!Finite(x) || !Finite(y) || candidate.PositionRmsMeters > 0.02f || candidate.RotationRmsDegrees > 2f ||
                 candidate.MaxPositionErrorMeters > 0.04f || candidate.MaxRotationErrorDegrees > 4f) return false;
             result = candidate;

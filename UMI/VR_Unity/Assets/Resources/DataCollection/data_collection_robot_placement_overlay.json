@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "record_kind": "robot_base_placement_adjustment",
+  "transform_convention": "T_A_B maps coordinates from B into A",
+  "source_profile": "rcv_worker",
+  "target_profile": "igris_c",
+  "source_robot_marker_session": "20260724_085857",
+  "T_RobotBaseOriginal_RobotBaseAdjusted": {
+    "position_m": [
+      0.02200290560722351,
+      2.561137080192566E-9,
+      0.11882665753364563
+    ],
+    "quaternion_xyzw": [
+      -1.1641532182693482E-10,
+      -0.027125684544444085,
+      -2.3283064365386965E-10,
+      0.9996320605278015
+    ]
+  }
+}

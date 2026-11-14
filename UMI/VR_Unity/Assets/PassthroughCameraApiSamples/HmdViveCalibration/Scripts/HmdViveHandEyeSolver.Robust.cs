@@ -20,6 +20,7 @@ namespace PassthroughCameraSamples.HmdViveCalibration
             }
 
             if (TrySolveCore(samples, 3, 2, out result, out error)) return true;
+            var allPoseError = error;
 
             var triples = new List<(int a, int b, int c)>();
             var random = new System.Random(7319);
@@ -44,12 +45,14 @@ namespace PassthroughCameraSamples.HmdViveCalibration
 
             var minimumConsensus = Math.Max(3, samples.Count / 2 + 1);
             var bestCount = 0;
+            var largestConsensus = 0;
             var bestScore = float.PositiveInfinity;
             foreach (var triple in triples)
             {
                 var seed = new[] { samples[triple.a], samples[triple.b], samples[triple.c] };
                 if (!TrySolveCore(seed, 3, 2, out var candidate, out _)) continue;
                 var inliers = RobustInliers(samples, candidate);
+                largestConsensus = Math.Max(largestConsensus, inliers.Count);
                 if (inliers.Count < minimumConsensus || inliers.Count < bestCount) continue;
                 if (!TrySolveCore(inliers, 3, 2, out candidate, out _)) continue;
                 var finalInliers = RobustInliers(samples, candidate);
@@ -61,7 +64,8 @@ namespace PassthroughCameraSamples.HmdViveCalibration
                 bestScore = score;
                 result = candidate;
             }
-            error = "No consistent majority with enough rotation diversity. Capture more varied poses.";
+            error = allPoseError + (largestConsensus == 0 ? "\nNo reliable 3-pose fit." :
+                $"\nSubset agreement: {largestConsensus}/{samples.Count}; need {minimumConsensus}.");
             if (result == null) return false;
             rejectedCount = samples.Count - bestCount;
             error = "";

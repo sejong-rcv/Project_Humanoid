@@ -7,7 +7,7 @@ using System.Text;
 using Newtonsoft.Json.Linq;
 using NetMQ;
 using NetMQ.Sockets;
-using PassthroughCameraSamples.HmdIgrisTrajectory;
+using PassthroughCameraSamples.DataCollection;
 using PassthroughCameraSamples.HmdViveCalibration;
 using PassthroughCameraSamples.StartScene;
 using UnityEditor;
@@ -476,7 +476,7 @@ public static partial class HmdViveCalibrationEditor
     public static void BuildApk()
     {
         Directory.CreateDirectory(Output);
-        var path = Path.GetFullPath("Temp/HmdViveCalibration.apk");
+        var path = Path.GetFullPath("Temp/DataCollection.apk");
         File.WriteAllText(Output + "/build-progress.txt", "Building " + path + " at " + DateTime.UtcNow.ToString("O"));
         try
         {

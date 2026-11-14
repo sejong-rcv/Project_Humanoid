@@ -9,6 +9,7 @@ namespace PassthroughCameraSamples.RobotPlacement
         private readonly bool m_enabled;
         private readonly float m_rotationAdjustDegreesPerSecond;
         private readonly float m_translationAdjustMetersPerSecond;
+        private readonly bool m_groundPlaneOnly;
 
         private Quaternion m_rotationAdjustment = Quaternion.identity;
         private Vector3 m_translationAdjustment;
@@ -23,11 +24,14 @@ namespace PassthroughCameraSamples.RobotPlacement
         public RobotPlacementAdjustmentService(
             bool enabled,
             float rotationAdjustDegreesPerSecond,
-            float translationAdjustMetersPerSecond)
+            float translationAdjustMetersPerSecond,
+            bool groundPlaneOnly = false)
         {
             m_enabled = enabled;
             m_rotationAdjustDegreesPerSecond = rotationAdjustDegreesPerSecond;
             m_translationAdjustMetersPerSecond = translationAdjustMetersPerSecond;
+            m_groundPlaneOnly = groundPlaneOnly;
+            if (groundPlaneOnly) m_axis = AdjustmentAxis.Y;
         }
 
         public void Initialize(PoseValue original, PoseValue effective)
@@ -74,6 +78,7 @@ namespace PassthroughCameraSamples.RobotPlacement
                 m_mode = m_mode == AdjustmentMode.Rotation
                     ? AdjustmentMode.Translation
                     : AdjustmentMode.Rotation;
+                if (m_groundPlaneOnly) m_axis = m_mode == AdjustmentMode.Rotation ? AdjustmentAxis.Y : AdjustmentAxis.X;
                 return new RobotPlacementAdjustmentUpdate(
                     true,
                     false,
@@ -180,8 +185,11 @@ namespace PassthroughCameraSamples.RobotPlacement
                 "");
         }
 
-        private static AdjustmentAxis NextAxis(AdjustmentAxis axis)
+        private AdjustmentAxis NextAxis(AdjustmentAxis axis)
         {
+            if (m_groundPlaneOnly)
+                return m_mode == AdjustmentMode.Rotation ? AdjustmentAxis.Y :
+                    axis == AdjustmentAxis.X ? AdjustmentAxis.Z : AdjustmentAxis.X;
             return axis switch
             {
                 AdjustmentAxis.X => AdjustmentAxis.Y,

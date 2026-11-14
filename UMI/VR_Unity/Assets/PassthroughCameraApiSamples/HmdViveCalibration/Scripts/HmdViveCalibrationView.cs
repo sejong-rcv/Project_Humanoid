@@ -19,6 +19,7 @@ namespace PassthroughCameraSamples.HmdViveCalibration
         private readonly TextMesh[] m_controllerLabels = new TextMesh[2];
         private readonly MaterialPropertyBlock m_colors = new MaterialPropertyBlock();
         private readonly string[] m_titles;
+        private readonly int[] m_controllerActions = { 0, 1, 2, 3 };
         private readonly int m_actionButtonCount;
         private readonly float m_controllerAxisLength;
         private readonly float m_rayVisualMaxLength;
@@ -28,7 +29,14 @@ namespace PassthroughCameraSamples.HmdViveCalibration
         private float m_hoverStarted;
         private bool m_consumed;
         public bool RequireSelection { get; set; }
+        public SceneArtifactBrowser Artifacts { get; private set; }
         public event Action<int> Clicked;
+
+        public void ConfigureSavedArtifacts(string sceneTitle, params SceneArtifactGroup[] groups)
+        {
+            Artifacts = new SceneArtifactBrowser(m_root.transform.parent, sceneTitle, groups);
+            Artifacts.VisibilityChanged += open => m_root.SetActive(!open);
+        }
 
         public HmdViveCalibrationView(Transform head, string[] titles = null, string rootName = "HmdViveCalibrationUI",
             float controllerAxisLength = 0.14f, float rayVisualMaxLength = RayLength, bool cameraControls = false,
@@ -37,8 +45,8 @@ namespace PassthroughCameraSamples.HmdViveCalibration
             var actionTitles = titles == null
                 ? new[] { "X  Next Unassigned", "A  Capture pose", "Y  Solve + save", "B  Reset samples" }
                 : (string[])titles.Clone();
-            if (actionTitles.Length < 4 || actionTitles.Length > 9)
-                throw new ArgumentException("Four to nine button titles are required.", nameof(titles));
+            if (actionTitles.Length < 4 || actionTitles.Length > 11)
+                throw new ArgumentException("Four to eleven button titles are required.", nameof(titles));
             m_cameraControls = cameraControls;
             m_largeCameraPreview = largeCameraPreview;
             m_actionButtonCount = actionTitles.Length;
@@ -65,7 +73,8 @@ namespace PassthroughCameraSamples.HmdViveCalibration
                         m_largeCameraPreview ? 0.43f : 0.39f, 1.1f)
                     :
                     new Vector3(lastCenteredAction ? 0f : i % 2 == 0 ? -0.25f : 0.25f,
-                        (compact ? -0.20f : -0.29f) - i / 2 * (compact ? 0.085f : 0.10f), 1.1f);
+                        (compact ? -0.20f : -0.29f) - i / 2 *
+                        (m_actionButtonCount > 9 ? 0.07f : compact ? 0.085f : 0.10f), 1.1f);
                 var button = GameObject.CreatePrimitive(PrimitiveType.Cube);
                 button.name = m_titles[i];
                 button.transform.SetParent(m_root.transform, false);
@@ -181,20 +190,53 @@ namespace PassthroughCameraSamples.HmdViveCalibration
             m_labels[index].text = title;
         }
 
+        public void SetButtonEnabled(int index, bool enabled)
+        {
+            if (index < 0 || index >= m_actionButtonCount) return;
+            m_buttons[index].enabled = enabled;
+            m_labels[index].color = enabled ? Color.white : new Color(0.65f, 0.68f, 0.71f);
+            if (!enabled) m_labels[index].text = m_titles[index];
+            m_colors.SetColor("_Color", enabled
+                ? new Color(0.08f, 0.16f, 0.23f) : new Color(0.09f, 0.11f, 0.13f));
+            m_renderers[index].SetPropertyBlock(m_colors);
+        }
+
+        private void ClickAction(int index)
+        {
+            if (m_buttons[index].enabled) Clicked?.Invoke(index);
+        }
+
+        public void SetControllerActions(int xAction, int aAction, int yAction, int bAction)
+        {
+            var actions = new[] { xAction, aAction, yAction, bAction };
+            if (Array.Exists(actions, action => action < 0 || action >= m_actionButtonCount))
+                throw new ArgumentOutOfRangeException(nameof(xAction), "Controller action must identify an action button.");
+            Array.Copy(actions, m_controllerActions, actions.Length);
+        }
+
+        private void PollControllerButtons(bool xPressed, bool aPressed, bool yPressed, bool bPressed)
+        {
+            if (xPressed) ClickAction(m_controllerActions[0]);
+            if (aPressed) ClickAction(m_controllerActions[1]);
+            if (yPressed) ClickAction(m_controllerActions[2]);
+            if (bPressed) ClickAction(m_controllerActions[3]);
+        }
+
         public void Poll(Transform left, Transform right, bool leftHand = false, bool rightHand = false,
             bool leftPressed = false, bool rightPressed = false)
         {
+            if (Artifacts?.Poll(left, right, leftPressed, rightPressed) == true) return;
             UpdateRay(m_controllerRays[0], left);
             UpdateRay(m_controllerRays[1], right);
-            if (OVRInput.GetDown(OVRInput.RawButton.X)) Clicked?.Invoke(0);
-            if (OVRInput.GetDown(OVRInput.RawButton.A)) Clicked?.Invoke(1);
-            if (OVRInput.GetDown(OVRInput.RawButton.Y)) Clicked?.Invoke(2);
-            if (OVRInput.GetDown(OVRInput.RawButton.B)) Clicked?.Invoke(3);
+            PollControllerButtons(OVRInput.GetDown(OVRInput.RawButton.X),
+                OVRInput.GetDown(OVRInput.RawButton.A), OVRInput.GetDown(OVRInput.RawButton.Y),
+                OVRInput.GetDown(OVRInput.RawButton.B));
             var hovered = -1;
             var handHovered = false;
             var pressed = false;
             for (var i = 0; i < m_buttons.Length; i++)
             {
+                if (!m_buttons[i].enabled) continue;
                 var leftHit = Hits(left, m_buttons[i]);
                 var rightHit = Hits(right, m_buttons[i]);
                 if (!leftHit && !rightHit) continue;
@@ -219,6 +261,7 @@ namespace PassthroughCameraSamples.HmdViveCalibration
             }
             for (var i = 0; i < m_buttons.Length; i++)
             {
+                if (!m_buttons[i].enabled) continue;
                 var progress = i == hovered ? handHovered || RequireSelection ? 0.5f : Mathf.Clamp01((Time.unscaledTime - m_hoverStarted) / 2f) : 0f;
                 var confirmed = i == m_confirmedHandButton && Time.unscaledTime < m_handConfirmationUntil;
                 m_colors.SetColor("_Color", confirmed ? new Color(0.12f, 0.7f, 0.35f) :
@@ -242,7 +285,7 @@ namespace PassthroughCameraSamples.HmdViveCalibration
             var ray = new Ray(hand.position, hand.forward);
             var distance = RayLength;
             foreach (var button in m_buttons)
-                if (button.Raycast(ray, out var hit, distance)) distance = hit.distance;
+                if (button.enabled && button.Raycast(ray, out var hit, distance)) distance = hit.distance;
             line.SetPosition(0, ray.origin);
             line.SetPosition(1, ray.GetPoint(Mathf.Min(distance, m_rayVisualMaxLength)));
         }
@@ -252,6 +295,7 @@ namespace PassthroughCameraSamples.HmdViveCalibration
 
         public void Dispose()
         {
+            Artifacts?.Dispose();
             if (Application.isPlaying)
             {
                 UnityEngine.Object.Destroy(m_root);
