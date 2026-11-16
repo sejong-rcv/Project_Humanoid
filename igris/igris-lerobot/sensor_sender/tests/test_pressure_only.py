@@ -129,7 +129,7 @@ def test_capture_publishes_only_three_jpegs_and_two_numeric_arrays(monkeypatch):
     for sensor, worker in zip(config['sensors'], node.workers):
         tactile = sensor['kind'] == 'tactile'
         frame = None if tactile else np.zeros((480,640,3),np.uint8)
-        pressure = np.full((12,32),.25,np.float32) if tactile else None
+        pressure = np.full((sensor['rows'],sensor['cols']),.25,np.float32) if tactile else None
         worker.latest = time.time_ns(),frame,pressure,time.monotonic()
         if tactile:
             assert worker.config['render_heatmap'] is False
@@ -149,7 +149,8 @@ def test_numeric_tactile_source_never_renders_a_colormap(monkeypatch):
     source.processor.process = Mock(return_value=(pressure, pressure))
     monkeypatch.setattr(cv2,'applyColorMap',lambda *a: pytest.fail('Sender rendered a tactile image'))
     frame,values = source.read()
-    assert frame is None and values is pressure
+    assert frame is None and np.shares_memory(values, pressure)
+    np.testing.assert_array_equal(values, pressure)
 
 
 def test_web_renders_numeric_pressure_once_per_fresh_stamp_and_expires():
@@ -157,7 +158,8 @@ def test_web_renders_numeric_pressure_once_per_fresh_stamp_and_expires():
     now = [0.]
     store = MonitorStore(config,0,stale_after=.5,clock=lambda:now[0])
     store.set_receiver(True)
-    pressure = image_message(np.full((12,32),.5,np.float32),100,'tactile_0','32FC1')
+    shape = (config['sensors'][2]['rows'], config['sensors'][2]['cols'])
+    pressure = image_message(np.full(shape,.5,np.float32),100,'tactile_0','32FC1')
     store.receive_pressure('tactile_0',pressure)
     stream = store.streams['tactile_0']
     np.testing.assert_allclose(stream['visual'], .1)
@@ -167,7 +169,7 @@ def test_web_renders_numeric_pressure_once_per_fresh_stamp_and_expires():
     set_header(pressure,101,'tactile_0')
     store.receive_pressure('tactile_0',pressure)
     np.testing.assert_allclose(stream['visual'], .18)
-    assert cv2.imdecode(np.frombuffer(stream['jpeg'],np.uint8),cv2.IMREAD_COLOR).shape == (12,32,3)
+    assert cv2.imdecode(np.frombuffer(stream['jpeg'],np.uint8),cv2.IMREAD_COLOR).shape == (*shape,3)
     assert store.frame('tactile_0')[0] == 200
     now[0] = 1
     assert store.frame('tactile_0')[0] == 503

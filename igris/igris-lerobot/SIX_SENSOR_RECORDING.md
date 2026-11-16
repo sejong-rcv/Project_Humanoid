@@ -1,3 +1,5 @@
+> 이 문서는 2026-11-03 배포 기록이다. 현재 실행 경로·로컬 저장 정책과 6센서 선택 방법은 [COLLECTION_PIPELINE.md](../COLLECTION_PIPELINE.md)를 따른다.
+
 # 6센서 Box Palletizing 취득 — 4090 / Igrisc
 
 2026-11-03 검증한 구조: Igrisc의 기존 센서 취득 1개를 두 동기화기가 공유한다.

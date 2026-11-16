@@ -17,6 +17,7 @@ from .igris_c import joint_names
 PERIOD = 0.010
 MAX_LATENESS = 0.010
 MAX_AGE = 0.150
+ELBOW_LOWER_BACKOFF_RAD = 0.02
 PARALLEL = (0, 1, 2, 7, 8, 13, 14, 19, 20, 21, 26, 27, 28)
 DERIVATIVE_GATES = ("velocity_limit_gate", "acceleration_limit_gate", "jerk_limit_gate")
 
@@ -87,7 +88,13 @@ class InterpolatedTarget:
         self.q = self.initial.copy()
         self.goal = self.initial.copy()
         self.requested_goal = self.initial.copy()
+        # Deprecated compatibility indicator: 1 = unchanged, 0 = conditioned.
+        # Group projection has no common trajectory progress fraction.
         self.projection_fraction = 1.0
+        self.target_projected = False
+        self.correction_axes = []
+        self.max_correction_rad = 0.0
+        self.correction_warnings = []
         self.tracking_error_rad = 0.0
         self.tracking_error_axis = None
         self.axes = list(axes)
@@ -125,6 +132,11 @@ class InterpolatedTarget:
                 "last_replan_error": self.last_replan_error, "goal_gap_rad": goal_gap,
                 "holding": self.holding, "stale_results_dropped": self.stale_results_dropped,
                 "entry_until": getattr(self, "entry_until", None),
+                "projection_mode": "axis_group_minimum" if self.cfg.get("boundary_policy") == "project" else "reject",
+                "target_projected": self.target_projected,
+                "correction_axes": list(self.correction_axes),
+                "max_correction_rad": self.max_correction_rad,
+                "correction_warnings": [dict(warning) for warning in self.correction_warnings],
                 **{name: self.cfg.get(name, True) for name in DERIVATIVE_GATES}}
 
     def derivative_limit_enabled(self, order):
@@ -149,25 +161,45 @@ class InterpolatedTarget:
         except ValueError:
             if not project:
                 raise
-        # igris_core Motion._prepare_target: largest safe prefix of origin -> target.
-        origin = self.q.copy()
-        self._positions(origin)
-        try:
-            self._positions(origin, projection=True)
-        except ValueError:
-            # Already in the numerical margin: do not push farther toward an outside target.
-            return origin, 0.0
-        low, high, best = 0.0, 1.0, origin
-        for _ in range(40):
-            fraction = (low + high) / 2
-            candidate = origin + fraction * (requested - origin)
-            try:
-                self._positions(candidate, projection=True)
-            except ValueError:
-                high = fraction
-            else:
-                low, best = fraction, candidate
-        return best, low
+        self._positions(self.q)
+        maximum = float(self.cfg.get("max_projection_correction_rad", 0.01))
+        if not math.isfinite(maximum) or maximum <= 0:
+            raise ValueError("max_projection_correction_rad must be finite and positive")
+        goal = requested.copy()
+        lower, upper = self.lower + 1e-6, self.upper - 1e-6
+        if np.any(lower[self.axes] > upper[self.axes]):
+            raise ValueError("joint limits have no projection interior")
+        goal[self.axes] = np.clip(goal[self.axes], lower[self.axes], upper[self.axes])
+        backoff_elbows = [
+            axis for axis in (18, 25)
+            if axis in self.axes and requested[axis] < lower[axis] - 1e-9
+        ]
+        for axis in backoff_elbows:
+            goal[axis] = self.lower[axis] + ELBOW_LOWER_BACKOFF_RAD
+        for polygon in self.projection_polygons:
+            pair = [polygon.x_axis, polygon.y_axis]
+            if not polygon.contains(goal[pair]):
+                goal[pair] = polygon.project(
+                    requested[pair], lower[pair], upper[pair],
+                    movable=[axis in self.axes for axis in pair],
+                )
+        self._positions(goal, projection=True)
+        return goal, 0.0
+
+    def _correction_warnings(self, requested, goal):
+        threshold = float(self.cfg.get("max_projection_correction_rad", 0.01))
+        names = joint_names()
+        warnings = []
+        for axis in self.axes:
+            axis_threshold = threshold
+            if axis in (18, 25) and requested[axis] < self.lower[axis] + 1e-6 - 1e-9:
+                axis_threshold += ELBOW_LOWER_BACKOFF_RAD
+            correction = float(abs(goal[axis] - requested[axis]))
+            if correction > axis_threshold:
+                warnings.append({"axis": axis, "name": names[axis],
+                                 "requested": float(requested[axis]), "corrected": float(goal[axis]),
+                                 "correction_rad": correction, "threshold_rad": axis_threshold})
+        return warnings
 
     def check_start(self, goal, measured):
         measured = vector(measured, "measured")
@@ -234,6 +266,11 @@ class InterpolatedTarget:
         self.goal = goal
         self.requested_goal = requested
         self.projection_fraction = fraction
+        correction = abs(goal - requested)
+        self.correction_axes = [axis for axis in self.axes if correction[axis] > 0]
+        self.max_correction_rad = float(np.max(correction[self.axes]))
+        self.target_projected = bool(self.correction_axes)
+        self.correction_warnings = self._correction_warnings(requested, goal) if self.target_projected else []
         self.seq, self.observed = seq, observed
         self.holding = False
 

@@ -1,0 +1,27 @@
+schema_version = 1
+artifact = "igris-manufacturer-sim"
+
+[local]
+artifact_status = "not_packaged"
+authorized_source_status = "unavailable"
+archive_status = "unavailable"
+sha256_status = "unavailable"
+size_bytes_status = "unavailable"
+
+[redistribution]
+sdk_license_metadata = "Proprietary"
+authorization = "unknown_not_authorized"
+source = "Task 1 static interface audit"
+restriction = "No manufacturer redistribution grant was found. Packaging the retained proprietary snapshot and external publication are not authorized."
+
+[publish]
+status = "blocked"
+destination_status = "unavailable"
+drive_file_id_status = "unavailable"
+drive_url_status = "unavailable"
+upload_performed = false
+
+[runtime]
+adapter_ready = false
+runtime_verified = false
+artifact_identity_available = false

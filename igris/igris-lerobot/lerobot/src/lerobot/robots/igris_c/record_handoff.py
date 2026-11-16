@@ -10,7 +10,7 @@ import uuid
 from pathlib import Path
 
 KIND = "igris-record-handoff-v2"
-DEFAULT_ROOT = Path.home() / "workspace/igris_operator_20261007/artifacts/operator_events/record_handoff"
+DEFAULT_ROOT = Path(__file__).resolve().parents[6] / "igris_object_qp/artifacts/operator_events/record_handoff"
 
 
 def read_packet(path):

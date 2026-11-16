@@ -1,0 +1,22 @@
+# Robot-PC user service: ~/.config/systemd/user/igris-hand-web.service
+# Requires loginctl enable-linger igrisc for startup without a login.
+# The system igris-handd.service remains the only serial-device owner.
+[Unit]
+Description=RCV Hand web dashboard (local handd client)
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+WorkingDirectory=%h/rcv_hand
+Environment=PYTHONPATH=%h/rcv_hand/src
+Environment=PYTHONUNBUFFERED=1
+# User services cannot order against system services; retry until its socket exists.
+ExecStartPre=/usr/bin/test -S /tmp/igris-hand.sock
+ExecStart=/usr/bin/python3 -m rcv_hand.web --transport local --socket /tmp/igris-hand.sock --bind 0.0.0.0 --port 8765
+Restart=on-failure
+RestartSec=2
+TimeoutStopSec=10
+UMask=0077
+
+[Install]
+WantedBy=default.target

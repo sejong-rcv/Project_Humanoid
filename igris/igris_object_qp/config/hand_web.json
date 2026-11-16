@@ -1,0 +1,6 @@
+{
+  "host": "igrisc@192.168.50.247",
+  "socket": "/tmp/igris-hand.sock",
+  "bind": "127.0.0.1",
+  "port": 8765
+}

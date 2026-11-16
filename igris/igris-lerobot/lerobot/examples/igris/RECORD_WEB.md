@@ -1,42 +1,13 @@
+> 현재 clone 기준 실행 경로·6센서 선택·단계 주석은 [통합 취득 안내](../../../../COLLECTION_PIPELINE.md)를 우선한다. 아래 절대경로는 기존 4090 배포 기록이다.
+
 # Robot Record Studio
 
 `record_robot_local.yaml`의 기존 `lerobot-record` 기록 루프를 웹에서 제어한다.
 Vive/UMI 입력을 사용하지 않는다. DDS state/action은 31D로 읽고, 저장할 때 허리 3축과
 양팔 14축만 선택해 17D로 만든다. 촉각은 이미지 2개만 저장하며 raw 배열은 제외한다.
 관절·모터 추정 토크도 같은 SDK 슬롯 17개를 저장하며 기존 타이밍은 보존한다.
-관절 토크는 관절명, 모터 토크는 실제 액추에이터명으로 구분한다. RGB 4개(RealSense 포함)와
-촉각 이미지 2개의 topic 매핑은 해당 YAML을 그대로 따른다.
-
-## 6센서 RealSense 수집 (2026-11-03)
-
-Igrisc 송신기가 기존 5개 입력과 `igris_c_IG17/sensor/d435_color` 원본 timestamp를
-함께 매칭한 `/sensors/bundle6`를 받는다. `CameraTactileBundle6`는 RGB 4개 + 압력 2개이며,
-`observation.images.realsense`는 RGB 640×480, 저장 주기는 15fps다.
-송신 매칭 한도 30ms, USB1 +90ms 보정, 최신 완성 bundle 1개 정책을 유지한다.
-수신기는 6개 원본 timestamp·순서·중복·보정 후 span을 검사하며 누락 입력을 채우지 않는다.
-이는 소프트웨어 timestamp 매칭이며 RealSense 광학 지연은 아직 측정하지 않았다.
-
-기존 5센서 모델·뷰어는 기존 메시지와 토픽을 계속 사용한다. 새 수집의 누적 대상은
-비공개 `kimyg119/Box_Palletizing_Scenario-A_Bucheon_Warehouse_Realsense`다.
-이전 Warehouse 영상에 RealSense를 만들어 넣거나 새 데이터와 혼합하지 않는다.
-이 YAML로 직접 `lerobot-record`를 실행하면 로컬 저장만 하며, 누적 업로드는 Record Web에서 수행한다.
-
-새 Record Web 실행 (기존 8131 세션이 idle일 때 전환):
-
-```bash
-cd /home/rcv/worktrees/igris-record-realsense-dds
-FIVE_SENSOR_MSGS_PREFIX=/home/rcv/worktrees/igris-six-sensor-sender/ros2_ws/install/five_sensor_msgs \
-IGRIS_RUNTIME_LEROBOT=/home/rcv/workspace/Project_Humanoid/igris/igris-lerobot/lerobot \
-  bash examples/igris/record_web.sh --web-port 8131
-```
-
-카메라 설정은 새 worktree에서 읽고 pose·저장 위치·기존 환경은 runtime에서 읽는다.
-현재 웹은 user unit `igris-record-realsense.service`, Igrisc 동기화기는
-`six-sensor-sync.service`로 실행한다. 웹은 브라우저 Start 전까지 idle이다.
-이전 실행 경로 `/home/rcv/worktrees/igris-record-phase-annotations`는 rollback용으로 남긴다.
-rollback은 수집 종료 후 새 웹 unit을 중지하고 이전 worktree의 launcher를 같은 runtime으로 실행한다.
-Igrisc의 새 unit만 중지해도 기존 `five-sensors.service`는 계속 동작한다.
-송신 소스와 메시지 빌드 절차는 `/home/rcv/worktrees/igris-six-sensor-sender/README_SIX_SENSOR.md`에 있다.
+관절 토크는 관절명, 모터 토크는 실제 액추에이터명으로 구분한다. ROS2 카메라 3개와
+촉각 이미지 2개의 좌우 topic 매핑은 해당 YAML을 그대로 따른다.
 
 ## 공식 실행 — 2026-10-28 채택
 
@@ -69,9 +40,10 @@ Viser: <http://127.0.0.1:8127>, Record Web: <http://127.0.0.1:8131>.
 동일 LAN에서는 `127.0.0.1` 대신 이 PC의 IP로 접속한다.
 `--web-port`를 생략한 기존 단독 실행의 기본 포트는 8129로 유지한다.
 기본 pose 파일은 채택한 버전과 동일하며, 기본 mailbox는 위 Viser 경로를 사용한다.
-새 기록은 이 LeRobot 디렉터리의 `outputs/recordings/`에 저장한다.
+새 기록은 `/media/rcv/T5_EVO/dataset/igris/`에 저장한다. T5_EVO가 연결되지 않으면 취득 시작을 거절한다.
+기존 `outputs/recordings/` 경로는 외장 SSD를 가리키는 호환 링크로 유지한다.
 실행기는 기존 `../ros2/run.sh`로 ROS2/Pixi/LeRobot 환경을 로드한다.
-`IGRIS_DDS_INTERFACE`가 설정되어 있으면 유지하며, 없으면 로봇 IP까지의 현재 경로로 결정한다.
+기본 실행 스크립트는 로봇 `192.168.50.247`에 연결된 `enp3s0`를 사용한다.
 ROS2 fragment buffer 전제조건도 기존 실행기가 검사한다.
 웹 실행/새로고침만으로 센서 연결, 기록, 로봇 이동이 시작되지는 않는다.
 
@@ -83,47 +55,6 @@ IGRIS_DDS_INTERFACE=enp3s0 bash ../ros2/run.sh python examples/igris/run_record_
 
 ## 취득
 
-### 프레임별 phase annotation
-
-Web Record의 모든 새 프레임에 `complementary_info.phase` (`int64`, shape `[1]`)가 저장된다.
-단계 이름은 `meta/info.json`의 해당 feature `info.phase_labels`에도 포함된다.
-
-| 값 | 구간 |
-|---|---|
-| 1 | 에피소드 시작 → Pre Pick 이동 및 TOW 인계 완료 |
-| 2 | 수동 집기 → Post Grasp/적재 버튼 클릭 직전 |
-| 3 | Post Grasp/적재 버튼 클릭 → 팔 동작 완료 |
-| 4 | 적재 위치로 허리 회전 → TOW 인계 완료 |
-| 5 | 수동 내려놓기·놓기 → Home 클릭 직전 |
-| 6 | Home 클릭 → 에피소드 종료 |
-| 0 | phase 정보가 없는 기존 데이터 |
-
-버튼 입력을 수락한 시점에 phase 3/6이 시작된다. 팔 동작 이후 두 번째 모션 구간에서
-phase 4가 시작된다. phase 2/5는 해당 모션 ID·lease와 일치하는 최신 Viser 상태가
-`TOW3_CONTINUOUS_TRACKING`으로 확인될 때 시작된다. 자동 추종 요청 수락이나 blend 진행 중에는
-아직 인계 완료로 표시하지 않는다. 상태 확인은 프레임 시작 시 수행하므로 Viser 상태 갱신 주기
-및 기록 프레임 주기만큼 경계 확인이 지연될 수 있다. 센서·로봇 제어 속도 설정은 바뀌지 않는다.
-
-Home 이후 phase 6은 에피소드 끝까지 유지된다. 새 에피소드와 Reset 후 재취득은 phase 1부터
-시작한다. 중단/실패한 모션은 완료된 것으로 넘기지 않는다. Viser 인계를 사용하지 않는 직접
-Init Pose 경로는 TOW 완료를 추정하지 않는다.
-
-phase가 없는 이전 세션과 누적 업로드할 때는 기존 프레임에 `0=미표기`를 넣은 임시 사본을
-합친다. 원본 로컬 세션은 변경하지 않는다. 최초 누적 스키마 전환 시 기존 parquet/통계가
-새 column을 포함해 업로드되며 영상 내용은 그대로 유지된다. 과거 동작의 phase를 추정하지 않는다.
-
-검증된 phase 버전을 별도 worktree에서 실행하려면, 기존 Record Web을 종료한 뒤 다음을 사용한다.
-Viser는 기존 버전을 그대로 사용한다. 설정·pose·센서 환경·저장 경로는 기존 runtime에서 읽는다.
-
-```bash
-cd /home/rcv/worktrees/igris-record-phase-annotations
-IGRIS_RUNTIME_LEROBOT=/home/rcv/workspace/Project_Humanoid/igris/igris-lerobot/lerobot \
-  bash examples/igris/record_web.sh --web-port 8131
-```
-
-기존 실행 경로는 rollback용으로 보존된다. 위 작업 디렉터리와 runtime을 섞지 않고, 런처가
-worktree의 `src`를 ROS2 환경보다 먼저 import하도록 설정한다.
-
 1. 로컬 취득 세션 이름, 에피소드 수, language instruction을 입력한다.
    이름은 영문·숫자로 시작하는 1~72자의 영문·숫자·`_`·`-`이다.
 2. 외부 마스터암/텔레오퍼레이션의 `rt/lowcmd`를 수신할 수 있는 상태에서 **취득 시작**을 누른다.
@@ -133,15 +64,17 @@ worktree의 `src`를 ROS2 환경보다 먼저 import하도록 설정한다.
    저장된 이전 에피소드는 유지한다. 다시 **Next**를 눌러 같은 에피소드 번호를 재취득한다.
 5. **취득 종료**는 현재 프레임이 있으면 저장하고 데이터셋을 finalize한 뒤 센서를 해제한다.
    준비 중 종료는 에피소드를 추가하지 않는다. 지정한 에피소드 수에 도달하면 자동 완료한다.
-6. 정상 종료 후 저장된 에피소드가 있으면 **Hub 저장 중 → Hub 저장 완료**로 자동 진행한다.
-   기본 대상은 `kimyg119/Box_Palletizing_Scenario-A_Bucheon_Warehouse_Realsense`이며 세션을 누적 커밋한다.
+6. 기본값 `dataset.push_to_hub: false`에서는 로컬 저장만 하고 Hub 업로드를 건너뛴다.
+   YAML에서 `true`로 설정한 경우에만 정상 종료 후 저장된 에피소드를
+   **Hub 저장 중 → Hub 저장 완료**로 자동 업로드한다.
+   기본 대상은 `kimyg119/Box_Palletizing_Scenario-A_Bucheon_Warehouse`이며 세션을 누적 커밋한다.
    완료되면 **데이터셋 열기**, 커밋 revision, 누적 에피소드·프레임 수를 표시한다.
    Hub 저장 중에는 새 취득을 시작하지 않는다.
 
 YAML의 `episode_time_s`는 한 에피소드의 최대 시간으로 유지한다. 시간이 지나면 자동 저장한 뒤
 준비 상태에서 기다린다. 웹은 `reset_time_s` 카운트다운 대신 명시적인 Next를 기다린다.
 
-저장: `outputs/recordings/<입력한_이름>_<날짜_시각_마이크로초>/`.
+저장: `/media/rcv/T5_EVO/dataset/igris/<입력한_이름>_<날짜_시각_마이크로초>/`.
 `--output-dir`로 부모 경로를 지정할 수 있다. 기존 로컬 기록은 덮어쓰지 않는다.
 로컬 세션은 YAML의 repo owner를 유지하며 이름·시각을 붙인다. 각 에피소드의 `task`는 입력한
 instruction이다. Hub에는 세션별 저장소를 만들지 않고 누적 대상에 추가한다.
@@ -150,7 +83,8 @@ instruction이다. Hub에는 세션별 저장소를 만들지 않고 누적 대�
 `HF_TOKEN`의 업로드 권한을 사용한다. 기존 세션별 업로드가 필요한 경우에만
 `--cumulative-repo-id ''`로 명시적으로 선택한다. 이 모드에서 기존 `dataset.tags`도 유지한다.
 
-웹 실행기가 `record()`의 정상 반환 후 `lerobot.datasets.cumulative.append_dataset()`을 호출한다.
+`dataset.push_to_hub: true`인 경우에만 웹 실행기가 `record()`의 정상 반환 후
+`lerobot.datasets.cumulative.append_dataset()`을 호출한다.
 MP4/Parquet/메타데이터 마무리와 센서 해제가 끝난 후 커밋하며, 내부 CLI 업로드는 꺼서 중복을 막는다.
 `display_data=false`, `play_sounds=false`를 유지한다. 공식 YAML의 `igris_warehouse_schema: true`는
 웹과 단독 CLI 모두 위치·토크 17D와 촉각 이미지 전용 스키마로 기록한다. 단독 CLI에서도
@@ -163,11 +97,12 @@ MP4/Parquet/메타데이터 마무리와 센서 해제가 끝난 후 커밋하�
 
 ```bash
 uv run --no-sync python -m lerobot.datasets.cumulative \
-  --source-root outputs/recordings/LOCAL_SESSION_DIRECTORY \
-  --repo-id kimyg119/Box_Palletizing_Scenario-A_Bucheon_Warehouse_Realsense
+  --source-root /media/rcv/T5_EVO/dataset/igris/LOCAL_SESSION_DIRECTORY \
+  --repo-id kimyg119/Box_Palletizing_Scenario-A_Bucheon_Warehouse
 ```
 
-정상 Ctrl+C 종료도 저장 후 업로드를 마치고 서버를 닫는다. 프로세스 강제 종료 시에는 이를 보장하지 않는다.
+정상 Ctrl+C 종료도 로컬 저장을 마치고 서버를 닫는다. Hub 업로드를 켰다면 업로드도 마친다.
+프로세스 강제 종료 시에는 이를 보장하지 않는다.
 
 웹에는 센서 영상, observation/action 수치, 자세 영상 미리보기를 표시하지 않는다.
 웹용 JPEG 인코딩도 수행하지 않는다. 데이터셋의 카메라·촉각·관절·action 저장은 유지한다.
@@ -208,7 +143,7 @@ waist roll/pitch·다리·목 목표는 유지한다. 관절/coupled/미분 제�
 이 완료 판정은 파지 성공이나 접촉력을 검증하지 않는다. Home·Pre Pick·Init Pose·ACT 복귀의
 실측 도착 검사와 기존 위치·궤적·telemetry·writer 검사는 유지한다.
 Post Grasp 파일의 게인은 복사하지 않고 기존 Record Studio READY 게인을 유지한다.
-시도별 q, 구간, 송신 결과는 `outputs/recordings/_pose_moves/<시각>/`에 남는다.
+시도별 q, 구간, 송신 결과는 `/media/rcv/T5_EVO/dataset/igris/_pose_moves/<시각>/`에 남는다.
 
 ## Viser / TOW 전환 — 같은 Core 송신기 유지
 
@@ -258,7 +193,7 @@ LowState 0.15초, RobotState/status 2초 freshness 기준도 적용한다.
 기본 경로는 `igris_operator_20261007/artifacts/operator_events/record_handoff/`이며
 다른 Viser 로그 경로를 쓰면 `--tow-handoff-root`로 맞춘다.
 
-- Record Studio: `outputs/recordings/_tow_handoffs/<lease>.json`에 요청/확인 시각과 worker 결과를 저장한다.
+- Record Studio: `/media/rcv/T5_EVO/dataset/igris/_tow_handoffs/<lease>.json`에 요청/확인 시각과 worker 결과를 저장한다.
 - Viser: 해당 세션의 `record_motions/<id>/request.json`, `result.json`에 실측 시작 q, 목표,
   구간별 시작/완료, 첫 송신 반환 시각과 성공한 Core 송신 수를 저장한다.
 - `tow3_enable_origin.jsonl`에 마지막 명령/실측/적용 시작 q와 활성화 당시 TOW 입력을 기록한다.

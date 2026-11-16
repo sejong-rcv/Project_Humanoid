@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 tool_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+runtime_lerobot="${IGRIS_RUNTIME_LEROBOT:-$tool_dir/lerobot}"
 tool_script=port_visualizer.py
 desktop=false
 ros2=true
@@ -25,10 +26,13 @@ done
 if "$ros2" && ! "$desktop" && [[ -z "${PORT_VISUALIZER_PYTHON:-}" ]]; then
   exec bash "$tool_dir/lerobot/examples/igris/port_visualizer.sh" "$@"
 fi
-if "$ros2" && [[ -z "${PORT_VISUALIZER_PYTHON:-}" && -x "$tool_dir/ros2/.pixi/envs/default/bin/python" ]]; then
-  exec bash "$tool_dir/ros2/run.sh" python "$tool_dir/lerobot/examples/igris/$tool_script" "$@"
+if "$ros2" && [[ -z "${PORT_VISUALIZER_PYTHON:-}" && -x "$runtime_lerobot/../ros2/.pixi/envs/default/bin/python" ]]; then
+  exec bash "$runtime_lerobot/../ros2/run.sh" bash -c '
+    export PYTHONPATH="$1/lerobot/src:$PYTHONPATH"
+    exec python "$1/lerobot/examples/igris/$2" "${@:3}"
+  ' bash "$tool_dir" "$tool_script" "$@"
 fi
-tool_python="${PORT_VISUALIZER_PYTHON:-$tool_dir/lerobot/.venv/bin/python}"
+tool_python="${PORT_VISUALIZER_PYTHON:-$runtime_lerobot/.venv/bin/python}"
 export PYTHONPATH="$tool_dir/lerobot/src${PYTHONPATH:+:$PYTHONPATH}"
 # Old python-build-standalone embeds Tk/X11 and aborts when rendering even a Label.
 # Reuse an installed ABI-compatible interpreter; do not replace the LeRobot venv.

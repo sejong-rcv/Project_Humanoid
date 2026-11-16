@@ -15,10 +15,13 @@ from sensor_dds_web import MonitorStore, WebApplication, make_handler, make_node
 from sensor_sources import VideoSource
 
 
-@pytest.fixture
-def monitor():
+@pytest.fixture(params=[8, 12])
+def monitor(request):
     now = [0.0]
     config = load_config(DEFAULT_CONFIG)
+    for sensor in config["sensors"]:
+        if sensor["kind"] == "tactile":
+            sensor["rows"] = request.param
     config["publish_tactile_images"] = True  # Legacy JPEG compatibility coverage.
     store = MonitorStore(config, 17, clock=lambda: now[0])
     store.set_receiver(True)
@@ -26,7 +29,7 @@ def monitor():
 
 
 def message_for(sensor, stamp=1_700_000_000_000_000_000):
-    shape = {"usb": (480, 640, 3), "tactile": (12, 32, 3), "gopro": (720, 1280, 3)}[sensor["kind"]]
+    shape = {"usb": (480, 640, 3), "tactile": (sensor.get("rows", 8), sensor.get("cols", 32), 3), "gopro": (720, 1280, 3)}[sensor["kind"]]
     return compressed_message(np.full(shape, (10, 50, 100), np.uint8), stamp, sensor["name"])
 
 
@@ -128,7 +131,8 @@ def test_fps_and_age_use_receiver_monotonic_time_not_sender_clock(monitor):
 
 def test_pressure_is_independent_of_image_health_and_handles_cdr(monitor):
     store, now = monitor
-    values = np.arange(384, dtype=np.float32).reshape(12, 32) / 384
+    rows = store.config["sensors"][2]["rows"]
+    values = np.arange(rows * 32, dtype=np.float32).reshape(rows, 32) / (rows * 32)
     message = image_message(values, 100, "tactile_0", "32FC1")
     store.receive_pressure("tactile_0", deserialize_message(serialize_message(message), Image))
     sensor = store.snapshot()["sensors"][2]
@@ -144,9 +148,10 @@ def test_pressure_is_independent_of_image_health_and_handles_cdr(monitor):
 
 def test_pressure_handles_big_endian_padded_rows_and_rejects_nan(monitor):
     store, now = monitor
-    values = np.ones((12, 33), dtype=">f4")
+    rows = store.config["sensors"][3]["rows"]
+    values = np.ones((rows, 33), dtype=">f4")
     values[:, -1] = 999  # row padding must not enter the statistics
-    message = image_message(np.ones((12, 32), np.float32), 100, "tactile_1", "32FC1")
+    message = image_message(np.ones((rows, 32), np.float32), 100, "tactile_1", "32FC1")
     message.step = 33 * 4
     message.is_bigendian = True
     message.data = values.tobytes()
@@ -197,7 +202,7 @@ def test_node_subscribes_to_five_images_and_two_pressure_topics(monitor, monkeyp
         subscriptions[topic_for(store.config, sensor)](message_for(sensor))
         if sensor["kind"] == "tactile":
             subscriptions[topic_for(store.config, sensor, "pressure")](image_message(
-                np.ones((12, 32), np.float32), 100, sensor["name"], "32FC1"))
+                np.ones((sensor["rows"], sensor["cols"]), np.float32), 100, sensor["name"], "32FC1"))
     assert store.snapshot()["all_live"]
     assert all(s["pressure"]["state"] == "live" for s in store.snapshot()["sensors"] if "pressure" in s)
     node.create_publisher.assert_not_called()

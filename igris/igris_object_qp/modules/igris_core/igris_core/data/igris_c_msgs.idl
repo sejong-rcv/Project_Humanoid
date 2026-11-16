@@ -1,0 +1,168 @@
+// Minimal IGRIS-C DDS contract used by the SDK-free transport.
+//
+// This is intentionally kept separate from the ROS 2 .msg files shipped by
+// the manufacturer. The native Cyclone DDS SDK uses the
+// ``igris_c::msg::dds`` type namespace and a fixed 256-byte frame id in its
+// low-level contract. Keep field order, names, array lengths, and enum order
+// aligned with the native public SDK before using this contract against a
+// robot.
+
+const uint32 N_JOINTS = 31;
+
+module igris_c {
+  module msg {
+    module dds {
+      enum KinematicMode { MS, PJS };
+
+      struct Header {
+        uint32 seq;
+        uint32 sec;
+        uint32 nanosec;
+        char frame_id[256];
+      };
+
+      struct IMUState {
+        float quaternion[4];
+        float gyroscope[3];
+        float accelerometer[3];
+        float rpy[3];
+      };
+
+      struct MotorCmd {
+        uint16 id;
+        float q;
+        float dq;
+        float tau;
+        float kp;
+        float kd;
+      };
+
+      struct LowCmd {
+        Header header;
+        KinematicMode kinematic_modes[5];
+        MotorCmd motors[31];
+      };
+
+      struct MotorState {
+        float q;
+        float dq;
+        float tau_est;
+        int16 temperature;
+        uint32 status_bits;
+      };
+
+      struct JointState {
+        float q;
+        float dq;
+        float tau_est;
+        uint32 status_bits;
+      };
+
+      struct LowState {
+        Header header;
+        IMUState imu_state;
+        MotorState motor_state[31];
+        JointState joint_state[31];
+      };
+
+      enum RobotControlState {
+        ROBOT_STATE_NOT_READY,
+        ROBOT_STATE_IDLE,
+        ROBOT_STATE_STOP,
+        ROBOT_STATE_LOW,
+        ROBOT_STATE_HIGH_MOTION_ACTIVE,
+        ROBOT_STATE_HIGH_MOTION_STANDBY,
+        ROBOT_STATE_WALK_LOW,
+        ROBOT_STATE_WALK_HIGH_MOTION_ACTIVE,
+        ROBOT_STATE_WALK_HIGH_MOTION_STANDBY,
+        ROBOT_STATE_WHOLE_BODY_CONTROL
+      };
+
+      enum RobotEnvironment { ROBOT_ENV_REAL, ROBOT_ENV_SIM };
+
+      struct RobotState {
+        Header header;
+        RobotControlState state;
+        RobotEnvironment environment;
+      };
+
+      enum BmsInitType {
+        BMS_INIT_NONE,
+        BMS_INIT,
+        MOTOR_INIT,
+        BMS_AND_MOTOR_INIT,
+        BMS_OFF
+      };
+
+      struct BmsInitCmd {
+        Header header;
+        string request_id;
+        BmsInitType init;
+      };
+
+      enum TorqueType { TORQUE_NONE, TORQUE_ON, TORQUE_OFF };
+
+      struct TorqueCmd {
+        Header header;
+        string request_id;
+        TorqueType torque;
+      };
+
+      enum ControlModeCommandType {
+        CONTROL_MODE_CMD_MOTION_PRESET,
+        CONTROL_MODE_CMD_MOTION_PRESET_CYCLIC_TOGGLE,
+        CONTROL_MODE_CMD_JOINT_POSITION_HOLD,
+        CONTROL_MODE_CMD_MOTION_STOP,
+        CONTROL_MODE_CMD_WALKMODE_ON,
+        CONTROL_MODE_CMD_LOW_LEVEL_JOINT_CONTROL,
+        CONTROL_MODE_CMD_LOW_LEVEL_WALKMODE_ON,
+        CONTROL_MODE_CMD_HIGH_LEVEL_WALKMODE_ON,
+        CONTROL_MODE_CMD_HIGH_LEVEL_JOINT_CONTROL,
+        CONTROL_MODE_CMD_CUSTOM_MODE_1,
+        CONTROL_MODE_CMD_CUSTOM_MODE_2,
+        CONTROL_MODE_CMD_CUSTOM_MODE_3,
+        CONTROL_MODE_CMD_CUSTOM_MODE_4,
+        CONTROL_MODE_CMD_CUSTOM_MODE_5,
+        CONTROL_MODE_CMD_CUSTOM_MODE_6,
+        CONTROL_MODE_CMD_CUSTOM_MODE_7,
+        CONTROL_MODE_CMD_CUSTOM_MODE_8,
+        CONTROL_MODE_CMD_CUSTOM_MODE_9,
+        CONTROL_MODE_CMD_CUSTOM_MODE_10
+      };
+
+      struct ControlModeCommandRequest {
+        Header header;
+        string request_id;
+        ControlModeCommandType command_type;
+        string preset_id;
+        boolean is_cyclic;
+      };
+
+      enum MujocoSimCommandType {
+        MUJOCO_SIM_PAUSE,
+        MUJOCO_SIM_RESUME,
+        MUJOCO_SIM_RELOAD,
+        MUJOCO_SIM_RESET
+      };
+
+      struct MujocoSimCmd {
+        Header header;
+        string request_id;
+        MujocoSimCommandType command_type;
+      };
+
+      struct HandInitRequest {
+        Header header;
+        string request_id;
+      };
+
+      struct ServiceResponse {
+        Header header;
+        string request_id;
+        boolean success;
+        string message;
+        int32 error_code;
+      };
+    };
+  };
+};

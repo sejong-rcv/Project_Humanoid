@@ -1,0 +1,86 @@
+checkpoint: /home/rcv/workspace/Project_Humanoid/.local/act_14d_web_20261102/bundle/models/pick_200_14d/pretrained_model
+dataset_info: /home/rcv/workspace/Project_Humanoid/.local/act_14d_web_20261102/bundle/models/pick_200_14d/dataset_info.json
+sample: /home/rcv/workspace/Project_Humanoid/.local/act_14d_web_20261102/bundle/models/pick_200_14d/sample.npz
+pregrasp_pose: examples/igris/pick_place_web/main/poses/pick_200_14d.json
+temporal_ensemble_coeff: 0.01
+dataset_repo_id: rcv/rollout_pick_200_14d_20261102
+dataset_task: Box palletizing
+waist_yaw_step_gate: true
+cameras:
+  head_cam:
+    type: ros2
+    topic: /sensors/gopro/image_raw/compressed
+    width: 1280
+    height: 720
+    fps: 15
+  left_cam:
+    type: ros2
+    topic: /sensors/usb_camera_0/image_raw/compressed
+    width: 640
+    height: 480
+    fps: 15
+  right_cam:
+    type: ros2
+    topic: /sensors/usb_camera_1/image_raw/compressed
+    width: 640
+    height: 480
+    fps: 15
+tactile:
+  tactile_left:
+    topic: /sensors/tactile_1/pressure
+    rows: 8
+    cols: 32
+    heatmap_alpha: 0.2
+  tactile_right:
+    topic: /sensors/tactile_0/pressure
+    rows: 8
+    cols: 32
+    heatmap_alpha: 0.2
+ros2_bundle:
+  topic: /sensors/bundle
+  timeout_s: 0.7
+  bundle_time_offsets_ms:
+    usb_camera_1: 90.0
+gains:
+  left_shoulder_pitch:
+    kp: 150.0
+    kd: 5.0
+  left_shoulder_roll:
+    kp: 150.0
+    kd: 5.0
+  left_shoulder_yaw:
+    kp: 150.0
+    kd: 5.0
+  left_elbow_pitch:
+    kp: 100.0
+    kd: 5.0
+  left_wrist_yaw:
+    kp: 20.0
+    kd: 3.0
+  left_wrist_roll:
+    kp: 20.0
+    kd: 3.0
+  left_wrist_pitch:
+    kp: 20.0
+    kd: 3.0
+  right_shoulder_pitch:
+    kp: 150.0
+    kd: 5.0
+  right_shoulder_roll:
+    kp: 150.0
+    kd: 5.0
+  right_shoulder_yaw:
+    kp: 150.0
+    kd: 5.0
+  right_elbow_pitch:
+    kp: 100.0
+    kd: 3.0
+  right_wrist_yaw:
+    kp: 20.0
+    kd: 3.0
+  right_wrist_roll:
+    kp: 20.0
+    kd: 3.0
+  right_wrist_pitch:
+    kp: 20.0
+    kd: 3.0

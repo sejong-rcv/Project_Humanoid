@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "rcv-hand"
+version = "0.1.0"
+description = "Standalone Dynamixel controller and SSH agent for the RCV hand"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.optional-dependencies]
+hardware = ["dynamixel-sdk>=4.0.5"]
+
+[project.scripts]
+rcv-hand-agent = "rcv_hand.agent:main"
+rcv-hand-web = "rcv_hand.web:main"
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+rcv_hand = ["web_*.html", "web_*.js", "web_*.css"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

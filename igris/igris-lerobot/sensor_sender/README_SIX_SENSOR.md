@@ -1,8 +1,10 @@
 # Six-sensor Record Web sender
 
 Baseline: read-only snapshot of Igrisc `/home/igrisc/workspace/tactile` on 2026-11-03.
-This directory imports the tested sender revision `1777016` into Project_Humanoid main.
-The existing Igrisc capture service and deployed worktree are preserved.
+This directory contains the six-sensor sender and the 2026-11-05 eight-row tactile
+update in Project_Humanoid main. Igrisc capture uses `/home/igrisc/workspace/tactile/`;
+the six-sensor synchronizer uses its `six_sensor/` subdirectory. Task worktrees are
+retained only as rollback snapshots.
 
 `five-sensors.service` continues owning USB0/USB1, GoPro and tactile0/1 capture.
 `run_six_sensor_sync.sh` subscribes to those five individual ROS topics on Igrisc and to
@@ -32,4 +34,5 @@ Build the message package with `bash build_sensor_msgs.sh` on Igrisc. The launch
 CycloneDDS 11.0.1 installation. It does not modify the active capture environment.
 Run `bash run_six_sensor_sync.sh --duration 30 --report /tmp/six-sensor-check.json` for a
 bounded sensor-only check, or install a separate user service for continuous reception.
-Stop only that new service to roll back; the original five-sensor stack is unchanged.
+The installed service names remain `five-sensors.service` and `six-sensor-sync.service`.
+See `../ros2/README.md` for the eight-row contract, 4090 route and current rollback paths.

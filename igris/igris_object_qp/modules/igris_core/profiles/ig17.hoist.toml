@@ -1,0 +1,103 @@
+# IG17 hoist upper-body profile. Lower-body/waist axes remain in the
+# manufacturer motor-space contract while waist_pitch gets a narrow,
+# explicit suspended-support drift allowance.
+# Arm and neck gains match the stable manufacturer-backed preset.
+
+[robot]
+namespace = "igris_c_IG17"
+domain_id = 0
+cyclonedds_xml = "../resources/dds/cyclonedds.xml"
+status_url = "ws://192.168.99.17:18765"
+service_timeout_ms = 5000
+stale_after_s = 0.25
+writer_quiet_s = 3.0
+
+[motion]
+duration_unit = "s"
+# Use the deployed controller's kp_stiff_real/kd_stiff_real arrays for all
+# 31 axes.  This profile is for suspended upper-body trials; PyRoki remains
+# an offline/preflight tool because the physical controller uses mixed spaces.
+gain_profile = "manufacturer"
+safety = "limits"
+safety_collision_margin_m = 0.005
+# In WALK_LOW, recoverable arm targets are projected to the last valid
+# manufacturer interior point instead of aborting the whole session.
+boundary_policy = "project"
+guard_mode = "strict"
+research_abort_multiplier = 2.0
+safe_set_coefficient = 0.95
+max_velocity_rad_s = 0.5
+walk_low_max_velocity_rad_s = 1.0
+walk_low_minimum_motion_duration_s = 0.25
+walk_low_owned_joints = ["arms"]
+# The default has no extra session excursion cap; deployed joint limits remain
+# mandatory. Add a positive value here for a narrower experiment. The first,
+# second, third, and fifth parallel groups stay in manufacturer motor space;
+# only the wrist group is joint space for the calibrated arm path.
+kinematic_modes = [0, 0, 0, 1, 0]
+fixed_axis_drift_limit_rad = 0.05
+fixed_axis_drift_limits = { waist_pitch = 0.15 }
+
+[motion.gains.left_shoulder_pitch]
+kp = 200.0
+kd = 5.0
+
+[motion.gains.left_shoulder_roll]
+kp = 150.0
+kd = 5.0
+
+[motion.gains.left_shoulder_yaw]
+kp = 150.0
+kd = 5.0
+
+[motion.gains.left_elbow_pitch]
+kp = 250.0
+kd = 5.0
+
+[motion.gains.left_wrist_yaw]
+kp = 90.0
+kd = 3.0
+
+[motion.gains.left_wrist_roll]
+kp = 90.0
+kd = 3.0
+
+[motion.gains.left_wrist_pitch]
+kp = 400.0
+kd = 3.0
+
+[motion.gains.right_shoulder_pitch]
+kp = 200.0
+kd = 5.0
+
+[motion.gains.right_shoulder_roll]
+kp = 150.0
+kd = 5.0
+
+[motion.gains.right_shoulder_yaw]
+kp = 150.0
+kd = 5.0
+
+[motion.gains.right_elbow_pitch]
+kp = 250.0
+kd = 5.0
+
+[motion.gains.right_wrist_yaw]
+kp = 90.0
+kd = 3.0
+
+[motion.gains.right_wrist_roll]
+kp = 90.0
+kd = 3.0
+
+[motion.gains.right_wrist_pitch]
+kp = 400.0
+kd = 3.0
+
+[motion.gains.neck_yaw]
+kp = 200.0
+kd = 3.0
+
+[motion.gains.neck_pitch]
+kp = 200.0
+kd = 3.0

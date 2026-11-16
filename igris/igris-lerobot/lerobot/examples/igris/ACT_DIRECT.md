@@ -4,7 +4,7 @@
 아래 ROS live 명령은 `bash ../ros2/run.sh python`으로 검증한 유선 Fast DDS 설정을 적용한다.
 센서 도메인은 `ROS_DOMAIN_ID`(기본 0)를 사용하며, 커널 조각 버퍼 설정이 복원됐으면
 실행기가 필요한 sudo 명령을 출력하고 시작을 중단한다. 바로 실행할 명령은
-[README.md](../../../README.md)에 있다. `act_inference*.yaml`의 `cameras`/`tactile`에서
+[README_COMMANDS.md](../../../README_COMMANDS.md)에 있다. `act_inference*.yaml`의 `cameras`/`tactile`에서
 토픽·좌우·크기를 지정한다. [센서 계약과 환경](ROS2_SENSORS.md)을 확인한다.
 GoPro는 1280×720, 촉각은 보정된 8×32이며 receiver baseline 보정은 하지 않는다.
 ROS pressure가 12행이면 위쪽 4행을 제거한 `[4:12, :]`를 사용하고, 8행이면 그대로 사용한다.
@@ -74,7 +74,15 @@ episode 5의 현재 자세 출발 검사에서는 `zero`와 `interpolation_delay
 
 전 구간의 위치·속도·가속도·jerk를 Bernstein 제어점의 보수적인 경계로 검사한다. 100 Hz sample 사이의
 위반도 방지하려는 검사이며, 실제 최댓값보다 보수적으로 거부할 수 있다. 기본 `boundary_policy: reject`는
-범위 밖 목표를 거부한다. `project`는 아래 설명대로 목표를 투영하고 원래 값과 투영 비율을 기록한다.
+범위 밖 목표를 거부한다. `project`는 독립 관절을 각 축 한도 안쪽으로 보정하고, 허리/각 손목
+roll-pitch를 개별 한도와 coupled polygon의 교집합으로 최근접 보정한다. 정상인 다른 관절의 목표는
+보존한다. 팔꿈치 하한 보정이 필요한 경우에는 하한보다 0.02 rad 안쪽으로 되돌린다
+(`-2.0 → -1.98`); 정상 범위의 `-1.995` 같은 요청은 그대로 유지한다.
+`max_projection_correction_rad`는 현재 보정량 **경고 기준**이다. 기본 0.01 rad이며, 팔꿈치
+하한 보정에만 0.02 rad를 더해 총 0.03 rad를 사용한다. 다른 축과 팔꿈치 상한의 경고 기준은
+기본 0.01 rad다. 해당 기준을 초과해도 경고를 기록하고 보정 목표를 계속 처리한다.
+설정명과 CLI `--max-projection-correction-rad`는 기존 설정과의 호환을 위해 유지한다.
+목표 보정은 전체 축의 이동 비율을 축소하지 않으며, 보정 축과 최대 보정량을 기록한다.
 새 곡선이 위치/미분 검사를 통과하지 못하면 `project`는 그 갱신만 버리고 이미 검증된 이전 곡선과
 감속 tail을 계속 사용한다. 다음 새 추론 결과에서 다시 갱신을 시도하며 기존 곡선을 재시작하거나
 속도를 즉시 0으로 만들지 않는다. 경계 목표가 반복되면 잠시 이전 목표에 머물 수 있다.
@@ -408,19 +416,26 @@ episode 파일은 `episode`와 `rows`를 가진 JSON이며 `rows`에는 `episode
 - `igris_object_qp/config/ig17.walk_low_object_qp.toml`:
   `boundary_policy="project"`, `walk_low_max_velocity_rad_s=3.5`, `safe_set_coefficient=0.95`.
   `guard_mode="strict"`이므로 `research_abort_multiplier=2.0`은 적용되는 완화 배수가 아니다.
-- 목표 투영은 `igris_object_qp/modules/igris_core/igris_core/core/motion.py`의
-  `Motion._prepare_target`처럼 현재 명령에서 요청 목표로 향하는 선분을 40회 이분 탐색한다.
-  직접 송신기는 부동소수점 오차에 대비해 투영 목표에만 추가 여유를 둔다: scalar limit 안쪽
-  1e-6 rad, 기존 0.95 coupled polygon을 중심 기준으로 추가 0.001% 수축한 영역이다.
+- 이전 직접 송신기는 core의 `Motion._prepare_target`처럼 전체 관절에 공통 비율을 적용했다.
+  2026-11-04 수정본의 `project`는 독립 축 clipping과 연동 그룹의 polygon/box 교집합 최근접 보정을
+  사용한다. 부분 소유 그룹에서는 선택하지 않은 관절값을 고정한다. 요청 목표와 보정 목표의
+  축별 차이 경고 기준의 기본값은 `--max-projection-correction-rad 0.01`이다.
+  팔꿈치 SDK 18/25번의 하한 보정에는 하한 +0.02 rad 목표와 기본 경고 기준 +0.02 rad를 적용한다.
+  native 하한이 -2.0 rad이면 보정 목표는 -1.98 rad, 총 보정 경고 기준은 기본 0.03 rad이다.
+  기준 초과 자체는 중단 사유가 아니며, 모든 초과 축을 기록하고 보정 목표를 계속 처리한다.
+  직접 송신기는 부동소수점 오차에 대비해 보정 목표에만 추가 여유를 둔다: scalar limit 안쪽
+  일반 scalar limit 안쪽 1e-6 rad, 팔꿈치 하한 보정 0.02 rad, 기존 0.95 coupled polygon을
+  중심 기준으로 추가 0.001% 수축한 영역이다. 정상 범위의 팔꿈치 요청은 변경하지 않는다.
   원래 허용영역은 유지하며 전체 보간 곡선과 최종 명령은 계속 그 영역으로 검사한다.
-  현재 명령이 원래 영역 밖이면 거부한다. 원래 영역 안이지만 작은 여유 구간에 있고 요청 목표도
-  내부 투영 영역 밖이면 현재 명령을 반환한다(투영 비율 0). 내부 목표가 오면 이동을 재개할 수 있다.
+  현재 명령이 원래 영역 밖이면 거부한다. 한 축이 한도 근처라는 이유로 정상 허리 yaw까지
+  이전 위치로 되돌리지 않는다. 다만 보정 목표라도 전체 궤적 검사를 통과해야 실행된다.
+  반복 포화 시간만으로 중단하지는 않는다. 지속 포화는 원본 목표·보정 축·추종 상태와 함께 검토한다.
 
 | 항목 | 기존 기본값 | 새 episode 5 YAML |
 | --- | --- | --- |
 | 추종오차 0.15 rad 초과 | 중단 | 기록하고 계속 |
 | 송신 deadline 10 ms 초과 지연 | 중단 | 기록하고 다음 주기를 10 ms 뒤로 재설정 |
-| 범위 밖 목표 | 거부 | scalar/0.95 coupled 영역 안으로 투영 |
+| 범위 밖 목표 | 거부 | 축·연동 그룹별 보정; 기본 0.01 rad, 팔꿈치 하한 보정은 총 0.03 rad 초과 시 경고 |
 | 속도 상한 | 0.5 rad/s | 3.5 rad/s |
 
 `sender_gap_gate`는 여기서는 기존 deadline 검사를 선택한다. core의 원래 검사는 송신 간격 0.1초로
@@ -521,8 +536,18 @@ uv run --no-sync --with websockets==17.0.1 \
 보간 q·보간 구간 길이·추론 시간·DDS write 수를 기록한다. shadow는 제어 권한을 획득하지 않는다.
 각 command에는 최종 검사 시점의 `measured_q`, `lowstate_age`, `tracking_error_rad`,
 `tracking_error_axis`, `tracking_error_exceeded`, `deadline_lateness_s`, `requested_policy_target`,
-`target_projection_fraction`도 기록한다. result의 `tracking_error_exceeded_commands`, `late_commands`,
-`projected_commands`는 해당 조건에 해당하는 생성 명령 수이며 원본 frame 수가 아니다.
+`projection_mode`, `target_projected`, `correction_axes`, `max_correction_rad`, `correction_warnings`도 기록한다.
+새 방식에는 전체 축 공통 비율이 없으므로 `target_projection_fraction`은 JSON null이다.
+`correction_axes`는 SDK 31축의 0-based index다. 이 보정 여부를 이동량이나 정지 여부로 해석하지 않는다.
+`result.json`의 `elbow_lower_backoff_rad`와 `max_elbow_lower_projection_correction_rad`는
+팔꿈치 하한 보정의 안쪽 여유 및 총 보정 경고 기준을 기록한다. 기존 `max_` 필드명은 호환을 위해
+유지하며, `projection_correction_behavior`는 `project` 모드에서 `warn_and_project`, `reject`
+모드에서 `reject`로 기록한다. `correction_warnings`는 기준을 초과한 모든 축의 SDK index,
+관절명, 원래 목표, 보정 목표, 보정량과 경고 기준을 담는다. 경고는 위치·polygon·시작 오차·목표
+변화량·궤적·추종·freshness 검사를 면제하지 않는다. 이 검사들이 거부한 목표를 실행했다고 해석하지 않는다.
+result의 `tracking_error_exceeded_commands`, `late_commands`,
+`projected_commands`, `correction_warning_commands`는 해당 조건에 해당하는 생성 명령 수이며
+원본 frame 수가 아니다. `correction_warning_commands`는 보정량 경고를 포함한 100Hz 명령 수다.
 부모/추론 프로세스 예외, stale, REAL/WALK_LOW 이탈, torque/E-stop 상태, 다른 LowCmd writer,
 활성화된 gate 위반 시 자동 재시작 없이 종료한다. 종료는 publisher detach이며 물리적인 STOP/제동 보장은 아니다.
 

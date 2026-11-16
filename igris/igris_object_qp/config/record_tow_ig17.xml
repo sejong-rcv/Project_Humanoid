@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CycloneDDS><Domain><General>
+  <!-- Local wired Ethernet: enp3s0. Remote eth0 is not this host's NIC. -->
+  <Interfaces><NetworkInterface name="enp3s0" autodetermine="false" /></Interfaces>
+  <AllowMulticast>spdp</AllowMulticast>
+</General><Discovery><ParticipantIndex>auto</ParticipantIndex>
+  <MaxAutoParticipantIndex>100</MaxAutoParticipantIndex>
+  <!-- Robot Ethernet and TOW eth0 discovery peers. -->
+  <Peers><Peer Address="192.168.50.247" /><Peer Address="192.168.50.163" /></Peers>
+</Discovery></Domain></CycloneDDS>

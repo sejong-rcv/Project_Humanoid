@@ -1,0 +1,80 @@
+# Normal LowCmd arm control in manufacturer WALK_LOW.
+# Manufacturer replaces gait axes internally; no external policy frame required.
+# Preserve WALK_LOW arm gains; do not copy hoist leg gains or ankle motor-space mode.
+
+[robot]
+namespace = "igris_c_IG17"
+domain_id = 0
+cyclonedds_xml = "preview_tow3_ig17.xml"
+status_url = "ws://192.168.50.247:18765"
+service_timeout_ms = 5000
+stale_after_s = 0.25
+lowstate_stale_policy = "warn"
+lowstate_disconnect_after_s = 2.0
+# DDS mode/environment telemetry can arrive more slowly than joint LowState.
+robotstate_stale_after_s = 2.0
+status_stale_after_s = 2.0
+writer_quiet_s = 3.0
+
+[motion]
+duration_unit = "s"
+gain_profile = "manufacturer"
+# Match hoist Core checks. Object-QP collision constraints remain separate.
+safety = "limits"
+safety_collision_margin_m = 0.005
+boundary_policy = "project"
+guard_mode = "strict"
+research_abort_multiplier = 2.0
+safe_set_coefficient = 0.95
+max_velocity_rad_s = 0.5
+walk_low_max_velocity_rad_s = 3.5
+walk_low_minimum_motion_duration_s = 0.01
+walk_low_owned_joints = ["arms"]
+
+# The IGRIS-C manufacturer profile and PyRoki arm FK use joint-space values.
+# Gait groups remain manufacturer-controlled; no hoist ankle-MS latch.
+kinematic_modes = [1, 1, 1, 1, 1]
+
+[motion.gains.left_shoulder_pitch]
+kp = 150.0
+kd = 5.0
+[motion.gains.left_shoulder_roll]
+kp = 150.0
+kd = 5.0
+[motion.gains.left_shoulder_yaw]
+kp = 150.0
+kd = 5.0
+[motion.gains.left_elbow_pitch]
+kp = 100.0
+kd = 5.0
+[motion.gains.left_wrist_yaw]
+kp = 20.0
+kd = 3.0
+[motion.gains.left_wrist_roll]
+kp = 20.0
+kd = 3.0
+[motion.gains.left_wrist_pitch]
+kp = 20.0
+kd = 3.0
+
+[motion.gains.right_shoulder_pitch]
+kp = 150.0
+kd = 5.0
+[motion.gains.right_shoulder_roll]
+kp = 150.0
+kd = 5.0
+[motion.gains.right_shoulder_yaw]
+kp = 150.0
+kd = 5.0
+[motion.gains.right_elbow_pitch]
+kp = 100.0
+kd = 3.0
+[motion.gains.right_wrist_yaw]
+kp = 20.0
+kd = 3.0
+[motion.gains.right_wrist_roll]
+kp = 20.0
+kd = 3.0
+[motion.gains.right_wrist_pitch]
+kp = 20.0
+kd = 3.0

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Command-free live Viser only.  The remote TOW3 peer is its eth0 address;
+     the local host reaches that subnet through the USB Ethernet adapter. -->
+<CycloneDDS>
+  <Domain>
+    <General>
+      <Interfaces>
+        <NetworkInterface name="enx00051bc1636f" autodetermine="false" />
+      </Interfaces>
+      <AllowMulticast>spdp</AllowMulticast>
+    </General>
+    <Discovery>
+      <ParticipantIndex>auto</ParticipantIndex>
+      <MaxAutoParticipantIndex>100</MaxAutoParticipantIndex>
+      <Peers>
+        <Peer Address="192.168.99.23" />
+      </Peers>
+    </Discovery>
+  </Domain>
+</CycloneDDS>

@@ -198,7 +198,7 @@ def test_live_sensor_factory_keeps_all_twelve_rows_without_connecting():
     assert len(cameras) == 3 and len(tactile) == 2
     assert [s.config.rows for s in bundle.tactile] == [12, 12]
     sensors["tactile"]["usb_tactile_left"]["rows"] = 8
-    with pytest.raises(ValueError, match="tactile sensor layout"):
+    with pytest.raises(ValueError, match="12-row"):
         make_sensors(sensors, contract)
 
 
@@ -228,7 +228,7 @@ def test_model_identity_covers_nested_tokenizer_stats_and_task(tmp_path):
             model_spec(runtime | extra)
 
 
-def test_unplugged_checkpoint_does_not_block_the_other_web_policies(monkeypatch, tmp_path):
+def test_unplugged_checkpoint_does_not_block_the_other_web_policies(monkeypatch):
     import importlib
 
     monkeypatch.syspath_prepend(str(ROOT / "examples/igris"))
@@ -241,21 +241,8 @@ def test_unplugged_checkpoint_does_not_block_the_other_web_policies(monkeypatch,
     assert missing["status"] == "unavailable" and missing["images"] == {}
     assert "missing-t5-evo" in missing["error"]
     policies = launcher.load_catalog(ROOT / "examples/igris/act_web_policies.yaml")
-    from lerobot.robots.igris_c.igris_c import joint_names
-
-    model, info = schema()
-    names = [joint_names()[axis] + ".pos" for axis in (0, 1, 2, *range(15, 29))]
-    for feature in ("observation.state", "action"):
-        info["features"][feature]["names"] = names
-    model.update(type="act", n_action_steps=1, temporal_ensemble_coeff=0.01)
-    (tmp_path / "config.json").write_text(json.dumps(model))
-    (tmp_path / "info.json").write_text(json.dumps(info))
-    (tmp_path / "policy_preprocessor.json").write_text(json.dumps({"steps": []}))
-    available = policies["ego_wrist"]["config"] | {
-        "checkpoint": str(tmp_path), "dataset_info": str(tmp_path / "info.json")
-    }
-    existing = launcher.policy_descriptor(available, "ACT")
-    assert existing["status"] == "unloaded" and len(existing["images"]) == 5, existing
+    existing = launcher.policy_descriptor(policies["ego_wrist"]["config"], "ACT")
+    assert existing["status"] == "unloaded" and len(existing["images"]) == 3
 
 
 def test_bundle_loader_translates_config_and_rejects_missing_weights(tmp_path):

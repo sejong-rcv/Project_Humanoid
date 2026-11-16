@@ -19,7 +19,7 @@ from lerobot.robots.igris_c.igris_c import joint_names
 
 ROOT = Path(os.environ.get("IGRIS_LEROBOT_ROOT", Path(__file__).resolve().parents[2]))
 OVERLAY = Path(os.environ.get("IGRIS_WEB_OVERLAY", str(
-    ROOT / "examples/igris/pick_place_web")))
+    ROOT.parents[2] / ".local/act_pick_place_web_20261102/overlay")))
 KP17 = np.asarray([100, 100, 100, *([150, 150, 150, 100, 20, 20, 20] * 2)], dtype=float)
 KD17 = np.asarray([14, 18, 18, 5, 5, 5, 5, 3, 3, 3, 5, 5, 5, 3, 3, 3, 3], dtype=float)
 UNOWNED = sorted(set(range(31)) - set(UPPER_BODY))
@@ -79,10 +79,10 @@ class UnifiedInferenceGains(unittest.TestCase):
                 np.testing.assert_array_equal(kd[UNOWNED], previous_kd[UNOWNED])
 
     def test_both_web_catalogs_apply_restored_gains_to_every_policy(self):
-        catalogs = [ROOT / "examples/igris/act_web_policies.yaml"]
-        active = OVERLAY.parent / "active_catalog.txt"
-        if active.is_file():
-            catalogs.append(Path(active.read_text().strip()))
+        catalogs = (
+            ROOT / "examples/igris/act_web_policies.yaml",
+            Path((OVERLAY.parent / "active_catalog.txt").read_text().strip()),
+        )
         with chdir(ROOT):
             for catalog in catalogs:
                 for policy_id, policy in load_catalog(catalog).items():

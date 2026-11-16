@@ -310,7 +310,7 @@ class TactileSource:
     def __init__(self, config):
         self.config = config
         self.device = None
-        self.parser = MatrixParser(config.get("rows", 12), config.get("cols", 32))
+        self.parser = MatrixParser(config.get("firmware_rows", config.get("rows", 12)), config.get("cols", 32))
         self.processor = TactileProcessor(
             calibration_frames=config.get("calibration_frames", 30),
             **{key: config[key] for key in ("denom_min", "denom_alpha", "threshold_g",
@@ -359,6 +359,9 @@ class TactileSource:
         # its newest complete matrix, never inventing per-frame acquisition times.
         self.frame_stamp_ns, self.frame_monotonic = read_stamp_ns, read_monotonic
         pressure, visual = maps
+        # Match the receiver's existing bottom-row selection after full-frame validation/calibration.
+        rows = self.config.get("rows", 12)
+        pressure, visual = pressure[-rows:, :], visual[-rows:, :]
         if not self.config.get("render_heatmap", True):
             return None, pressure
         intensity = np.clip(visual * 255, 0, 255).astype(np.uint8)

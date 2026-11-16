@@ -81,6 +81,8 @@ def load_config(path):
                                         ("calibration_frames", 30, 10000),
                                         ("baud", 2000000, 4000000)):
                 integer(sensor.get(key, default), f"{name}.{key}", 1, upper)
+            integer(sensor.get("firmware_rows", sensor.get("rows", 12)),
+                    f"{name}.firmware_rows", sensor.get("rows", 12), 1024)
             for key, default in (("denom_min", 2.0), ("g_scale", 3.0),
                                  ("denom_alpha", 0.3), ("heatmap_alpha", 0.2)):
                 positive(sensor.get(key, default), f"{name}.{key}")

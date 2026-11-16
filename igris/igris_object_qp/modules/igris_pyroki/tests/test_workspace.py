@@ -1,0 +1,38 @@
+from __future__ import annotations
+
+import unittest
+
+from igris_pyroki import Pose
+from igris_pyroki.workspace import FixedWaistWorkspace
+
+
+class WorkspaceTest(unittest.TestCase):
+    def test_default_fk_targets_are_accepted(self) -> None:
+        from igris_pyroki.solver import BimanualIK
+
+        ik = BimanualIK()
+        hands = ik.forward(ik.default_configuration())
+        result = FixedWaistWorkspace.igris_default().check(hands.left, hands.right)
+        self.assertTrue(result.accepted, result.reasons)
+
+    def test_far_left_target_has_side_specific_reason(self) -> None:
+        workspace = FixedWaistWorkspace.igris_default()
+        result = workspace.check(
+            Pose([2.0, 0.2, 0.0], [1.0, 0.0, 0.0, 0.0]),
+            Pose([0.0, -0.3, 0.0], [1.0, 0.0, 0.0, 0.0]),
+        )
+        self.assertFalse(result.accepted)
+        self.assertIn("left_workspace_max_radius", result.reasons)
+
+    def test_cross_body_targets_are_rejected_by_side_bounds(self) -> None:
+        workspace = FixedWaistWorkspace.igris_default()
+        result = workspace.check(
+            Pose([0.1, -0.2, 0.1], [1.0, 0.0, 0.0, 0.0]),
+            Pose([0.1, 0.2, 0.1], [1.0, 0.0, 0.0, 0.0]),
+        )
+        self.assertIn("left_workspace_y_min", result.reasons)
+        self.assertIn("right_workspace_y_max", result.reasons)
+
+
+if __name__ == "__main__":
+    unittest.main()

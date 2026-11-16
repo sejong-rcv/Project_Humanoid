@@ -7,9 +7,9 @@ import unittest
 
 import numpy as np
 
-from . import test_control
-from .test_control import InterpolatedTarget, UPPER_BODY, make_target
-from .entry import first_frame_target_class, load_entry_profile
+import test_control
+from test_control import InterpolatedTarget, UPPER_BODY, make_target
+from entry import first_frame_target_class, load_entry_profile
 from lerobot.robots.igris_c.act_direct import polynomial_controls
 
 

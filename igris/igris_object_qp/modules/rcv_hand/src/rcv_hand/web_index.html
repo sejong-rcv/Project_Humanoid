@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#0b1020" />
+    <title>RCV Hand · Pose Studio</title>
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body>
+    <div class="ambient ambient-one"></div>
+    <div class="ambient ambient-two"></div>
+    <div class="app-shell">
+      <header class="topbar">
+        <a class="brand" href="/" aria-label="RCV Hand home">
+          <span class="brand-mark">R</span>
+          <span><strong>RCV HAND</strong><small>POSE STUDIO</small></span>
+        </a>
+        <div class="topbar-actions">
+          <span class="status-pill" id="statusPill"><span class="status-dot"></span><span id="statusText">연결 대기</span></span>
+          <button class="icon-button" id="refreshButton" type="button" title="상태 새로고침"><span aria-hidden="true">↻</span></button>
+        </div>
+      </header>
+
+      <main>
+        <section class="hero">
+          <div class="hero-copy">
+            <p class="eyebrow"><span></span> MANUAL POSE SETUP</p>
+            <h1>손의 자세를<br /><em>정확하게 저장하세요.</em></h1>
+            <p class="hero-description">현재 위치를 읽고, 원하는 초기 자세를 기본값으로 저장합니다. 브라우저는 로봇 PC의 serial 장치에 직접 접근하지 않습니다.</p>
+          </div>
+          <div class="hero-orbit" aria-hidden="true">
+            <div class="orbit-ring orbit-ring-one"></div><div class="orbit-ring orbit-ring-two"></div>
+            <div class="orbit-core"><span>✦</span></div><span class="orbit-label orbit-label-one">LIVE</span><span class="orbit-label orbit-label-two">POSE</span>
+          </div>
+        </section>
+
+        <section class="connection-card panel">
+          <div class="panel-heading"><div><p class="section-kicker">01 / CONNECTION</p><h2>Robot PC 연결</h2></div><span class="connection-meta" id="connectionMeta">loopback only</span></div>
+          <form class="connection-form" id="connectionForm">
+            <label><span id="hostLabel">SSH HOST</span><input id="hostInput" name="host" autocomplete="off" spellcheck="false" /></label>
+            <label><span>AGENT SOCKET</span><input id="socketInput" name="socket" autocomplete="off" spellcheck="false" /></label>
+            <button class="button button-primary" id="connectButton" type="submit"><span class="button-icon">↗</span> 연결</button>
+            <button class="button button-ghost" id="disconnectButton" type="button">연결 해제</button>
+          </form>
+        </section>
+
+        <section class="stats-grid" aria-label="hand summary">
+          <article class="stat-card"><span class="stat-icon cyan">◉</span><div><small>CONNECTION</small><strong id="connectionStat">OFFLINE</strong></div><span class="stat-caption" id="hostStat">—</span></article>
+          <article class="stat-card"><span class="stat-icon violet">ϟ</span><div><small>TORQUE</small><strong id="torqueStat">—</strong></div><span class="stat-caption">6 motors</span></article>
+          <article class="stat-card"><span class="stat-icon amber">◇</span><div><small>PROFILE</small><strong id="profileStat">—</strong></div><span class="stat-caption">P / current</span></article>
+          <article class="stat-card"><span class="stat-icon rose">!</span><div><small>FAULTS</small><strong id="faultStat">CLEAR</strong></div><span class="stat-caption">hardware status</span></article>
+        </section>
+
+        <section class="section-block">
+          <div class="section-heading-row"><div><p class="section-kicker">02 / MANUAL TARGETS</p><h2>Joint position</h2></div><span class="live-label"><span></span> 700 ms refresh</span></div>
+          <div class="hands-grid">
+            <article class="hand-card left-card">
+              <div class="hand-card-header"><div class="hand-title-wrap"><span class="hand-symbol">L</span><div><span class="hand-overline">LEFT SIDE</span><h3>왼손</h3></div></div><span class="side-state" id="leftSideState">WAITING</span></div>
+              <div class="hand-summary"><span id="leftTorqueSummary">Torque —</span><span id="leftCurrentSummary">Current —</span></div>
+              <div class="joint-list" id="leftJoints"><div class="empty-state">연결하면 모터 상태가 표시됩니다.</div></div>
+            </article>
+            <article class="hand-card right-card">
+              <div class="hand-card-header"><div class="hand-title-wrap"><span class="hand-symbol">R</span><div><span class="hand-overline">RIGHT SIDE</span><h3>오른손</h3></div></div><span class="side-state" id="rightSideState">WAITING</span></div>
+              <div class="hand-summary"><span id="rightTorqueSummary">Torque —</span><span id="rightCurrentSummary">Current —</span></div>
+              <div class="joint-list" id="rightJoints"><div class="empty-state">연결하면 모터 상태가 표시됩니다.</div></div>
+            </article>
+          </div>
+        </section>
+
+        <section class="control-card panel">
+          <div class="panel-heading control-heading"><div><p class="section-kicker">03 / CONTROL</p><h2>Manual pose control</h2></div><div class="pose-path" id="posePath">기본 자세: —</div></div>
+          <div class="action-grid">
+            <button class="action-button action-free" data-action="free" type="button"><span class="action-number">A</span><span class="action-content"><strong>Torque OFF</strong><small>SAFETY STOP · 출력 해제</small></span><span class="action-arrow">→</span></button>
+            <button class="action-button action-hold" data-action="hold" type="button"><span class="action-number">B</span><span class="action-content"><strong>Normal Hold</strong><small>P=1100 · 500mA</small></span><span class="action-arrow">→</span></button>
+            <button class="action-button action-apply" data-apply-all type="button"><span class="action-number">C</span><span class="action-content"><strong>Target 적용</strong><small>입력한 각도 전체 전송</small></span><span class="action-arrow">→</span></button>
+            <button class="action-button action-hold" data-action="init_pose" type="button"><span class="action-number">INIT</span><span class="action-content"><strong>저장된 자세 불러오기</strong><small>SAVED POSE · TORQUE ON · 실제 손 이동</small></span><span class="action-arrow">→</span></button>
+            <button class="action-button action-save" data-action="save_pose" type="button"><span class="action-number">D</span><span class="action-content"><strong>현재 자세 저장</strong><small>PRESENT POSITION → DEFAULT</small></span><span class="action-arrow">→</span></button>
+            <button class="action-button action-save-hold" data-action="save_pose_and_hold" type="button"><span class="action-number">E</span><span class="action-content"><strong>저장 후 Hold</strong><small>SAVE + NORMAL HOLD</small></span><span class="action-arrow">→</span></button>
+          </div>
+          <div class="safety-note"><span class="safety-icon">✓</span><span><strong>사용 순서</strong> · 먼저 Normal Hold를 누르고, 각 joint의 Target 각도를 입력한 뒤 적용하세요. MCP는 입력 부호를 signed Goal Position으로 그대로 전송하며, 저장 버튼은 현재 encoder 값을 기본 자세 파일에 기록합니다.</span></div>
+        </section>
+      </main>
+
+      <footer class="footer"><span>RCV HAND / LOCAL CONTROL SURFACE</span><span id="lastAction">READY</span></footer>
+    </div>
+    <div class="toast-stack" id="toastStack" aria-live="polite"></div>
+    <script src="/app.js" defer></script>
+  </body>
+</html>

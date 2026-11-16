@@ -56,7 +56,7 @@ def check_bundle(config=None):
 
 
 def check_six_sensor_receiver():
-    config = Path(__file__).with_name("record_robot_local.yaml")
+    config = Path(__file__).with_name("visualizer_sensors.yaml")
     args = pv.parse_args(["--config", str(config)])
     assert args.bundle_topic == "/sensors/bundle6"
     monitor = WebMonitor(args)

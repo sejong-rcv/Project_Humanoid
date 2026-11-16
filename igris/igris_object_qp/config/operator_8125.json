@@ -1,0 +1,7 @@
+{
+  "port": 8125,
+  "ready": "../skills/ready_20260923.json",
+  "core_profile": "ig17.hoist_object_qp.toml",
+  "dds_xml": "preview_tow3_ig17.xml",
+  "operator_log_dir": "../artifacts/operator_events"
+}

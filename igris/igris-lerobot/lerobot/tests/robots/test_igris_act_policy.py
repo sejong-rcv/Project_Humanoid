@@ -13,8 +13,8 @@ from unittest.mock import patch
 
 import numpy as np
 
-ROOT = Path(__file__).resolve().parents[2]
-PROJECT = ROOT.parents[2]
+PROJECT = Path(__file__).resolve().parents[5]
+ROOT = PROJECT / "igris/igris-lerobot/lerobot"
 sys.path.insert(0, str(PROJECT / "igris/igris_curobo/tools"))
 
 
@@ -26,15 +26,9 @@ def module(path, name):
 
 
 runner = module(ROOT / "examples/igris/run_act_walk_low.py", "act_runner")
-core_fixture = PROJECT / "igris/igris_object_qp/modules/igris_core/tests/test_robot.py"
-fixture = module(core_fixture, "core_fixture") if core_fixture.is_file() else None
-if fixture is not None:
-    from igris_core import URDF_JOINT_NAMES
-    from igris_object_qp.walk_low_authority import PolicyOwnedWalkRobot
-
-requires_walk_low = unittest.skipUnless(
-    fixture is not None, "requires the optional igris_object_qp WALK_LOW checkout and core test fixtures"
-)
+fixture = module(PROJECT / "igris/igris_object_qp/modules/igris_core/tests/test_robot.py", "core_fixture")
+from igris_core import URDF_JOINT_NAMES
+from igris_object_qp.walk_low_authority import PolicyOwnedWalkRobot
 
 from lerobot.robots.igris_c.act_policy import OWNED, PolicyContract, PolicyStream
 from lerobot.robots.igris_c.igris_c import joint_names
@@ -57,7 +51,7 @@ def schema(indices=OWNED):
     return cfg, {"fps": 15, "features": features}
 
 
-class Backend(fixture.FakeBackend if fixture is not None else object):
+class Backend(fixture.FakeBackend):
     def __init__(self):
         super().__init__(
             fixture.state(mode="WALK_LOW", ages_s={"lowstate": 0.001}, lowcmd_observer_available=True)
@@ -157,7 +151,6 @@ class ContractTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             s.sample(1.02)
 
-    @requires_walk_low
     def test_core_servo_ownership_shadow_and_command_free_cleanup(self):
         for execute in (False, True):
             with tempfile.TemporaryDirectory() as tmp:
@@ -198,7 +191,6 @@ class ContractTest(unittest.TestCase):
                     self.assertTrue(all(k > 0 for k in cmd["kp"]))
                     self.assertIn("detach_overlay", raw.events)
 
-    @requires_walk_low
     def test_final_publish_guards_and_live_leg_collision_geometry(self):
         cases = ("stop", "worker", "stale", "writer", "mode", "collision", "tracking", "during_geometry")
         for case in cases:
@@ -249,7 +241,6 @@ class ContractTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "exactly match"):
                 runner.make_sensors(p, PolicyContract(*schema()))
 
-    @requires_walk_low
     def test_command_cadence_does_not_accumulate_servo_overhead(self):
         raw = Backend()
         b = runner.RolloutBackend(
@@ -263,7 +254,6 @@ class ContractTest(unittest.TestCase):
         with self.assertRaises(TimeoutError):
             b.sleep_until(raw.now + 0.01)
 
-    @requires_walk_low
     def test_full_runner_with_fake_io(self):
         class Inference:
             contract = PolicyContract(*schema())
@@ -310,7 +300,6 @@ class ContractTest(unittest.TestCase):
                 self.assertEqual(raw.holds, 0)
                 self.assertTrue((Path(tmp) / "motion_trace.json").exists())
 
-    @requires_walk_low
     def test_core_failure_detaches_without_hold_or_mode_change(self):
         with tempfile.TemporaryDirectory() as tmp:
             raw, geometry = Backend(), Geometry()
@@ -353,6 +342,7 @@ class ContractTest(unittest.TestCase):
         with self.assertRaises(NotImplementedError):
             r.send_action({})
         self.assertIsNone(r._rx)
+        self.assertIsNone(r._lowcmd_pub)
 
 
 if __name__ == "__main__":

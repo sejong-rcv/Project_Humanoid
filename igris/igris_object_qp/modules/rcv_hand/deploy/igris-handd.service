@@ -1,0 +1,26 @@
+# Template for the robot PC.  Install this file on the robot only after
+# rcv_hand and dynamixel-sdk are available in the selected Python runtime.
+# The old hand-boot-pose.service must not own the same serial bus concurrently.
+[Unit]
+Description=IGRIS-C Dynamixel hand daemon
+After=network-online.target
+Wants=network-online.target
+Conflicts=hand-boot-pose.service
+Before=hand-boot-pose.service
+
+[Service]
+Type=simple
+User=igrisc
+Group=dialout
+WorkingDirectory=/home/igrisc/rcv_hand
+# Adjust both paths to the robot-PC checkout/virtualenv before installation.
+Environment=PYTHONPATH=/home/igrisc/rcv_hand/src:/home/igrisc/Hand/.pixi/envs/default/lib/python3.10/site-packages
+# Do not add --activate here: restart must never torque-on or send a saved pose.
+ExecStart=/usr/bin/python3 -m rcv_hand.agent --daemon --watchdog-interval 0.5 --socket /tmp/igris-hand.sock
+Restart=always
+RestartSec=2
+TimeoutStopSec=10
+UMask=0007
+
+[Install]
+WantedBy=multi-user.target

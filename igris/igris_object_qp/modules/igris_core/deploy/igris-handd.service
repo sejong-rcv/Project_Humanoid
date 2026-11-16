@@ -1,0 +1,23 @@
+# Template for the robot PC.  Install this file on the robot only after
+# igris_core and dynamixel-sdk are available in the selected Python runtime.
+# The old hand-boot-pose.service must not own the same serial bus concurrently.
+[Unit]
+Description=IGRIS-C Dynamixel hand daemon
+After=network.target
+Conflicts=hand-boot-pose.service
+Before=hand-boot-pose.service
+
+[Service]
+Type=simple
+User=igrisc
+WorkingDirectory=/home/igrisc/Hand
+# Adjust both paths to the robot-PC checkout/virtualenv before installation.
+Environment=PYTHONPATH=/home/igrisc/igris_core
+ExecStart=/usr/bin/python3 -m igris_core.hand.agent --daemon --activate --watchdog-interval 0.5 --socket /tmp/igris-hand.sock
+Restart=always
+RestartSec=2
+TimeoutStopSec=10
+UMask=0007
+
+[Install]
+WantedBy=multi-user.target

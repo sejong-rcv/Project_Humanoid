@@ -1,0 +1,47 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "igris-pyroki"
+version = "0.5.1"
+description = "Independent bimanual and three-pose upper-body PyRoki IK for IGRIS-C"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+  "numpy>=2.0",
+  "yourdfpy>=0.0.60",
+  "pyroki @ git+https://github.com/chungmin99/pyroki.git@388e43e1fc0d0ee382968d3dd72970fd62a0450c",
+]
+
+[project.scripts]
+igris-box-skills-viser = "igris_pyroki.cli:box_skills_viser"
+igris-real-viser = "igris_pyroki.cli:real_robot_viser"
+igris-real-preflight = "igris_pyroki.cli:real_robot_preflight"
+igris-real-palm-align-viser = "igris_pyroki.cli:real_palm_align_viser"
+igris-collision-editor-viser = "igris_pyroki.cli:real_collision_editor_viser"
+igris-vr-virtual-bridge = "igris_pyroki.cli:vr_virtual_bridge"
+igris-vr-neutral-viser = "igris_pyroki.cli:vr_neutral_viser"
+igris-live-grasp-viser = "igris_pyroki.cli:live_grasp_viser"
+
+[project.optional-dependencies]
+robot = ["viser>=1.1.0,<2"]
+vr = ["viser>=1.1.0,<2", "pyzmq>=26,<28"]
+dev = ["pytest>=8"]
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+include-package-data = true
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+igris_pyroki = [
+  "py.typed",
+  "data/**/*.json",
+  "data/**/*.xml",
+  "data/**/*.urdf",
+  "data/**/*.stl",
+  "data/**/*.md",
+]

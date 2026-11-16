@@ -1,0 +1,11 @@
+{
+  "asset": "ready_20260923.json",
+  "source_path": "artifacts/ready_sequences/merged/ready_both_20260923_183050_522a61a5_operator_ready.json",
+  "source_sha256": "ff846f70146466013cd97ebccc7d73231ae767fc797ca546d74170a594c2250f",
+  "asset_sha256": "ff846f70146466013cd97ebccc7d73231ae767fc797ca546d74170a594c2250f",
+  "byte_identical": true,
+  "samples": 2330,
+  "duration_s": 12.810447403560635,
+  "role": "Default operator READY recording; preserved timing and poses, not manufacturer HOME",
+  "packaged_date": "2026-10-07"
+}

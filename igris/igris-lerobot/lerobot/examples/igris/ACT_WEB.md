@@ -268,7 +268,7 @@ bash examples/igris/policy_web.sh
 ```
 
 같은 웹의 샘플 프로세스가 8128을 쓰고 있으면 해당 터미널의 Ctrl+C 후 위 명령을 실행한다.
-이 bash는 `IGRIS_DDS_INTERFACE`가 지정되어 있으면 유지하고, 없으면 `ip route get 192.168.50.247`의 NIC를 사용한다.
+이 bash는 `IGRIS_DDS_INTERFACE`가 지정되어 있으면 유지하고, 기본값은 로봇 `192.168.50.247`에 연결된 `enp3s0`이다.
 브라우저를 자동으로 열며, 웹에서 모델 로드 → 정책 선택 → 추론 시작 순서로 사용한다.
 자동 열기를 끄려면 `--no-open-browser`, 로컬 접속만 허용하려면 `--web-host 127.0.0.1`을 붙인다.
 기존 8127 ACT/Viser 등 다른 LowCmd 송신을 먼저 종료한 뒤 시작한다. 페이지 접속만으로는

@@ -29,9 +29,10 @@ def legacy_config():
 def fixture_messages(config):
     result = {}
     for sensor in config["sensors"]:
-        shape = {"usb": (480, 640, 3), "tactile": (12, 32, 3), "gopro": (720, 1280, 3)}[sensor["kind"]]
+        rows, cols = sensor.get("rows", 8), sensor.get("cols", 32)
+        shape = {"usb": (480, 640, 3), "tactile": (rows, cols, 3), "gopro": (720, 1280, 3)}[sensor["kind"]]
         image = compressed_message(np.full(shape, 100, np.uint8), BASE, sensor["name"])
-        pressure = image_message(np.full((12, 32), 0.25, np.float32), BASE, sensor["name"], "32FC1")
+        pressure = image_message(np.full((rows, cols), 0.25, np.float32), BASE, sensor["name"], "32FC1")
         result[sensor["name"]] = image, pressure
     return result
 

@@ -1,0 +1,43 @@
+ros2_bundle:
+  topic: /sensors/bundle
+  timeout_s: 0.7
+  bundle_time_offsets_ms:
+    usb_camera_1: 90.0
+cameras:
+  head_cam:
+    type: ros2
+    topic: /sensors/gopro/image_raw/compressed
+    width: 1280
+    height: 720
+    fps: 15
+  left_cam:
+    type: ros2
+    topic: /sensors/usb_camera_0/image_raw/compressed
+    width: 640
+    height: 480
+    fps: 15
+  right_cam:
+    type: ros2
+    topic: /sensors/usb_camera_1/image_raw/compressed
+    width: 640
+    height: 480
+    fps: 15
+tactile:
+  tactile_left:
+    topic: /sensors/tactile_1/pressure
+    rows: 8
+    cols: 32
+    heatmap_alpha: 0.2
+  tactile_right:
+    topic: /sensors/tactile_0/pressure
+    rows: 8
+    cols: 32
+    heatmap_alpha: 0.2
+checkpoint: /home/rcv/workspace/Project_Humanoid/igris/igris-lerobot/lerobot/outputs/act_box_palletizing_head_wrist_tactile_best_20261102
+dataset_info: /home/rcv/workspace/Project_Humanoid/igris/igris-lerobot/lerobot/outputs/act_box_palletizing_head_wrist_tactile_best_20261102/dataset_info.json
+sample: /home/rcv/workspace/Project_Humanoid/igris/igris-lerobot/lerobot/outputs/act_box_palletizing_head_wrist_tactile_best_20261102/sample.npz
+inference_server: /home/rcv/.cache/igris-act/scenario_a_hwt_best.sock
+pregrasp_pose: examples/igris/pick_place_web/main/poses/scenario_a_hwt_best.json
+temporal_ensemble_coeff: 0.01
+dataset_repo_id: rcv/rollout_scenario_a_hwt_best_20261102
+dataset_task: Pick up the stacked boxes with both hands and place them on the left

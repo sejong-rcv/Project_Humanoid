@@ -1,0 +1,32 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+.venv/
+
+# Local experiments and hardware/runtime evidence
+experiments/
+runs/
+
+# Local tooling and test artefacts
+.coverage
+.coverage.*
+htmlcov/
+.tox/
+.nox/
+.ruff_cache/
+.mypy_cache/
+.hypothesis/
+.ipynb_checkpoints/
+
+# Editor and OS metadata
+.DS_Store
+.idea/
+.vscode/
+
+# Workspace material outside the igris-core package
+artifacts/
+.superpowers/
+tools/

@@ -6,23 +6,25 @@ from pathlib import Path
 import queue
 import sys
 import tempfile
-import threading
 import unittest
 from types import SimpleNamespace
 
 import numpy as np
+import yaml
 
-ROOT = Path(os.environ.get("IGRIS_LEROBOT_ROOT", str(Path(__file__).resolve().parents[3])))
+ROOT = Path(os.environ.get("IGRIS_LEROBOT_ROOT", "/home/rcv/workspace/Project_Humanoid/igris/igris-lerobot/lerobot"))
 if not (ROOT / "src/lerobot/robots/igris_c/act_pregrasp.py").is_file():
-    raise unittest.SkipTest("IGRIS ACT source is missing from the selected checkout")
+    raise unittest.SkipTest("Run this integration suite with the reviewed 4090 ACT runtime")
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "examples/igris"))
 from lerobot.robots.igris_c.act_direct import InterpolatedTarget
 from lerobot.robots.igris_c.act_pregrasp import PreGraspReset, UPPER_BODY
 from lerobot.robots.igris_c.act_web import ActWebControl, PAGE
 from lerobot.robots.igris_c.igris_c import joint_names
-from .control import guarded_reset_class, guarded_web_class, overlay_page
-from .launch import verify_upstream
+from control import guarded_reset_class, guarded_web_class, overlay_page
+from launch import install_overlay, verify_upstream
+from lerobot.robots.igris_c import act_catalog
+from run_act_direct import arguments as runner_arguments
 
 
 def make_target(initial):
@@ -64,12 +66,14 @@ class Controls(unittest.TestCase):
         self.assertEqual(reset.phase, "paused")
         return reset
 
-    def web(self):
+    def web(self, *, manual=()):
         cfg = dict(checkpoint=str(self.folder), device="cuda", input_mode="sample", output_mode="shadow",
                    pregrasp_pose=str(self.pose), web_port=0, web_host="127.0.0.1")
         policies = {name: dict(name=name, checkpoint=str(self.folder), pose_file=str(self.pose), pose_name=name,
                                images={"head_cam": [480, 640, 3]}, status="unloaded", pid=None)
-                    for name in ("pick_60", "place_60", "pick_200", "place_200")}
+                    for name in ("pick60", "place60", "pick200", "place200", "head_wrist_tactile", "head_joint_tau")}
+        for name in manual:
+            policies[name]["preload"] = False
         web = guarded_web_class(ActWebControl)(cfg, self.folder, policies=policies)
         self.addCleanup(web.close)
         web.update("idle")
@@ -81,9 +85,9 @@ class Controls(unittest.TestCase):
             web.set_resident(name, dict(status="ready", pid=123, error=None))
         return web
 
-    def test_startup_preloads_four_models_without_start_or_robot_commands(self):
+    def test_startup_preloads_all_models_without_start_or_robot_commands(self):
         web = self.web()
-        requested = [web.model_requests.get_nowait() for _ in range(4)]
+        requested = [web.model_requests.get_nowait() for _ in web.policies]
         self.assertEqual({key for action, key in requested if action == "load"}, set(web.policies))
         self.assertFalse(web.started.is_set())
         self.assertEqual(web.snapshot()["dds_writes"], 0)
@@ -91,6 +95,57 @@ class Controls(unittest.TestCase):
         web.update("idle")
         with self.assertRaises(queue.Empty):
             web.model_requests.get_nowait()
+
+    def test_manual_model_stays_unloaded_at_startup_and_can_be_loaded_explicitly(self):
+        web = self.web(manual=("place200",))
+        requested = [web.model_requests.get_nowait() for _ in range(len(web.policies) - 1)]
+        self.assertEqual({key for action, key in requested if action == "load"}, set(web.policies) - {"place200"})
+        with self.assertRaises(queue.Empty):
+            web.model_requests.get_nowait()
+        self.assertEqual(web.policies["place200"]["status"], "unloaded")
+        self.assertEqual(web.model_actions(web.policies["place200"]), ["load"])
+        web.manage_model("load", "place200")
+        self.assertEqual(web.model_requests.get_nowait(), ("load", "place200"))
+        self.assertEqual(web.policies["place200"]["status"], "loading")
+        self.assertFalse(web.started.is_set())
+        self.assertEqual(web.snapshot()["dds_writes"], 0)
+
+    def overlay_app(self):
+        app = SimpleNamespace(
+            execute_run=lambda *args, **kwargs: None,
+            policy_descriptor=lambda cfg, name: {"name": name},
+            runner=SimpleNamespace(run=lambda *args, **kwargs: None, InterpolatedTarget=InterpolatedTarget,
+                                   arguments=runner_arguments),
+        )
+        self.addCleanup(setattr, act_catalog, "MODEL_KEYS", act_catalog.MODEL_KEYS)
+        install_overlay(app, SimpleNamespace(ActWebControl=ActWebControl, PAGE=PAGE),
+                        SimpleNamespace(PreGraspReset=PreGraspReset))
+        return app
+
+    def test_catalog_preload_setting_reaches_web_descriptor(self):
+        app = self.overlay_app()
+        base = self.folder / "base.yaml"
+        model = self.folder / "model.yaml"
+        catalog = self.folder / "catalog.yaml"
+        base.write_text("{}\n")
+        model.write_text(yaml.safe_dump({"pregrasp_pose": str(self.pose), "preload": False}))
+        catalog.write_text(yaml.safe_dump({"control_config": str(base),
+                                          "policies": {"manual": {"name": "Manual model", "config": str(model)}}}))
+        policy = act_catalog.load_catalog(catalog)["manual"]
+        cfg = app.runner.arguments([], defaults={
+            "checkpoint": str(self.folder), "dataset_info": str(self.folder / "info.json"),
+            "sample": str(self.folder / "sample.npz"), "output_dir": str(self.folder / "run"),
+            **policy["config"],
+        })
+        descriptor = app.policy_descriptor(cfg, policy["name"])
+        self.assertIs(descriptor["preload"], False)
+        self.assertIs(app.policy_descriptor({"pregrasp_pose": str(self.pose)}, "Default")["preload"], True)
+
+    def test_preload_rejects_non_boolean_config(self):
+        app = self.overlay_app()
+        for value in ("false", 0, None):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "preload.*bool"):
+                app.policy_descriptor({"pregrasp_pose": str(self.pose), "preload": value}, "Invalid")
 
     def test_pause_brakes_then_holds_without_init_pose_or_gain_change(self):
         reset = self.paused()
@@ -149,7 +204,7 @@ class Controls(unittest.TestCase):
         self.assertTrue(web.started.is_set())
         self.assertEqual(web.requested_start_mode, "first_frame")
         with self.assertRaises(RuntimeError):
-            web.select_policy("place_60")
+            web.select_policy("place60")
         web.finish_run({"error": None})
         web.command("start")
         self.assertEqual(web.requested_start_mode, "inference")
@@ -164,166 +219,10 @@ class Controls(unittest.TestCase):
         self.assertEqual(web.keys.get_nowait()[0], "r")
         self.assertNotIn("resume", web.actions())
 
-    def held_web(self):
-        web = self.ready_web()
-        web.keys = queue.SimpleQueue()
-        web.started.set()
-        web.policies["pick_60"]["status"] = "active"
-        web.update("paused", dds_writes=1234, command_count=1234, hardware_executed=True)
-        return web
-
-    def test_held_model_switch_preserves_sender_and_requires_explicit_motion(self):
-        web = self.held_web()
-        prepared = []
-        lock_available = []
-        def prepare(policy_id):
-            def inspect_lock():
-                acquired = web.lock.acquire(blocking=False)
-                lock_available.append(acquired)
-                if acquired:
-                    web.lock.release()
-            thread = threading.Thread(target=inspect_lock)
-            thread.start()
-            thread.join(timeout=1)
-            prepared.append(policy_id)
-        web.prepare_policy_switch = prepare
-        self.assertTrue(web.snapshot()["can_select"])
-        self.assertEqual(set(web.snapshot()["switch_supported"]), set(web.policies))
-        self.assertEqual(web.model_actions(web.policies["place_60"]), [])
-        web.select_policy("place_60")
-        self.assertEqual(prepared, ["place_60"])
-        self.assertEqual(lock_available, [True])
-        self.assertEqual(web.state["policy_id"], "pick_60")
-        self.assertEqual(web.actions(), ["stop", "shutdown"])
-        self.assertFalse(web.snapshot()["can_select"])
-        self.assertTrue(web.keys.empty())
-        self.assertTrue(web.complete_policy_switch("place_60"))
-        self.assertEqual(web.state["policy_id"], "place_60")
-        self.assertEqual(web.policies["pick_60"]["status"], "ready")
-        self.assertEqual(web.policies["place_60"]["status"], "active")
-        self.assertEqual(web.state["phase"], "paused")
-        self.assertEqual(web.state["dds_writes"], 1234)
-        self.assertEqual(web.state["command_count"], 1234)
-        self.assertTrue(web.started.is_set())
-        self.assertTrue(web.state["hardware_executed"])
-        self.assertTrue(web.keys.empty())
-        web.command("move_first")
-        self.assertEqual(web.keys.get_nowait()[0], "i")
-
-    def test_switched_model_cannot_resume_until_first_pose_arrival(self):
-        web = self.held_web()
-        web.prepare_policy_switch = lambda key: None
-        web.select_policy("place_60")
-        web.complete_policy_switch("place_60")
-        self.assertEqual(web.actions(), ["move_first", "stop", "shutdown"])
-        self.assertTrue(web.snapshot()["switch_needs_first_pose"])
-        with self.assertRaises(RuntimeError):
-            web.command("resume")
-        self.assertTrue(web.keys.empty())
-        self.assertEqual(web.state["dds_writes"], 1234)
-        web.command("move_first")
-        self.assertEqual(web.keys.get_nowait()[0], "i")
-        for phase in ("ready_gains", "moving", "settling"):
-            web.update(phase)
-            self.assertTrue(web.snapshot()["switch_needs_first_pose"])
-            self.assertNotIn("resume", web.actions())
-        web.update("waiting")
-        self.assertFalse(web.snapshot()["switch_needs_first_pose"])
-        self.assertIn("resume", web.actions())
-        web.command("resume")
-        self.assertEqual(web.keys.get_nowait()[0], "r")
-        web.update("policy")
-        web.update("paused")
-        self.assertIn("resume", web.actions())
-
-    def test_cold_select_and_current_held_selection_do_not_start_motion(self):
-        web = self.ready_web()
-        web.select_policy("place_60")
-        self.assertEqual(web.state["policy_id"], "place_60")
-        self.assertFalse(web.started.is_set())
-        self.assertIsNone(web.snapshot()["switch_supported"])
-        held = self.held_web()
-        prepared = []
-        held.prepare_policy_switch = prepared.append
-        held.select_policy("pick_60")
-        self.assertEqual(prepared, [])
-        self.assertIsNone(held.pending)
-        self.assertTrue(held.keys.empty())
-
-    def test_failed_switch_keeps_previous_policy_and_hold(self):
-        web = self.held_web()
-        web.prepare_policy_switch = lambda key: None
-        web.select_policy("place_200")
-        self.assertTrue(web.complete_policy_switch("place_200", error="resident unavailable"))
-        self.assertEqual(web.state["policy_id"], "pick_60")
-        self.assertEqual(web.state["phase"], "paused")
-        self.assertTrue(web.started.is_set())
-        self.assertEqual(web.state["dds_writes"], 1234)
-        self.assertIn("resident unavailable", web.state["error"])
-        self.assertIsNone(web.pending)
-        self.assertTrue(web.keys.empty())
-
-    def test_prepare_failure_does_not_leave_controls_pending(self):
-        web = self.held_web()
-        def failed(key):
-            raise ValueError("incompatible action order")
-        web.prepare_policy_switch = failed
-        with self.assertRaisesRegex(ValueError, "incompatible action order"):
-            web.select_policy("place_60")
-        self.assertIsNone(web.pending)
-        self.assertEqual(web.state["policy_id"], "pick_60")
-        self.assertTrue(web.started.is_set())
-        self.assertTrue(web.keys.empty())
-
-    def test_live_switch_rejects_unknown_unready_and_unsupported_policy(self):
-        web = self.held_web()
-        web.prepare_policy_switch = lambda key: None
-        web.policies["unrelated"] = dict(web.policies["pick_60"])
-        with self.assertRaises(ValueError):
-            web.select_policy("absent")
-        with self.assertRaises(RuntimeError):
-            web.select_policy("unrelated")
-        web.policies["place_60"]["status"] = "loading"
-        with self.assertRaises(RuntimeError):
-            web.select_policy("place_60")
-        self.assertIsNone(web.pending)
-        self.assertTrue(web.keys.empty())
-
-    def test_switch_cannot_race_another_selection_or_explicit_stop(self):
-        web = self.held_web()
-        web.prepare_policy_switch = lambda key: None
-        web.select_policy("place_60")
-        with self.assertRaises(RuntimeError):
-            web.select_policy("place_200")
-        with self.assertRaises(RuntimeError):
-            web.command("resume")
-        self.assertFalse(web.complete_policy_switch("place_200"))
-        web.command("stop")
-        self.assertTrue(web.stopped.is_set())
-        self.assertFalse(web.complete_policy_switch("place_60"))
-        self.assertEqual(web.state["policy_id"], "pick_60")
-        self.assertEqual(web.state["dds_writes"], 1234)
-
-    def test_waiting_allows_switch_only_with_live_runner_preparation(self):
-        web = self.held_web()
-        web.update("waiting")
-        self.assertFalse(web.snapshot()["can_select"])
-        web.prepare_policy_switch = lambda key: None
-        self.assertTrue(web.snapshot()["can_select"])
-        web.select_policy("place_60")
-        self.assertTrue(web.complete_policy_switch("place_60"))
-        self.assertEqual(web.state["phase"], "paused")
-        web.finish_run({"error": None})
-        self.assertIsNone(web.prepare_policy_switch)
-        self.assertIsNone(web.policy_switch_pending)
-
     def test_page_distinguishes_pause_from_saved_pose_and_keeps_original_unchanged(self):
         changed = overlay_page(PAGE)
         self.assertIn('data-action="move_first"', changed)
         self.assertIn("추론 정지 · 파지 자세 유지", changed)
-        self.assertIn("제어 종료 (송신 중단)", changed)
-        self.assertIn("Pick 완료", changed)
-        self.assertIn("switch_supported", changed)
         self.assertNotIn("일시정지 → Init Pose", changed)
         self.assertNotIn('data-action="move_first"', PAGE)
         with self.assertRaises(RuntimeError):

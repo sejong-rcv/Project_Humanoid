@@ -18,7 +18,8 @@ from lerobot.utils.cycle_timer import CycleTimer
 
 from .record_handoff import read_packet
 
-DEFAULT_CUMULATIVE_REPO = "kimyg119/Box_Palletizing_Scenario-A_Bucheon_Warehouse_Realsense"
+DEFAULT_CUMULATIVE_REPO = "kimyg119/Box_Palletizing_Scenario-A_Bucheon_Warehouse"
+DEFAULT_OUTPUT_DIR = Path("/media/rcv/T5_EVO/dataset/igris")
 
 
 class RecordWebControl:
@@ -72,6 +73,7 @@ class RecordWebControl:
             "episode_time_s": cfg.dataset.episode_time_s,
             "error": None,
             "output_dir": None,
+            "output_root": str(self.output),
             "repo_id": None,
             "upload_phase": "idle",
             "hub_repo_id": cumulative_repo_id or None,
@@ -258,6 +260,12 @@ class RecordWebControl:
         with self.lock:
             if action not in self.actions():
                 raise RuntimeError(f"{action} unavailable during {self.state['phase']}")
+            if (
+                action in ("start", "init_pose", "pose")
+                and self.output.is_relative_to(DEFAULT_OUTPUT_DIR.parents[1])
+                and not DEFAULT_OUTPUT_DIR.parents[1].is_mount()
+            ):
+                raise RuntimeError("T5_EVO is not mounted; connect the recording drive before starting")
             if action == "start":
                 name, count, instruction = data["name"], data["num_episodes"], data["instruction"]
                 if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,71}", name):
@@ -294,7 +302,7 @@ class RecordWebControl:
                     error=None,
                     output_dir=str(cfg.dataset.root),
                     repo_id=cfg.dataset.repo_id,
-                    upload_phase="pending",
+                    upload_phase="pending" if self.cfg.dataset.push_to_hub else "skipped",
                     hub_repo_id=self.cumulative_repo_id or cfg.dataset.repo_id,
                     hub_revision=None,
                     hub_total_episodes=None,
@@ -402,7 +410,7 @@ class RecordWebControl:
 
     def upload_dataset(self, dataset, cfg):
         self.pose_stop.set()
-        if dataset.num_episodes == 0:
+        if not self.cfg.dataset.push_to_hub or dataset.num_episodes == 0:
             self.update(upload_phase="skipped")
             return
         self.update(phase="uploading", upload_phase="uploading")

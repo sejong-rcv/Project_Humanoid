@@ -99,6 +99,8 @@ class IgrisC(Robot):
         self.robot_type = config.type
         self._joint_indices = UPPER_JOINT_INDICES if config.type == "igris_c_upper" else tuple(range(N_JOINTS))
         self._rx = None            # igris_io.IgrisReceiver (관측 수신)
+        self._lowcmd_pub = None    # SDK LowCmdPublisher (제어 발행)
+        self._client = None        # SDK IgrisC_Client (토크/제어모드)
         self._connected = False
         self._telemetry_origin = time.monotonic()
         self._joint_names = [joint_names()[i] for i in self._joint_indices]
@@ -199,6 +201,9 @@ class IgrisC(Robot):
             ]
             raise RuntimeError(f"카메라/tactile 첫 프레임이 오지 않음: {missing}")
 
+        if self.config.allow_control:
+            self._setup_control()
+
         try:
             if self._sensor_bundle is not None:
                 self._sensor_bundle.connect()
@@ -213,6 +218,21 @@ class IgrisC(Robot):
 
         self._connected = True
         logger.info(f"{self} connected (allow_control={self.config.allow_control})")
+
+    def _setup_control(self) -> None:
+        """SDK 로 제어 채널 준비 — allow_control=True 일 때만."""
+        import igris_c_sdk as sdk
+
+        ch = sdk.ChannelFactory.Instance()
+        ch.Init(self.config.domain, self.config.namespace)
+        self._client = sdk.IgrisC_Client()
+        self._client.Init()
+        self._client.SetTimeout(5.0)
+        self._lowcmd_pub = sdk.LowCmdPublisher("rt/lowcmd", sdk.QosProfile.SensorData())
+        self._lowcmd_pub.init()
+        # TODO(로봇 옆에서 검증 후 활성화): 토크 ON / 제어모드 설정
+        #   self._client.SetTorque(sdk.TorqueType.TORQUE_ON, 5000)
+        #   self._client.SendControlModeCommand(...)
 
     # ---- 관측 -----------------------------------------------------------
     def _bundle_observation(self):
@@ -316,4 +336,7 @@ class IgrisC(Robot):
         if self._rx is not None:
             self._rx.stop()
             self._rx = None
+        if self._lowcmd_pub is not None:
+            self._lowcmd_pub.stop()
+            self._lowcmd_pub = None
         self._connected = False

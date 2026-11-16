@@ -22,7 +22,7 @@ from lerobot.robots.igris_c.act_pregrasp import UPPER_BODY, PreGraspReset
 from lerobot.robots.igris_c.direct_dds import DirectDDS, lowcmd, vector
 from lerobot.robots.igris_c.record_handoff import DEFAULT_ROOT, ViserTowHandoff
 from lerobot.robots.igris_c.record_poses import RecordPoses
-from lerobot.robots.igris_c.record_web import DEFAULT_CUMULATIVE_REPO, RecordWebControl
+from lerobot.robots.igris_c.record_web import DEFAULT_CUMULATIVE_REPO, DEFAULT_OUTPUT_DIR, RecordWebControl
 from lerobot.scripts.lerobot_record import RecordConfig, record
 
 
@@ -235,7 +235,7 @@ def main(argv=None):
         action="store_true",
         help="read-only web layout; disable recording and robot commands",
     )
-    parser.add_argument("--output-dir", type=Path, default=Path("outputs/recordings"))
+    parser.add_argument("--output-dir", type=Path, default=DEFAULT_OUTPUT_DIR)
     parser.add_argument(
         "--cumulative-repo-id",
         default=DEFAULT_CUMULATIVE_REPO,

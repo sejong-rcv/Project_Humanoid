@@ -1,0 +1,40 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "igris-object-qp"
+version = "0.2.1"
+description = "TOW3 object-centric bimanual QP integration for IGRIS-C"
+requires-python = ">=3.10"
+dependencies = [
+  "igris-core>=0.3.0",
+  "igris-pyroki>=0.5.1",
+  "igris-teleop-stage1>=0.1.0",
+  "rcv-hand>=0.1.0",
+  "numpy>=2.0",
+]
+
+[project.optional-dependencies]
+gui = ["igris-pyroki[robot]>=0.5.1", "scipy>=1.14"]
+dds = ["cyclonedds>=0.10,<12"]
+dev = ["pytest>=8"]
+
+[project.scripts]
+igris-object-qp = "igris_object_qp.cli:main"
+igris-object-qp-preview = "igris_object_qp.live_preview:main"
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.uv.sources]
+igris-core = { path = "modules/igris_core", editable = true }
+igris-pyroki = { path = "modules/igris_pyroki", editable = true }
+igris-teleop-stage1 = { path = "modules/igris_teleop", editable = true }
+rcv-hand = { path = "modules/rcv_hand", editable = true }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

@@ -7,11 +7,11 @@ import unittest
 
 import numpy as np
 
-from . import test_control
-from . import test_entry
-from .control import guarded_reset_class, overlay_page
-from .entry import first_frame_target_class, load_entry_profile
-from .test_control import InterpolatedTarget, PAGE, PreGraspReset, UPPER_BODY, make_target
+import test_control
+import test_entry
+from control import guarded_reset_class, overlay_page
+from entry import first_frame_target_class, load_entry_profile
+from test_control import InterpolatedTarget, PAGE, PreGraspReset, UPPER_BODY, make_target
 
 
 class ActionPose(unittest.TestCase):
@@ -113,10 +113,10 @@ class ActionPose(unittest.TestCase):
         for name in web.policies:
             web.policies[name]["first_frame"] = {"feature": "action"}
             web.set_resident(name, dict(status="ready", pid=123, error=None))
-        web.policies["place_60"]["first_frame"]["feature"] = "observation.state"
-        web.select_policy("pick_60")
+        web.policies["place60"]["first_frame"]["feature"] = "observation.state"
+        web.select_policy("pick60")
         self.assertEqual(web.snapshot()["first_pose_feature"], "action")
-        web.select_policy("place_60")
+        web.select_policy("place60")
         self.assertEqual(web.snapshot()["first_pose_feature"], "observation.state")
         self.assertFalse(web.started.is_set())
         self.assertEqual(web.snapshot()["dds_writes"], 0)

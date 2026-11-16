@@ -1,0 +1,45 @@
+# Six-sensor live monitor; recording and policy configs remain independent.
+robot:
+  cameras:
+    realsense:
+      type: ros2
+      topic: /sensors/realsense/image_raw/compressed
+      domain_id: 0
+      width: 640
+      height: 480
+      fps: 15
+    head_cam:
+      type: ros2
+      topic: /sensors/gopro/image_raw/compressed
+      width: 1280
+      height: 720
+      fps: 15
+    left_cam:
+      type: ros2
+      topic: /sensors/usb_camera_0/image_raw/compressed
+      width: 640
+      height: 480
+      fps: 15
+    right_cam:
+      type: ros2
+      topic: /sensors/usb_camera_1/image_raw/compressed
+      width: 640
+      height: 480
+      fps: 15
+  tactile:
+    tactile_left:
+      topic: /sensors/tactile_1/pressure
+      rows: 8
+      cols: 32
+      heatmap_alpha: 0.2
+    tactile_right:
+      topic: /sensors/tactile_0/pressure
+      rows: 8
+      cols: 32
+      heatmap_alpha: 0.2
+  ros2_bundle:
+    topic: /sensors/bundle6
+    bundle_message_type: five_sensor_msgs/msg/CameraTactileBundle6
+    timeout_s: 0.7
+    bundle_time_offsets_ms:
+      usb_camera_1: 90.0

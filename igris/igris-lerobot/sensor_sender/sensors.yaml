@@ -39,16 +39,15 @@ sensors:
     height: 480
     fps: 30
     publish_hz: 30
-  # Numbering identifies USB serial numbers, not a verified left/right side.
-  # This PC's live log confirms both boards send 792-byte payloads:
-  # 12 rows * 33 uint16 values, plus AA55 = 794 bytes/frame.
-  # The copied RCV rows=8 setting would reject/crop these 12-row frames.
+  # Preserve port mapping: tactile_0=right (3.3), tactile_1=left (3.1).
+  # Both adapters advertise A50285BI; distinguish them by physical port.
   - name: tactile_0
     kind: tactile
-    device: /dev/serial/by-id/usb-FTDI_FT232R_USB_UART_A50285BI-if00-port0
+    device: /dev/serial/by-path/pci-0000:00:14.0-usb-0:3.3:1.0-port0
     baud: 2000000
     protocol: aa55
-    rows: 12
+    rows: 8
+    firmware_rows: 12
     cols: 32
     calibration_frames: 30
     denom_min: 2.0
@@ -59,10 +58,10 @@ sensors:
     publish_hz: 100
   - name: tactile_1
     kind: tactile
-    device: /dev/serial/by-id/usb-FTDI_FT232R_USB_UART_BG003OWW-if00-port0
+    device: /dev/serial/by-path/pci-0000:00:14.0-usb-0:3.1:1.0-port0
     baud: 2000000
     protocol: aa55
-    rows: 12
+    rows: 8
     cols: 32
     calibration_frames: 30
     denom_min: 2.0

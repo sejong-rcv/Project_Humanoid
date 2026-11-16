@@ -24,7 +24,7 @@ from lerobot.datasets.lerobot_dataset import LeRobotDataset
 from lerobot.datasets.record_phases import PHASE_KEY, PHASE_LABELS
 from lerobot.robots.igris_c.igris_c import joint_names
 from lerobot.robots.igris_c.record_handoff import write_packet
-from lerobot.robots.igris_c.record_web import DEFAULT_CUMULATIVE_REPO, RecordWebControl
+from lerobot.robots.igris_c.record_web import DEFAULT_CUMULATIVE_REPO, DEFAULT_OUTPUT_DIR, RecordWebControl
 from lerobot.scripts.lerobot_record import RecordConfig, record
 from lerobot.teleoperators.igris_c.igris_c import IgrisCTeleop
 
@@ -57,7 +57,7 @@ def request(web, method, path, data=None, **headers):
         connection.close()
 
 
-def test_worktree_launcher_keeps_runtime_assets_and_prioritizes_worktree_source(tmp_path):
+def test_worktree_launcher_reuses_environment_and_keeps_checkout_assets(tmp_path):
     runtime = tmp_path / "runtime"
     runtime.mkdir()
     ros2 = tmp_path / "ros2"
@@ -80,8 +80,8 @@ def test_worktree_launcher_keeps_runtime_assets_and_prioritizes_worktree_source(
         check=True,
     )
     assert result.stdout.splitlines() == [
-        str(runtime),
-        f"{STAGED}/src:{runtime}/src",
+        str(STAGED),
+        f"{STAGED}/src:{STAGED}/src",
         str(STAGED / "examples/igris/run_record_web.py"),
         "--config_path",
         str(STAGED / "examples/igris/record_robot_local.yaml"),
@@ -149,6 +149,7 @@ class WebTests(unittest.TestCase):
         self.folder = tempfile.TemporaryDirectory()
         self.addCleanup(self.folder.cleanup)
         self.cfg = copy.deepcopy(self.config)
+        self.cfg.dataset.push_to_hub = True
         self.cfg.dataset.episode_time_s = 30
         self.web = RecordWebControl(self.cfg, self.folder.name, port=0)
         self.addCleanup(self.web.close)
@@ -211,7 +212,7 @@ class WebTests(unittest.TestCase):
         self.assertTrue(cfg.dataset.no_stamp)
         self.assertEqual(cfg.dataset.single_task, self.start["instruction"])
         self.assertEqual(Path(cfg.dataset.root).parent, Path(self.folder.name))
-        self.assertFalse(self.cfg.dataset.push_to_hub, "standalone six-sensor recording defaults to local storage")
+        self.assertFalse(self.config.dataset.push_to_hub, "standalone recording defaults to local storage")
         self.assertEqual(request(self.web, "POST", "/command", self.start, **self.headers)[0], 409)
 
     def test_round_trip_next_reset_and_episode_count_without_web_previews(self):
@@ -463,6 +464,46 @@ class WebTests(unittest.TestCase):
             self.assertEqual(self.web.snapshot()["hub_private"], private)
             self.web.finish()
 
+    def test_default_config_keeps_nonempty_datasets_local(self):
+        self.assertFalse(self.config.dataset.push_to_hub)
+        self.cfg.dataset.push_to_hub = False
+        for target in (DEFAULT_CUMULATIVE_REPO, ""):
+            with self.subTest(cumulative_repo_id=target):
+                self.web.cumulative_repo_id = target
+                self.send(self.start)
+                cfg = self.web.requests.get_nowait()
+                self.assertEqual(self.web.snapshot()["upload_phase"], "skipped")
+                dataset = Mock(num_episodes=1)
+                append = Mock()
+                with patch.dict(
+                    sys.modules, {"lerobot.datasets.cumulative": SimpleNamespace(append_dataset=append)}
+                ):
+                    self.web.upload_dataset(dataset, cfg.dataset)
+                append.assert_not_called()
+                dataset.push_to_hub.assert_not_called()
+                self.web.finish()
+                self.assertEqual(self.web.snapshot()["phase"], "complete")
+                self.assertEqual(self.web.snapshot()["upload_phase"], "skipped")
+                self.assertIsNone(self.web.snapshot()["hub_url"])
+                self.assertNotIn("retry_upload", self.web.snapshot()["actions"])
+
+    def test_missing_t5_drive_rejects_start_without_queuing_recording(self):
+        self.web.output = DEFAULT_OUTPUT_DIR
+        with patch.object(Path, "is_mount", return_value=False):
+            status, body = request(self.web, "POST", "/command", self.start, **self.headers)
+        self.assertEqual(status, 409)
+        self.assertIn("T5_EVO is not mounted", body.decode())
+        self.assertTrue(self.web.requests.empty())
+        self.assertEqual(self.web.snapshot()["phase"], "idle")
+
+    def test_mounted_t5_drive_queues_dataset_under_external_root(self):
+        self.web.output = DEFAULT_OUTPUT_DIR
+        with patch.object(Path, "is_mount", return_value=True):
+            self.web.command(self.start)
+        config = self.web.requests.get_nowait()
+        self.assertEqual(config.dataset.root.parent, DEFAULT_OUTPUT_DIR)
+        self.assertFalse(config.dataset.push_to_hub)
+
     def test_empty_dataset_skips_upload(self):
         dataset = Mock(num_episodes=0)
         self.web.upload_dataset(dataset, self.cfg.dataset)
@@ -548,6 +589,7 @@ class WebTests(unittest.TestCase):
                     patch.object(RUNNER, "record", return_value=dataset, side_effect=failure),
                 ):
                     RUNNER.main(["--web-port", "0"])
+                self.assertEqual(constructor.call_args.args[1], DEFAULT_OUTPUT_DIR)
                 self.assertEqual(constructor.call_args.kwargs["cumulative_repo_id"], DEFAULT_CUMULATIVE_REPO)
                 if failure:
                     web.upload_dataset.assert_not_called()

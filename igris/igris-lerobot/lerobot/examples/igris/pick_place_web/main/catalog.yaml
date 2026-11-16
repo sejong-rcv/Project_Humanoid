@@ -1,0 +1,48 @@
+control_config: examples/igris/pick_place_web/main/control.yaml
+policies:
+  pick_200_14d:
+    name: Pick 200 · 양팔 14D · best e42 · L1 0.14148
+    config: examples/igris/pick_place_web/main/models/pick_200_14d.yaml
+  place_200_14d:
+    name: Place 200 · 양팔 14D · best e29 · L1 0.11805 · 학습 중 스냅샷
+    config: examples/igris/pick_place_web/main/models/place_200_14d.yaml
+  bucheon_last45_17d_best:
+    name: Bucheon 최근45 · ACT 17D 허리+양팔 · best e49 · L1 0.09169
+    config: examples/igris/pick_place_web/main/models/bucheon_last45_17d_best.yaml
+  bucheon_last45_14d_best:
+    name: Bucheon 최근45 · ACT 14D 양팔 · best e48 · L1 0.08310
+    config: examples/igris/pick_place_web/main/models/bucheon_last45_14d_best.yaml
+  bigbox30_headcam_17d_best:
+    name: Bigbox30 · headcam · ACT 17D 허리+양팔 · best e21 · L1 0.33644
+    config: examples/igris/pick_place_web/main/models/bigbox30_headcam_17d_best.yaml
+  bigbox30_headcam_14d_best:
+    name: Bigbox30 · headcam · ACT 14D 양팔 · best e23 · L1 0.22215
+    config: examples/igris/pick_place_web/main/models/bigbox30_headcam_14d_best.yaml
+  bigbox30_realsense_17d_best:
+    name: Bigbox30 · realsense · ACT 17D 허리+양팔 · best e24 · L1 0.30601
+    config: examples/igris/pick_place_web/main/models/bigbox30_realsense_17d_best.yaml
+  bigbox30_realsense_14d_best:
+    name: Bigbox30 · realsense · ACT 14D 양팔 · best e25 · L1 0.24007
+    config: examples/igris/pick_place_web/main/models/bigbox30_realsense_14d_best.yaml
+  bucheon_ep50_chunk60_17d_best:
+    name: Bucheon ep0–49 · ACT 17D · chunk60 FP32 · best e25 · L1 0.12519 · 200 epochs
+      완료
+    config: examples/igris/pick_place_web/main/models/bucheon_ep50_chunk60_17d_best.yaml
+  bucheon_ep50_chunk60_17d_e200:
+    name: Bucheon ep0–49 · ACT 17D · chunk60 FP32 · e200 · L1 0.13268
+    config: examples/igris/pick_place_web/main/models/bucheon_ep50_chunk60_17d_e200.yaml
+  bucheon_ep50_chunk60_17d_e100:
+    name: Bucheon ep0–49 · ACT 17D · chunk60 FP32 · e100 · L1 0.13075
+    config: examples/igris/pick_place_web/main/models/bucheon_ep50_chunk60_17d_e100.yaml
+  bucheon_ep50_chunk60_17d_e050:
+    name: Bucheon ep0–49 · ACT 17D · chunk60 FP32 · e50 · L1 0.13024
+    config: examples/igris/pick_place_web/main/models/bucheon_ep50_chunk60_17d_e050.yaml
+  bucheon_ep50_baseline_17d_best:
+    name: ACT baseline · chunk30 BF16 · 17D · best e36 · L1 0.12043 · 2026-11-06 스냅샷
+    config: examples/igris/pick_place_web/main/models/bucheon_ep50_baseline_17d_best.yaml
+  act_mix70_30_chunk30_bf16_17d_best:
+    name: ACT mix70:30 · chunk30 BF16 · 17D · best e99 · L1 0.09758 · 2026-11-06 스냅샷
+    config: examples/igris/pick_place_web/main/models/act_mix70_30_chunk30_bf16_17d_best.yaml
+  bigbox_place_walk_best:
+    name: Bigbox Place Walk · ACT 17D · 5센서 · best e176 · L1 0.22482 · 끝2초 제거
+    config: examples/igris/pick_place_web/main/models/bigbox_place_walk_best.yaml

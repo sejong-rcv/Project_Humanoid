@@ -59,8 +59,8 @@ def test_yaml_and_mixed_sensor_frame():
     np.testing.assert_array_equal(frame["action"], joints + 1)
     np.testing.assert_array_equal(frame["observation.joint_tau_est_Nm"], joints / 10)
     np.testing.assert_array_equal(frame["observation.motor_tau_est_Nm"], -joints / 10)
-    assert len(robot.cameras) == 6  # Four RGB inputs plus two tactile heatmaps.
-    for name in ("head_cam", "left_cam", "right_cam", "realsense"):
+    assert len(robot.cameras) == 5  # Three video inputs plus two tactile heatmaps.
+    for name in ("head_cam", "left_cam", "right_cam"):
         assert f"observation.images.{name}" in frame
     for i, name in enumerate(sensors):
         np.testing.assert_array_equal(frame[f"observation.{name}_raw"], np.full(256, (i + 1) / 4))
@@ -69,7 +69,7 @@ def test_yaml_and_mixed_sensor_frame():
         assert features[f"observation.images.{name}_heatmap"]["shape"] == (80, 320, 3)
         sensors[name].get_with_timestamp.assert_called_once()
     assert robot.send_action(action) == action
-    assert not cfg.robot.allow_control
+    assert robot._lowcmd_pub is None and not cfg.robot.allow_control
     robot.disconnect()
     receiver.stop.assert_called_once()
     for device in (*cameras.values(), *sensors.values()):

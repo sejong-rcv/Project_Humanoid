@@ -168,11 +168,7 @@ class SensorTest(unittest.TestCase):
             "record_sensors_30hz.yaml",
         ):
             config = draccus.parse(RecordConfig, config_path=str(ROOT / "examples/igris" / name), args=[])
-            six = name == "record_robot_local.yaml"
-            self.assertEqual(config.robot.ros2_bundle.topic, "/sensors/bundle6" if six else "/sensors/bundle")
-            self.assertEqual(config.robot.ros2_bundle.bundle_message_type,
-                             "five_sensor_msgs/msg/CameraTactileBundle6" if six
-                             else "five_sensor_msgs/msg/CameraTactileBundle")
+            self.assertEqual(config.robot.ros2_bundle.topic, "/sensors/bundle")
             self.assertEqual(config.dataset.fps, 15)
             self.assertTrue(all(isinstance(c, Ros2CameraConfig) for c in config.robot.cameras.values()))
             self.assertTrue(
@@ -192,8 +188,8 @@ class SensorTest(unittest.TestCase):
             self.assertTrue(all(isinstance(t, Ros2Tactile) for t in pads.values()))
             self.assertIsNotNone(bundle)
             for name in pads:
-                incompatible = {**images, name + "_heatmap": (100, 320, 3)}
-                with self.assertRaisesRegex(ValueError, "tactile sensor layout"):
+                incompatible = {**images, name + "_heatmap": (120, 320, 3)}
+                with self.assertRaisesRegex(ValueError, "Unsupported tactile sensor layout"):
                     make_sensors(settings, SimpleNamespace(images=incompatible, fps=15, policy_type="act"))
         sys.path.insert(0, str(ROOT / "examples/igris"))
         import port_visualizer as pv

@@ -183,6 +183,7 @@ class IntegrationTest(unittest.TestCase):
             observation = robot.get_observation()
             self.assertEqual(set(observation), set(robot.observation_features))
             self.assertEqual(observation["waist_yaw.pos"], 0)
+            self.assertIsNone(robot._lowcmd_pub)
             robot.disconnect()
         rx.stop.assert_called_once()
 

@@ -188,9 +188,36 @@ def test_diagnostics_distinguish_no_bytes_and_wrong_firmware_shape():
     assert "payload=792 bytes, expected=528" in status
 
 
-def test_two_real_serial_ptys_through_calibration_ros_cdr_and_web_response():
+@pytest.mark.parametrize("firmware_rows", [8, 12])
+def test_publish_eight_bottom_rows_after_full_frame_calibration(firmware_rows):
+    source = TactileSource({"name": "test", "rows": 8, "firmware_rows": firmware_rows,
+                            "calibration_frames": 2})
+    contact = np.full((firmware_rows, 33), 523 * 16, dtype="<u2")
+    contact[:, :32] = np.arange(firmware_rows)[:, None] * 20 + 200
+    payload = packet(rows=firmware_rows) * 2 + b"\xaa\x55" + contact.tobytes() + b"\xaa\x55"
+    source.device = Mock(in_waiting=len(payload))
+    source.device.read.return_value = payload
+    image, pressure = source.read()
+    expected = ((contact[-8:, :32] / 500 - .2 - .05) / 3).astype(np.float32)
+    np.testing.assert_allclose(pressure, expected)
+    assert image.shape == (8, 32, 3)
+    assert source.processor.baseline.shape == (firmware_rows, 32)
+    assert source.parser.valid_frames == 3
+    # Even rows omitted from the output must pass the original ADC checks.
+    contact[0, 0] = 2000
+    source.device.read.return_value = contact.tobytes() + b"\xaa\x55"
+    assert source.read() is None
+    assert source.parser.rejected_frames == 1
+
+
+@pytest.mark.parametrize("rows", [8, 12])
+def test_two_real_serial_ptys_through_calibration_ros_cdr_and_web_response(rows):
     """Exercise actual pyserial at 2 Mbaud; DDS network transport is not used."""
     config = load_config(DEFAULT_CONFIG)
+    for sensor in config["sensors"]:
+        if sensor["kind"] == "tactile":
+            sensor["rows"] = rows
+            sensor["firmware_rows"] = rows
     store = MonitorStore(config, 0)
     store.set_receiver(True)
     app = WebApplication(store)
@@ -201,7 +228,7 @@ def test_two_real_serial_ptys_through_calibration_ros_cdr_and_web_response():
     def firmware(master):
         index = 0
         while not stop.is_set():
-            data = packet(100 if index < 35 else 400)
+            data = packet(100 if index < 35 else 400, rows=rows)
             for fragment in (data[:1], data[1:79], data[79:]):
                 os.write(master, fragment)
             index += 1
@@ -235,7 +262,7 @@ def test_two_real_serial_ptys_through_calibration_ros_cdr_and_web_response():
                 image_message(pressure, stamp, name, "32FC1")), Image))
             status, mime, body, _ = app.response(f"/api/frame/{name}.jpg")
             assert status == 200 and mime == "image/jpeg"
-            assert cv2.imdecode(np.frombuffer(body, np.uint8), cv2.IMREAD_COLOR).shape == (12, 32, 3)
+            assert cv2.imdecode(np.frombuffer(body, np.uint8), cv2.IMREAD_COLOR).shape == (rows, 32, 3)
         states = {s["name"]: s for s in store.snapshot()["sensors"]}
         for name in results:
             assert states[name]["state"] == states[name]["pressure"]["state"] == "live"

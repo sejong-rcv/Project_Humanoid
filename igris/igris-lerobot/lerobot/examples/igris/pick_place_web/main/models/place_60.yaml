@@ -1,0 +1,43 @@
+checkpoint: /home/rcv/workspace/Project_Humanoid/.local/act_pick_place_web_20261102/bundle/models/place_60/pretrained_model
+dataset_info: /home/rcv/workspace/Project_Humanoid/.local/act_pick_place_web_20261102/bundle/models/place_60/dataset_info.json
+sample: /home/rcv/workspace/Project_Humanoid/.local/act_pick_place_web_20261102/configs_v4/samples/place_60/sample.npz
+pregrasp_pose: examples/igris/pick_place_web/main/poses/place_60.json
+temporal_ensemble_coeff: 0.01
+dataset_repo_id: rcv/rollout_place_60_20261102
+dataset_task: Box palletizing
+waist_yaw_step_gate: true
+cameras:
+  head_cam:
+    type: ros2
+    topic: /sensors/gopro/image_raw/compressed
+    width: 1280
+    height: 720
+    fps: 15
+  left_cam:
+    type: ros2
+    topic: /sensors/usb_camera_0/image_raw/compressed
+    width: 640
+    height: 480
+    fps: 15
+  right_cam:
+    type: ros2
+    topic: /sensors/usb_camera_1/image_raw/compressed
+    width: 640
+    height: 480
+    fps: 15
+tactile:
+  tactile_left:
+    topic: /sensors/tactile_1/pressure
+    rows: 8
+    cols: 32
+    heatmap_alpha: 0.2
+  tactile_right:
+    topic: /sensors/tactile_0/pressure
+    rows: 8
+    cols: 32
+    heatmap_alpha: 0.2
+ros2_bundle:
+  topic: /sensors/bundle
+  timeout_s: 0.7
+  bundle_time_offsets_ms:
+    usb_camera_1: 90.0

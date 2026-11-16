@@ -1,0 +1,20 @@
+{
+  "counts_per_rev": 4096,
+  "pose_deg": {
+    "left_mcp": 151.787109375,
+    "left_thumb_cmc": 257.431640625,
+    "left_thumb_ip": 293.818359375,
+    "right_mcp": 132.1875,
+    "right_thumb_cmc": 323.61328125,
+    "right_thumb_ip": 110.390625
+  },
+  "pose_raw": {
+    "left_mcp": 1727,
+    "left_thumb_cmc": 2929,
+    "left_thumb_ip": 3343,
+    "right_mcp": 1504,
+    "right_thumb_cmc": 3682,
+    "right_thumb_ip": 1256
+  },
+  "version": 1
+}

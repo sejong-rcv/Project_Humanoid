@@ -120,40 +120,7 @@ source clock이 역행하면 recorder를 다시 연결한다. 타임스탬프가
 `source_stamp_ns`에 보관하고 순서 검사에 사용하며 데이터셋 timing 필드는 수신 시각이다.
 이 검사는 송신 전 지연이나 새 timestamp로 재발행된 정지 영상을 탐지하지 않는다.
 
-### 6센서 웹 Visualizer (2026-11-03)
-
-새 worktree `/home/rcv/worktrees/igris-six-sensor-visualizer`의
-`examples/igris/port_visualizer.sh`는 같은 worktree의 `record_robot_local.yaml`을 사용한다.
-`/sensors/bundle6` (`five_sensor_msgs/msg/CameraTactileBundle6`) 하나에서
-USB 카메라 2개, GoPro, RealSense D435, 촉각 2개를 받아 함께 갱신한다.
-웹 화면은 카메라 4개와 촉각 2개를 표시하며 bundle 번호, 보정 후/원본 timestamp 간격을 유지한다.
-RealSense는 `images[3]`, 촉각은 `pressures[0:2]`다. 좌우 이름은 Record Web YAML을 따르며
-현재 `tactile_0 → tactile_right`, `tactile_1 → tactile_left`다. 화면 아래에 원본 topic도 표시한다.
-
-```bash
-IGRIS_RUNTIME_LEROBOT=/home/rcv/workspace/Project_Humanoid/igris/igris-lerobot/lerobot \
-FIVE_SENSOR_MSGS_PREFIX=/home/rcv/worktrees/igris-six-sensor-sender/ros2_ws/install/five_sensor_msgs \
-bash /home/rcv/worktrees/igris-six-sensor-visualizer/examples/igris/port_visualizer.sh
-```
-
-접속: `http://192.168.50.12:8130` 또는 같은 PC의 `http://127.0.0.1:8130`.
-운영 프로세스는 사용자 서비스 `igris-six-sensor-visualizer.service`로 실행한다.
-수집/추론 전 별도 viewer를 종료하려면 `systemctl --user stop igris-six-sensor-visualizer.service`.
-기존 5센서 소스와 실행기는 그대로 보존하며 다음 명령으로 되돌린다.
-
-```bash
-systemctl --user stop igris-six-sensor-visualizer.service
-cd /home/rcv/workspace/Project_Humanoid/igris/igris-lerobot
-ROS_DOMAIN_ID=0 bash port_visualizer.sh
-```
-
-6센서는 웹 모드에서 지원한다. 기존 `--desktop`/USB/`--demo`의 5센서 동작은 유지한다.
-송신기는 30ms 보정 간격으로 묶으며 수신 검증 상한은 기존 40ms다.
-물리적 동시 노출이나 RealSense의 광학 지연 보정을 입증하는 값은 아니다.
-
-### 기존 5센서 Visualizer
-
-원래 저장소 루트의 `port_visualizer.sh`는 기본으로 `/sensors/bundle`의
+`port_visualizer.sh`는 기본으로 `/sensors/bundle`의
 **`five_sensor_msgs/msg/CameraTactileBundle`** 하나만 구독한다.
 표시는 웹 서버(`0.0.0.0:8130`)가 담당하며 외부 기기에서 `http://<수신 PC IP>:8130`으로 접속한다.
 브라우저마다 ROS2 구독을 만들지 않고 한 수신기의 최신 bundle과 인코딩 결과를 공유한다.
@@ -310,7 +277,7 @@ docker run --rm --network none \
 네트워크, 영속 데이터셋 출력 마운트, 추론 시 GPU/체크포인트, 시각화 시 Tk/display가 필요하다.
 호스트 `.venv`를 다른 머신으로 복사해 환경 설치를 대신하지 않는다.
 
-실제 시각화·수집·추론 명령은 [README.md](../../../README.md)를 따른다.
+실제 시각화·수집·추론 명령은 [README_COMMANDS.md](../../../README_COMMANDS.md)를 따른다.
 
 ## 검증
 

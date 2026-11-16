@@ -104,6 +104,9 @@ def test_ros_cdr_round_trip_for_all_five_sensor_images_and_pressure():
     lambda c: c["sensors"][1].update(device=c["sensors"][0]["device"]),
     lambda c: c["sensors"][1].update(name=c["sensors"][0]["name"]),
     lambda c: c["sensors"][2].update(calibration_frames=0),
+    lambda c: c["sensors"][2].update(firmware_rows=7),
+    lambda c: c["sensors"][2].update(firmware_rows=True),
+    lambda c: c["sensors"][2].update(firmware_rows=8.5),
     lambda c: c["sensors"][2].update(protocol="ascii"),
     lambda c: c["sensors"][2].update(threshold=21),
     lambda c: c["sensors"][2].update(denom_min=0),
@@ -366,11 +369,16 @@ def test_pyav_probe_has_bounded_timeouts_and_does_not_mutate_opencv_environment(
 
 def test_gopro_decoder_reads_real_h264_mpegts_with_new_probe_settings(tmp_path, monkeypatch):
     path = tmp_path / "webcam.ts"
-    writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"H264"), 30, (160, 96))
-    assert writer.isOpened(), "The installed FFmpeg must provide an H.264 fixture encoder"
-    for index in range(40):
-        writer.write(np.full((96, 160, 3), (index * 3, 100, 200), np.uint8))
-    writer.release()
+    with av.open(str(path), "w", format="mpegts") as output:
+        stream = output.add_stream("libx264", rate=30)
+        stream.width, stream.height, stream.pix_fmt = 160, 96, "yuv420p"
+        for index in range(40):
+            frame = av.VideoFrame.from_ndarray(
+                np.full((96, 160, 3), (index * 3, 100, 200), np.uint8), format="bgr24")
+            for packet in stream.encode(frame):
+                output.mux(packet)
+        for packet in stream.encode():
+            output.mux(packet)
     monkeypatch.delenv("OPENCV_FFMPEG_CAPTURE_OPTIONS", raising=False)
     source = VideoSource({"name": "gopro", "kind": "gopro", "serial": "717"})
     source.gopro = Mock(stream_url=str(path))

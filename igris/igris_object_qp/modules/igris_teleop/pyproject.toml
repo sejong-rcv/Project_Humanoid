@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "igris-teleop-stage1"
+version = "0.1.0"
+description = "TOW3 teleoperation applications built on igris_core and igris_pyroki"
+requires-python = ">=3.10"
+dependencies = [
+  "igris-core>=0.3.0",
+  "igris-pyroki>=0.5.0",
+  "cyclonedds>=0.10,<12",
+  "numpy>=2.0",
+  "viser>=1.1.0,<2",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[tool.setuptools]
+include-package-data = true
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["tow3*"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tow3/stage1/tests"]

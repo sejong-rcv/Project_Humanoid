@@ -68,7 +68,8 @@ def test_real_parent_sigterm_shuts_down_both_process_groups(tmp_path):
     # Use the actual CLI and its signal handlers, substituting only the child
     # executables and lock path so no physical sensor or DDS socket is opened.
     script = (
-        "import sensor_stack as s, pathlib; "
+        "import sensor_stack as s, sensor_transport, pathlib; "
+        "sensor_transport.configure_sender_transport = lambda: None; "
         f"s.commands_for = lambda args: {commands!r}; "
         "real_lock = s.acquire_lock; "
         f"s.acquire_lock = lambda path: real_lock(pathlib.Path({str(tmp_path / 'lock')!r})); "

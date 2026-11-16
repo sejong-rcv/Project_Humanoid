@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "igris-core"
+version = "0.3.0"
+description = "Small IGRIS-C Robot/Motion API with a direct CycloneDDS transport"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = ["numpy>=2.0", "websockets>=14,<17"]
+
+[project.optional-dependencies]
+dds = ["cyclonedds>=0.10,<12"]
+hand = ["dynamixel-sdk>=4.0.5"]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["igris_core*"]
+
+[tool.setuptools.package-data]
+igris_core = ["data/safe_set_polygons/*.json", "data/igris_c_msgs.idl"]

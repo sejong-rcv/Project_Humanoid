@@ -13,13 +13,23 @@ warmup, 첫 자세 이동, 일시정지 구간은 기록하지 않는다. 일시
 - 업로드 상태: runtime의 `recording-index/*.json`. index 하나는 웹 프로세스 하나만 사용한다. 테스트 웹은 별도 index를 사용한다.
 - 업로드 내용: videos/data/meta, `rollout_provenance.json`, `rollout/`의 설정·결과·명령 로그. 토큰은 설정에 저장하지 않는다.
 
-## 실행 경로
+## Worktree로 수정하고 배포하기
 
-[README.md](README.md)의 명령으로 현재 checkout의 소스와 ROS2 환경을 실행한다.
-`IGRIS_RUNTIME_ROOT`는 catalog·실행 기록을 저장하는 외부 runtime, `IGRIS_RUNTIME_LEROBOT`는
-기존 YAML 안의 상대 모델·샘플·센서·제어 경로를 해석할 자산 루트다.
-`IGRIS_ROLLOUT_HUB_OWNER`는 private 업로드 대상 사용자/조직이다.
+운영 checkout: `/home/rcv/workspace/Project_Humanoid/igris/igris-lerobot/lerobot`.
+이번 branch: `feat/act-web-record-upload`, 배포 worktree: `/home/rcv/worktrees/igris-act-record-upload`.
 
-수집·추론 변경은 별도 Git worktree/branch에서 검증한다. 운영 전환 전 활성 추론이 없는지
-확인하고, 이전 checkout·runtime·실행 명령을 rollback용으로 남긴다.
-모델·원본 기록·기존 환경은 덮어쓰지 않는다.
+이후 데이터 수집/추론 코드는 새 branch/worktree에서 수정한다. 현재 실행 중인 worktree도 직접 수정하지 않는다. 데이터·모델·ROS2 환경은 기존 경로를 사용하되 source import와 프로세스 cwd는 선택한 worktree로 고정한다. 기존 미커밋 운영 코드는 별도 snapshot commit으로 보존했다.
+
+```bash
+# 4090, 기존 웹의 phase가 idle/finished/error인지 먼저 확인
+bash /home/rcv/workspace/Project_Humanoid/.local/act_pick_place_web_20261102/overlay/service.sh stop
+bash /home/rcv/worktrees/igris-act-record-upload/examples/igris/pick_place_web/service.sh start
+
+# 기존 버전으로 복귀 (활성 추론이 없는 상태에서)
+bash /home/rcv/worktrees/igris-act-record-upload/examples/igris/pick_place_web/service.sh stop
+bash /home/rcv/workspace/Project_Humanoid/.local/act_pick_place_web_20261102/overlay/service.sh start
+```
+
+`serve.sh`는 기존 `active_catalog.txt`를 읽어 새로 등록된 모델도 유지한다. `IGRIS_RUNTIME_ROOT`, `IGRIS_RUNTIME_LEROBOT`, `IGRIS_ROLLOUT_HUB_OWNER`로 환경을 명시할 수 있다. 시작 시 모델만 preload하며 로봇을 움직이거나 센서를 연결하지 않는다.
+
+기존 YAML의 상대 모델·샘플·제어·센서 경로는 `--asset-root`로 지정한 운영 LeRobot 경로에 대해 해석한다. Python 소스와 모델 서버의 실행 파일은 새 worktree를 사용한다.

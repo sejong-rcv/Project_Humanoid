@@ -84,7 +84,7 @@ def guarded_web_class(base):
             if phase == "idle" and not self.preload_requested:
                 self.preload_requested = True
                 for key, policy in self.policies.items():
-                    if policy["status"] == "unloaded":
+                    if policy["status"] == "unloaded" and policy.get("preload", True):
                         self.manage_model("load", key)
 
         def actions(self):
@@ -184,6 +184,7 @@ def guarded_web_class(base):
                     self._switch_first_pose_requested = False
                     self.observation = None
                     self.state.pop("sender_diagnostics", None)
+                    self.corrections.clear()
                 else:
                     self.state["error"] = str(error)
                 self.pending = None
@@ -252,7 +253,7 @@ def overlay_page(page):
     """Patch only this launcher's existing HTML, failing on incompatible markup."""
     replacements = {
         '필요한 체크포인트만 GPU에 올리세요. 모델 로딩만으로 로봇이 움직이지 않습니다.':
-            '등록된 모델을 시작 시 GPU에 올립니다. 모델 로딩과 선택만으로 로봇이 움직이지 않습니다.',
+            '자동 로드로 설정된 모델을 시작 시 GPU에 올립니다. 모델 로딩과 선택만으로 로봇이 움직이지 않습니다.',
         '<button data-action="start" disabled>Init Pose 이동 후 추론 시작</button>':
             '<button data-action="move_first" disabled>학습 첫 프레임 action 자세로 이동</button>'
             '<button data-action="start" disabled>현재 자세에서 추론 시작</button>',

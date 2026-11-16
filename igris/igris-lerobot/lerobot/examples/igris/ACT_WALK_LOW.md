@@ -71,7 +71,7 @@ uv run --no-sync python tests/robots/test_igris_act_policy.py
 현재 Ubuntu 22.04 PC에서는 아래 Pixi 공통 실행기로 유선 Fast DDS와 센서 도메인 0을 적용한다.
 다른 센서 도메인이면 `ROS_DOMAIN_ID`를 지정한다. 커널 조각 버퍼 설정이 복원되면
 실행기가 필요한 sudo 명령을 출력하고 시작을 중단한다.
-[ROS2 입력 계약](ROS2_SENSORS.md)과 [실행 명령](../../../README.md)을 따른다.
+[ROS2 입력 계약](ROS2_SENSORS.md)과 [실행 명령](../../../README_COMMANDS.md)을 따른다.
 
 - RGB는 checkpoint 크기로 area resize한다. 촉각 `/pressure`는 12행이면 위쪽 4행을 제거하고
   8행이면 그대로 사용한다. 8×32에 baseline 보정 없이 표시 EMA α=0.2와 VIRIDIS RGB를 적용한다.

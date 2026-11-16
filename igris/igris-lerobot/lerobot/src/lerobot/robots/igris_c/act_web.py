@@ -12,6 +12,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from .act_correction_log import CorrectionLog
 from .act_diagnostics import DiagnosticChannel, diagnostic_view
 
 
@@ -123,6 +124,7 @@ class ObservationPreview:
 class ActWebControl:
     def __init__(self, cfg, output, *, policies=None):
         self.lock = threading.RLock()
+        self.corrections = CorrectionLog()
         self.started = threading.Event()
         self.stopped = threading.Event()
         self.shutdown_requested = threading.Event()
@@ -255,12 +257,14 @@ class ActWebControl:
         self.url = f"http://127.0.0.1:{self.server.server_port}"
         print(f"ACT web: {self.url} (bind={host}, waiting for browser Start)", flush=True)
 
-    def update(self, phase, **values):
+    def update(self, phase, *, correction=None, **values):
         with self.lock:
             if self.shutdown_requested.is_set():
                 phase = "shutting_down"
             if phase != self.state["phase"]:
                 self.pending = None
+            if correction is not None:
+                self.corrections.record(correction)
             self.state.update(phase=phase, **values)
 
     def actions(self):
@@ -284,6 +288,7 @@ class ActWebControl:
     def snapshot(self):
         with self.lock:
             preview = self.preview
+            corrections = self.corrections.snapshot()
             sender_diagnostics = copy.deepcopy(self.state.get("sender_diagnostics", {}))
             observation = copy.deepcopy(self.observation)
             if observation is not None:
@@ -300,6 +305,7 @@ class ActWebControl:
                 "can_select": self._can_select(),
                 "observation": observation,
             }
+        result["correction_log"] = copy.deepcopy(corrections)
         result["diagnostics"] = diagnostic_view(
             preview.diagnostics.read() if preview is not None else None,
             sender_diagnostics,
@@ -322,6 +328,7 @@ class ActWebControl:
         self.preview_images = {}
         self.observation = None
         self.state.pop("sender_diagnostics", None)
+        self.corrections.clear()
 
     def select_policy(self, policy_id):
         with self.lock:
@@ -573,6 +580,15 @@ dl{display:grid;grid-template-columns:105px minmax(0,1fr);gap:10px;font-size:12p
 .sensor-table-wrap{overflow:auto;margin-top:16px}.sensor-table{width:100%;border-collapse:collapse;min-width:650px;font-size:12px}
 .sensor-table th{text-align:left;color:#91a1b8;font-weight:500;padding:10px 8px;border-bottom:1px solid #40506a;white-space:nowrap}
 .sensor-table td{padding:10px 8px;border-bottom:1px solid #27344a;vertical-align:top;line-height:1.5}.sensor-table td.frame-id{max-width:180px;overflow-wrap:anywhere}
+.correction-table-wrap{max-height:320px;overflow:auto;margin-top:14px}.correction-table{min-width:860px;font-variant-numeric:tabular-nums}
+.correction-table th{position:sticky;top:0;background:#131c29;z-index:1}.correction-table td:not(:first-child){white-space:nowrap;text-align:right;font-family:ui-monospace,monospace}
+.correction-table .changed{background:#352b20;color:#ffe0a9}.correction-table .unchanged{color:#b8c7dc}.correction-table td:first-child{min-width:215px}
+.correction-history-details{border-top:1px solid #27344a;margin-top:18px;padding-top:14px}.correction-history-details summary{cursor:pointer;color:#b8c7dc;font-size:13px}
+.correction-history{padding-left:22px;margin:12px 0 0;max-height:240px;overflow:auto;font-size:12px;line-height:1.7}.correction-history li{padding:8px 0;border-bottom:1px solid #27344a}
+.correction-history .correction-log-values{color:#edbd7c;white-space:pre-wrap;overflow-wrap:anywhere;font-family:ui-monospace,monospace}
+#correction-summary{white-space:pre-wrap;color:#ffe0a9;padding:10px 12px;border-left:2px solid #d3a457;background:#211e19;border-radius:6px;font-family:ui-monospace,monospace}
+.correction-warning{white-space:pre-wrap;color:#ffe0a9;background:#302619;border-left:3px solid #e3ab43;padding:10px 12px;border-radius:6px;overflow-wrap:anywhere}
+.correction-log-warning{white-space:pre-wrap;color:#ffe0a9}
 </style></head><body>
 <header><div><div class="brand">IGRIS / LEROBOT</div><h1>Policy Studio</h1><div class="sub">정책을 선택하고, 모델이 보는 입력을 함께 확인하세요.</div></div><div class="top"><span id="mode" class="badge">연결 중</span><button id="shutdown" data-action="shutdown" disabled>웹 종료 · GPU 해제</button></div></header>
 <div class="layout"><aside class="stack">
@@ -599,6 +615,18 @@ dl{display:grid;grid-template-columns:105px minmax(0,1fr);gap:10px;font-size:12p
 <p id="sender-reason" class="diagnostic-detail" hidden></p>
 <div class="sensor-table-wrap"><table class="sensor-table"><thead><tr><th>센서</th><th>사용한 새 프레임 Hz</th><th>최근 보고된 수신 Hz</th><th>해당 입력의 로컬 수신 나이</th><th>입력 프레임 ID</th><th>입력 상태</th><th>최근 재계산 사용</th></tr></thead><tbody id="sensor-diagnostics"><tr><td colspan="7">센서 진단 대기</td></tr></tbody></table></div>
 <p class="sub">프레임 ID로 새 입력 여부를 확인합니다. 장면이 정지해 픽셀이 같아도 새 프레임일 수 있습니다. 수신 시각은 카메라 촬영 시각과 다릅니다. 모니터링용 센서는 모델 입력에서 제외됩니다. 알 수 없는 값은 —로 표시합니다.</p>
+</section>
+<section class="card" id="correction-card" aria-label="관절 목표 보정 로그">
+<div class="top"><h2 style="margin:0">관절 목표 보정 로그</h2><span id="correction-current" class="diag-pill muted">보정 수신 대기</span></div>
+<p id="correction-current-warning" class="diagnostic-detail correction-warning" hidden></p>
+<p class="sub">ACT 기준: chunk → temporal ensemble → 역정규화 → 보정. 미래 chunk 전체가 아니라 실행기에 전달된 한 시점의 관절 목표를 비교합니다.</p>
+<div class="top"><span id="correction-event-state" class="diag-pill muted">보정 기록 없음</span><span id="correction-count" class="sub">누적 보정 0건</span></div>
+<p id="correction-event-info" class="diagnostic-detail">보정이 발생하면 마지막 기록을 유지합니다.</p>
+<p id="correction-summary" class="diagnostic-detail" hidden></p>
+<p id="correction-event-warning" class="diagnostic-detail correction-warning" hidden></p>
+<div class="correction-table-wrap"><table class="sensor-table correction-table"><thead><tr><th>관절 · SDK 축</th><th>보정 전 (rad)</th><th>보정 후 (rad)</th><th>Δ (rad)</th><th>채택된 궤적 목표 (rad)</th><th>이벤트 시 100Hz 명령 (rad)</th></tr></thead><tbody id="correction-targets"><tr><td colspan="6">보정 기록 없음</td></tr></tbody></table></div>
+<p class="sub">노란 행이 보정된 관절입니다. 보정 목표가 궤적 검사에서 거부되면 기존 궤적을 유지합니다. 수치는 이벤트 시점의 목표·명령이며 로봇 측정 각도가 아닙니다. 오류가 나면 마지막 수락 목표의 기록이 남습니다.</p>
+<details class="correction-history-details"><summary id="correction-history-title">최근 보정 이력 · 최대 30건</summary><ol id="correction-history" class="correction-history"><li>보정 기록 없음</li></ol></details>
 </section>
 <section class="card"><div class="top"><h2 style="margin:0">Model observations</h2><span id="feed-state" class="badge stale">입력 대기</span></div>
 <p class="sub">모델 입력은 정규화 전 RGB입니다. 좌우 tactile은 모든 정책에서 표시하며, 입력에 포함되지 않으면 모델 미사용으로 표시합니다.</p><div id="images" class="images"></div>
@@ -659,9 +687,65 @@ function diagnosticsDisconnected(){
  diagnosticPill('result-health','웹 연결 끊김 · 측정 불가','bad');diagnosticPill('model-health','재계산 상태 미확인','muted');diagnosticPill('sender-health','명령 상태 미확인','muted');
  put('output-repeat','연결이 끊겨 최신 출력값을 확인할 수 없습니다.');put('model-source','표시된 과거 결과로 현재 추론 여부를 판단할 수 없습니다.');put('sender-progress','적용 상태 측정 불가');document.getElementById('sender-reason').hidden=true;
  const row=document.createElement('tr'),cell=document.createElement('td');cell.colSpan=7;cell.textContent='웹 연결 끊김 · 센서 측정 불가';row.append(cell);document.getElementById('sensor-diagnostics').replaceChildren(row);
+ correctionsDisconnected();
 }
+const correctionStates={applied:['보정 목표를 궤적에 채택','good'],unchanged_goal:['동일한 목표 · 기존 궤적 유지','muted'],rejected:['새 보정 목표 거부 · 이전 궤적 유지','bad'],waiting:['보정 목표 대기 · 채택 여부 미확인','warn'],stale_hold:['입력 지연 · 마지막 명령 유지','warn']};
+const correctionRad=value=>Number.isFinite(value)?(value===0?0:value).toFixed(6):'—';
+const correctionDelta=value=>Number.isFinite(value)?(value>0?'+':'')+correctionRad(value):'—';
+const correctionCount=value=>Number.isFinite(value)?String(value):'—';
+const correctionTime=value=>Number.isFinite(value)?value.toFixed(3)+' s':'—';
+let correctionRenderKey=null;
+function correctionState(event){return event.holding?['입력 지연 · 마지막 명령 유지','warn']:(correctionStates[event.replan_status]||['보정 목표 채택 여부 미확인','muted']);}
+function correctionChanges(event){return (event.rows||[]).filter(axis=>(event.changed_axes||[]).includes(axis.axis)).map(axis=>(axis.name||'관절')+' [SDK '+axis.axis+'] '+correctionRad(axis.requested)+' → '+correctionRad(axis.corrected)+' (Δ '+correctionDelta(axis.delta)+' rad)').join('\\n');}
+function correctionWarnings(event){return (event.correction_warnings||[]).map(warning=>(warning.name||'관절')+' [SDK '+warning.axis+'] 필요 '+correctionRad(warning.correction_rad)+' > 경고 기준 '+correctionRad(warning.threshold_rad)+' rad · '+correctionRad(warning.requested)+' → '+correctionRad(warning.corrected)+' rad').join('\\n');}
+function drawCorrections(s){
+ const log=s.correction_log||{},latest=log.latest||null,current=log.current||null,events=log.events||[];
+ let currentText='보정 수신 대기',currentTone='muted';
+ if(s.phase==='error'){currentText='중단됨 · 마지막 수락 목표의 보정 기록';currentTone='bad';}
+ else if(s.phase!=='policy'&&latest){currentText='실행 비활성 · 마지막 보정 기록';}
+ else if(current&&current.holding){currentText='입력 지연 · 마지막 명령 유지';currentTone='warn';}
+ else if(current&&current.projected===true){const [text,tone]=correctionState(current);currentText='현재 목표 보정됨 · '+text;currentTone=tone;}
+ else if(current&&current.projected===false){currentText='현재 목표 보정 없음';currentTone='good';}
+ else if(latest){currentText='현재 목표 확인 대기 · 마지막 보정 기록';}
+ diagnosticPill('correction-current',currentText,currentTone);
+ const warnings=current&&current.correction_warnings||[],currentWarning=document.getElementById('correction-current-warning');
+ currentWarning.hidden=s.phase!=='policy'||!warnings.length;
+ currentWarning.textContent=warnings.length?'현재 보정량 경고 · '+warnings.length+'축 · 보정량만으로 중단하지 않음':'';
+ put('correction-count','누적 보정 '+correctionCount(log.total_events==null?0:log.total_events)+'건 · 최근 '+events.length+'건');
+ put('correction-history-title','최근 보정 이력 · 최대 '+correctionCount(log.capacity==null?30:log.capacity)+'건');
+ const key=JSON.stringify([log.total_events,latest&&latest.id,latest&&latest.at,latest&&latest.policy_id,latest&&latest.generation,latest&&latest.policy_seq,latest&&latest.replan_status]);
+ if(key===correctionRenderKey)return;correctionRenderKey=key;
+ if(!latest){
+  diagnosticPill('correction-event-state','보정 기록 없음','muted');put('correction-event-info','보정이 발생하면 마지막 기록을 유지합니다.');
+  put('correction-summary','');document.getElementById('correction-summary').hidden=true;
+  put('correction-event-warning','');document.getElementById('correction-event-warning').hidden=true;
+  const row=document.createElement('tr'),cell=document.createElement('td');cell.colSpan=6;cell.textContent='보정 기록 없음';row.append(cell);document.getElementById('correction-targets').replaceChildren(row);
+  const item=document.createElement('li');item.textContent='보정 기록 없음';document.getElementById('correction-history').replaceChildren(item);return;
+ }
+ const [eventText,eventTone]=correctionState(latest);diagnosticPill('correction-event-state',eventText,eventTone);
+ put('correction-event-info','보정 기록 +'+correctionTime(latest.elapsed_s)+' · 결과 #'+correctionCount(latest.policy_seq)+' · 세대 '+correctionCount(latest.generation)+' · 채택 결과 #'+correctionCount(latest.applied_seq)+' · '+(latest.policy_id==null?'정책 미지정':latest.policy_id)+' · 최대 보정 '+correctionRad(latest.max_correction_rad)+' rad');
+ put('correction-summary',correctionChanges(latest));document.getElementById('correction-summary').hidden=false;
+ const eventWarning=document.getElementById('correction-event-warning'),warningText=correctionWarnings(latest);
+ eventWarning.hidden=!warningText;eventWarning.textContent=warningText?'이 보정 기록의 경고 · 보정량만으로 중단하지 않음\\n'+warningText:'';
+ const changed=new Set(latest.changed_axes||[]);
+ document.getElementById('correction-targets').replaceChildren(...(latest.rows||[]).map(axis=>{
+  const row=document.createElement('tr');row.className=changed.has(axis.axis)?'changed':'unchanged';
+  const values=[(axis.name||'관절')+' · SDK '+axis.axis+(changed.has(axis.axis)?' · 보정':' · 유지'),correctionRad(axis.requested),correctionRad(axis.corrected),correctionDelta(axis.delta),correctionRad(axis.trajectory_target),correctionRad(axis.command)];
+  for(const value of values){const cell=document.createElement('td');cell.textContent=value;row.append(cell);}return row;
+ }));
+ document.getElementById('correction-history').replaceChildren(...events.map(event=>{
+  const item=document.createElement('li'),title=document.createElement('div'),values=document.createElement('div');
+  title.textContent='+'+correctionTime(event.elapsed_s)+' · 결과 #'+correctionCount(event.policy_seq)+' / 세대 '+correctionCount(event.generation)+' · '+correctionState(event)[0];
+  values.className='correction-log-values';values.textContent=correctionChanges(event);
+  item.append(title,values);
+  const warningText=correctionWarnings(event);
+  if(warningText){const warning=document.createElement('div');warning.className='correction-log-warning';warning.textContent='보정량 경고 · '+warningText;item.append(warning);}return item;
+ }));
+}
+function correctionsDisconnected(){diagnosticPill('correction-current','웹 연결 끊김 · 마지막 보정 기록','bad');document.getElementById('correction-current-warning').hidden=true;}
 function draw(s){
  drawDiagnostics(s);
+ drawCorrections(s);
  put('phase',labels[s.phase]||s.phase);put('mode',s.input_mode+' / '+s.output_mode);put('limit',s.max_action_step??'—');
  put('limit-scope',s.waist_yaw_step_gate===false?'waist yaw 제외 · 나머지 관절에 적용':'선택한 모든 관절에 적용');
  put('hint',s.input_mode==='sample'?'저장된 샘플 입력 · 로봇 명령 없음':s.output_mode==='shadow'?'Live shadow · 실물 관측 수신 · 로봇 명령 없음':'실제 로봇 명령 송신 모드');

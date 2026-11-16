@@ -24,7 +24,7 @@ def test_six_sources_match_before_publish_and_keep_original_timestamps():
     sources = {}
     for sensor in config["sensors"]:
         name = sensor["name"]
-        sources[name] = (image_message(np.full((12, 32), .25, np.float32), BASE, name, "32FC1")
+        sources[name] = (image_message(np.full((sensor["rows"], sensor["cols"]), .25, np.float32), BASE, name, "32FC1")
                          if sensor["kind"] == "tactile" else
                          compressed_message(np.full((6, 8, 3), 100, np.uint8), BASE, name))
 

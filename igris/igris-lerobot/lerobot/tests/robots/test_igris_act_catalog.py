@@ -19,12 +19,6 @@ class Catalog(unittest.TestCase):
 
         self.load_catalog = load_catalog
 
-    def require_assets(self, cfg):
-        for key in ("checkpoint", "dataset_info", "sample"):
-            path = ROOT / cfg[key]
-            if not path.exists():
-                self.skipTest(f"requires deployed model/data assets: {path}")
-
     def test_unload_reaps_owned_process_and_allows_reload(self):
         from unittest.mock import Mock
 
@@ -151,7 +145,6 @@ class Catalog(unittest.TestCase):
         cfg = self.load_catalog(ROOT / "examples/igris/act_web_policies.yaml")[
             "box_pickup_merged60_e050"
         ]["config"]
-        self.require_assets(cfg)
         pose = json.loads((ROOT / cfg["pregrasp_pose"]).read_text())
         source = pose["dataset_source"]
         self.assertEqual(
@@ -181,7 +174,6 @@ class Catalog(unittest.TestCase):
         cfg = self.load_catalog(ROOT / "examples/igris/act_web_policies.yaml")[
             "box_palletizing_warehouse_20"
         ]["config"]
-        self.require_assets(cfg)
         pose = json.loads((ROOT / cfg["pregrasp_pose"]).read_text())
         source = pose["dataset_source"]
         self.assertEqual((source["episode_index"], source["frame_index"]), (0, 0))
@@ -201,7 +193,6 @@ class Catalog(unittest.TestCase):
         cfg = self.load_catalog(ROOT / "examples/igris/act_web_policies.yaml")[
             "box_palletizing_warehouse_20"
         ]["config"]
-        self.require_assets(cfg)
         model = json.loads((ROOT / cfg["checkpoint"] / "config.json").read_text())
         info = json.loads((ROOT / cfg["dataset_info"]).read_text())
         self.assertEqual(model["repo_id"], "kimyg119/BoxPalletizingPickWarehouse01_20_ACT_17D")
@@ -228,7 +219,6 @@ class Catalog(unittest.TestCase):
         cfg = self.load_catalog(ROOT / "examples/igris/act_web_policies.yaml")[
             "box_palletizing_warehouse_20"
         ]["config"]
-        self.require_assets(cfg)
         info = json.loads((ROOT / cfg["dataset_info"]).read_text())
         images = {
             key.removeprefix("observation.images."): tuple(value["shape"])
@@ -339,28 +329,26 @@ class Catalog(unittest.TestCase):
         spec.loader.exec_module(runner)
         for key, policy in self.load_catalog(ROOT / "examples/igris/act_web_policies.yaml").items():
             cfg = runner.arguments(["--seconds", "2", "--no-display-data"], defaults=policy["config"])
+            contract, axes, _, _ = runner.load_contract(cfg)
+            self.assertEqual(len(axes), 17)
+            self.assertEqual(
+                len(contract.images),
+                5
+                if key
+                in (
+                    "ego_wrist_tactile",
+                    "ego_wrist_tactile_aug",
+                    "groot17_ego_wrist_tactile",
+                    "ego_wrist_tactile_v7_mix",
+                    "box_pickup_all_sensors",
+                    "box_pickup_merged60_e050",
+                    "box_palletizing_warehouse_20",
+                )
+                else 3,
+            )
             self.assertEqual(cfg["seconds"], 2)
             self.assertEqual(cfg["max_action_step"], 0.25)
             self.assertIs(cfg["waist_yaw_step_gate"], key != "box_pickup_merged60_e050")
-            with self.subTest(policy=key):
-                self.require_assets(cfg)
-                contract, axes, _, _ = runner.load_contract(cfg)
-                self.assertEqual(len(axes), 17)
-                self.assertEqual(
-                    len(contract.images),
-                    5
-                    if key
-                    in (
-                        "ego_wrist_tactile",
-                        "ego_wrist_tactile_aug",
-                        "groot17_ego_wrist_tactile",
-                        "ego_wrist_tactile_v7_mix",
-                        "box_pickup_all_sensors",
-                        "box_pickup_merged60_e050",
-                        "box_palletizing_warehouse_20",
-                    )
-                    else 3,
-                )
 
 
 class DashboardRuns(unittest.TestCase):

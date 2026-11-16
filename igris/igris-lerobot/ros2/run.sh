@@ -8,7 +8,7 @@ ros2_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 repo_dir="$(dirname -- "$ros2_dir")"
 lerobot_python="$repo_dir/lerobot/.venv/bin/python"
 if [[ ! -x "$lerobot_python" ]]; then
-  echo 'Create lerobot/.venv with uv first; see README.md.' >&2
+  echo 'Create lerobot/.venv with uv first; see README_COMMANDS.md.' >&2
   exit 1
 fi
 lerobot_packages="$("$lerobot_python" -c 'import sys, sysconfig; assert sys.version_info[:2] == (3, 12); print(sysconfig.get_path("purelib"))')"
@@ -28,6 +28,9 @@ fi
 # PYTHONPATH does not process rerun_sdk.pth; include its package directory for spawned workers too.
 # Use Pixi's Python/ROS/Tk, with the existing LeRobot dependencies ahead of Conda Python packages.
 bundle_prefix="${FIVE_SENSOR_MSGS_PREFIX:-$HOME/workspace/five_sensor_ws/install/five_sensor_msgs}"
+if [[ -z "${FIVE_SENSOR_MSGS_PREFIX:-}" && -f "$HOME/workspace/five_sensor_ws/install_igris6/five_sensor_msgs/lib/python3.12/site-packages/five_sensor_msgs/msg/_camera_tactile_bundle6.py" ]]; then
+  bundle_prefix="$HOME/workspace/five_sensor_ws/install_igris6/five_sensor_msgs"
+fi
 bundle_environment=()
 if [[ -d "$bundle_prefix/lib/python3.12/site-packages/five_sensor_msgs" ]]; then
   export PYTHONPATH="$bundle_prefix/lib/python3.12/site-packages${PYTHONPATH:+:$PYTHONPATH}"

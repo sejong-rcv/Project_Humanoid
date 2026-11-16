@@ -20,6 +20,7 @@ import numpy as np
 import yaml
 
 from lerobot.robots.igris_c.act_direct import (
+    ELBOW_LOWER_BACKOFF_RAD,
     MAX_LATENESS,
     PARALLEL,
     PERIOD,
@@ -32,6 +33,7 @@ from lerobot.robots.igris_c.act_direct import (
     write_feedback,
 )
 from lerobot.robots.igris_c.act_policy import PolicyContract
+from lerobot.robots.igris_c.act_correction_log import build_correction_snapshot
 from lerobot.robots.igris_c.act_sender_diagnostics import AsyncCommandLog, SenderTiming
 from lerobot.robots.igris_c.direct_dds import DirectDDS, lowcmd, message_types, vector
 from lerobot.robots.igris_c.episode_replay import EpisodeReplay
@@ -99,6 +101,10 @@ def arguments(argv=None, *, defaults=None):
     parser.add_argument("--sender-gap-gate", action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument("--boundary-policy", choices=("reject", "project"), default="reject")
     parser.add_argument(
+        "--max-projection-correction-rad", type=float, default=0.01,
+        help="per-axis correction warning threshold, not a stop limit; lower-bound elbows add 0.02 rad backoff",
+    )
+    parser.add_argument(
         "--policy-stale-behavior",
         choices=("stop", "hold"),
         default="stop",
@@ -140,6 +146,7 @@ def arguments(argv=None, *, defaults=None):
         "seconds",
         "start_tolerance",
         "max_action_step",
+        "max_projection_correction_rad",
         "max_tracking_error",
         "interpolation_delay",
         "max_velocity",
@@ -311,12 +318,18 @@ def run(cfg, result, output, web=None):
         jerk_limit_gate=cfg.get("jerk_limit_gate", True),
         sender_gap_gate=cfg["sender_gap_gate"],
         boundary_policy=cfg["boundary_policy"],
+        projection_mode="axis_group_minimum" if cfg["boundary_policy"] == "project" else "reject",
+        projection_correction_behavior="warn_and_project" if cfg["boundary_policy"] == "project" else "reject",
+        max_projection_correction_rad=cfg["max_projection_correction_rad"],
+        elbow_lower_backoff_rad=ELBOW_LOWER_BACKOFF_RAD,
+        max_elbow_lower_projection_correction_rad=cfg["max_projection_correction_rad"] + ELBOW_LOWER_BACKOFF_RAD,
         max_tracking_error=cfg["max_tracking_error"],
         max_velocity=cfg["max_velocity"],
         peak_tracking_error_rad=0.0,
         tracking_error_exceeded_commands=0,
         late_commands=0,
         projected_commands=0,
+        correction_warning_commands=0,
         policy_stale_behavior=cfg["policy_stale_behavior"],
         policy_hold_commands=0,
         policy_hold_events=0,
@@ -359,6 +372,7 @@ def run(cfg, result, output, web=None):
     switch_reset_type = None
     active_policy_id = result.get("policy_id")
     last_sent = None
+    last_web_policy_key = None
     inflight_switch = None
     switch_enabled = (web is not None and callable(getattr(web, "complete_policy_switch", None))
                       and isinstance(getattr(web, "policy_configs", None), dict))
@@ -672,15 +686,21 @@ def run(cfg, result, output, web=None):
             if recorder:
                 write_feedback(recorder.command, q, now if not reset or reset.phase == "policy" else 0)
             samples.append(now)
-            if web and (tick % 5 == 0 or web.state["phase"] != reset.phase):
+            web_policy_key = (active_policy_id, generation.value if generation else 0, target.seq) if web else None
+            if web and (tick % 5 == 0 or web.state["phase"] != reset.phase
+                        or web_policy_key != last_web_policy_key):
                 web.update(
                     reset.phase,
+                    correction=build_correction_snapshot(
+                        target, q, at=now, policy_id=active_policy_id, generation=web_policy_key[1],
+                    ) if reset.phase == "policy" else None,
                     command_count=len(samples),
                     policy_seq=target.seq,
                     sender_diagnostics=target.diagnostics(),
                     dds_writes=result["dds_writes"],
                     hardware_executed=result["dds_write_attempts"] > 0,
                 )
+                last_web_policy_key = web_policy_key
             sender_timing.mark("web_update")
             tracking_exceeded = target.tracking_error_rad > cfg["max_tracking_error"]
             result["peak_tracking_error_rad"] = max(
@@ -688,7 +708,8 @@ def run(cfg, result, output, web=None):
             )
             result["tracking_error_exceeded_commands"] += int(tracking_exceeded)
             result["late_commands"] += int(lateness > MAX_LATENESS)
-            result["projected_commands"] += int(target.projection_fraction < 1.0)
+            result["projected_commands"] += int(target.target_projected)
+            result["correction_warning_commands"] += int(bool(target.correction_warnings))
             result["policy_hold_commands"] += int(target.holding)
             command_log.write(
                 {
@@ -704,7 +725,12 @@ def run(cfg, result, output, web=None):
                     "interpolation_duration": target.last_duration,
                     "policy_target": target.goal.tolist(),
                     "requested_policy_target": target.requested_goal.tolist(),
-                    "target_projection_fraction": target.projection_fraction,
+                    "target_projection_fraction": None,
+                    "projection_mode": target.diagnostics()["projection_mode"],
+                    "target_projected": target.target_projected,
+                    "correction_axes": list(target.correction_axes),
+                    "max_correction_rad": target.max_correction_rad,
+                    "correction_warnings": [dict(warning) for warning in target.correction_warnings],
                     "trajectory_target": target.planned_endpoint[0].tolist()
                     if target.planned_endpoint is not None
                     else q.tolist(),

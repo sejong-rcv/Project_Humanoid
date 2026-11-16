@@ -1,0 +1,10 @@
+{
+  "schema": "igris-trajectory-skill-v1",
+  "name": "ready",
+  "description": "HOME 31축 0에서 시작하는 10초 pitch-dominant 준비 동작",
+  "start_condition": "home_zero",
+  "trajectory": "trajectory.json",
+  "sha256": "5caaab1c459daf2304f4ca36a8654e4700f7674791d192e3116195dc06550f25",
+  "source": "src/igris_object_qp/ready_pitch.py:pitch_trajectory",
+  "home_basis": "User confirmed that robot startup HOME is zero on all 31 axes."
+}

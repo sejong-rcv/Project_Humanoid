@@ -1,0 +1,202 @@
+{
+  "schema_version": 2,
+  "audit_date": "2026-09-14",
+  "audit_status": "incomplete_runtime_unverified",
+  "adapter_ready": false,
+  "runtime_verified": false,
+  "source": {
+    "selected_root": "/home/tjkim/Documents/Codex/2026-09-04/http-192-168-99-30-http/outputs/igris-sim-local",
+    "selection": "immutable_local_snapshot",
+    "selected_path_status": "legacy_local_sim_path",
+    "configuration_conflict": true,
+    "newer_source_root": "/home/tjkim/workspaces/Project2026.Humanoid/igris/Project_Humanoid_upload/igris/sim_local",
+    "selected_namespace": "igris_c_IG17",
+    "conflicting_namespace": "igris_c_001",
+    "other_snapshot_namespace": "igris_c_IG18_sim",
+    "other_snapshot_domain_id": 201
+  },
+  "transport": "dds",
+  "transport_status": "source_declared",
+  "namespace": "igris_c_IG17",
+  "namespace_status": "selected_snapshot_source_declared",
+  "domain_id": 0,
+  "domain_id_status": "source_declared",
+  "axis_count": 31,
+  "kinematic_mode_count": 5,
+  "endpoints": {
+    "lowcmd": {
+      "status": "source_declared",
+      "topic": "rt/lowcmd",
+      "resolved_topic": "igris_c_IG17/rt/lowcmd",
+      "binding": "direct_cyclonedds::Publisher<igris_c::msg::dds::LowCmd>",
+      "message_type": "igris_c::msg::dds::LowCmd",
+      "qos_preset": "SensorData",
+      "runtime_verified": false
+    },
+    "lowstate": {
+      "status": "source_declared",
+      "topic": "rt/lowstate",
+      "resolved_topic": "igris_c_IG17/rt/lowstate",
+      "binding": "direct_cyclonedds::Subscriber<igris_c::msg::dds::LowState>",
+      "message_type": "igris_c::msg::dds::LowState",
+      "qos_preset": "SensorData",
+      "runtime_verified": false
+    },
+    "robotstate": {
+      "status": "source_declared",
+      "topic": "rt/robotstate",
+      "resolved_topic": "igris_c_IG17/rt/robotstate",
+      "binding": "direct_cyclonedds::Subscriber<igris_c::msg::dds::RobotState>",
+      "message_type": "igris_c::msg::dds::RobotState",
+      "qos_preset": "Default",
+      "runtime_verified": false
+    }
+  },
+  "qos_policy_details_status": "unknown_factory_implementations_unavailable",
+  "command_schema": {
+    "motor_fields": ["id", "q", "dq", "tau", "kp", "kd"],
+    "motor_field_units": null,
+    "motor_field_units_status": "unknown",
+    "axis_count": 31,
+    "kinematic_modes_shape": 5,
+    "mit_controller_location": null,
+    "mit_controller_location_status": "unknown"
+  },
+  "service_endpoints": {
+    "control_mode_request": {
+      "status": "source_declared",
+      "topic": "rt/service/control_mode/request",
+      "message_type": "igris_c::msg::dds::ControlModeCommandRequest",
+      "qos_preset": "Services",
+      "runtime_verified": false
+    },
+    "simulator_request": {
+      "status": "source_declared",
+      "topic": "rt/service/mujoco_sim/request",
+      "message_type": "igris_c::msg::dds::MujocoSimCmd",
+      "qos_preset": "Services",
+      "runtime_verified": false
+    },
+    "torque_request": {
+      "status": "source_declared",
+      "topic": "rt/service/torque/request",
+      "message_type": "igris_c::msg::dds::TorqueCmd",
+      "qos_preset": "Services",
+      "runtime_verified": false
+    }
+  },
+  "services": {
+    "bms_init": {
+      "availability": "unknown",
+      "runtime_verified": false
+    },
+    "torque": {
+      "availability": "source_declared",
+      "commands": ["on", "off"],
+      "response": null,
+      "timeout_ms": null,
+      "runtime_verified": false
+    },
+    "home": {
+      "availability": "source_declared",
+      "command": "MOTION_PRESET:HOME",
+      "response": null,
+      "timeout_ms": null,
+      "runtime_verified": false
+    },
+    "low": {
+      "availability": "source_declared",
+      "command": "LOW_LEVEL_JOINT_CONTROL",
+      "response": null,
+      "timeout_ms": null,
+      "runtime_verified": false
+    },
+    "hold": {
+      "availability": "source_declared",
+      "command": "JOINT_POSITION_HOLD",
+      "response": null,
+      "timeout_ms": null,
+      "runtime_verified": false
+    },
+    "stop": {
+      "availability": "source_declared",
+      "command": "MOTION_STOP",
+      "response": null,
+      "timeout_ms": null,
+      "runtime_verified": false
+    },
+    "simulator": {
+      "availability": "source_declared",
+      "commands": ["pause", "resume", "reset", "reload"],
+      "response": null,
+      "timeout_ms": null,
+      "runtime_verified": false
+    }
+  },
+  "clock": {
+    "fixed_timestep_s": null,
+    "fixed_timestep_status": "unknown",
+    "timestep_control": null,
+    "timestep_control_status": "unknown",
+    "seed": null,
+    "seed_status": "unknown",
+    "reset_determinism": null,
+    "reset_determinism_status": "unknown",
+    "pause_behavior": null,
+    "pause_behavior_status": "unknown",
+    "stop_behavior": null,
+    "stop_behavior_status": "unknown"
+  },
+  "versions": {
+    "bundle": "2.1.0post1",
+    "bundle_status": "source_snapshot_metadata",
+    "bundle_revision_label": "43d01c6",
+    "simulator_runtime": null,
+    "simulator_runtime_status": "unknown",
+    "simulator_snapshot_sha256": "5003375d46f80d7e1064b50a1933e0a1fb70f7566724ac682379ef909beb8b9b",
+    "sdk_package": "1.0.0",
+    "sdk_package_status": "source_snapshot_metadata",
+    "sdk_runtime": null,
+    "sdk_runtime_status": "unknown"
+  },
+  "runtime": {
+    "available_for_audit": false,
+    "missing_paths": ["/opt/ros/jazzy", "/igris/ws", "/robros/configs"],
+    "container_base_declared": "ros:jazzy-ros-base",
+    "ubuntu_declared": "24.04",
+    "glibc_requirement_declared": "GLIBC_2.38",
+    "python_layout_declared": "python3.12",
+    "loaded_versions": null,
+    "loaded_versions_status": "unknown"
+  },
+  "redistribution": {
+    "sdk_license_metadata": "Proprietary",
+    "drive_scope": "unknown_not_authorized"
+  },
+  "readiness": {
+    "adapter_ready": false,
+    "blockers": [
+      "runtime interface not introspected",
+      "selected snapshot and newer source disagree on namespace",
+      "QoS factory implementations not available as source",
+      "runtime-only lifecycle and timing facts unknown",
+      "redistribution authorization unknown"
+    ]
+  },
+  "source_hashes": {
+    "sim_local/README.md": "a40d611341fd7ee0168e59321f88ee3a7b3e56e710d5cedef2e041e5235ea551",
+    "sim_local/start_sim.sh": "a4557fc61fb9c6bb678e88b15189296c70a10550b0889a8fadf39e01351ac9e2",
+    "sim_local/robot.yaml": "821339ee87a5c2b678211c1ee57cc8a5fc52bea1aa0444c23bd66e85c25abbcb",
+    "sim_local/cyclonedds_local.xml": "43c6ea28c96914f4ab0a8a861204e11d1264f0c915e6b7af328a373361f53c0e",
+    "sim_local/tools_ws/src/igris_sim_ctl/src/igris_ctl.cpp": "8fe757602ec80db74f887eddb8e42f1f49c4d59cc55b90fae59ef05da93563b6",
+    "sim_local/tools_ws/src/igris_sim_ctl/src/mujoco_sim_ctl.cpp": "760e9ab2000ab6513796ba23248f8278f0940da9089f7bb153a736537e5c3ca7",
+    "igris_c_gmt_public/src/io/robot_io.cpp": "c43c21f5022066bb14aade43bbca789c98e843407e85af9390f9f27f0b857670",
+    "igris_c_gmt_public/include/core/types.hpp": "6dc98bccbeb46b3586e59d3dbe3e5780a20107455493cdaf1ab6b0466a83ad45",
+    "igris_c_gmt_public/src/modules/action_builder.cpp": "ad0d6b330c26c082d30bd0a49636e22157fb93c0215d9194af66f16a5a3b02f5",
+    "ws/install/igris_c_sdk/include/igris_c_sdk/qos.hpp": "080f705a62577280088e4afbdde8ebb5807b164fc2c5d17fc177fa8e4c576130",
+    "ws/install/igris_c_sdk/include/igris_c_sdk/igris_c_msgs.hpp": "dc0461a04c5565a47b05f68492ec7145b9c2db822b43c70bdd6c6438d0ceddaa",
+    "ws/version.txt": "5f0412f176b8544f853e13c480063d66ede83ea73dbf5300a86b22d9c99a833d",
+    "sim_local/Dockerfile": "03b5b5e8c105477130bc13db9a6fcbbdc2e5441ffbe218ac0e596bb098f50431",
+    "sim_local/SHARE_README.md": "3df21e2284082aca6cbd2d75cb7db46b1c4af3c6bf2374ef723a77548badb491"
+  }
+}

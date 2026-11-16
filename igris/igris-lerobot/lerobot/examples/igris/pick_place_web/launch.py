@@ -25,11 +25,13 @@ def install_overlay(app, web_module, reset_module):
     from entry import first_frame_target_class, load_entry_profile
     from lerobot.robots.igris_c import act_catalog
 
-    if "gains" not in act_catalog.MODEL_KEYS:
-        act_catalog.MODEL_KEYS = (*act_catalog.MODEL_KEYS, "gains")
+    for key in ("gains", "preload"):
+        if key not in act_catalog.MODEL_KEYS:
+            act_catalog.MODEL_KEYS = (*act_catalog.MODEL_KEYS, key)
 
     original_execute = app.execute_run
     original_descriptor = app.policy_descriptor
+    original_arguments = app.runner.arguments
     original_run = app.runner.run
     original_target = app.runner.InterpolatedTarget
 
@@ -38,6 +40,15 @@ def install_overlay(app, web_module, reset_module):
         return first_frame_target_class(original_target, profile, [])
 
     app.runner.target_factory_for_config = target_factory
+
+    def arguments(argv=None, *, defaults=None):
+        if defaults is None:
+            return original_arguments(argv)
+        control_defaults = dict(defaults)
+        preload = control_defaults.pop("preload", True)
+        config = original_arguments(argv, defaults=control_defaults)
+        config["preload"] = preload
+        return config
 
     def run(config, result, output, **kwargs):
         profile = load_entry_profile(config)
@@ -57,13 +68,18 @@ def install_overlay(app, web_module, reset_module):
         return original_execute(cfg, output, web, policy_id, models)
 
     def policy_descriptor(config, name):
+        preload = config.get("preload", True)
+        if type(preload) is not bool:
+            raise ValueError("model preload must be a boolean")
         descriptor = original_descriptor(config, name)
         pose = json.loads(Path(config["pregrasp_pose"]).read_text())
         descriptor["first_frame"] = pose.get("dataset_source", {})
+        descriptor["preload"] = preload
         return descriptor
 
     app.ActWebControl = guarded_web_class(web_module.ActWebControl)
     app.runner.run = run
+    app.runner.arguments = arguments
     app.execute_run = execute_run
     app.policy_descriptor = policy_descriptor
     reset_module.PreGraspReset = guarded_reset_class(reset_module.PreGraspReset)

@@ -1,10 +1,10 @@
 {
   "examples/igris/run_act_web.py": "be0cc11ea7222d9f84f53e6cbc2e1d33a6a054254debb19a30b638cceeee30ac",
-  "examples/igris/run_act_direct.py": "e2b6ffc644fa9775dcee28d99ee23795148fac26162419f11f0cd8891ff654d5",
-  "src/lerobot/robots/igris_c/act_web.py": "9d0b9bad993baf18862d582a52f36db026616938ffac980569cc92055fbd5d82",
+  "examples/igris/run_act_direct.py": "38fa8cf313655da5f4a390e8742eb1a421cb6d0544d49a181767b4646d4a2eb3",
+  "src/lerobot/robots/igris_c/act_web.py": "50c1d791898540028ff073e9df47f47a9cc16b6276e8405b84fb9f9afa1a50c6",
   "src/lerobot/robots/igris_c/act_pregrasp.py": "ce4378e670f816cab2b06d55798f66e7afb63909e5f832848e57d23b65744881",
   "src/lerobot/robots/igris_c/act_catalog.py": "9a87177336ee780caeb48ee8cdc1d1f319369ace2a89dfc16a4d17946b2d379e",
-  "src/lerobot/robots/igris_c/act_direct.py": "f5f49db92b931e161bbd92e0ca7f4497c806f0b1728a61d6a9aee28fc19eff6d",
+  "src/lerobot/robots/igris_c/act_direct.py": "008181a974b2bd546f4e59bea9dba618ac71f303dd90d02f705ca334f74cb413",
   "src/lerobot/robots/igris_c/core_trajectory.py": "935b87025dff856bc600b3991e2f8c529ebc2b2d23548d382c033fb3dfcc685a",
   "src/lerobot/utils/ros2_sensor.py": "aa277acfe9b2c89c79887ffff49a65d60d785dde5c4de5f08cf11cf1978d0c98",
   "src/lerobot/utils/ros2_bundle.py": "6d5d88c4e0d791b6bd4d30f08c3eb74549c5eab0a94dbc1b474ed58a0aef4ebd",
@@ -18,5 +18,7 @@
   "src/lerobot/robots/igris_c/act_handoff.py": "6e811bc3e0458668afb003de84e8e8cf1f18f504440832633bf07df7fad64d43",
   "src/lerobot/robots/igris_c/act_live_switch.py": "74c8315f82c3e33f35f511b1780c7b1c8168c6b7d02b5cc2daafd736a34b076f",
   "src/lerobot/robots/igris_c/act_recording.py": "446dcf32bdd76171e35aa3e516412b6839d19e496154e110371c5b50c08e0ddd",
-  "src/lerobot/robots/igris_c/act_web_recording.py": "e88b638c2b076255083e73ca1f5484592b695bdb0d5eedebe68729a0e1f47fb2"
+  "src/lerobot/robots/igris_c/act_web_recording.py": "e88b638c2b076255083e73ca1f5484592b695bdb0d5eedebe68729a0e1f47fb2",
+  "src/lerobot/robots/igris_c/core_safe_set.py": "b5df6861dd99ecfb3112fbffbc60fb638b7fdfa64aaa35579ddd987e0240c31b",
+  "src/lerobot/robots/igris_c/act_correction_log.py": "db72a496cd6e8a3b57a5c68f38cd577d49121c817900f49d11d477ce7700b321"
 }

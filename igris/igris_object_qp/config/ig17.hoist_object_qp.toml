@@ -1,0 +1,90 @@
+# Object-QP hoist: waist/wrists PJS, ankles MS for manufacturer-style leg hold.
+# Offline-validated configuration; loading this file does not enable commands.
+# LOW still publishes a full 31-axis frame; non-owned axes require explicit hold policy.
+
+[robot]
+namespace = "igris_c_IG17"
+domain_id = 0
+cyclonedds_xml = "preview_tow3_ig17.xml"
+status_url = "ws://192.168.50.247:18765"
+service_timeout_ms = 5000
+stale_after_s = 0.25
+lowstate_stale_policy = "warn" # Age overrun only; missing data/other guards still reject.
+lowstate_disconnect_after_s = 2.0 # Sustained loss: withdraw LowCmd, no automatic Joint Hold.
+# DDS mode/environment telemetry can arrive more slowly than joint LowState.
+robotstate_stale_after_s = 2.0
+status_stale_after_s = 2.0
+writer_quiet_s = 3.0
+
+[motion]
+duration_unit = "s"
+# Retain manufacturer base gains and explicit arm/neck overrides.
+gain_profile = "manufacturer"
+safety = "limits"
+safety_collision_margin_m = 0.005
+# In WALK_LOW, recoverable arm targets are projected to the last valid
+# manufacturer interior point instead of aborting the whole session.
+boundary_policy = "project"
+guard_mode = "strict"
+research_abort_multiplier = 2.0
+safe_set_coefficient = 0.95
+max_velocity_rad_s = 0.5
+walk_low_max_velocity_rad_s = 1.0
+walk_low_minimum_motion_duration_s = 0.25
+walk_low_owned_joints = ["arms"]
+# Legs require a measured motor-position latch at handover, not command_q.
+kinematic_modes = [1, 0, 0, 1, 1]
+fixed_axis_drift_limit_rad = 0.05
+fixed_axis_drift_limits = { waist_pitch = 0.15 }
+
+[motion.gains.left_shoulder_pitch]
+kp = 150.0
+kd = 5.0
+[motion.gains.left_shoulder_roll]
+kp = 150.0
+kd = 5.0
+[motion.gains.left_shoulder_yaw]
+kp = 150.0
+kd = 5.0
+[motion.gains.left_elbow_pitch]
+kp = 150.0
+kd = 5.0
+[motion.gains.left_wrist_yaw]
+kp = 90.0
+kd = 3.0
+[motion.gains.left_wrist_roll]
+kp = 90.0
+kd = 3.0
+[motion.gains.left_wrist_pitch]
+kp = 100.0
+kd = 3.0
+[motion.gains.right_shoulder_pitch]
+kp = 150.0
+kd = 5.0
+[motion.gains.right_shoulder_roll]
+kp = 150.0
+kd = 5.0
+[motion.gains.right_shoulder_yaw]
+kp = 150.0
+kd = 5.0
+[motion.gains.right_elbow_pitch]
+kp = 150.0
+kd = 5.0
+[motion.gains.right_wrist_yaw]
+kp = 90.0
+kd = 3.0
+[motion.gains.right_wrist_roll]
+kp = 90.0
+kd = 3.0
+[motion.gains.right_wrist_pitch]
+kp = 100.0
+kd = 3.0
+
+
+[motion.gains.neck_yaw]
+kp = 200.0
+kd = 3.0
+
+[motion.gains.neck_pitch]
+kp = 200.0
+kd = 3.0

@@ -43,8 +43,9 @@ class IgrisCConfig(RobotConfig):
     lowstate_timeout_s: float = 0.5
 
     # --- 안전장치 -------------------------------------------------------
-    # This adapter records passively; True is rejected before opening I/O.
-    # Policy control uses the separate guarded ACT runner.
+    # True 여야 send_action 이 실제로 로봇에 관절 명령을 발행한다.
+    # 수집(record)은 사람이 마스터암으로 조작하므로 False 로 둔다.
+    # 정책 추론(rollout)으로 로봇을 직접 움직일 때만 켠다.
     allow_control: bool = False
 
     # 저수준 제어 게인 (검증 전까지 0 = 토크 없음)

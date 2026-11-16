@@ -66,6 +66,32 @@ def receiver(offsets=None):
 
 
 class BundleTest(unittest.TestCase):
+    def test_native_eight_rows_survive_five_and_six_sensor_bundles(self):
+        for six in (False, True):
+            with self.subTest(six=six):
+                message = bundle()
+                cameras = [Ros2CameraConfig(topic=f"/sensors/{name}/image_raw/compressed", width=8, height=6)
+                           for name in ("usb_camera_0", "usb_camera_1", "gopro")]
+                if six:
+                    image = copy.deepcopy(message.images[0])
+                    image.header = header("realsense", 1_003_000_000)
+                    message.images.append(image)
+                    cameras.append(Ros2CameraConfig(topic="/sensors/realsense/image_raw/compressed", width=8, height=6))
+                expected = []
+                for index, pressure in enumerate(message.pressures):
+                    values = np.linspace(.1 + index * .1, .7 + index * .1, 8 * 32, dtype="<f4").reshape(8, 32)
+                    pressure.height, pressure.data = 8, values.tobytes()
+                    expected.append(values)
+                config = Ros2SensorConfig(
+                    topic="/sensors/bundle6" if six else "/sensors/bundle",
+                    bundle_message_type="five_sensor_msgs/msg/CameraTactileBundle" + ("6" if six else ""),
+                )
+                rx = Ros2Bundle(config, cameras, [Ros2TactileConfig(topic=f"/sensors/tactile_{i}/pressure") for i in range(2)])
+                rx.subscription._callback(message)
+                _, pressure, _ = rx.read(wait_s=0)
+                for index, values in enumerate(expected):
+                    np.testing.assert_array_equal(pressure[f"tactile_{index}"][0], values)
+
     def test_monitor_tactile_uses_same_bundle_without_entering_model_inputs(self):
         from lerobot.robots.igris_c.act_runtime import observe
 

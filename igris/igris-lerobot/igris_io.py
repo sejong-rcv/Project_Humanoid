@@ -28,10 +28,10 @@ from cyclonedds.topic import Topic
 from messages.igris_c_msgs import LowState, CompressedMessage, ImageFrame
 
 # --- 17호기 고정 설정 --------------------------------------------------------
-# Current recording laptop: wired eno1. The robot must be reachable on this network.
-# Override per PC: IGRIS_DDS_INTERFACE=eno1 uv run --no-sync lerobot-record ...
+# RTX 4090: wired enp3s0. The robot must be reachable on this network.
+# Override per PC: IGRIS_DDS_INTERFACE=enp3s0 uv run --no-sync lerobot-record ...
 # This URI is shared by the lowstate receiver and the lowcmd subscriber.
-IFACE = os.environ.get("IGRIS_DDS_INTERFACE", "eno1")
+IFACE = os.environ.get("IGRIS_DDS_INTERFACE", "enp3s0")
 DOMAIN = 0
 NS = "igris_c_IG17"              # 17호기 네임스페이스
 CAMERAS = ["eyes_stereo", "rcv_wrist_left", "rcv_wrist_right"]   # 쓰는 카메라 채널 (2026-09-01 실기 30fps 확인)

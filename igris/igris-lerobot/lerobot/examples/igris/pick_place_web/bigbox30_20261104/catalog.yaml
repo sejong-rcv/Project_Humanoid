@@ -1,0 +1,47 @@
+control_config: /home/rcv/workspace/Project_Humanoid/.local/act_pick_place_web_20261102/configs_v12/control.yaml
+policies:
+  pick_60:
+    name: pick_60 · best e135 · 200 epochs 완료
+    config: /home/rcv/workspace/Project_Humanoid/.local/act_pick_place_web_20261102/configs_v10/models/pick_60.yaml
+  place_60:
+    name: place_60 · best e196 · 200 epochs 완료
+    config: /home/rcv/workspace/Project_Humanoid/.local/act_pick_place_web_20261102/configs_v10/models/place_60.yaml
+  pick_200:
+    name: pick_200 · 허리+양팔 17D · epoch 50 · L1 0.15037
+    config: /home/rcv/workspace/Project_Humanoid/.local/act_200_epoch050_web_20261102/configs/models/pick_200.yaml
+  place_200:
+    name: place_200 · 허리+양팔 17D · epoch 50 · L1 0.12494
+    config: /home/rcv/workspace/Project_Humanoid/.local/act_200_epoch050_web_20261102/configs/models/place_200.yaml
+  scenario_a_hwt_best:
+    name: Scenario A · Head + Wrist + Tactile · best e38
+    config: /home/rcv/workspace/Project_Humanoid/.local/act_pick_place_web_20261102/configs_v10/models/scenario_a_hwt_best.yaml
+  scenario_a_head_joint_tau_best:
+    name: Scenario A · Head + Joint torque · best e54
+    config: /home/rcv/workspace/Project_Humanoid/.local/act_pick_place_web_20261102/configs_v10/models/scenario_a_head_joint_tau_best.yaml
+  pi05_t5_evo_15000:
+    name: π0.5 · T5 EVO · 5 sensors · step 15000
+    config: /home/rcv/workspace/Project_Humanoid/.local/act_pick_place_web_20261102/configs_v11/models/pi05_t5_evo_15000.yaml
+  pick_200_14d:
+    name: Pick 200 · 양팔 14D · best e42 · L1 0.14148
+    config: /home/rcv/workspace/Project_Humanoid/.local/act_14d_web_20261102/configs/models/pick_200_14d.yaml
+  place_200_14d:
+    name: Place 200 · 양팔 14D · best e29 · L1 0.11805 · 학습 중 스냅샷
+    config: /home/rcv/workspace/Project_Humanoid/.local/act_14d_web_20261102/configs/models/place_200_14d.yaml
+  bucheon_last45_17d_best:
+    name: Bucheon 최근45 · ACT 17D 허리+양팔 · best e49 · L1 0.09169
+    config: /home/rcv/worktrees/igris-act-bucheon45-20261103/examples/igris/pick_place_web/bucheon45_20261103/bucheon_last45_17d_best.yaml
+  bucheon_last45_14d_best:
+    name: Bucheon 최근45 · ACT 14D 양팔 · best e48 · L1 0.08310
+    config: /home/rcv/worktrees/igris-act-bucheon45-20261103/examples/igris/pick_place_web/bucheon45_20261103/bucheon_last45_14d_best.yaml
+  bigbox30_headcam_17d_best:
+    name: Bigbox30 · headcam · ACT 17D 허리+양팔 · best e21 · L1 0.33644
+    config: /home/rcv/worktrees/igris-act-bigbox30-20261104/examples/igris/pick_place_web/bigbox30_20261104/bigbox30_headcam_17d_best.yaml
+  bigbox30_headcam_14d_best:
+    name: Bigbox30 · headcam · ACT 14D 양팔 · best e23 · L1 0.22215
+    config: /home/rcv/worktrees/igris-act-bigbox30-20261104/examples/igris/pick_place_web/bigbox30_20261104/bigbox30_headcam_14d_best.yaml
+  bigbox30_realsense_17d_best:
+    name: Bigbox30 · realsense · ACT 17D 허리+양팔 · best e24 · L1 0.30601
+    config: /home/rcv/worktrees/igris-act-bigbox30-20261104/examples/igris/pick_place_web/bigbox30_20261104/bigbox30_realsense_17d_best.yaml
+  bigbox30_realsense_14d_best:
+    name: Bigbox30 · realsense · ACT 14D 양팔 · best e25 · L1 0.24007
+    config: /home/rcv/worktrees/igris-act-bigbox30-20261104/examples/igris/pick_place_web/bigbox30_20261104/bigbox30_realsense_14d_best.yaml

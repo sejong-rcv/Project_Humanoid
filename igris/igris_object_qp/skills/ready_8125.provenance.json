@@ -1,0 +1,12 @@
+{
+  "asset": "ready_8125.json",
+  "source_path": "artifacts/ready_sequences/merged/ready_both_20260922_230654_0a3e4475_r_elbow_clamped.json",
+  "source_sha256": "30bfe88f8759ba52d40501a889faa8cf105f4a849328693000836d7fe0b4a0f8",
+  "asset_sha256": "938dc68c4a4e6cd7f941f50f5ee218f154cb1fb22b6a71d2dfd91ffad8c3aaed",
+  "json_data_identical": true,
+  "format_change": "Final newline normalized by patch; no pose, timestamp or metadata changes.",
+  "samples": 1858,
+  "duration_s": 10.880817210068926,
+  "role": "READY forward and GoTOHome reverse in the inspected 8125 operator GUI; not manufacturer HOME preset",
+  "captured_runtime_date": "2026-09-23"
+}

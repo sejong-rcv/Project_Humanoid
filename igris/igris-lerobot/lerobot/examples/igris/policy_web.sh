@@ -2,9 +2,7 @@
 set -euo pipefail
 lerobot_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd -- "$lerobot_dir"
-if [[ -z "${IGRIS_DDS_INTERFACE:-}" ]]; then
-  IGRIS_DDS_INTERFACE="$(ip route get 192.168.50.247 | awk '{for(i=1;i<=NF;i++) if($i=="dev") {print $(i+1); exit}}')"
-fi
+IGRIS_DDS_INTERFACE="${IGRIS_DDS_INTERFACE:-enp3s0}"
 export IGRIS_DDS_INTERFACE
 exec bash ../ros2/run.sh python examples/igris/run_act_web.py \
   --input-mode live --output-mode dds --pjs-provenance-confirmed \

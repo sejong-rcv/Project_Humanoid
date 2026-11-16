@@ -250,15 +250,15 @@ class Guards(unittest.TestCase):
 
     def test_step_diagnostic_distinguishes_projected_from_requested_target(self):
         target = self.target("arms")
-        target.cfg = CFG | {"boundary_policy": "project"}
+        # Isolate the step guard from the separate large-correction guard.
+        target.cfg = CFG | {"boundary_policy": "project", "max_projection_correction_rad": 1.0}
         target.submit(0, 1.0, 1.0, np.zeros(17), np.zeros(31), 1.0)
         action = np.zeros(17)
         action[-1] = -0.9
         requested = np.zeros(31)
         requested[28] = action[-1]
         projected, fraction = target._prepare_goal(requested)
-        self.assertGreater(fraction, 0)
-        self.assertLess(fraction, 1)
+        self.assertEqual(fraction, 0)
         self.assertGreater(abs(projected[28]), CFG["max_action_step"])
         accepted_pending = target.pending
         with self.assertRaises(ValueError) as caught:
@@ -349,6 +349,7 @@ class Guards(unittest.TestCase):
         target.cfg = CFG | {
             "boundary_policy": "project",
             "max_action_step": 2.0,
+            "max_projection_correction_rad": 1.0,
             "endpoint_velocity": "zero",
         }
         target.submit(0, 1, 1, np.zeros(17), np.zeros(31), 1)
@@ -357,13 +358,13 @@ class Guards(unittest.TestCase):
         action[-2:] = [0.0, -0.9]
         target.submit(1, 1.07, 1.07, action, np.zeros(31), 1.07)
         target._positions(target.goal)
-        self.assertGreater(target.projection_fraction, 0)
-        self.assertLess(target.projection_fraction, 1)
+        self.assertTrue(target.target_projected)
+        self.assertIn(28, target.correction_axes)
         self.assertEqual(target.requested_goal[28], -0.9)
         self.assertEqual(action[-1], -0.9)
         np.testing.assert_array_equal(target.goal[3:15], 0)
         with self.assertRaisesRegex(ValueError, "coupled"):
-            target._positions(target.requested_goal * (target.projection_fraction + 1e-5))
+            target._positions(target.requested_goal)
         target.cfg = target.cfg | {"interpolation_delay": 3.0}
         target.sample(1.07, np.zeros(31))  # A projected endpoint still needs a valid C3 segment.
         target.q[28] = -0.9
@@ -447,15 +448,17 @@ class Guards(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "wrist_R coupled safe set"):
             target.sample(1, initial)
 
-    def test_project_near_boundary_preserves_position_and_can_move_inward(self):
+    def test_project_near_boundary_preserves_other_groups_and_can_move_inward(self):
         target = self.target("arms")
         target.cfg = CFG | {"boundary_policy": "project"}
         target.q[27:29] = [0.2379550305038174, -0.557053365235973]
         target._positions(target.q)
         outside = target.q.copy()
-        outside[28] -= 0.01
-        held, fraction = target._prepare_goal(outside)
-        np.testing.assert_array_equal(held, target.q)
+        outside[28] -= 0.005
+        corrected, fraction = target._prepare_goal(outside)
+        target._positions(corrected, projection=True)
+        np.testing.assert_array_equal(corrected[:27], outside[:27])
+        np.testing.assert_array_equal(corrected[29:], outside[29:])
         self.assertEqual(fraction, 0)
         inward = target.q.copy()
         inward[28] += 0.01
@@ -500,9 +503,24 @@ class Guards(unittest.TestCase):
                 np.testing.assert_array_equal(q, previous.sample(now))
                 target._positions(previous.sample(np.linspace(now, now + 2, 1001)))
                 deferred = target.replan_rejections
-        self.assertGreater(deferred, 0)
-        self.assertIn("wrist_R", target.last_replan_error)
         np.testing.assert_allclose(target.q[27:29], [0.23, -0.53], atol=1e-6)
+
+    def test_rejected_replan_keeps_valid_previous_curve(self):
+        target = self.target("arms")
+        target.cfg = CFG | {"boundary_policy": "project", "endpoint_velocity": "zero"}
+        target.submit(0, 1., 1., np.zeros(17), np.zeros(31), 1.)
+        target.sample(1., np.zeros(31))
+        previous = target.curve
+        target.cfg = target.cfg | {"interpolation_delay": .01}
+        action = np.zeros(17)
+        action[3] = .04
+        target.submit(1, 1.07, 1.07, action, np.zeros(31), 1.07)
+        q = target.sample(1.07, np.zeros(31))
+        self.assertEqual(target.replan_rejections, 1)
+        self.assertIn("interpolation derivative", target.last_replan_error)
+        self.assertIs(target.curve, previous)
+        np.testing.assert_array_equal(q, previous.sample(1.07))
+        target._positions(previous.sample(np.linspace(1.07, 3., 1001)))
 
     def test_retarget_is_c3_continuous_and_reaches_moving_endpoint(self):
         curve = OnlineJointTrajectory(np.zeros(31))
@@ -1081,7 +1099,7 @@ class Guards(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         EpisodeReplay(path, contract)
 
-    def test_no_core_import(self):
+    def test_no_core_import_and_native_type_identifiers(self):
         subprocess.run(
             [
                 sys.executable,
@@ -1093,15 +1111,12 @@ class Guards(unittest.TestCase):
             capture_output=True,
             text=True,
         )
-    def test_native_type_identifiers_match_optional_core(self):
-        reference_path = ROOT.parents[1] / "igris_object_qp/modules/igris_core/igris_core/transport/cyclone/types.py"
-        if not reference_path.is_file():
-            self.skipTest("requires the optional igris_object_qp native DDS reference")
         types = message_types()
-        reference = module(
-            reference_path,
-            "reference_dds",
-        )
+        reference_path = Path(os.environ.get(
+            "IGRIS_REFERENCE_TYPES",
+            ROOT.parents[1] / "igris_object_qp/modules/igris_core/igris_core/transport/cyclone/types.py",
+        ))
+        reference = module(reference_path, "reference_dds")
         for name in ("LowCmd", "LowState", "RobotState"):
             self.assertEqual(
                 getattr(types, name).__idl__.get_type_id(), getattr(reference, name).__idl__.get_type_id()

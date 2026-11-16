@@ -1,5 +1,7 @@
 # IGRIS LeRobot
 
+현재 통합 취득 버전과 실행 순서는 [COLLECTION_PIPELINE.md](../COLLECTION_PIPELINE.md)를 따른다.
+
 6센서 Box Palletizing 취득의 현재 장비별·터미널별 명령은
 [SIX_SENSOR_RECORDING.md](SIX_SENSOR_RECORDING.md)를 따른다.
 Record Web과 기본 웹 Visualizer는 `/sensors/bundle6`의 카메라 4개(RealSense 포함)와
