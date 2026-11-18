@@ -1,0 +1,31 @@
+{
+ "T": [
+  [
+   1.0,
+   0.0,
+   0.0,
+   0.0115
+  ],
+  [
+   0.0,
+   0.990268,
+   0.139173,
+   -0.08943
+  ],
+  [
+   0.0,
+   -0.139173,
+   0.990268,
+   0.03158
+  ],
+  [
+   0.0,
+   0.0,
+   0.0,
+   1.0
+  ]
+ ],
+ "frame": "D455 colour optical (x right, y down, z forward) in UR5e tool0; p_tool0 = T @ p_cam; metres",
+ "depth_optical_x_m": -0.0475,
+ "note": "3D CAD nominal value from the user, 2026-11-04 (new camera 263022301000). Assumes upright mount, flange flush, no spacer. Not a measured calibration."
+}

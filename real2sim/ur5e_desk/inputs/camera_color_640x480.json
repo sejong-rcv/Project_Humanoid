@@ -1,0 +1,34 @@
+{
+ "K": [
+  [
+   388.3987121582031,
+   0.0,
+   314.72509765625
+  ],
+  [
+   0.0,
+   387.5996398925781,
+   228.173095703125
+  ],
+  [
+   0.0,
+   0.0,
+   1.0
+  ]
+ ],
+ "dist": [
+  -0.05533505231142044,
+  0.062216103076934814,
+  0.0004063680535182357,
+  8.468971645925194e-05,
+  -0.02010452002286911
+ ],
+ "dist_model_reported": "distortion.inverse_brown_conrady",
+ "width": 640,
+ "height": 480,
+ "from": "D455 factory calibration as the 8080 web app streams it (GET /api/camera/rgbd, 2026-11-18): the colour camera of every \uacc4\uc18d \ub123\uae30 loop; aligned depth (rs.align to colour) uses this K too",
+ "same_in": [
+  "recordings/calib_20261111_193446/meta.json",
+  "recordings/calib_20261111_194524/meta.json"
+ ]
+}
