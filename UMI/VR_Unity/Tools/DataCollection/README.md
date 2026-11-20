@@ -10,6 +10,8 @@ WINDOWS_HOST=192.168.0.65 bash Tools/DataCollection/connect_quest_usb.sh
 
 기본 연결은 Windows `192.168.0.65:5555` → Mac `socat` → Quest 입력 `5555`이며, Quest 출력 `5557`은 Mac에 전달한다. Mac의 `npx`, `socat`, `nc`, `lsof`, `awk`, `pkill`이 필요하다. Quest 제어는 `npx -y @meta-quest/hzdb`를 사용한다.
 
+Quest 앱은 일반 실행에서도 USB 수신 주소 `tcp://127.0.0.1:5555`를 기본으로 사용한다. 재실행·재설치 후 `vive_tracker_usb=true`를 다시 전달할 필요가 없으며, 이 스크립트는 Mac 중계와 USB 포트 연결을 설정할 때 실행한다. `vive_tracker_usb=false`를 명시하면 씬에 설정된 네트워크 주소를 사용한다.
+
 같은 명령을 다시 실행하면 새 Windows 주소의 TCP 접속과 Quest USB 연결을 확인한 뒤 기존 중계와 그 실행 스크립트를 종료한다. 기존 스크립트의 정리가 끝나면 새 주소로 중계를 만들고 USB 포트를 다시 연결한다. 동일한 형식의 수동 `socat` 중계도 교체한다. 다른 프로그램이 해당 포트를 사용 중이면 PID를 표시하고 중단한다. 새 주소에 접속할 수 없으면 기존 중계를 유지한다.
 
 스크립트는 앱을 USB 모드로 재시작하므로 미저장 샘플은 초기화된다. 저장 파일은 유지된다. 터미널을 켜 둔 채 Quest에서 필요한 씬을 선택하고 `VIVE LIVE`를 확인한다. 종료는 `Ctrl+C`다. 종료 시 로컬 중계와 그 연결을 정리하며 USB 포트 매핑은 다음 실행에서 재사용한다.

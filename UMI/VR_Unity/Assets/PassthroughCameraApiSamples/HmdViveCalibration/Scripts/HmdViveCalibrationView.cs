@@ -14,6 +14,8 @@ namespace PassthroughCameraSamples.HmdViveCalibration
         private readonly Renderer[] m_renderers;
         private readonly Material m_buttonMaterial;
         private readonly Material m_axisMaterial;
+        private readonly Material m_statusMaterial;
+        private readonly Material m_statusFontMaterial;
         private readonly Transform[] m_controllerAxes = new Transform[2];
         private readonly LineRenderer[] m_controllerRays = new LineRenderer[2];
         private readonly TextMesh[] m_controllerLabels = new TextMesh[2];
@@ -40,13 +42,13 @@ namespace PassthroughCameraSamples.HmdViveCalibration
 
         public HmdViveCalibrationView(Transform head, string[] titles = null, string rootName = "HmdViveCalibrationUI",
             float controllerAxisLength = 0.14f, float rayVisualMaxLength = RayLength, bool cameraControls = false,
-            bool largeCameraPreview = false)
+            bool largeCameraPreview = false, float statusTextScale = 0.006f, Shader statusShader = null)
         {
             var actionTitles = titles == null
                 ? new[] { "X  Next Unassigned", "A  Capture pose", "Y  Solve + save", "B  Reset samples" }
                 : (string[])titles.Clone();
-            if (actionTitles.Length < 4 || actionTitles.Length > 11)
-                throw new ArgumentException("Four to eleven button titles are required.", nameof(titles));
+            if (actionTitles.Length < 3 || actionTitles.Length > 11)
+                throw new ArgumentException("Three to eleven button titles are required.", nameof(titles));
             m_cameraControls = cameraControls;
             m_largeCameraPreview = largeCameraPreview;
             m_actionButtonCount = actionTitles.Length;
@@ -60,7 +62,14 @@ namespace PassthroughCameraSamples.HmdViveCalibration
             m_rayVisualMaxLength = rayVisualMaxLength;
             m_root = new GameObject(rootName);
             m_root.transform.SetParent(head, false);
-            m_status = Text("Status", new Vector3(-0.49f, 0.35f, 1.1f), 0.006f, TextAnchor.UpperLeft);
+            m_status = Text("Status", new Vector3(-0.49f, 0.35f, 1.1f), statusTextScale, TextAnchor.UpperLeft);
+            if (statusShader != null)
+            {
+                var statusRenderer = m_status.GetComponent<Renderer>();
+                m_statusFontMaterial = statusRenderer.sharedMaterial;
+                m_statusMaterial = new Material(statusShader) { mainTexture = m_statusFontMaterial.mainTexture };
+                statusRenderer.sharedMaterial = m_statusMaterial;
+            }
             m_buttonMaterial = new Material(Shader.Find("Unlit/Color"));
             m_buttonMaterial.color = new Color(0.08f, 0.16f, 0.23f);
             for (var i = 0; i < m_buttons.Length; i++)
@@ -176,11 +185,20 @@ namespace PassthroughCameraSamples.HmdViveCalibration
                 output.Append('\n');
             }
             m_status.text = output.ToString();
+            if (m_statusMaterial != null) m_statusMaterial.mainTexture = m_statusFontMaterial.mainTexture;
         }
 
         public void SetLocalPosition(Vector3 position)
         {
             m_root.transform.localPosition = position;
+        }
+
+        public void SetLogsAndButtonsVisible(bool visible)
+        {
+            foreach (var button in m_buttons) button.gameObject.SetActive(visible);
+            foreach (var text in m_root.GetComponentsInChildren<TextMesh>(true))
+                text.GetComponent<MeshRenderer>().enabled = visible;
+            Artifacts?.SetVisible(visible);
         }
 
         public void SetButtonTitle(int index, string title)
@@ -203,13 +221,13 @@ namespace PassthroughCameraSamples.HmdViveCalibration
 
         private void ClickAction(int index)
         {
-            if (m_buttons[index].enabled) Clicked?.Invoke(index);
+            if (index >= 0 && index < m_actionButtonCount && m_buttons[index].enabled) Clicked?.Invoke(index);
         }
 
         public void SetControllerActions(int xAction, int aAction, int yAction, int bAction)
         {
             var actions = new[] { xAction, aAction, yAction, bAction };
-            if (Array.Exists(actions, action => action < 0 || action >= m_actionButtonCount))
+            if (Array.Exists(actions, action => action < -1 || action >= m_actionButtonCount))
                 throw new ArgumentOutOfRangeException(nameof(xAction), "Controller action must identify an action button.");
             Array.Copy(actions, m_controllerActions, actions.Length);
         }
@@ -301,12 +319,14 @@ namespace PassthroughCameraSamples.HmdViveCalibration
                 UnityEngine.Object.Destroy(m_root);
                 UnityEngine.Object.Destroy(m_buttonMaterial);
                 UnityEngine.Object.Destroy(m_axisMaterial);
+                UnityEngine.Object.Destroy(m_statusMaterial);
             }
             else
             {
                 UnityEngine.Object.DestroyImmediate(m_root);
                 UnityEngine.Object.DestroyImmediate(m_buttonMaterial);
                 UnityEngine.Object.DestroyImmediate(m_axisMaterial);
+                UnityEngine.Object.DestroyImmediate(m_statusMaterial);
             }
         }
     }

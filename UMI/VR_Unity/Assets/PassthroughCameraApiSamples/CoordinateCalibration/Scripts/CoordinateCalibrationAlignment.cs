@@ -86,6 +86,7 @@ namespace PassthroughCameraSamples.CoordinateCalibration
         public void ObserveFrame(ViveTrackerStatusFrame frame)
         {
             CoordinateCalibrationRuntimeAlignment.ObserveStream(frame);
+            if (IsApplied && !CoordinateCalibrationRuntimeAlignment.TryGet(out _)) InvalidateQuestOrigin();
             if (frame == null)
             {
                 m_worldAnkerLive = false;

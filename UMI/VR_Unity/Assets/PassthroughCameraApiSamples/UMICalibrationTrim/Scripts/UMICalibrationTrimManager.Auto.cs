@@ -23,20 +23,20 @@ namespace PassthroughCameraSamples.UMICalibrationTrim
                 !CoordinateCalibrationRuntimeAlignment.TryGet(out var alignment) ||
                 !TryResolveLockedWorldFromSteamVr(m_frame, alignment, out var worldFromSteamVr))
             {
-                m_actionStatus = "AUTO CAPTURE BLOCKED: select Auto and apply coordinate with tracking";
+                m_actionStatus = "Auto capture needs tracking/coord";
                 return;
             }
 
             if (!TryGetAutoTracker(worldFromSteamVr, right ? m_rightBase : m_leftBase, out var tracker))
             {
-                m_actionStatus = "AUTO CAPTURE BLOCKED: required UMI tracker unavailable";
+                m_actionStatus = $"Auto {(right ? "R" : "L")}: tracker unavailable";
                 return;
             }
 
             m_autoCaptureAlignment = alignment;
             if (right) m_autoRightTracker = tracker;
             else m_autoLeftTracker = tracker;
-            m_actionStatus = $"AUTO {(right ? "RIGHT" : "LEFT")} CAPTURED (temporary pose)";
+            m_actionStatus = $"Auto {(right ? "R" : "L")} captured";
         }
 
         private void InvalidateAutoCapturesIfNeeded()
@@ -47,7 +47,7 @@ namespace PassthroughCameraSamples.UMICalibrationTrim
             m_autoLeftTracker = null;
             m_autoRightTracker = null;
             m_autoCaptureAlignment = null;
-            m_actionStatus = "AUTO CAPTURES CLEARED: coordinate changed; capture both again";
+            m_actionStatus = "Auto captures reset: coord changed";
             RefreshButtonTitles();
         }
 
@@ -57,7 +57,7 @@ namespace PassthroughCameraSamples.UMICalibrationTrim
             InvalidateAutoCapturesIfNeeded();
             if (m_target != TrimTarget.Auto || !m_autoLeftTracker.HasValue || !m_autoRightTracker.HasValue)
             {
-                m_actionStatus = "AUTO BLOCKED: select Auto and capture both Left and Right";
+                m_actionStatus = "AUTO BLOCKED: capture L/R in Auto";
                 return false;
             }
 
@@ -65,7 +65,7 @@ namespace PassthroughCameraSamples.UMICalibrationTrim
                 DataCollectionManager.FindChild(m_robotRoot, "base_link");
             if (robotBase == null || m_rightAdjusted == null || m_leftAdjusted == null)
             {
-                m_actionStatus = "AUTO BLOCKED: robot / UMI Calibration Trim unavailable";
+                m_actionStatus = "AUTO BLOCKED: robot/trim missing";
                 return false;
             }
 
@@ -76,7 +76,7 @@ namespace PassthroughCameraSamples.UMICalibrationTrim
             if (!TrySolveAutoPositionTargets(rightTracker.position, leftTracker.position,
                     rightEe.position, leftEe.position, out var rightTarget, out var leftTarget))
             {
-                m_actionStatus = "AUTO BLOCKED: coincident points / EE line parallel to midpoint plane";
+                m_actionStatus = "AUTO BLOCKED: capture geometry";
                 return false;
             }
 

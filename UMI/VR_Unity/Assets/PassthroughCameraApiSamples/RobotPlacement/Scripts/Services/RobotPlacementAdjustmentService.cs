@@ -10,6 +10,7 @@ namespace PassthroughCameraSamples.RobotPlacement
         private readonly float m_rotationAdjustDegreesPerSecond;
         private readonly float m_translationAdjustMetersPerSecond;
         private readonly bool m_groundPlaneOnly;
+        private readonly bool m_discreteTranslation;
 
         private Quaternion m_rotationAdjustment = Quaternion.identity;
         private Vector3 m_translationAdjustment;
@@ -21,16 +22,27 @@ namespace PassthroughCameraSamples.RobotPlacement
         public string ModeName => m_mode.ToString();
         public string AxisName => m_axis.ToString();
 
+        public string CurrentAdjustmentStatus(PoseValue original)
+        {
+            var axis = AxisVector(m_axis);
+            if (m_mode == AdjustmentMode.Rotation)
+                return $"Rotation {m_axis} {Mathf.DeltaAngle(0f, Vector3.Dot(m_rotationAdjustment.eulerAngles, axis)):F1} deg";
+            var localOffset = Quaternion.Inverse(original.rotation * m_rotationAdjustment) * m_translationAdjustment;
+            return $"Translation {m_axis} {Vector3.Dot(localOffset, axis) * 1000f:F1} mm";
+        }
+
         public RobotPlacementAdjustmentService(
             bool enabled,
             float rotationAdjustDegreesPerSecond,
             float translationAdjustMetersPerSecond,
-            bool groundPlaneOnly = false)
+            bool groundPlaneOnly = false,
+            bool discreteTranslation = false)
         {
             m_enabled = enabled;
             m_rotationAdjustDegreesPerSecond = rotationAdjustDegreesPerSecond;
             m_translationAdjustMetersPerSecond = translationAdjustMetersPerSecond;
             m_groundPlaneOnly = groundPlaneOnly;
+            m_discreteTranslation = discreteTranslation;
             if (groundPlaneOnly) m_axis = AdjustmentAxis.Y;
         }
 
@@ -100,12 +112,13 @@ namespace PassthroughCameraSamples.RobotPlacement
                     "");
             }
 
+            var translationStep = m_discreteTranslation && m_mode == AdjustmentMode.Translation;
             var direction = 0f;
-            if (aHeld)
+            if (translationStep ? OVRInput.GetDown(OVRInput.RawButton.A) : aHeld)
             {
                 direction += 1f;
             }
-            if (bHeld)
+            if (translationStep ? OVRInput.GetDown(OVRInput.RawButton.B) : bHeld)
             {
                 direction -= 1f;
             }
@@ -126,7 +139,7 @@ namespace PassthroughCameraSamples.RobotPlacement
             }
 
             ApplyButtonAdjustment(initialVrRobotBase, direction);
-            var saveRequested = Time.unscaledTime >= m_nextAutosaveTime;
+            var saveRequested = translationStep || Time.unscaledTime >= m_nextAutosaveTime;
             if (saveRequested)
             {
                 m_nextAutosaveTime = Time.unscaledTime + 0.25f;
@@ -170,6 +183,11 @@ namespace PassthroughCameraSamples.RobotPlacement
             }
 
             var meters = direction * m_translationAdjustMetersPerSecond * Time.unscaledDeltaTime;
+            if (m_discreteTranslation)
+            {
+                var squeezeHeld = OVRInput.Get(OVRInput.RawButton.LHandTrigger | OVRInput.RawButton.RHandTrigger);
+                meters = direction * (squeezeHeld ? 0.03f : 0.001f);
+            }
             var adjustedRotation = initialVrRobotBase.rotation * m_rotationAdjustment;
             m_translationAdjustment += adjustedRotation * AxisVector(m_axis) * meters;
         }

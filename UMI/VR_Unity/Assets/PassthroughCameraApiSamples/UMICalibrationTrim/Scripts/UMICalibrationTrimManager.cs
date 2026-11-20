@@ -7,6 +7,7 @@ using PassthroughCameraSamples.CoordinateCalibration;
 using PassthroughCameraSamples.DataCollection;
 using PassthroughCameraSamples.HmdViveCalibration;
 using PassthroughCameraSamples.MarkerBoardCalibration;
+using PassthroughCameraSamples.StartScene;
 using PassthroughCameraSamples.UMIMarkerCalibration;
 using UnityEngine;
 using UnityEngine.SceneManagement;
@@ -33,6 +34,8 @@ namespace PassthroughCameraSamples.UMICalibrationTrim
         [SerializeField] private string m_trackerEndpoint = "tcp://223.195.39.191:5555";
         [SerializeField, Min(0.1f)] private float m_trackerTimeoutSeconds = 1f;
         [SerializeField] private float m_pelvisWorldHeightMeters = 0.86f;
+        [SerializeField, Tooltip("Hide on-screen logs and buttons while keeping robot and tracker visualizations.")]
+        private bool m_hideLogsAndButtons;
         private Transform m_head;
         private Transform m_leftController;
         private Transform m_rightController;
@@ -67,7 +70,7 @@ namespace PassthroughCameraSamples.UMICalibrationTrim
         private string m_baseStatus = "UMI Calibration Trim: not loaded";
         private string m_trimStatus = "UMI Calibration Trim: NOT SAVED";
         private string m_resolvedEeStatus = "UMI Calibration Trim EE axes: waiting";
-        private string m_actionStatus;
+        private string m_actionStatus = "Ready";
         private TrimTarget m_target;
         private bool m_rotationMode = true;
         private bool m_coarseStep;
@@ -91,11 +94,13 @@ namespace PassthroughCameraSamples.UMICalibrationTrim
                 yield break;
             }
             m_view = new HmdViveCalibrationView(m_head, ButtonTitles, "UMICalibrationTrimUI",
-                0.06f, 0.12f, true, true);
+                0.06f, 0.12f, true, true, statusTextScale: 0.0072f,
+                statusShader: Resources.Load<Shader>("UMICalibrationTrim/StatusText"));
             m_view.RequireSelection = true;
             m_view.SetControllerActions(9, 8, 10, 0);
             m_view.Clicked += HandleAction;
             ConfigureSavedArtifacts();
+            ApplyUiVisibility();
             m_hands = new MarkerBoardCalibrationHandInput(m_head);
             m_camera = new MarkerBoardCalibrationCamera(transform, true, false);
             m_cameraOverlay = new ViveTrackerCameraOverlay(transform);
@@ -159,7 +164,7 @@ namespace PassthroughCameraSamples.UMICalibrationTrim
                 !SceneArtifactSelection.AllowsDefault(RootPath, UmiCalibrationTrimStore.FileName))
             {
                 m_rightAdjusted = m_leftAdjusted = null;
-                m_actionStatus = "Saved trim unavailable. Open Saved results and choose another result.";
+                m_actionStatus = "Saved trim unavailable";
                 return;
             }
             ApplyTrims();
@@ -171,7 +176,7 @@ namespace PassthroughCameraSamples.UMICalibrationTrim
             m_autoLeftTracker = m_autoRightTracker = null;
             m_autoCaptureAlignment = null;
             m_dirty = false;
-            m_actionStatus = "Saved trim loaded. Live preview updated.";
+            m_actionStatus = "Saved trims loaded";
             RefreshButtonTitles();
         }
 
@@ -180,6 +185,15 @@ namespace PassthroughCameraSamples.UMICalibrationTrim
             var savedTrims = SceneArtifactCatalog.Trim(RootPath, ReloadSavedTrims);
             savedTrims.Notice = () => m_dirty ? "Unsaved preview edits will be replaced when you load a result." : null;
             m_view.ConfigureSavedArtifacts("UMI Calibration Trim", savedTrims);
+        }
+
+        private void ApplyUiVisibility()
+        {
+            var visible = !m_hideLogsAndButtons;
+            m_view.SetLogsAndButtonsVisible(visible);
+            foreach (var root in gameObject.scene.GetRootGameObjects())
+                foreach (var returnUi in root.GetComponentsInChildren<ReturnToStartScene>(true))
+                    returnUi.SetUiVisible(visible);
         }
 
         private void ApplyTrims()
@@ -393,11 +407,26 @@ namespace PassthroughCameraSamples.UMICalibrationTrim
         private void HandleAction(int action)
         {
             if (m_target == TrimTarget.Auto && action >= 1 && action <= 6) return;
-            m_actionStatus = null;
-            if (action == 0) m_target = (TrimTarget)(((int)m_target + 1) % 3);
-            else if (action == 1) m_rotationMode = !m_rotationMode;
-            else if (action == 2) m_axis = (m_axis + 1) % 3;
-            else if (action == 3) m_coarseStep = !m_coarseStep;
+            if (action == 0)
+            {
+                m_target = (TrimTarget)(((int)m_target + 1) % 3);
+                m_actionStatus = "Target selected: " + m_target;
+            }
+            else if (action == 1)
+            {
+                m_rotationMode = !m_rotationMode;
+                m_actionStatus = "Mode selected: " + (m_rotationMode ? "Rotation" : "Translation");
+            }
+            else if (action == 2)
+            {
+                m_axis = (m_axis + 1) % 3;
+                m_actionStatus = "Axis selected: " + AxisName();
+            }
+            else if (action == 3)
+            {
+                m_coarseStep = !m_coarseStep;
+                m_actionStatus = "Step selected: " + StepTitle();
+            }
             else if (action == 4 || action == 5) Adjust(action == 4 ? -1f : 1f, m_coarseStep);
             else if (action == 6) ResetTarget();
             else if (action == 7) Save();
@@ -435,7 +464,7 @@ namespace PassthroughCameraSamples.UMICalibrationTrim
                 trim.TranslationMeters = value;
             }
             m_dirty = true;
-            m_actionStatus = "PREVIEW UPDATED / NOT SAVED";
+            m_actionStatus = $"{m_target} {AxisName()} {(direction < 0f ? "-" : "+")}{StepTitle()} (unsaved)";
             ApplyTrims();
         }
 
@@ -445,7 +474,7 @@ namespace PassthroughCameraSamples.UMICalibrationTrim
             trim.TranslationMeters = Vector3.zero;
             trim.RotationDegrees = Vector3.zero;
             m_dirty = true;
-            m_actionStatus = "TARGET TRIM RESET / NOT SAVED";
+            m_actionStatus = m_target + " trim reset (unsaved)";
             ApplyTrims();
         }
 
@@ -453,10 +482,10 @@ namespace PassthroughCameraSamples.UMICalibrationTrim
         {
             try
             {
-                var path = UmiCalibrationTrimStore.Save(RootPath, m_trims);
+                UmiCalibrationTrimStore.Save(RootPath, m_trims);
                 m_dirty = false;
                 m_trimStatus = "UMI Calibration Trim: SAVED";
-                m_actionStatus = "SAVED " + Path.GetFileName(path);
+                m_actionStatus = "Both trims saved";
             }
             catch (Exception error) when (error is IOException || error is UnauthorizedAccessException ||
                                           error is ArgumentException)
@@ -612,26 +641,29 @@ namespace PassthroughCameraSamples.UMICalibrationTrim
 
         private void UpdateStatus()
         {
-            var vive = m_receiver.GetStatusText(true);
-            var lineBreak = vive.IndexOf('\n');
-            if (lineBreak >= 0) vive = vive.Substring(0, lineBreak);
-            m_view.SetStatus("UMI CALIBRATION TRIM\n" +
-                "Tracker-local T_Tracker_EE adjustment\n" +
-                (m_target == TrimTarget.Auto
-                    ? "B Target | Y Calibrate+save\nA Left capture | X Right capture\n" +
-                      $"Auto L: {(m_autoLeftTracker.HasValue ? "READY" : "WAIT")} | " +
-                      $"R: {(m_autoRightTracker.HasValue ? "READY" : "WAIT")}\n"
-                    : "B Target | R-stick -/+ (panel edits)\n") +
-                $"Target: {m_target}" + (m_target == TrimTarget.Auto
-                    ? $" / EE gap {AutoEeDistanceMeters * 1000f:F0} mm\n" :
-                    $" / {(m_rotationMode ? "ROTATION" : "TRANSLATION")} / {AxisName()} / Step {StepTitle()}\n") +
-                (m_target == TrimTarget.Auto ? "" :
-                    RoleStatus(m_target.ToString(), CurrentTrim()) + "\n" +
-                    m_baseStatus + " / ") + m_trimStatus + (m_dirty ? " / UNSAVED" : "") + "\n" +
-                (CoordinateCalibrationRuntimeAlignment.TryGet(out _) ? "Coordinate: APPLIED" : "Coordinate: NOT APPLIED") +
-                "\n" + vive + "\n" + m_worldAnkerLockStatus + "\n" + m_resolvedEeStatus +
-                (string.IsNullOrEmpty(m_actionStatus) ? "" : "\n" + m_actionStatus));
+            var worldAnkerOk = TryGetWorldAnker(m_frame, m_fixedWorldAnkerSerial, out _, out _);
+            var coordinateOk = CoordinateCalibrationRuntimeAlignment.TryGet(out _);
+            var trims = m_target == TrimTarget.Auto
+                ? RoleStatus(" L", m_trims.Left) + RoleStatus(" R", m_trims.Right)
+                : RoleStatus("", CurrentTrim());
+            m_view.SetStatus("<b><color=white>" +
+                $"WorldAnker: {StatusValue(worldAnkerOk, "OK", "Unavailable")}\n" +
+                $"Coordinate Calibration: {StatusValue(coordinateOk, "OK", "FAIL")}\n" +
+                $"LeftUMI : {StatusValue(HasValidUmiTracker(m_leftBase), "OK", "Unavailable")}\n" +
+                $"RightUMI : {StatusValue(HasValidUmiTracker(m_rightBase), "OK", "Unavailable")}\n\n" +
+                trims +
+                $"AUTO L: {StatusValue(m_autoLeftTracker.HasValue, "CAPTURED", "WAIT")}\n" +
+                $"AUTO R: {StatusValue(m_autoRightTracker.HasValue, "CAPTURED", "WAIT")}\n" +
+                $"LOG: {m_actionStatus}</color></b>");
         }
+
+        private bool HasValidUmiTracker(UmiMarkerCalibrationRecord calibration) =>
+            calibration != null && !string.IsNullOrEmpty(calibration.TrackerSerial) && m_frame != null &&
+            m_frame.Roles.TryGetValue(calibration.TrackerSerial, out var role) && role == calibration.TrackerRole &&
+            m_frame.SteamVrPoses.ContainsKey(calibration.TrackerSerial);
+
+        private static string StatusValue(bool ok, string available, string unavailable) =>
+            $"<color={(ok ? "green" : "red")}>{(ok ? available : unavailable)}</color>";
 
         private void RefreshButtonTitles()
         {
@@ -658,11 +690,11 @@ namespace PassthroughCameraSamples.UMICalibrationTrim
             : (m_coarseStep ? "1 mm" : "0.1 mm");
 
         private static string RoleStatus(string role, UmiCalibrationTrimTransform trim) =>
-            $"{role} ROT {Format(trim.RotationDegrees, 1f)} deg POS {Format(trim.TranslationMeters, 1000f)} mm";
+            $"ROT{role}: {Format(trim.RotationDegrees, 1f)} (deg)\n" +
+            $"POS{role}: {Format(trim.TranslationMeters, 1000f)} (mm)\n";
 
         private static string Format(Vector3 value, float scale) =>
-            $"[{value.x * scale:+0.0;-0.0;0.0},{value.y * scale:+0.0;-0.0;0.0}," +
-            $"{value.z * scale:+0.0;-0.0;0.0}]";
+            $"x {value.x * scale:F1}, y {value.y * scale:F1}, z {value.z * scale:F1}";
 
         private void OnDisable()
         {

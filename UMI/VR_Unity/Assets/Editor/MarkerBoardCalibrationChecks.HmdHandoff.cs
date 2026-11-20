@@ -76,6 +76,7 @@ public static partial class MarkerBoardCalibrationChecks
         {
             manager = scene.GetRootGameObjects().SelectMany(root =>
                 root.GetComponentsInChildren<DataCollectionManager>(true)).Single();
+            Set(manager, "m_hideLogsAndButtons", false);
             var head = FindHead(scene);
             Set(manager, "m_head", head);
             Invoke(manager, "HideSceneRobotModels");
@@ -144,7 +145,7 @@ public static partial class MarkerBoardCalibrationChecks
             SceneManager.MoveGameObjectToScene(light, scene);
             light.AddComponent<Light>().type = LightType.Directional;
             light.transform.rotation = Quaternion.Euler(35f, -25f, 0f);
-            Invoke(manager, "CreateRobotPreview");
+            Invoke(manager, "CreateRobotVisualization");
 
             var y = new Pose(new Vector3(0.15f, 0.04f, 0.2f), Quaternion.Euler(3f, 22f, -2f));
             var marker = new Pose(new Vector3(0.45f, 1.0f, 2.0f), Quaternion.Euler(12f, 20f, -7f));
@@ -222,6 +223,7 @@ public static partial class MarkerBoardCalibrationChecks
             Set(manager, "m_rawCameraVisible", false);
             Invoke(manager, "SetRawCameraButtonVisual", false, 0f);
             Capture(scene, head, "hmd_handoff_applied");
+            CheckDataCollectionHiddenUi(scene, manager, head);
             var initialHead = new Pose(head.position, head.rotation);
             head.SetPositionAndRotation(head.position + new Vector3(0.7f, 0.2f, -0.4f), Quaternion.Euler(0f, 65f, 0f));
             Invoke(manager, "UpdatePelvisPlacement");
@@ -267,6 +269,63 @@ public static partial class MarkerBoardCalibrationChecks
             CoordinateCalibrationRuntimeAlignment.Invalidate("HMD integration fixture complete");
             if (scene.IsValid()) EditorSceneManager.ClosePreviewScene(scene);
         }
+    }
+
+    private static void CheckDataCollectionHiddenUi(Scene scene, DataCollectionManager manager, Transform head)
+    {
+        var returnUis = scene.GetRootGameObjects().SelectMany(root => root.GetComponentsInChildren<
+            PassthroughCameraSamples.StartScene.ReturnToStartScene>(true)).ToArray();
+        foreach (var returnUi in returnUis)
+        {
+            Invoke(returnUi, "Update");
+            returnUi.SetUiVisible(true);
+        }
+        var preview = head.Find("DataCollectionUI/IgrisRobotPreviewCanvas");
+        var robot = Get<Transform>(manager, "m_robotRoot");
+        var renderers = robot.GetComponentsInChildren<Renderer>(true)
+            .Concat(manager.GetComponentsInChildren<Renderer>(true)).ToArray();
+        var active = renderers.Select(renderer => renderer.gameObject.activeInHierarchy && renderer.enabled).ToArray();
+        var axes = new[] { "m_targetLeftEeAxes", "m_targetRightEeAxes", "m_robotCurrentLeftEeAxes",
+            "m_robotCurrentRightEeAxes", "m_robotLeftWristAxes", "m_robotRightWristAxes" }
+            .SelectMany(field => Get<LineRenderer[]>(manager, field)).ToArray();
+        var points = axes.Select(axis => Enumerable.Range(0, axis.positionCount).Select(axis.GetPosition).ToArray()).ToArray();
+        Require(returnUis.Length > 0 && preview == null && robot.gameObject.activeInHierarchy &&
+                head.Find("HeadLockedStartSceneButton") == null,
+            "Placed robot has no self-view panel or Start return button");
+        Capture(scene, head, "data_collection_ui_visible");
+        Set(manager, "m_hideLogsAndButtons", true);
+        try
+        {
+            Invoke(manager, "ApplyUiVisibility");
+            Invoke(manager, "UpdateStatusText");
+            Require(!Get<TextMesh>(manager, "m_healthText").gameObject.activeInHierarchy &&
+                    !Get<TextMesh>(manager, "m_statusText").gameObject.activeInHierarchy,
+                "Hidden Data Collection logs stay hidden after the next status refresh");
+            Require(!Get<Collider>(manager, "m_rawCameraButtonCollider").gameObject.activeInHierarchy &&
+                    !Get<TextMesh>(manager, "m_rawCameraButtonText").gameObject.activeInHierarchy &&
+                    !Get<Collider>(manager, "m_robotReplaceButtonCollider").gameObject.activeInHierarchy &&
+                    !Get<TextMesh>(manager, "m_robotReplaceButtonText").gameObject.activeInHierarchy &&
+                    !head.Find("SavedArtifacts").gameObject.activeInHierarchy,
+                "Hidden mode removes raw-camera, Robot Replace and Saved results buttons, labels, and ray targets");
+            Require(returnUis.All(item => !Get<TextMesh>(item, "_tooltipText").gameObject.activeInHierarchy),
+                "Hidden mode removes controller tooltips");
+            Require(robot.gameObject.activeInHierarchy &&
+                    renderers.Select(renderer => renderer.gameObject.activeInHierarchy && renderer.enabled).SequenceEqual(active) &&
+                    axes.Select((axis, index) => Enumerable.Range(0, axis.positionCount).Select(axis.GetPosition)
+                        .SequenceEqual(points[index])).All(equal => equal),
+                "Hidden mode preserves robot, Tracker meshes, and every bilateral EE axis position");
+            Capture(scene, head, "data_collection_ui_hidden");
+        }
+        finally
+        {
+            Set(manager, "m_hideLogsAndButtons", false);
+            Invoke(manager, "ApplyUiVisibility");
+        }
+        Require(Get<TextMesh>(manager, "m_statusText").gameObject.activeInHierarchy &&
+                Get<Collider>(manager, "m_rawCameraButtonCollider").gameObject.activeInHierarchy &&
+                Get<Collider>(manager, "m_robotReplaceButtonCollider").gameObject.activeInHierarchy &&
+                head.Find("SavedArtifacts").gameObject.activeInHierarchy,
+            "Turning the hide option off restores Data Collection controls");
     }
 
     private static void CheckHmdUmiEeHandoff(DataCollectionManager manager, Pose worldFromSteamVr,
@@ -323,10 +382,10 @@ public static partial class MarkerBoardCalibrationChecks
                     Compose(leftTracker, leftAdjusted.TrackerFromMarker))),
             "HMD uses saved RightUMI/LeftUMI constants as calibrated world EE targets, not controllers");
         Invoke(manager, "UpdateStatusText");
-        var expectedEeDistance = Vector3.Distance(leftEe.Value.position, rightEe.Value.position);
-        Require(Get<TextMesh>(manager, "m_statusText").text.Contains(
-                $"UMI EE distance: {expectedEeDistance:F3} m"),
-            "Data Collection logs the distance between its calibrated Left and Right EE origins");
+        var eeHealth = Get<TextMesh>(manager, "m_healthText").text;
+        Require(eeHealth.Contains("LeftUMI : <color=green>OK") &&
+                eeHealth.Contains("RightUMI : <color=green>OK"),
+            "Data Collection reports both valid tracker signals as OK");
         Require(rightTrackerWorld.HasValue && leftTrackerWorld.HasValue &&
                 PoseNear(rightTrackerWorld.Value, Compose(worldFromSteamVr, rightTracker)) &&
                 PoseNear(leftTrackerWorld.Value, Compose(worldFromSteamVr, leftTracker)) &&
@@ -378,7 +437,7 @@ public static partial class MarkerBoardCalibrationChecks
                 Get<string>(manager, "m_worldAnkerLockStatus").Contains("last received"),
             "Data Collection reuses the last received WorldAnker pose when a frame omits WorldAnker");
         Invoke(manager, "ApplyCalibrationFrame", frame, true);
-        Invoke(manager, "UpdateRobotPreviewAxes");
+        Invoke(manager, "UpdateRobotVisualizationAxes");
         var rightAxes = Get<LineRenderer[]>(manager, "m_targetRightEeAxes");
         var leftAxes = Get<LineRenderer[]>(manager, "m_targetLeftEeAxes");
         Require(rightAxes.All(axis => axis.enabled && axis.gameObject.layer == 29) &&
@@ -406,7 +465,7 @@ public static partial class MarkerBoardCalibrationChecks
         robotRightWrist.SetLocalPositionAndRotation(
             rightLocalPose.position + new Vector3(-0.07f, 0.04f, -0.02f),
             rightLocalPose.rotation * Quaternion.Euler(-13f, 19f, -7f));
-        Invoke(manager, "UpdateRobotPreviewAxes");
+        Invoke(manager, "UpdateRobotVisualizationAxes");
         var movedAxisPositions = robotLeftAxes.Concat(robotRightAxes)
             .SelectMany(axis => new[] { axis.GetPosition(0), axis.GetPosition(1) }).ToArray();
         Require(homeAxisPositions.Zip(movedAxisPositions, Vector3.Distance).All(distance => distance < 0.00001f),
@@ -424,7 +483,7 @@ public static partial class MarkerBoardCalibrationChecks
             "hmd_robot_home_and_current_ee_axes");
         robotLeftWrist.SetLocalPositionAndRotation(leftLocalPose.position, leftLocalPose.rotation);
         robotRightWrist.SetLocalPositionAndRotation(rightLocalPose.position, rightLocalPose.rotation);
-        Invoke(manager, "UpdateRobotPreviewAxes");
+        Invoke(manager, "UpdateRobotVisualizationAxes");
         var worldAxes = Get<LineRenderer[]>(manager, "m_worldOriginAxes");
         Require(worldAxes.All(axis => axis.enabled && axis.gameObject.layer == 29) &&
                 Vector3.Distance(worldAxes[0].GetPosition(0), Vector3.zero) < 0.00001f &&
@@ -460,19 +519,18 @@ public static partial class MarkerBoardCalibrationChecks
             "HMD clears a missing LeftUMI target instead of reusing stale EE or Tracker poses");
         Invoke(manager, "UpdateStatusText");
         var healthText = Get<TextMesh>(manager, "m_healthText");
-        var missingLeftLine = healthText.text.Split('\n').Single(line => line.Contains("LEFT UMI"));
-        Require(missingLeftLine.Contains("MISSING") && missingLeftLine.Contains("<color=#ff5577>"),
+        var missingLeftLine = healthText.text.Split('\n').Single(line => line.Contains("LeftUMI"));
+        Require(missingLeftLine.Contains("Unavailable") && missingLeftLine.Contains("<color=red>"),
             "Data Collection changes a missing LeftUMI signal to the abnormal red state");
-        Require(Get<TextMesh>(manager, "m_statusText").text.Contains(
-                "UMI EE distance: waiting for Left + Right"),
-            "Data Collection does not report a stale bilateral EE distance when one tracker is missing");
+        Require(string.IsNullOrEmpty(Get<TextMesh>(manager, "m_statusText").text),
+            "Data Collection omits the old secondary diagnostic log");
         Capture(manager.gameObject.scene, Get<Transform>(manager, "m_head"), "hmd_health_missing_left");
         Invoke(manager, "ApplyCalibrationFrame", frame, true);
         Invoke(manager, "UpdateStatusText");
         var receivedLines = healthText.text.Split('\n');
-        Require(receivedLines.Single(line => line.Contains("WORLD ANKER")).Contains("<color=#44ff88>") &&
-                receivedLines.Single(line => line.Contains("LEFT UMI")).Contains("<color=#44ff88>") &&
-                receivedLines.Single(line => line.Contains("RIGHT UMI")).Contains("<color=#44ff88>"),
+        Require(receivedLines.Single(line => line.Contains("WorldAnker")).Contains("<color=green>") &&
+                receivedLines.Single(line => line.Contains("LeftUMI")).Contains("<color=green>") &&
+                receivedLines.Single(line => line.Contains("RightUMI")).Contains("<color=green>"),
             "Data Collection shows live WorldAnker, LeftUMI, and RightUMI reception in green");
         Capture(manager.gameObject.scene, Get<Transform>(manager, "m_head"), "hmd_health_received_trackers");
     }
@@ -501,10 +559,10 @@ public static partial class MarkerBoardCalibrationChecks
             "Data Collection hides the Coordinate Calibration navigation button");
         var healthText = Get<TextMesh>(manager, "m_healthText");
         var detailText = Get<TextMesh>(manager, "m_statusText");
-        Require(Vector3.Distance(healthText.transform.localScale, Vector3.one * 0.0065f) < 0.00001f &&
+        Require(Vector3.Distance(healthText.transform.localScale, Vector3.one * 0.0072f) < 0.00001f &&
                 Vector3.Distance(detailText.transform.localScale, Vector3.one * 0.0036f) < 0.00001f &&
                 healthText.fontSize > detailText.fontSize,
-            "Data Collection renders its four health signals larger than the secondary log");
+            "Data Collection renders its six status rows larger than startup error details");
         Invoke(manager, "SetStatus", "fixture problem", false);
         Require(Get<TextMesh>(manager, "m_statusText").gameObject.activeSelf,
             "Data Collection shows its head-locked status log when a problem exists");
@@ -514,16 +572,14 @@ public static partial class MarkerBoardCalibrationChecks
         Invoke(manager, "UpdateStatusText");
         var fullStatus = Get<TextMesh>(manager, "m_statusText").text;
         var healthStatus = healthText.text;
-        Require(healthStatus.Contains("ZMQ") && healthStatus.Contains("WORLD ANKER") &&
-                healthStatus.Contains("LEFT UMI") && healthStatus.Contains("RIGHT UMI") &&
-                healthStatus.Contains("<color=#ff5577>") && healthStatus.Contains("<color=#ffcc44>"),
-            "Data Collection prominently color-codes its four startup and waiting health states");
-        Require(fullStatus.Contains("Coordinate:") && fullStatus.Contains("VIVE:") &&
-                fullStatus.Contains("WorldAnker lock:") && fullStatus.Contains("UMI EE") &&
-                fullStatus.Contains("ZMQ EE TX:") &&
-                fullStatus.Contains("robot placement:") && fullStatus.Contains("Robot adjust:") &&
-                fullStatus.Contains("ZMQ:") && fullStatus.Contains("IK qpos:"),
-            "Data Collection always shows the complete calibration, EE TX, robot, ZMQ, and IK status");
+        Require(healthStatus.Split('\n').Length == 6 && healthStatus.Contains("ZMQ :") &&
+                healthStatus.Contains("WorldAnker:") && healthStatus.Contains("Coordinate Calibration:") &&
+                healthStatus.Contains("LeftUMI :") && healthStatus.Contains("RightUMI :") &&
+                healthStatus.Contains("Robot Placement:") && healthStatus.Contains("<color=red>") &&
+                healthStatus.StartsWith("<b><color=white>"),
+            "Data Collection shows the six requested bold status rows with white labels and red unavailable values");
+        Require(string.IsNullOrEmpty(fullStatus),
+            "Data Collection keeps its normal HUD free of secondary diagnostics");
         Invoke(manager, "ObservePublisherSequence", 10L, 1f);
         Require(Invoke(manager, "PublisherStallProblem", 1.9f) == null,
             "Data Collection hides a healthy advancing publisher sequence");
@@ -541,7 +597,7 @@ public static partial class MarkerBoardCalibrationChecks
                 Vector3.Distance(Get<Collider>(manager, "m_rawCameraButtonCollider").transform.localPosition,
                     new Vector3(0.55f, 0.04f, 0.80f)) < 0.00001f,
             "Data Collection keeps the enlarged raw-camera panel clear of the populated status log");
-        var statusBounds = Get<TextMesh>(manager, "m_statusText").GetComponent<MeshRenderer>().bounds;
+        var statusBounds = healthText.GetComponent<MeshRenderer>().bounds;
         var rawCameraButtonBounds = Get<Renderer>(manager, "m_rawCameraButtonRenderer").bounds;
         Require(statusBounds.max.x < rawCameraButtonBounds.min.x,
             "Data Collection rendered status text does not overlap the Raw camera button");

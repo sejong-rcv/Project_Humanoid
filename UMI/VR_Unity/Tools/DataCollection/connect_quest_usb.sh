@@ -39,7 +39,7 @@ for dependency in npx socat nc lsof awk pkill ps ifconfig ipconfig route; do
     command -v "$dependency" >/dev/null 2>&1 || fail "Missing command: $dependency"
 done
 
-quest() { npx -y @meta-quest/hzdb --device "$QUEST_SERIAL" adb "$@"; }
+quest() { npx --offline -y @meta-quest/hzdb --device "$QUEST_SERIAL" adb "$@"; }
 
 windows_bind_ip=
 windows_interface=
@@ -99,6 +99,7 @@ if [[ "$windows_reachable" != 1 ]]; then
     fail "Cannot reach Windows $WINDOWS_HOST:$TRACKER_PORT. $connection_hint The current relay was not stopped."
 fi
 remote+=",connect-timeout=3"
+printf 'Checking Quest USB device %s (cached hzdb; no npm downloads)\n' "$QUEST_SERIAL"
 [[ "$(quest shell echo device)" == device ]] || fail "Quest $QUEST_SERIAL is not ready. Check USB authorization."
 
 old_listeners="$(lsof -nP -t -iTCP:"$MAC_TRACKER_PORT" -sTCP:LISTEN || true)"

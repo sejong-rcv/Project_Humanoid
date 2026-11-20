@@ -14,9 +14,12 @@ namespace PassthroughCameraSamples.CoordinateCalibration
         private const string WorldAnkerRole = "WorldAnker";
         private static readonly string[] Titles =
         {
-            "X  Capture sample", "A  Register + apply", "Y  Marker reapply", "B  Confirm fixed origin", "Clear alignment",
+            "X  Capture sample", "Y  Solve + save", "B  Clear alignment",
             "Trim axis: X", "Rotate -0.1 deg", "Rotate +0.1 deg", "Reset rotation trim"
         };
+        private static CoordinateCalibrationAlignment s_sceneAlignment;
+        private static string s_sceneBoardRoot;
+        private static string s_sceneCoordinateRoot;
 
         [SerializeField] private string m_trackerEndpoint = "tcp://223.195.39.191:5555";
         private Transform m_head;
@@ -36,10 +39,23 @@ namespace PassthroughCameraSamples.CoordinateCalibration
         private bool m_previousTracked;
         private bool m_stopped;
         private float m_nextStatus;
-        private string m_actionStatus;
+        private string m_actionStatus = "Reset";
         private int m_rotationAxis;
 
         private string RootPath => SceneArtifactPaths.Root(SceneArtifactPaths.Coordinate);
+
+        internal static CoordinateCalibrationAlignment LoadSceneAlignment(string boardRoot, string coordinateRoot)
+        {
+            if (s_sceneAlignment != null && s_sceneAlignment.IsApplied &&
+                s_sceneBoardRoot == boardRoot && s_sceneCoordinateRoot == coordinateRoot &&
+                CoordinateCalibrationRuntimeAlignment.TryGet(out _))
+                return s_sceneAlignment;
+            s_sceneAlignment = new CoordinateCalibrationAlignment();
+            s_sceneAlignment.LoadLatest(boardRoot, coordinateRoot);
+            s_sceneBoardRoot = boardRoot;
+            s_sceneCoordinateRoot = coordinateRoot;
+            return s_sceneAlignment;
+        }
 
         private void Start()
         {
@@ -47,21 +63,22 @@ namespace PassthroughCameraSamples.CoordinateCalibration
             m_left = GameObject.Find("LeftControllerAnchor")?.transform;
             m_right = GameObject.Find("RightControllerAnchor")?.transform;
             if (m_head == null) { Debug.LogError("Coordinate Calibration: CenterEyeAnchor missing."); return; }
-            m_view = new HmdViveCalibrationView(m_head, Titles, "CoordinateCalibrationUI", 0.06f, 0.12f, true, true);
+            m_view = new HmdViveCalibrationView(m_head, Titles, "CoordinateCalibrationUI", 0.06f, 0.12f, true, true,
+                statusTextScale: 0.0072f);
             m_view.RequireSelection = true;
+            m_view.SetControllerActions(0, -1, 1, 2);
             m_view.Clicked += HandleAction;
             m_markerVisual = new MarkerBoardCalibrationVisualHelper(transform, "FixedMarkerAxes");
             m_preview = new ViveTrackerVisualization(transform, m_head);
             m_cameraOverlay = new ViveTrackerCameraOverlay(transform);
             m_camera = new MarkerBoardCalibrationCamera(transform);
             m_hands = new MarkerBoardCalibrationHandInput(m_head);
-            m_alignment = new CoordinateCalibrationAlignment();
-            m_alignment.LoadLatest(SceneArtifactPaths.Root(SceneArtifactPaths.MarkerBoard), RootPath);
+            m_alignment = LoadSceneAlignment(SceneArtifactPaths.Root(SceneArtifactPaths.MarkerBoard), RootPath);
             ConfigureSavedArtifacts();
             m_receiver = new ViveTrackerStatusReceiver(m_trackerEndpoint, 0.15f);
             m_receiver.Start();
             if (OVRManager.display != null) OVRManager.display.RecenteredPose += InvalidateQuestOrigin;
-            Debug.Log("Coordinate Calibration ready: FIXED MARKER DICT_6X6_100 ID 0, 0.08 m; no automatic Y reuse.");
+            Debug.Log("Coordinate Calibration ready: FIXED MARKER DICT_6X6_100 ID 0, 0.08 m; valid session alignment retained.");
         }
 
         private void Update()
@@ -82,9 +99,7 @@ namespace PassthroughCameraSamples.CoordinateCalibration
             m_observation = m_headTracked && m_camera.TryGetLatest(Time.realtimeSinceStartupAsDouble, out var observation)
                 ? observation : null;
             m_receiver.TryGetLatestFrame(out m_frame);
-            var wasApplied = m_alignment.IsApplied;
             m_alignment.Update(m_observation, m_frame, Time.realtimeSinceStartupAsDouble);
-            if (wasApplied != m_alignment.IsApplied) m_actionStatus = null;
             if (m_camera.TryGetProjection(out var cameraProjection))
             {
                 m_cameraOverlay.Update(m_frame, m_alignment.WorldFromSteamVr, cameraProjection,
@@ -146,48 +161,45 @@ namespace PassthroughCameraSamples.CoordinateCalibration
             if (action == 0)
             {
                 if (!m_observation.HasValue || !HasValidWorldAnker(m_frame, m_alignment.TrackerSerial))
-                    m_actionStatus = "CAPTURE BLOCKED: need fresh marker + valid WorldAnker";
-                else m_actionStatus = m_alignment.CaptureRegistrationSample(m_observation.Value, m_frame, now)
-                    ? $"CAPTURED SAMPLE {m_alignment.RegistrationSampleCount}" : m_alignment.Status;
+                    Debug.LogWarning("CAPTURE BLOCKED: need fresh marker + valid WorldAnker");
+                else if (m_alignment.CaptureRegistrationSample(m_observation.Value, m_frame, now))
+                    m_actionStatus = $"Captured {m_alignment.RegistrationSampleCount} Samples";
+                else Debug.LogWarning(m_alignment.Status);
             }
             else if (action == 1)
             {
                 var registered = m_alignment.RegisterAndApply();
-                m_actionStatus = registered && m_alignment.LockCurrentWorldAnker(m_frame)
-                    ? "K SAVED / Y APPLIED / WORLD ANKER FIXED" : m_alignment.Status;
+                if (registered)
+                {
+                    m_alignment.LockCurrentWorldAnker(m_frame);
+                    m_actionStatus = "Calibration Saved";
+                }
+                else Debug.LogWarning(m_alignment.Status);
             }
             else if (action == 2)
             {
-                m_actionStatus = m_observation.HasValue && m_alignment.ReapplyFromMarker(m_observation.Value, now)
-                    ? "MARKER REAPPLY: Y APPLIED" : m_alignment.Status;
+                m_alignment.ClearAlignment();
+                m_preview.Hide();
+                m_actionStatus = "Reset";
             }
             else if (action == 3)
             {
-                m_actionStatus = m_frame != null && m_alignment.ConfirmFixedOrigin(m_frame.StreamId, m_frame.Origin)
-                    ? "FIXED ORIGIN CONFIRMED; press Y to reapply" : m_alignment.Status;
-            }
-            else if (action == 4)
-            {
-                m_alignment.ClearAlignment();
-                m_preview.Hide();
-                m_actionStatus = "Alignment cleared from memory; saved X / K kept";
-            }
-            else if (action == 5)
-            {
                 m_rotationAxis = (m_rotationAxis + 1) % 3;
-                m_view.SetButtonTitle(5, "Trim axis: " + RotationAxisName());
-                m_actionStatus = "ROTATION TRIM AXIS: " + RotationAxisName();
+                m_view.SetButtonTitle(3, "Trim axis: " + RotationAxisName());
+                m_actionStatus = "Trim axis " + RotationAxisName();
             }
-            else if (action == 6 || action == 7)
+            else if (action == 4 || action == 5)
             {
-                var amount = action == 6 ? -0.1f : 0.1f;
+                var amount = action == 4 ? -0.1f : 0.1f;
                 m_actionStatus = m_alignment.AdjustRotation(RotationAxis(), amount)
-                    ? "ROTATION TRIM APPLIED" : m_alignment.Status;
+                    ? "Trim saved" : "Trim save failed";
+                if (m_actionStatus == "Trim save failed") Debug.LogWarning(m_alignment.Status);
             }
-            else if (action == 8)
+            else if (action == 6)
             {
                 m_actionStatus = m_alignment.ResetRotationAdjustment()
-                    ? "ROTATION TRIM RESET" : m_alignment.Status;
+                    ? "Trim reset" : "Trim reset failed";
+                if (m_actionStatus == "Trim reset failed") Debug.LogWarning(m_alignment.Status);
             }
         }
 
@@ -195,7 +207,7 @@ namespace PassthroughCameraSamples.CoordinateCalibration
         {
             m_alignment.LoadLatest(SceneArtifactPaths.Root(SceneArtifactPaths.MarkerBoard), RootPath);
             m_preview.Hide();
-            m_actionStatus = "Saved source loaded. Confirm the fixed origin and use Marker reapply with a fresh marker.";
+            m_actionStatus = "Reset";
         }
 
         private void ConfigureSavedArtifacts() => m_view.ConfigureSavedArtifacts("Coordinate Calibration",
@@ -205,22 +217,13 @@ namespace PassthroughCameraSamples.CoordinateCalibration
 
         private void UpdateStatus()
         {
-            var applied = m_alignment.IsApplied ? "<color=#44ff88>Y APPLIED</color>" : "Y NOT APPLIED";
-            var x = m_alignment.HasMount ? "<color=#44ff88>X LOADED</color>" : "X NOT LOADED";
-            var k = m_alignment.HasFixedMarker ? "<color=#44ff88>K LOADED</color>" : "K NOT LOADED";
-            m_view.SetStatus("COORDINATE CALIBRATION\n" +
-                "DICT_6X6_100 / ID 0 / 0.08 m\n" +
-                "<color=#ffcc44>FIXED MARKER: do not move</color>\n" +
-                $"{x}   {k}\n{applied}\n" +
-                $"WORLD ANKER: {m_alignment.WorldAnkerLockStatus}\n" +
-                $"MANUAL SAMPLES: {m_alignment.RegistrationSampleCount}\n" +
-                $"ROT TRIM {(m_alignment.HasRotationTrim ? "LOADED" : "NOT SAVED")} XYZ: " +
-                $"{m_alignment.RotationAdjustmentDegrees.x:F1}, " +
-                $"{m_alignment.RotationAdjustmentDegrees.y:F1}, {m_alignment.RotationAdjustmentDegrees.z:F1} deg\n" +
-                (m_headTracked ? "" : "Quest tracking LOST\n") +
-                m_receiver.GetCalibrationStatusText(m_alignment.TrackerSerial) + "\n" +
-                m_camera.Status + "\n" + m_preview.Status + "\n" + m_alignment.Status +
-                (string.IsNullOrEmpty(m_actionStatus) || m_actionStatus == m_alignment.Status ? "" : "\n" + m_actionStatus));
+            var worldAnkerOk = HasValidWorldAnker(m_frame, m_alignment.TrackerSerial);
+            var trim = m_alignment.RotationAdjustmentDegrees;
+            m_view.SetStatus(
+                $"<b><color=white>WorldAnker: <color={(worldAnkerOk ? "green" : "red")}>{(worldAnkerOk ? "OK" : "Unavailable")}</color>\n" +
+                $"MarkerBoard Calibration : <color={(m_alignment.HasMount ? "green" : "red")}>{(m_alignment.HasMount ? "Loaded" : "Not Loaded")}</color>\n" +
+                $"ROT TRIM: x {trim.x:F1}, y {trim.y:F1}, z {trim.z:F1}\n" +
+                $"Log: {m_actionStatus}</color></b>");
         }
 
         private Vector3 RotationAxis() => m_rotationAxis == 0 ? Vector3.right :
@@ -235,7 +238,7 @@ namespace PassthroughCameraSamples.CoordinateCalibration
             m_observation = null;
             m_markerVisual?.Update(null);
             m_preview?.Hide();
-            m_actionStatus = "Quest origin changed: Y invalidated; X / K kept";
+            m_actionStatus = "Reset";
         }
 
         private void OnDisable()

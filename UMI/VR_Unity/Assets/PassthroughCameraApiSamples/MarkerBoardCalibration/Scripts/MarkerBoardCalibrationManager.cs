@@ -13,7 +13,7 @@ namespace PassthroughCameraSamples.MarkerBoardCalibration
     {
         private const string WorldAnkerRole = "WorldAnker";
         private static readonly string[] Titles =
-            { "X  Next WorldAnker", "A  Capture pose", "Y  Solve + save", "B  Reset samples" };
+            { "X  Capture Pose", "Y  Solve + save", "B  Reset samples" };
 
         [SerializeField] private string m_trackerEndpoint = "tcp://223.195.39.191:5555";
         private readonly MarkerBoardCalibrationSession m_session = new MarkerBoardCalibrationSession();
@@ -31,8 +31,8 @@ namespace PassthroughCameraSamples.MarkerBoardCalibration
         private bool m_headTracked;
         private bool m_previousTracked;
         private bool m_stopped;
+        private bool m_calibrationSaved;
         private float m_nextStatus;
-        private string m_saveError;
         private Pose? m_savedMarkerFromWorldAnker;
         private string m_savedWorldAnkerSerial;
 
@@ -44,8 +44,10 @@ namespace PassthroughCameraSamples.MarkerBoardCalibration
             m_left = GameObject.Find("LeftControllerAnchor")?.transform;
             m_right = GameObject.Find("RightControllerAnchor")?.transform;
             if (m_head == null) { Debug.LogError("MarkerBoardCalibration: CenterEyeAnchor missing."); return; }
-            m_view = new HmdViveCalibrationView(m_head, Titles, "MarkerBoardCalibrationUI", 0.06f, 0.12f, true);
+            m_view = new HmdViveCalibrationView(m_head, Titles, "MarkerBoardCalibrationUI", 0.06f, 0.12f, true,
+                statusTextScale: 0.0072f);
             m_view.RequireSelection = true;
+            m_view.SetControllerActions(0, -1, 1, 2);
             m_view.Clicked += HandleAction;
             ConfigureSavedArtifacts();
             m_markerVisual = new MarkerBoardCalibrationVisualHelper(transform);
@@ -133,7 +135,7 @@ namespace PassthroughCameraSamples.MarkerBoardCalibration
             m_savedWorldAnkerSerial = saved.TrackerSerial;
             m_session.Select(saved.TrackerSerial);
             CoordinateCalibration.CoordinateCalibrationRuntimeAlignment.Invalidate("board selection changed; Coordinate Calibration required");
-            m_saveError = "Saved board loaded for preview. Coordinate Calibration must be applied again.";
+            Debug.Log("Saved board loaded for preview. Coordinate Calibration must be applied again.");
         }
 
         private void ConfigureSavedArtifacts() => m_view.ConfigureSavedArtifacts("MarkerBoard Calibration",
@@ -147,14 +149,13 @@ namespace PassthroughCameraSamples.MarkerBoardCalibration
                 CoordinateCalibration.CoordinateCalibrationRuntimeAlignment.Invalidate("board calibration saved; Coordinate Calibration required");
                 m_savedMarkerFromWorldAnker = m_session.Result.MarkerFromWorldAnker;
                 m_savedWorldAnkerSerial = m_session.Serial;
-                m_saveError = null;
+                m_calibrationSaved = true;
                 Debug.Log("MarkerBoardCalibration saved " + path);
                 return true;
             }
             catch (Exception error) when (error is IOException || error is UnauthorizedAccessException)
             {
-                m_saveError = "SAVE FAILED: " + error.Message;
-                Debug.LogError(m_saveError);
+                Debug.LogError("SAVE FAILED: " + error.Message);
                 return false;
             }
         }
@@ -170,49 +171,45 @@ namespace PassthroughCameraSamples.MarkerBoardCalibration
             }
             catch (Exception error) when (error is IOException || error is UnauthorizedAccessException)
             {
-                m_saveError = "CAPTURE BACKUP FAILED: " + error.Message;
-                Debug.LogError(m_saveError);
+                Debug.LogError("CAPTURE BACKUP FAILED: " + error.Message);
             }
         }
 
         private void HandleAction(int action)
         {
-            m_saveError = null;
-            if (action == 0 && m_frame != null && !m_session.Capturing)
-            {
-                var serials = m_frame.Roles.Where(e => string.Equals(e.Value, WorldAnkerRole, StringComparison.Ordinal))
-                    .Select(e => e.Key).Where(s => m_frame.SteamVrPoses.ContainsKey(s))
-                    .OrderBy(s => s, StringComparer.Ordinal).ToArray();
-                if (serials.Length > 0) m_session.Select(serials[(Array.IndexOf(serials, m_session.Serial) + 1) % serials.Length]);
-            }
-            else if (action == 1)
+            if (action == 0)
             {
                 var previousCount = m_session.SampleCount;
                 m_session.BeginCapture(Time.realtimeSinceStartupAsDouble);
-                if (m_session.SampleCount != previousCount) SaveCaptureDiagnostics(RootPath);
+                if (m_session.SampleCount != previousCount)
+                {
+                    m_calibrationSaved = false;
+                    SaveCaptureDiagnostics(RootPath);
+                }
+                else Debug.LogWarning("MarkerBoardCalibration: " + m_session.Message);
             }
-            else if (action == 2)
+            else if (action == 1)
             {
+                m_calibrationSaved = false;
                 var solved = m_session.Solve();
                 SaveCaptureDiagnostics(RootPath);
                 if (solved) SaveCalibration(RootPath);
+                else Debug.LogWarning("MarkerBoardCalibration: " + m_session.Message);
             }
-            else if (action == 3) m_session.Reset();
+            else if (action == 2) m_session.Reset();
         }
 
         private void UpdateStatus()
         {
-            var result = m_session.Result;
-            var residual = result == null ? "X: NOT SOLVED" :
-                $"X: SOLVED  RMS {result.PositionRmsMeters * 1000f:F1} mm / {result.RotationRmsDegrees:F2} deg";
-            m_view.SetStatus("MARKERBOARD CALIBRATION\n" +
-                "DICT_6X6_100 / ID 0 / 0.08 m\n" +
-                m_receiver.GetCalibrationStatusText(m_session.Serial) + "\n" +
-                m_camera.Status + "\n" +
-                m_preview.Status + "\n" +
-                (m_headTracked ? "" : "Quest tracking LOST\n") +
-                $"Samples: {m_session.SampleCount}\n" + residual + "\n" +
-                m_session.Message + (m_saveError == null ? "" : "\n" + m_saveError));
+            CoordinateCalibration.CoordinateCalibrationRuntimeAlignment.ObserveStream(m_frame);
+            var worldAnkerOk = HasValidWorldAnker(m_frame, m_session.Serial);
+            var coordinateOk = CoordinateCalibration.CoordinateCalibrationRuntimeAlignment.TryGet(out _);
+            var log = m_session.SampleCount == 0 ? "Reset" : m_calibrationSaved
+                ? "Calibration Saved" : $"Captured {m_session.SampleCount} Samples";
+            m_view.SetStatus(
+                $"<b><color=white>WorldAnker: <color={(worldAnkerOk ? "green" : "red")}>{(worldAnkerOk ? "OK" : "Unavailable")}</color>\n" +
+                $"Coordinate Calibration: <color={(coordinateOk ? "green" : "red")}>{(coordinateOk ? "OK" : "FAIL")}</color>\n" +
+                $"Log: {log}</color></b>");
         }
 
         private void InvalidateQuestContinuity()

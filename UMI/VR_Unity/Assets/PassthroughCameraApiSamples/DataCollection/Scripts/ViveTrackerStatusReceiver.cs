@@ -39,7 +39,7 @@ namespace PassthroughCameraSamples.DataCollection
             using var player = new UnityEngine.AndroidJavaClass("com.unity3d.player.UnityPlayer");
             using var activity = player.GetStatic<UnityEngine.AndroidJavaObject>("currentActivity");
             using var intent = activity.Call<UnityEngine.AndroidJavaObject>("getIntent");
-            if (intent.Call<bool>("getBooleanExtra", "vive_tracker_usb", false))
+            if (intent.Call<bool>("getBooleanExtra", "vive_tracker_usb", true))
                 m_endpoint = "tcp://127.0.0.1:5555";
 #endif
             m_timeoutSeconds = Math.Max(0.1d, timeoutSeconds);

@@ -153,6 +153,12 @@ namespace PassthroughCameraSamples
             SelectGroup(m_group);
         }
 
+        public void SetVisible(bool visible)
+        {
+            if (!visible && IsOpen) Close();
+            m_root.SetActive(visible);
+        }
+
         public void Close()
         {
             IsOpen = false;
@@ -248,6 +254,7 @@ namespace PassthroughCameraSamples
 
         public bool Poll(Transform left, Transform right, bool leftPressed, bool rightPressed)
         {
+            if (!m_root.activeSelf) return false;
             const OVRInput.RawButton releaseButtons = OVRInput.RawButton.A | OVRInput.RawButton.B |
                 OVRInput.RawButton.X | OVRInput.RawButton.Y | OVRInput.RawButton.LIndexTrigger | OVRInput.RawButton.RIndexTrigger;
             if (!IsOpen && m_inputGate.PollRelease(OVRInput.Get(releaseButtons), Time.frameCount)) return true;

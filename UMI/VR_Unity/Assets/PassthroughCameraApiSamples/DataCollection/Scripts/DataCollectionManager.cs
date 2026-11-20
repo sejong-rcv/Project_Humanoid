@@ -10,6 +10,7 @@ using PassthroughCameraSamples.CoordinateCalibration;
 using PassthroughCameraSamples.HmdViveCalibration;
 using PassthroughCameraSamples.RealTrajectorySend;
 using PassthroughCameraSamples.MarkerBoardCalibration;
+using PassthroughCameraSamples.StartScene;
 using PassthroughCameraSamples.UMICalibrationTrim;
 using PassthroughCameraSamples.UMIMarkerCalibration;
 using UnityEngine;
@@ -20,13 +21,12 @@ using RobotPlacementAdjustmentService = PassthroughCameraSamples.RobotPlacement.
 namespace PassthroughCameraSamples.DataCollection
 {
     [MetaCodeSample("PassthroughCameraApiSamples-DataCollection")]
-    public sealed class DataCollectionManager : MonoBehaviour
+    public sealed partial class DataCollectionManager : MonoBehaviour
     {
         private const string RobotId = "igris_c";
         private const float HoverSeconds = 3f;
         private const float RayDistanceMeters = 5f;
         private const int RobotPreviewLayer = 29;
-        private const int RobotPreviewOverlayLayer = 28;
         private const float EeAxisLengthMeters = 0.14f;
         private const float PublisherStallSeconds = 1f;
 
@@ -39,6 +39,8 @@ namespace PassthroughCameraSamples.DataCollection
         [SerializeField, Min(0.1f)] private float m_viveTrackerTimeoutSeconds = 1f;
         [SerializeField] private float m_robotRotationAdjustDegreesPerSecond = 2f;
         [SerializeField] private float m_robotTranslationAdjustMetersPerSecond = 0.005f;
+        [SerializeField, Tooltip("Hide on-screen logs and buttons while keeping robot and tracker visualizations.")]
+        private bool m_hideLogsAndButtons;
 
         private Transform m_head;
         private Transform m_leftController;
@@ -61,6 +63,7 @@ namespace PassthroughCameraSamples.DataCollection
         private PoseOnlyZmqPublisher m_publisher;
         private IgrisRealtimeIkReceiver m_ikReceiver;
         private ViveTrackerStatusReceiver m_viveTrackerReceiver;
+        private ViveTrackerStatusFrame m_trackerFrame;
         private ViveTrackerVisualization m_viveTrackerVisualization;
         private ViveTrackerVisualization m_robotMountedTrackerVisualization;
         private UmiMarkerCalibrationRecord m_leftUmiCalibration;
@@ -97,9 +100,9 @@ namespace PassthroughCameraSamples.DataCollection
         private Renderer m_updatePelvisButtonRenderer;
         private TextMesh m_updatePelvisButtonText;
         private TextMesh m_healthText;
+        private Material m_healthMaterial;
+        private Material m_healthFontMaterial;
         private TextMesh m_statusText;
-        private Camera m_robotPreviewCamera;
-        private RenderTexture m_robotPreviewTexture;
         private LineRenderer[] m_targetLeftEeAxes;
         private LineRenderer[] m_targetRightEeAxes;
         private LineRenderer[] m_worldOriginAxes;
@@ -110,12 +113,6 @@ namespace PassthroughCameraSamples.DataCollection
         private PoseValue m_robotHomeLeftEePose;
         private PoseValue m_robotHomeRightEePose;
         private bool m_hasRobotHomeEePoses;
-        private LineRenderer[] m_hmdAxes;
-        private LineRenderer[] m_pelvisAxes;
-        private TextMesh m_targetLeftEeLabel;
-        private TextMesh m_targetRightEeLabel;
-        private TextMesh m_hmdLabel;
-        private TextMesh m_pelvisLabel;
         private float m_hoverStartedAt = -1f;
         private bool m_hoverConsumed;
         private float m_updatePelvisHoverStartedAt = -1f;
@@ -152,6 +149,7 @@ namespace PassthroughCameraSamples.DataCollection
             m_hands = new MarkerBoardCalibrationHandInput(m_head);
             CreateHeadLockedUi();
             ConfigureSavedArtifacts();
+            ApplyUiVisibility();
             m_rawCameraAccess = FindFirstObjectByType<PassthroughCameraAccess>();
             m_rawCameraTrackerOverlay = new ViveTrackerCameraOverlay(transform);
             SetStatus("");
@@ -221,10 +219,11 @@ namespace PassthroughCameraSamples.DataCollection
                 yield break;
             }
             m_robotPlacementAdjustment = new RobotPlacementAdjustmentService(true,
-                m_robotRotationAdjustDegreesPerSecond, m_robotTranslationAdjustMetersPerSecond, groundPlaneOnly: true);
+                m_robotRotationAdjustDegreesPerSecond, m_robotTranslationAdjustMetersPerSecond,
+                groundPlaneOnly: true, discreteTranslation: true);
+            m_robotReplace = new DataCollectionRobotReplace(RobotPlacementRoot);
             PlaceRobotFromCalibration();
-            CreateRobotPreview();
-            UpdateRobotPreviewCamera();
+            CreateRobotVisualization();
 
             m_trajectoryPlayer = new IgrisJointTrajectoryPlayer(m_robotRoot, urdfText, homeQpos);
             var trajectoryAsset = m_jointTrajectoryAsset != null
@@ -257,6 +256,7 @@ namespace PassthroughCameraSamples.DataCollection
                 UpdateHover();
                 UpdatePelvisPlacementHover();
                 UpdateRawCameraHover();
+                UpdateRobotReplaceHover();
                 UpdateRobotPlacementAdjustment();
             }
             RefreshRawCameraPreview();
@@ -274,7 +274,6 @@ namespace PassthroughCameraSamples.DataCollection
                 return;
             }
 
-            UpdateRobotPreviewCamera();
             var hmdPose = new PoseValue(m_head.position, m_head.rotation);
             m_publisher?.Update(m_zmqRobotBasePose, hmdPose,
                 m_leftUmiEeWorld, m_rightUmiEeWorld);
@@ -282,7 +281,7 @@ namespace PassthroughCameraSamples.DataCollection
             {
                 ObservePublisherSequence(m_publisher.Sequence, Time.unscaledTime);
             }
-            UpdateRobotPreviewAxes();
+            UpdateRobotVisualizationAxes();
             if (Time.unscaledTime >= m_nextStatusUpdate)
             {
                 m_nextStatusUpdate = Time.unscaledTime + 0.25f;
@@ -301,6 +300,8 @@ namespace PassthroughCameraSamples.DataCollection
         }
         private void OnDestroy()
         {
+            if (Application.isPlaying) Destroy(m_healthMaterial);
+            else DestroyImmediate(m_healthMaterial);
             m_artifacts?.Dispose();
             m_hands?.Dispose();
             m_rawCameraTrackerOverlay?.Dispose();
@@ -309,12 +310,6 @@ namespace PassthroughCameraSamples.DataCollection
             m_robotMountedTrackerVisualization?.Dispose();
             m_ikReceiver?.Dispose();
             m_publisher?.Dispose();
-            if (m_robotPreviewTexture != null)
-            {
-                m_robotPreviewTexture.Release();
-                Destroy(m_robotPreviewTexture);
-                m_robotPreviewTexture = null;
-            }
         }
         private void OnApplicationQuit()
         {
@@ -338,8 +333,24 @@ namespace PassthroughCameraSamples.DataCollection
             m_artifacts.VisibilityChanged += open => m_headUiRoot.gameObject.SetActive(!open);
         }
 
+        private void ApplyUiVisibility()
+        {
+            var visible = !m_hideLogsAndButtons;
+            m_artifacts?.SetVisible(visible);
+            if (m_healthText != null) m_healthText.gameObject.SetActive(visible);
+            if (m_statusText != null) m_statusText.gameObject.SetActive(visible);
+            if (m_rawCameraButtonCollider != null) m_rawCameraButtonCollider.gameObject.SetActive(visible);
+            if (m_rawCameraButtonText != null) m_rawCameraButtonText.gameObject.SetActive(visible);
+            if (m_robotReplaceButtonCollider != null) m_robotReplaceButtonCollider.gameObject.SetActive(visible);
+            if (m_robotReplaceButtonText != null) m_robotReplaceButtonText.gameObject.SetActive(visible);
+            foreach (var root in gameObject.scene.GetRootGameObjects())
+                foreach (var returnUi in root.GetComponentsInChildren<ReturnToStartScene>(true))
+                    returnUi.SetUiVisible(visible);
+        }
+
         private void LoadUmiCalibrationTrimBase()
         {
+            m_publisher?.ClearEeHistory();
             if (UmiCalibrationTrimBaseLoader.TryLoad(
                 Resources.Load<TextAsset>(UmiCalibrationTrimBaseLoader.ResourcePath),
                 out var right, out var left, out var status))
@@ -389,6 +400,8 @@ namespace PassthroughCameraSamples.DataCollection
 
         private void ApplyCalibrationFrame(ViveTrackerStatusFrame frame, bool headTracked)
         {
+            m_trackerFrame = frame;
+            m_robotReplace?.ClearGoal();
             CoordinateCalibrationRuntimeAlignment.ObserveStream(frame);
             var applied = CoordinateCalibrationRuntimeAlignment.TryGet(out var alignment);
             m_viveTrackerVisualization?.SetLabelsVisible(!m_rawCameraVisible);
@@ -398,6 +411,7 @@ namespace PassthroughCameraSamples.DataCollection
             m_rightViveTrackerWorld = null;
             if (!applied || !headTracked)
             {
+                m_publisher?.ClearEeHistory();
                 m_viveTrackerVisualization?.Update(null, null, true);
                 UpdateRawCameraTrackerOverlay(frame,
                     applied ? alignment.WorldFromSteamVr : (Pose?)null, headTracked);
@@ -410,8 +424,6 @@ namespace PassthroughCameraSamples.DataCollection
                 UpdatePoseAxes(m_robotRightWristAxes, false, PoseValue.Identity);
                 UpdatePoseAxes(m_robotCurrentLeftEeAxes, false, PoseValue.Identity);
                 UpdatePoseAxes(m_robotCurrentRightEeAxes, false, PoseValue.Identity);
-                UpdatePoseAxes(m_pelvisAxes, false, PoseValue.Identity);
-                UpdatePoseLabel(m_pelvisLabel, false, PoseValue.Identity);
                 return;
             }
 
@@ -438,6 +450,12 @@ namespace PassthroughCameraSamples.DataCollection
                             (leftResolved ? "LeftUMI applied" : "LeftUMI waiting") + ", " +
                             (rightResolved ? "RightUMI applied" : "RightUMI waiting");
             if (!m_robotPlaced) PlaceRobotFromCalibration();
+            if (m_robotPlaced && m_robotReplace != null &&
+                m_robotReplace.TryFollow(frame, alignment, lockedWorldFromSteamVr, out var goal))
+            {
+                var pelvis = ApplyPelvisPose(new PoseValue(goal.position, goal.rotation));
+                m_robotPlacementAdjustment?.Initialize(PlacementPose(m_defaultWorldPelvis), PlacementPose(pelvis));
+            }
         }
 
         private bool TryResolveLockedWorldFromSteamVr(
@@ -631,6 +649,13 @@ namespace PassthroughCameraSamples.DataCollection
                 new Pose(worldPelvis.position, worldPelvis.rotation), m_pelvisWorldHeightMeters);
             worldPelvis = new PoseValue(grounded.position, grounded.rotation);
             var worldRoot = PoseValue.Compose(worldPelvis, PoseValue.Inverse(m_rootToPelvis));
+            if (m_hasRobotHomeEePoses)
+            {
+                var previousRoot = new PoseValue(m_robotRoot.position, m_robotRoot.rotation);
+                var movement = PoseValue.Compose(worldRoot, PoseValue.Inverse(previousRoot));
+                m_robotHomeLeftEePose = PoseValue.Compose(movement, m_robotHomeLeftEePose);
+                m_robotHomeRightEePose = PoseValue.Compose(movement, m_robotHomeRightEePose);
+            }
             m_robotRoot.SetPositionAndRotation(worldRoot.position, worldRoot.rotation);
             m_robotRoot.gameObject.SetActive(true);
             m_zmqRobotBasePose = new PoseValue(m_robotBase.position, m_robotBase.rotation);
@@ -641,7 +666,8 @@ namespace PassthroughCameraSamples.DataCollection
 
         private void UpdateRobotPlacementAdjustment()
         {
-            if (!m_ready || !m_robotPlaced || m_robotPlacementAdjustment == null) return;
+            if (!m_ready || !m_robotPlaced || m_robotPlacementAdjustment == null ||
+                m_robotReplace?.IsEnabled == true) return;
             var update = m_robotPlacementAdjustment.Poll(PlacementPose(m_defaultWorldPelvis));
             if (update.resetRequested)
             {
@@ -727,20 +753,31 @@ namespace PassthroughCameraSamples.DataCollection
             m_headUiRoot = new GameObject("DataCollectionUI").transform;
             m_headUiRoot.SetParent(m_head, false);
             CreateHeadButton("RawCameraButton", "Raw camera: OFF",
-                new Vector3(0.55f, 0.04f, 0.80f), out m_rawCameraButtonCollider,
+                new Vector3(0.35f, 0.04f, 0.80f), out m_rawCameraButtonCollider,
                 out m_rawCameraButtonRenderer, out m_rawCameraButtonText);
+            CreateHeadButton("RobotReplaceButton", "Robot Replace: OFF",
+                new Vector3(0.35f, 0.12f, 0.80f), out m_robotReplaceButtonCollider,
+                out m_robotReplaceButtonRenderer, out m_robotReplaceButtonText);
             CreateRawCameraPreview();
 
             var health = new GameObject("DataCollectionHealth");
             health.transform.SetParent(m_headUiRoot, false);
             health.transform.localPosition = new Vector3(-0.36f, 0.15f, 0.80f);
-            health.transform.localScale = Vector3.one * 0.0065f;
+            health.transform.localScale = Vector3.one * 0.0072f;
             m_healthText = health.AddComponent<TextMesh>();
             m_healthText.anchor = TextAnchor.UpperLeft;
             m_healthText.alignment = TextAlignment.Left;
-            m_healthText.fontSize = 42;
+            m_healthText.fontSize = 40;
             m_healthText.richText = true;
             m_healthText.color = Color.white;
+            var statusShader = Resources.Load<Shader>("UMICalibrationTrim/StatusText");
+            if (statusShader != null)
+            {
+                var statusRenderer = m_healthText.GetComponent<Renderer>();
+                m_healthFontMaterial = statusRenderer.sharedMaterial;
+                m_healthMaterial = new Material(statusShader) { mainTexture = m_healthFontMaterial.mainTexture };
+                statusRenderer.sharedMaterial = m_healthMaterial;
+            }
 
             var status = new GameObject("DataCollectionStatus");
             status.transform.SetParent(m_headUiRoot, false);
@@ -753,6 +790,7 @@ namespace PassthroughCameraSamples.DataCollection
             m_statusText.richText = true;
             m_statusText.color = Color.white;
             SetRawCameraButtonVisual(false, 0f);
+            SetRobotReplaceButtonVisual(false, 0f);
         }
 
         private void CreateRawCameraPreview()
@@ -832,75 +870,13 @@ namespace PassthroughCameraSamples.DataCollection
             buttonText.text = text;
         }
 
-        private void CreateRobotPreview()
+        private void CreateRobotVisualization()
         {
             SetLayerRecursively(m_robotRoot.gameObject, RobotPreviewLayer);
             if (Camera.main != null)
             {
                 Camera.main.cullingMask |= 1 << RobotPreviewLayer;
-                Camera.main.cullingMask &= ~(1 << RobotPreviewOverlayLayer);
             }
-
-            m_robotPreviewTexture = new RenderTexture(600, 400, 24, RenderTextureFormat.ARGB32)
-            {
-                name = "IgrisRobotPreviewTexture"
-            };
-            m_robotPreviewTexture.Create();
-
-            var cameraObject = new GameObject("IgrisRobotPreviewCamera");
-            m_robotPreviewCamera = cameraObject.AddComponent<Camera>();
-            m_robotPreviewCamera.stereoTargetEye = StereoTargetEyeMask.None;
-            m_robotPreviewCamera.targetTexture = m_robotPreviewTexture;
-            m_robotPreviewCamera.clearFlags = CameraClearFlags.SolidColor;
-            m_robotPreviewCamera.backgroundColor = new Color(0.68f, 0.74f, 0.80f, 1f);
-            m_robotPreviewCamera.fieldOfView = 55f;
-            m_robotPreviewCamera.nearClipPlane = 0.05f;
-            m_robotPreviewCamera.farClipPlane = 20f;
-            m_robotPreviewCamera.allowHDR = false;
-            m_robotPreviewCamera.allowMSAA = false;
-            m_robotPreviewCamera.cullingMask =
-                (1 << RobotPreviewLayer) |
-                (1 << RobotPreviewOverlayLayer);
-
-            var lightObject = new GameObject("IgrisRobotPreviewKeyLight");
-            lightObject.transform.SetParent(cameraObject.transform, false);
-            lightObject.transform.localPosition = Vector3.zero;
-            lightObject.transform.localRotation = Quaternion.identity;
-            var keyLight = lightObject.AddComponent<Light>();
-            keyLight.type = LightType.Spot;
-            keyLight.color = new Color(1f, 0.96f, 0.90f);
-            keyLight.intensity = 4f;
-            keyLight.range = 6f;
-            keyLight.spotAngle = 90f;
-            keyLight.innerSpotAngle = 55f;
-            keyLight.shadows = LightShadows.None;
-            keyLight.cullingMask = 1 << RobotPreviewLayer;
-
-            var canvasObject = new GameObject("IgrisRobotPreviewCanvas");
-            canvasObject.layer = 5;
-            canvasObject.transform.SetParent(m_headUiRoot, false);
-            canvasObject.transform.localPosition = new Vector3(-0.03f, 0.21f, 0.78f);
-            canvasObject.transform.localRotation = Quaternion.identity;
-            canvasObject.transform.localScale = Vector3.one * 0.00055f;
-            var canvas = canvasObject.AddComponent<Canvas>();
-            canvas.renderMode = RenderMode.WorldSpace;
-            canvas.overrideSorting = true;
-            canvas.sortingOrder = 10;
-            canvasObject.AddComponent<CanvasScaler>();
-            var canvasRect = canvasObject.GetComponent<RectTransform>();
-            canvasRect.sizeDelta = new Vector2(360f, 240f);
-
-            var imageObject = new GameObject("IgrisRobotPreviewImage");
-            imageObject.layer = 5;
-            imageObject.transform.SetParent(canvasObject.transform, false);
-            var imageRect = imageObject.AddComponent<RectTransform>();
-            imageRect.anchorMin = Vector2.zero;
-            imageRect.anchorMax = Vector2.one;
-            imageRect.offsetMin = Vector2.zero;
-            imageRect.offsetMax = Vector2.zero;
-            var image = imageObject.AddComponent<RawImage>();
-            image.raycastTarget = false;
-            image.texture = m_robotPreviewTexture;
 
             m_targetLeftEeAxes = CreatePoseAxes("TargetLeftUmiEe", RobotPreviewLayer);
             m_targetRightEeAxes = CreatePoseAxes("TargetRightUmiEe", RobotPreviewLayer);
@@ -919,18 +895,6 @@ namespace PassthroughCameraSamples.DataCollection
                 axis.widthMultiplier = 0.006f;
             }
             CaptureRobotHomeEePoses();
-            m_hmdAxes = CreatePoseAxes("HMD", RobotPreviewOverlayLayer);
-            m_pelvisAxes = CreatePoseAxes("Pelvis", RobotPreviewOverlayLayer);
-            m_targetLeftEeLabel = CreateEeLabel(
-                "TargetLeftUmiEeLabel",
-                "TARGET L EE",
-                new Color(1f, 0.15f, 0.8f));
-            m_targetRightEeLabel = CreateEeLabel(
-                "TargetRightUmiEeLabel",
-                "TARGET R EE",
-                Color.cyan);
-            m_hmdLabel = CreateEeLabel("HMDLabel", "HMD", Color.yellow);
-            m_pelvisLabel = CreateEeLabel("PelvisLabel", "PELVIS", new Color(1f, 0.55f, 0.1f));
             m_robotMountedTrackerVisualization = new ViveTrackerVisualization(transform, m_head);
         }
 
@@ -941,23 +905,6 @@ namespace PassthroughCameraSamples.DataCollection
             {
                 SetLayerRecursively(child.gameObject, layer);
             }
-        }
-
-        private void UpdateRobotPreviewCamera()
-        {
-            if (m_robotPreviewCamera == null || m_robotPelvis == null || m_robotRoot == null)
-            {
-                return;
-            }
-
-            var robotRotation = m_robotRoot.rotation;
-            var target = m_robotPelvis.position + robotRotation * new Vector3(0f, -0.14f, 0f);
-            var cameraOffset = robotRotation * new Vector3(0.75f, 0.40f, 1.65f);
-            var cameraPosition = target + cameraOffset;
-            var up = robotRotation * Vector3.up;
-            m_robotPreviewCamera.transform.SetPositionAndRotation(
-                cameraPosition,
-                Quaternion.LookRotation(target - cameraPosition, up));
         }
 
         private void CaptureRobotHomeEePoses()
@@ -973,17 +920,13 @@ namespace PassthroughCameraSamples.DataCollection
             m_hasRobotHomeEePoses = true;
         }
 
-        private void UpdateRobotPreviewAxes()
+        private void UpdateRobotVisualizationAxes()
         {
             UpdatePoseAxes(m_worldOriginAxes, true, PoseValue.Identity);
-            UpdateEeAxes(m_hmdAxes, m_head);
-            UpdateEeAxes(m_pelvisAxes, m_robotPelvis);
             UpdatePoseAxes(m_robotLeftWristAxes, m_hasRobotHomeEePoses, m_robotHomeLeftEePose);
             UpdatePoseAxes(m_robotRightWristAxes, m_hasRobotHomeEePoses, m_robotHomeRightEePose);
             UpdateEeAxes(m_robotCurrentLeftEeAxes, m_robotLeftWrist);
             UpdateEeAxes(m_robotCurrentRightEeAxes, m_robotRightWrist);
-            UpdateEeLabel(m_hmdLabel, m_head);
-            UpdateEeLabel(m_pelvisLabel, m_robotPelvis);
 
             UpdatePoseAxes(
                 m_targetLeftEeAxes,
@@ -993,18 +936,6 @@ namespace PassthroughCameraSamples.DataCollection
                     : PoseValue.Identity);
             UpdatePoseAxes(
                 m_targetRightEeAxes,
-                m_rightUmiEeWorld.HasValue,
-                m_rightUmiEeWorld.HasValue
-                    ? new PoseValue(m_rightUmiEeWorld.Value.position, m_rightUmiEeWorld.Value.rotation)
-                    : PoseValue.Identity);
-            UpdatePoseLabel(
-                m_targetLeftEeLabel,
-                m_leftUmiEeWorld.HasValue,
-                m_leftUmiEeWorld.HasValue
-                    ? new PoseValue(m_leftUmiEeWorld.Value.position, m_leftUmiEeWorld.Value.rotation)
-                    : PoseValue.Identity);
-            UpdatePoseLabel(
-                m_targetRightEeLabel,
                 m_rightUmiEeWorld.HasValue,
                 m_rightUmiEeWorld.HasValue
                     ? new PoseValue(m_rightUmiEeWorld.Value.position, m_rightUmiEeWorld.Value.rotation)
@@ -1058,20 +989,6 @@ namespace PassthroughCameraSamples.DataCollection
             return line;
         }
 
-        private static TextMesh CreateEeLabel(string name, string text, Color color)
-        {
-            var labelObject = new GameObject(name);
-            labelObject.layer = RobotPreviewOverlayLayer;
-            var label = labelObject.AddComponent<TextMesh>();
-            label.text = text;
-            label.anchor = TextAnchor.MiddleCenter;
-            label.alignment = TextAlignment.Center;
-            label.fontSize = 48;
-            label.characterSize = 0.006f;
-            label.color = color;
-            return label;
-        }
-
         private static void UpdateEeAxes(LineRenderer[] axes, Transform ee)
         {
             UpdatePoseAxes(
@@ -1103,32 +1020,6 @@ namespace PassthroughCameraSamples.DataCollection
             axes[1].SetPosition(1, pose.position + pose.rotation * Vector3.up * EeAxisLengthMeters);
             axes[2].SetPosition(0, pose.position);
             axes[2].SetPosition(1, pose.position + pose.rotation * Vector3.forward * EeAxisLengthMeters);
-        }
-
-        private void UpdateEeLabel(TextMesh label, Transform ee)
-        {
-            UpdatePoseLabel(
-                label,
-                ee != null,
-                ee != null ? new PoseValue(ee.position, ee.rotation) : PoseValue.Identity);
-        }
-
-        private void UpdatePoseLabel(TextMesh label, bool valid, PoseValue pose)
-        {
-            if (label == null)
-            {
-                return;
-            }
-
-            label.gameObject.SetActive(valid);
-            if (!valid || m_robotPreviewCamera == null)
-            {
-                return;
-            }
-
-            label.transform.SetPositionAndRotation(
-                pose.position + m_robotRoot.up * 0.08f,
-                m_robotPreviewCamera.transform.rotation);
         }
 
         private void UpdateHover()
@@ -1321,7 +1212,6 @@ namespace PassthroughCameraSamples.DataCollection
         {
             m_updatePelvisHoverConsumed = true;
             PlaceRobotFromCalibration();
-            UpdateRobotPreviewCamera();
             Debug.Log(
                 $"DataCollection: marker placement applied={m_robotPlaced}; " +
                 $"robot base={FormatPose(m_zmqRobotBasePose)}");
@@ -1391,107 +1281,45 @@ namespace PassthroughCameraSamples.DataCollection
 
         private void UpdateStatusText()
         {
-            var publisher = m_publisher == null
-                ? "ZMQ: not started"
-                : $"ZMQ: {(!m_robotPlaced ? "paused (alignment)" : m_publisher.IsReady ? "sending" : "off")} " +
-                  $"seq={m_publisher.Sequence}";
-            var ik = m_ikReceiver?.Status ?? "IK qpos: not started";
-            var publisherError = string.IsNullOrEmpty(m_publisher?.LastError)
-                ? ""
-                : $"\n{m_publisher.LastError}";
             var publisherStall = m_publisher == null ? null : PublisherStallProblem(Time.unscaledTime);
-            var publisherStallLine = string.IsNullOrEmpty(publisherStall) ? "" : $"\n{publisherStall}";
-            var vive = m_viveTrackerReceiver?.GetStatusText(true) ?? "VIVE: not started";
-            var viveLineBreak = vive.IndexOf('\n');
-            if (viveLineBreak >= 0) vive = vive.Substring(0, viveLineBreak);
-            var eeTx = "ZMQ EE TX: " +
-                       (m_leftUmiEeWorld.HasValue ? "Left EE ready" : "Left EE waiting") + ", " +
-                       (m_rightUmiEeWorld.HasValue ? "Right EE ready" : "Right EE waiting");
-            var eeDistance = m_leftUmiEeWorld.HasValue && m_rightUmiEeWorld.HasValue
-                ? $"UMI EE distance: {Vector3.Distance(m_leftUmiEeWorld.Value.position, m_rightUmiEeWorld.Value.position):F3} m"
-                : "UMI EE distance: waiting for Left + Right";
             UpdateHealthText(publisherStall);
-            SetStatus(
-                $"{CoordinateCalibrationStatus()}\n" +
-                $"{vive}\n" +
-                $"{m_worldAnkerLockStatus}\n" +
-                $"{m_umiEeStatus}\n" +
-                $"{eeDistance}\n" +
-                $"{eeTx}\n" +
-                $"{m_robotPlacementStatus}\n" +
-                $"Robot adjust: {m_robotPlacementAdjustment?.ModeName ?? "waiting"}/" +
-                $"{m_robotPlacementAdjustment?.AxisName ?? "-"}\n" +
-                $"{publisher}\n" +
-                $"{ik}" +
-                publisherError +
-                publisherStallLine,
-                false);
+            SetStatus("", false);
         }
 
         private void UpdateHealthText(string publisherStall)
         {
             if (m_healthText == null) return;
+            var transmitting = m_robotPlaced && m_publisher?.IsReady == true && m_publisher.Sequence > 0 &&
+                string.IsNullOrEmpty(m_publisher.LastError) && string.IsNullOrEmpty(publisherStall);
             var calibrated = CoordinateCalibrationRuntimeAlignment.TryGet(out _);
-            string zmqState;
-            string zmqColor;
-            if (m_publisher == null)
-            {
-                zmqState = "NOT STARTED";
-                zmqColor = "#ff5577";
-            }
-            else if (!m_publisher.IsReady || !string.IsNullOrEmpty(m_publisher.LastError) ||
-                     !string.IsNullOrEmpty(publisherStall))
-            {
-                zmqState = !string.IsNullOrEmpty(publisherStall) ? "STALLED" :
-                    !m_publisher.IsReady ? "ERROR" : "WAITING";
-                zmqColor = "#ff5577";
-            }
-            else if (!m_robotPlaced || m_publisher.Sequence == 0)
-            {
-                zmqState = !m_robotPlaced ? "PAUSED" : "STARTING";
-                zmqColor = "#ffcc44";
-            }
-            else
-            {
-                zmqState = $"SENDING  seq={m_publisher.Sequence}";
-                zmqColor = "#44ff88";
-            }
-
-            var worldState = !calibrated ? "WAIT CALIBRATION" :
-                m_worldAnkerLive ? "RECEIVED / FIXED" :
-                m_fixedWorldAnkerWorld.HasValue ? "LAST RECEIVED / FIXED" : "MISSING";
-            var worldColor = !calibrated || (!m_worldAnkerLive && m_fixedWorldAnkerWorld.HasValue)
-                ? "#ffcc44" : m_worldAnkerLive ? "#44ff88" : "#ff5577";
-            var leftState = !calibrated ? "WAIT CALIBRATION" :
-                m_leftViveTrackerWorld.HasValue ? "RECEIVED" : "MISSING";
-            var rightState = !calibrated ? "WAIT CALIBRATION" :
-                m_rightViveTrackerWorld.HasValue ? "RECEIVED" : "MISSING";
-            var leftColor = !calibrated ? "#ffcc44" :
-                m_leftViveTrackerWorld.HasValue ? "#44ff88" : "#ff5577";
-            var rightColor = !calibrated ? "#ffcc44" :
-                m_rightViveTrackerWorld.HasValue ? "#44ff88" : "#ff5577";
-            m_healthText.text = HealthLine("ZMQ", zmqState, zmqColor) + "\n" +
-                                HealthLine("WORLD ANKER", worldState, worldColor) + "\n" +
-                                HealthLine("LEFT UMI", leftState, leftColor) + "\n" +
-                                HealthLine("RIGHT UMI", rightState, rightColor);
-            m_healthText.gameObject.SetActive(true);
+            var worldOk = TryGetWorldAnker(m_trackerFrame, m_fixedWorldAnkerSerial, out _, out _);
+            var leftOk = HasValidUmiTracker(m_trackerFrame, m_leftUmiCalibration);
+            var rightOk = HasValidUmiTracker(m_trackerFrame, m_rightUmiCalibration);
+            var goalOk = DataCollectionRobotReplace.TryGetGoalPose(m_trackerFrame, out _);
+            var goalLine = m_robotReplace?.IsEnabled == true
+                ? HealthLine("Goal", goalOk ? "OK" : "Unavailable", goalOk) + "\n"
+                : "";
+            var adjustment = m_robotPlacementAdjustment?.CurrentAdjustmentStatus(PlacementPose(m_defaultWorldPelvis))
+                ?? "Rotation Y 0.0 deg";
+            m_healthText.text = "<b><color=white>" +
+                HealthLine("ZMQ ", transmitting ? $"OK (seq={m_publisher.Sequence})" : "PAUSED", transmitting) + "\n" +
+                HealthLine("WorldAnker", worldOk ? "OK" : "Unavailable", worldOk) + "\n" +
+                HealthLine("Coordinate Calibration", calibrated ? "OK" : "FAIL", calibrated) + "\n" +
+                HealthLine("LeftUMI ", leftOk ? "OK" : "Unavailable", leftOk) + "\n" +
+                HealthLine("RightUMI ", rightOk ? "OK" : "Unavailable", rightOk) + "\n" +
+                goalLine +
+                $"Robot Placement: {adjustment}</color></b>";
+            if (m_healthMaterial != null) m_healthMaterial.mainTexture = m_healthFontMaterial.mainTexture;
+            m_healthText.gameObject.SetActive(!m_hideLogsAndButtons);
         }
 
-        private static string HealthLine(string label, string state, string color) =>
-            $"{label,-12} <color={color}><b>{state}</b></color>";
+        private static bool HasValidUmiTracker(ViveTrackerStatusFrame frame, UmiMarkerCalibrationRecord calibration) =>
+            frame != null && calibration != null && !string.IsNullOrEmpty(calibration.TrackerSerial) &&
+            frame.Roles.TryGetValue(calibration.TrackerSerial, out var role) && role == calibration.TrackerRole &&
+            frame.SteamVrPoses.ContainsKey(calibration.TrackerSerial);
 
-        private static string CoordinateCalibrationStatus()
-        {
-            if (!CoordinateCalibrationRuntimeAlignment.TryGet(out var alignment))
-                return "Coordinate: NOT APPLIED";
-            var trim = alignment.RotationTrimDegrees;
-            if (!alignment.HasRotationTrim)
-                return "Coordinate: APPLIED | Trim: NOT SAVED";
-            if (trim.sqrMagnitude < 0.000001f)
-                return "Coordinate: APPLIED | Trim: LOADED [0.0, 0.0, 0.0] deg";
-            return $"Coordinate: APPLIED | Trim: APPLIED " +
-                   $"[{trim.x:+0.0;-0.0;0.0}, {trim.y:+0.0;-0.0;0.0}, {trim.z:+0.0;-0.0;0.0}] deg";
-        }
+        private static string HealthLine(string label, string state, bool ok) =>
+            $"{label}: <color={(ok ? "green" : "red")}>{state}</color>";
 
         private void ObservePublisherSequence(long sequence, float now)
         {
@@ -1512,7 +1340,7 @@ namespace PassthroughCameraSamples.DataCollection
             if (m_statusText != null)
             {
                 m_statusText.text = text;
-                m_statusText.gameObject.SetActive(true);
+                m_statusText.gameObject.SetActive(!m_hideLogsAndButtons);
             }
 
             if (log)

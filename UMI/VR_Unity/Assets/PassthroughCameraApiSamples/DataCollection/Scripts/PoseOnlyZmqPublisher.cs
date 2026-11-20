@@ -19,10 +19,14 @@ namespace PassthroughCameraSamples.DataCollection
         private double m_nextPublishRealtime;
         private long m_sequence;
         private string m_lastError = "";
+        private PoseValue? m_lastLeftEe;
+        private PoseValue? m_lastRightEe;
 
         public bool IsReady => m_socket != null;
         public long Sequence => m_sequence;
         public string LastError => m_lastError;
+        public bool HoldingLeftEe { get; private set; }
+        public bool HoldingRightEe { get; private set; }
 
         public PoseOnlyZmqPublisher(
             IReadOnlyDictionary<string, float> seedQpos,
@@ -72,9 +76,19 @@ namespace PassthroughCameraSamples.DataCollection
                 return false;
             }
 
-            if (!leftEeWorld.HasValue || !rightEeWorld.HasValue)
+            var robotBaseInverse = PoseValue.Inverse(vrRobotBase);
+            // Hold the transmitted robot-base targets so placement changes cannot move a missing hand.
+            if (leftEeWorld.HasValue)
+                m_lastLeftEe = RealTrajectorySendControllerPoseService.UnityRobotBasePoseToUrdfPose(
+                    PoseValue.Compose(robotBaseInverse, new PoseValue(leftEeWorld.Value.position, leftEeWorld.Value.rotation)));
+            if (rightEeWorld.HasValue)
+                m_lastRightEe = RealTrajectorySendControllerPoseService.UnityRobotBasePoseToUrdfPose(
+                    PoseValue.Compose(robotBaseInverse, new PoseValue(rightEeWorld.Value.position, rightEeWorld.Value.rotation)));
+            HoldingLeftEe = !leftEeWorld.HasValue && m_lastLeftEe.HasValue;
+            HoldingRightEe = !rightEeWorld.HasValue && m_lastRightEe.HasValue;
+            if (!m_lastLeftEe.HasValue || !m_lastRightEe.HasValue)
             {
-                m_lastError = "waiting for current LeftUMI and RightUMI EE poses";
+                m_lastError = "waiting for first LeftUMI and RightUMI EE poses";
                 return false;
             }
 
@@ -92,15 +106,6 @@ namespace PassthroughCameraSamples.DataCollection
 
             var unixSeconds = (captureUtc - DateTime.UnixEpoch).TotalSeconds;
             var monotonicNs = (long)(captureMonotonicTicks * (1_000_000_000.0 / Stopwatch.Frequency));
-            var robotBaseInverse = PoseValue.Inverse(vrRobotBase);
-            var leftEeRobotBase = PoseValue.Compose(robotBaseInverse,
-                new PoseValue(leftEeWorld.Value.position, leftEeWorld.Value.rotation));
-            var rightEeRobotBase = PoseValue.Compose(robotBaseInverse,
-                new PoseValue(rightEeWorld.Value.position, rightEeWorld.Value.rotation));
-            var leftEeUrdf = RealTrajectorySendControllerPoseService.UnityRobotBasePoseToUrdfPose(
-                leftEeRobotBase);
-            var rightEeUrdf = RealTrajectorySendControllerPoseService.UnityRobotBasePoseToUrdfPose(
-                rightEeRobotBase);
             var robotBaseHeadUnity = PoseValue.Compose(robotBaseInverse, vrHmd);
             var headUrdf = RealTrajectorySendControllerPoseService.UnityRobotBasePoseToUrdfPose(
                 robotBaseHeadUnity);
@@ -109,8 +114,8 @@ namespace PassthroughCameraSamples.DataCollection
                 nextSequence,
                 unixSeconds,
                 monotonicNs,
-                leftEeUrdf,
-                rightEeUrdf,
+                m_lastLeftEe.Value,
+                m_lastRightEe.Value,
                 headUrdf,
                 m_seedQpos);
             try
@@ -132,8 +137,17 @@ namespace PassthroughCameraSamples.DataCollection
             }
         }
 
+        public void ClearEeHistory()
+        {
+            m_lastLeftEe = null;
+            m_lastRightEe = null;
+            HoldingLeftEe = false;
+            HoldingRightEe = false;
+        }
+
         public void Dispose()
         {
+            ClearEeHistory();
             m_socket?.Close();
             m_socket?.Dispose();
             m_socket = null;

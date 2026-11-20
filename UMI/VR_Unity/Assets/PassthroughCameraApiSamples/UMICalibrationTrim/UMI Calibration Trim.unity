@@ -716,6 +716,7 @@ MonoBehaviour:
   m_trackerEndpoint: tcp://223.195.39.191:5555
   m_trackerTimeoutSeconds: 1
   m_pelvisWorldHeightMeters: 0.86
+  m_hideLogsAndButtons: 0
 --- !u!4 &1153763607
 Transform:
   m_ObjectHideFlags: 0
