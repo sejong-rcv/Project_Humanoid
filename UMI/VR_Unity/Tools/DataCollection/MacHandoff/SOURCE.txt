@@ -1,0 +1,28 @@
+Quest UMI Mac handoff snapshot: 2026-11-20
+Target: Apple Silicon macOS / Python 3.12
+
+LeRobot source: current mac-port-visualizer checkout,
+Project_Humanoid / igris/igris-lerobot/lerobot.
+Includes src/, setup.py, pyproject.toml, uv.lock, README.md and LICENSE.
+The three port_visualizer source/HTML files are copied from examples/igris/.
+Collection source is copied without behavior changes.
+
+Source pyproject.toml SHA-256:
+cf42ed5c1786f15e7def13a0dea7de2e738ecc159c6bfc439cd8d76874ad7320
+Source uv.lock SHA-256:
+b42aec785cfa389a48e39e4d2c10f255f4c58fc0b146bca7ef46caa1da82a5af
+
+Source record_umi_macos.yaml SHA-256:
+53c16ffa65c55eb86e8582d135400ec90c66a0a6a6b448fe164cbe5e9274f5d9
+The handoff copy changes only dataset.repo_id to a local namespace.
+Its sensor mappings and episode settings are the source-machine snapshot,
+not device discovery or physical left/right verification on the recipient Mac.
+
+USB relay source: UMI/VR_Unity/Tools/DataCollection/connect_quest_usb.sh.
+Source SHA-256:
+99aa08d930ca6a46f90bc9fa52eb7a2799185c4db0f594be01e3f285bbec7715
+The handoff copy invokes the locally installed HZDB_BIN instead of npx.
+The forwarding, app activity and USB-mode flag are preserved.
+
+New handoff files: umi_macos.sh, README.md, SOURCE.txt.
+No APK, calibration data, credentials, Python environment or recordings included.

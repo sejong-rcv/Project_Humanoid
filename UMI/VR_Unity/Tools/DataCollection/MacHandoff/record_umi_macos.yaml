@@ -1,0 +1,57 @@
+robot:
+  type: igris_c_umi
+  record_hmd_yaw: true
+  record_timing: true
+  tactile:
+    tactile_left:
+      port: /dev/cu.usbserial-BG003OWW
+      rows: 8
+      cols: 32
+      heatmap_alpha: 0.2
+    tactile_right:
+      port: /dev/cu.usbserial-A50285BI
+      rows: 8
+      cols: 32
+      heatmap_alpha: 0.2
+  cameras:
+    head_cam:
+      type: gopro
+      ip_address: 172.28.170.51
+      width: 1920
+      height: 1080
+      fps: 30
+    left_cam:
+      type: opencv
+      index_or_path: 1
+      backend: AVFOUNDATION
+      width: 640
+      height: 480
+      fps: 30
+    right_cam:
+      type: opencv
+      index_or_path: 0
+      backend: AVFOUNDATION
+      width: 640
+      height: 480
+      fps: 30
+teleop:
+  type: vive
+  endpoint: tcp://127.0.0.1:5557
+dataset:
+  repo_id: local/Box_palletizing_UMI_macos
+  single_task: Pick up the box in front with both hands and place it on the left container
+  fps: 15
+  num_episodes: 2
+  episode_time_s: 30
+  reset_time_s: 10
+  video: true
+  streaming_encoding: true
+  encoder_threads: 2
+  push_to_hub: false
+  private: false
+  rgb_encoder:
+    vcodec: h264
+display_data: false
+display_mode: rerun
+play_sounds: false
+warning_fps: 0
