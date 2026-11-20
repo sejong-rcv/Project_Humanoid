@@ -19,6 +19,8 @@ class WebMonitor:
         self.bundle = None
         if args.demo:
             sources = pv.demo_sources()
+        elif args.transport == "usb":
+            sources = pv.usb_sources(args)
         elif args.ros2_input == "bundle":
             sources = pv.bundle_sources(args)
             self.bundle = pv.BundleStream(sources, args)

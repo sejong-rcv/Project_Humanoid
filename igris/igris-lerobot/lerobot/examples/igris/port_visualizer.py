@@ -8,6 +8,7 @@ import os
 import queue
 import signal
 import subprocess
+import sys
 import threading
 import time
 from contextlib import nullcontext
@@ -55,12 +56,40 @@ class Source:
     node: str = ""
     serial: str = ""
     config: Ros2CameraConfig | Ros2TactileConfig | None = field(default=None, compare=False, hash=False)
+    local_config: OpenCVCameraConfig | GoProCameraConfig | SerialTactileConfig | None = field(
+        default=None, compare=False, hash=False
+    )
 
     @property
     def label(self):
         if self.config is not None:
             return f"{self.name} | {self.address} | ROS2"
         return f"{self.name} | {self.node or self.address} | USB {self.usb}"
+
+
+def usb_sources(args):
+    settings = yaml.safe_load(args.config.read_text())
+    sensors = settings.get("robot", settings)
+    sources = []
+    for name, values in sensors.get("cameras", {}).items():
+        values = dict(values)
+        camera_type = values.pop("type", None)
+        if camera_type == "opencv":
+            config = draccus.decode(OpenCVCameraConfig, values)
+            sources.append(Source("camera", str(config.index_or_path), name, local_config=config))
+        elif camera_type == "gopro":
+            if args.gopro_ip is not None:
+                values["ip_address"] = args.gopro_ip
+            config = draccus.decode(GoProCameraConfig, values)
+            sources.append(Source("gopro", config.ip_address, name, local_config=config))
+        else:
+            raise ValueError(f"{name}: USB viewer supports camera type opencv or gopro")
+    for name, values in sensors.get("tactile", {}).items():
+        config = draccus.decode(SerialTactileConfig, values)
+        sources.append(Source("tactile", config.port, name, local_config=config))
+    if not sources:
+        raise ValueError("No local USB sensors in config")
+    return sources
 
 
 def ros2_sources(args):
@@ -315,6 +344,12 @@ class Stream:
         s, a = self.source, self.args
         if s.config is not None:
             return Ros2Tactile(s.config) if s.kind == "tactile" else Ros2Camera(s.config)
+        if isinstance(s.local_config, SerialTactileConfig):
+            return SerialTactile(s.local_config)
+        if isinstance(s.local_config, GoProCameraConfig):
+            return GoProCamera(s.local_config)
+        if isinstance(s.local_config, OpenCVCameraConfig):
+            return OpenCVCamera(s.local_config)
         if s.kind == "tactile":
             return SerialTactile(
                 SerialTactileConfig(
@@ -911,11 +946,12 @@ class App:
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--desktop", action="store_true", help="Use the legacy Tk window")
-    parser.add_argument("--host", default="0.0.0.0", help="Web bind address (default: all interfaces)")
+    macos = sys.platform == "darwin"
+    parser.add_argument("--host", default="127.0.0.1" if macos else "0.0.0.0", help="Web bind address")
     parser.add_argument("--port", type=int, default=8130, help="Web TCP port (default: 8130)")
-    parser.add_argument("--transport", choices=("ros2", "usb"), default="ros2",
-                        help="ROS2 is the default; usb is the legacy local diagnostic path")
-    parser.add_argument("--config", type=Path, default=Path(__file__).with_name("record_sensors_30hz.yaml"))
+    parser.add_argument("--transport", choices=("ros2", "usb"), default="usb" if macos else "ros2",
+                        help="Sensor transport (default: usb on macOS, ros2 on Linux)")
+    parser.add_argument("--config", type=Path)
     parser.add_argument("--domain-id", type=int, help="Override YAML/ROS_DOMAIN_ID for this viewer")
     parser.add_argument("--ros2-input", choices=("bundle", "individual"), default="bundle")
     parser.add_argument("--bundle-topic", help="Override the bundle topic from YAML")
@@ -940,6 +976,9 @@ def parse_args(argv=None):
     )
     parser.add_argument("--tactile-threshold", type=float, default=0.05)
     args = parser.parse_args(argv)
+    if args.config is None:
+        profile = "port_visualizer_macos.yaml" if macos and args.transport == "usb" else "record_sensors_30hz.yaml"
+        args.config = Path(__file__).with_name(profile)
     if args.bundle_topic is None:
         args.bundle_topic = (bundle_config(args).topic
                              if args.transport == "ros2" and not args.demo else "/sensors/bundle")
@@ -973,7 +1012,7 @@ def main():
     args = parse_args()
     logging.basicConfig(level=logging.WARNING)
     cv2.setNumThreads(1)
-    if not args.desktop and args.transport != "usb":
+    if not args.desktop:
         if args.no_autostart:
             raise SystemExit("--no-autostart requires --desktop; the web viewer starts receiving immediately")
         from port_visualizer_web import run
@@ -981,7 +1020,7 @@ def main():
         run(args)
         return
     if tk is None:
-        raise SystemExit("The desktop/USB viewer requires tkinter; omit --desktop for the ROS2 web viewer")
+        raise SystemExit("The desktop viewer requires tkinter; omit --desktop for the web viewer")
     root = tk.Tk()
     app = App(root, args)
     for sig in (signal.SIGINT, signal.SIGTERM):

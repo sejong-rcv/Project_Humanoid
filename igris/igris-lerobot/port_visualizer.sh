@@ -4,6 +4,11 @@ tool_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 tool_script=port_visualizer.py
 desktop=false
 ros2=true
+macos=false
+if [[ "$(uname -s)" == Darwin ]]; then
+  macos=true
+  ros2=false
+fi
 if [[ "${1:-}" == --self-test ]]; then
   tool_script=test_port_visualizer_web.py
   ros2=false
@@ -15,8 +20,11 @@ elif [[ "${1:-}" == --self-test-desktop ]]; then
   shift
 fi
 for argument in "$@"; do
-  if [[ "$argument" == --desktop || "$argument" == usb || "$argument" == --transport=usb ]]; then
+  if [[ "$argument" == --desktop ]] || { ! "$macos" && [[ "$argument" == usb || "$argument" == --transport=usb ]]; }; then
     desktop=true
+  fi
+  if [[ "$argument" == ros2 || "$argument" == --transport=ros2 ]]; then
+    ros2=true
   fi
   if [[ "$argument" == --demo || "$argument" == usb || "$argument" == --transport=usb ]]; then
     ros2=false

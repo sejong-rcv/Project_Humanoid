@@ -3,6 +3,7 @@
 import argparse
 import base64
 import json
+import tempfile
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -18,9 +19,44 @@ import port_visualizer as pv
 from port_visualizer_web import WebMonitor, make_server
 
 
+def check_usb_config():
+    with tempfile.TemporaryDirectory() as directory:
+        config = Path(directory) / "sensors.yaml"
+        config.write_text("""robot:
+  cameras:
+    wrist:
+      type: opencv
+      index_or_path: 7
+      backend: AVFOUNDATION
+      width: 320
+      height: 240
+      fps: 30
+    head_cam:
+      type: gopro
+      ip_address: 172.28.170.51
+  tactile:
+    sensor_a:
+      port: /dev/cu.sensor-a
+      rows: 8
+""")
+        monitor = WebMonitor(pv.parse_args(["--transport", "usb", "--config", str(config)]))
+        assert monitor.bundle is None
+        sensors = [worker.make_sensor() for worker in monitor.workers]
+        camera, gopro, tactile = sensors
+        assert isinstance(camera, pv.OpenCVCamera)
+        assert camera.config.index_or_path == 7 and camera.config.backend == cv2.CAP_AVFOUNDATION
+        assert (camera.config.width, camera.config.height) == (320, 240)
+        assert isinstance(gopro, pv.GoProCamera) and gopro.gopro_config.ip_address == "172.28.170.51"
+        assert isinstance(tactile, pv.SerialTactile) and tactile.config.port == "/dev/cu.sensor-a"
+        assert (tactile.config.rows, tactile.config.cols) == (8, 32)
+        monitor.close()
+
+
 def check_bundle(config=None):
-    monitor = WebMonitor(pv.parse_args([] if config is None else ["--config", str(config)]))
-    assert monitor.args.host == "0.0.0.0" and monitor.args.port == 8130
+    arguments = ["--transport", "ros2", "--host", "0.0.0.0"]
+    monitor = WebMonitor(pv.parse_args(arguments + ([] if config is None else ["--config", str(config)])))
+    assert monitor.args.host == "0.0.0.0"
+    assert monitor.args.port == 8130
     assert monitor.bundle is not None and len(monitor.workers) == 1
     count = 5 if config is None else 6
     cameras = count - 2
@@ -57,7 +93,7 @@ def check_bundle(config=None):
 
 def check_six_sensor_receiver():
     config = Path(__file__).with_name("record_robot_local.yaml")
-    args = pv.parse_args(["--config", str(config)])
+    args = pv.parse_args(["--transport", "ros2", "--config", str(config)])
     assert args.bundle_topic == "/sensors/bundle6"
     monitor = WebMonitor(args)
     assert [v.source.name for v in monitor.views] == [
@@ -151,11 +187,13 @@ def main():
     parser.add_argument("--artifacts", type=Path)
     args = parser.parse_args()
     cv2.setNumThreads(1)
+    check_usb_config()
     check_bundle()
     check_six_sensor_receiver()
     check_http()
     report = {
         "hardware_executed": False,
+        "usb_config": "pass",
         "bundle_snapshot": "pass",
         "six_sensor_receive_and_snapshot": "pass",
         "shared_encoding": "pass",
