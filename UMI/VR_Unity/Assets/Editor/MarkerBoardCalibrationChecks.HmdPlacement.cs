@@ -78,21 +78,25 @@ public static partial class MarkerBoardCalibrationChecks
             Set(manager, "m_robotRightWrist", pelvis);
             Set(manager, "m_rootToPelvis", HmdStatic("RelativePose", root, pelvis));
             var poseType = typeof(DataCollectionManager).GetField("m_defaultWorldPelvis", Private).FieldType;
-            foreach (var requested in new[]
+            foreach (var item in new[]
             {
-                new Pose(new Vector3(1.4f, 2.1f, -0.6f), Quaternion.Euler(26f, 55f, -18f)),
-                new Pose(new Vector3(-2f, -0.5f, 4f), Quaternion.Euler(-39f, -20f, 25f))
+                (requested: new Pose(new Vector3(1.4f, 2.1f, -0.6f), Quaternion.Euler(26f, 55f, -18f)), trim: 0f, height: 0.86f),
+                (requested: new Pose(new Vector3(-2f, -0.5f, 4f), Quaternion.Euler(-39f, -20f, 25f)), trim: 0f, height: 0.86f),
+                (requested: new Pose(new Vector3(1.4f, 2.1f, -0.6f), Quaternion.Euler(26f, 55f, -18f)), trim: 0.025f, height: 0.885f),
+                (requested: new Pose(new Vector3(-2f, -0.5f, 4f), Quaternion.Euler(-39f, -20f, 25f)), trim: -0.017f, height: 0.843f)
             })
             {
+                var requested = item.requested;
+                Set(manager, "m_pelvisHeightTrimMeters", item.trim);
                 Invoke(manager, "ApplyPelvisPose", Activator.CreateInstance(poseType,
                     requested.position, requested.rotation));
                 var forward = Vector3.ProjectOnPlane(requested.rotation * Vector3.forward, Vector3.up).normalized;
-                Require(Mathf.Abs(pelvis.position.y - 0.86f) < 0.0001f &&
+                Require(Mathf.Abs(pelvis.position.y - item.height) < 0.0001f &&
                         Vector3.Distance(pelvis.up, Vector3.up) < 0.0001f &&
                         Vector3.Dot(pelvis.forward, forward) > 0.9999f &&
                         Vector2.Distance(new Vector2(pelvis.position.x, pelvis.position.z),
                             new Vector2(requested.position.x, requested.position.z)) < 0.0001f,
-                    $"Restored/adjusted placement keeps upright fixed-height pelvis and requested horizontal pose; actual Y={pelvis.position.y:F3}, up={pelvis.up}");
+                    $"Placement keeps pelvis at ground height plus trim ({item.trim:F3} m) while ignoring requested Y/tilt; actual Y={pelvis.position.y:F3}, up={pelvis.up}");
             }
         }
         finally { UnityEngine.Object.DestroyImmediate(owner); }

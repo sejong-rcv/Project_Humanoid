@@ -60,7 +60,7 @@ namespace PassthroughCameraSamples.DataCollection
             try
             {
                 m_robotReplace.SaveAndStop(alignment.WorldMarker,
-                    new Pose(m_robotPelvis.position, m_robotPelvis.rotation));
+                    new Pose(m_robotPelvis.position, m_robotPelvis.rotation), m_pelvisHeightTrimMeters);
                 m_currentWorldMarker = alignment.WorldMarker;
                 m_robotPlacementAdjustment?.Initialize(PlacementPose(m_defaultWorldPelvis),
                     PlacementPose(new PoseValue(m_robotPelvis.position, m_robotPelvis.rotation)));

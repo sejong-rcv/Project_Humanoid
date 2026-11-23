@@ -51,11 +51,11 @@ namespace PassthroughCameraSamples.DataCollection
             return serial != null && frame.SteamVrPoses.TryGetValue(serial, out steamVrGoal);
         }
 
-        public void SaveAndStop(Pose worldMarker, Pose worldPelvis)
+        public void SaveAndStop(Pose worldMarker, Pose worldPelvis, float pelvisHeightTrimMeters)
         {
             var markerFromPelvis = HmdViveHandEyeSolver.Compose(
                 HmdViveHandEyeSolver.Inverse(worldMarker), worldPelvis);
-            DataCollectionRobotPlacementStore.Save(m_placementRoot, markerFromPelvis);
+            DataCollectionRobotPlacementStore.Save(m_placementRoot, markerFromPelvis, pelvisHeightTrimMeters);
             IsEnabled = false;
             ClearGoal();
         }

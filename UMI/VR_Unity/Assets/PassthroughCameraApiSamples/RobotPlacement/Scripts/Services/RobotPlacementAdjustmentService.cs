@@ -9,7 +9,7 @@ namespace PassthroughCameraSamples.RobotPlacement
         private readonly bool m_enabled;
         private readonly float m_rotationAdjustDegreesPerSecond;
         private readonly float m_translationAdjustMetersPerSecond;
-        private readonly bool m_groundPlaneOnly;
+        private readonly bool m_yawOnlyRotation;
         private readonly bool m_discreteTranslation;
 
         private Quaternion m_rotationAdjustment = Quaternion.identity;
@@ -35,15 +35,15 @@ namespace PassthroughCameraSamples.RobotPlacement
             bool enabled,
             float rotationAdjustDegreesPerSecond,
             float translationAdjustMetersPerSecond,
-            bool groundPlaneOnly = false,
+            bool yawOnlyRotation = false,
             bool discreteTranslation = false)
         {
             m_enabled = enabled;
             m_rotationAdjustDegreesPerSecond = rotationAdjustDegreesPerSecond;
             m_translationAdjustMetersPerSecond = translationAdjustMetersPerSecond;
-            m_groundPlaneOnly = groundPlaneOnly;
+            m_yawOnlyRotation = yawOnlyRotation;
             m_discreteTranslation = discreteTranslation;
-            if (groundPlaneOnly) m_axis = AdjustmentAxis.Y;
+            if (yawOnlyRotation) m_axis = AdjustmentAxis.Y;
         }
 
         public void Initialize(PoseValue original, PoseValue effective)
@@ -90,7 +90,7 @@ namespace PassthroughCameraSamples.RobotPlacement
                 m_mode = m_mode == AdjustmentMode.Rotation
                     ? AdjustmentMode.Translation
                     : AdjustmentMode.Rotation;
-                if (m_groundPlaneOnly) m_axis = m_mode == AdjustmentMode.Rotation ? AdjustmentAxis.Y : AdjustmentAxis.X;
+                if (m_yawOnlyRotation) m_axis = m_mode == AdjustmentMode.Rotation ? AdjustmentAxis.Y : AdjustmentAxis.X;
                 return new RobotPlacementAdjustmentUpdate(
                     true,
                     false,
@@ -205,9 +205,7 @@ namespace PassthroughCameraSamples.RobotPlacement
 
         private AdjustmentAxis NextAxis(AdjustmentAxis axis)
         {
-            if (m_groundPlaneOnly)
-                return m_mode == AdjustmentMode.Rotation ? AdjustmentAxis.Y :
-                    axis == AdjustmentAxis.X ? AdjustmentAxis.Z : AdjustmentAxis.X;
+            if (m_yawOnlyRotation && m_mode == AdjustmentMode.Rotation) return AdjustmentAxis.Y;
             return axis switch
             {
                 AdjustmentAxis.X => AdjustmentAxis.Y,

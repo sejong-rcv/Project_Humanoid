@@ -61,7 +61,7 @@ DataCollection/
 
 로봇 배치의 패키지 기본 보정은 `Resources/DataCollection/data_collection_robot_placement_overlay.json`에 있다. Data Collection에서 저장한 배치가 있으면 이를 우선한다. 실제 데이터 송신 형식 `igris_ee_pose_v1`, tracker 입력 `vive.trackers`, 역할 이름 `WorldAnker`·`RightUMI`·`LeftUMI`와 변환 키는 유지한다. 로컬 궤적 기록 파일을 새로 만드는 기능은 이 이름 변경에 포함되지 않는다.
 
-Data Collection의 배치 적용은 Quest Floor Level 기준 수평 이동·수평 회전으로 제한한다. HOME 양발 메시 경계에서 높이를 계산하고, 저장 배치나 패키지 보정의 월드 높이·기울기를 그대로 복원하지 않는다. 보정 파일은 기존 `T_Marker_Pelvis` 형식을 유지하며, 실제 적용된 수직 골반 자세를 마커 상대변환으로 저장한다. 따라서 마커가 기울어져 있으면 파일의 상대 회전에는 그 기울기를 상쇄하는 성분이 들어갈 수 있다. 불러오기만 할 때 기존 파일은 변경하지 않는다. 컨트롤러 조절 방법은 [로봇 배치 안내](../README.MD#data-collection-로봇-배치)를 참고한다.
+Data Collection은 X/Y/Z 위치 trim과 수평 Y축 회전을 허용한다. HOME 양발 메시 경계에서 기본 높이를 계산하고, `pelvis_height_trim_meters`를 별도로 더한다. 이 선택 필드는 schema 1 배치 파일에 함께 저장되며, 없는 예전 파일은 0으로 읽는다. 저장 배치나 패키지 보정의 월드 높이·기울기를 그대로 복원하지 않으므로 마커·Goal의 높이가 달라져도 사용자 높이 trim은 유지된다. 기본값과 Reset은 trim 0을 사용한다. 기존 `T_Marker_Pelvis`에는 실제 적용된 수직 골반 자세를 마커 상대변환으로 저장한다. 따라서 마커가 기울어져 있으면 파일의 상대 회전에는 그 기울기를 상쇄하는 성분이 들어갈 수 있다. 불러오기만 할 때 기존 파일은 변경하지 않는다. 컨트롤러 조절 방법은 [로봇 배치 안내](../README.MD#data-collection-로봇-배치)를 참고한다.
 
 ## 이전 파일의 자동 이전
 

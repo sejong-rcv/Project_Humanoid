@@ -140,8 +140,13 @@ namespace PassthroughCameraSamples.DataCollection
         public const string FileName = "data_collection_robot_placement.json";
 
         public static bool TryLoad(string root, out Pose markerFromPelvis, out string status, string filePath = null)
+            => TryLoad(root, out markerFromPelvis, out _, out status, filePath);
+
+        public static bool TryLoad(string root, out Pose markerFromPelvis, out float pelvisHeightTrimMeters,
+            out string status, string filePath = null)
         {
             markerFromPelvis = default;
+            pelvisHeightTrimMeters = 0f;
             status = "robot placement: default marker offset";
             try
             {
@@ -155,6 +160,13 @@ namespace PassthroughCameraSamples.DataCollection
                     throw new FormatException("unsupported placement contract");
                 markerFromPelvis = MarkerBoardCalibrationPoseUtility.Read(data["T_Marker_Pelvis"]);
                 if (!MarkerBoardCalibrationPoseUtility.Finite(markerFromPelvis)) throw new FormatException("invalid pose");
+                var trim = data["pelvis_height_trim_meters"];
+                if (trim != null && trim.Type != JTokenType.Float && trim.Type != JTokenType.Integer)
+                    throw new FormatException("invalid height trim");
+                var heightTrim = (float?)trim ?? 0f;
+                if (float.IsNaN(heightTrim) || float.IsInfinity(heightTrim))
+                    throw new FormatException("invalid height trim");
+                pelvisHeightTrimMeters = heightTrim;
                 status = "robot placement: saved marker offset LOADED";
                 return true;
             }
@@ -168,10 +180,12 @@ namespace PassthroughCameraSamples.DataCollection
             }
         }
 
-        public static void Save(string root, Pose markerFromPelvis)
+        public static void Save(string root, Pose markerFromPelvis, float pelvisHeightTrimMeters = 0f)
         {
             if (!MarkerBoardCalibrationPoseUtility.Finite(markerFromPelvis))
                 throw new ArgumentException("Placement pose must be finite", nameof(markerFromPelvis));
+            if (float.IsNaN(pelvisHeightTrimMeters) || float.IsInfinity(pelvisHeightTrimMeters))
+                throw new ArgumentException("Height trim must be finite", nameof(pelvisHeightTrimMeters));
             Directory.CreateDirectory(root);
             var data = new JObject
             {
@@ -179,7 +193,8 @@ namespace PassthroughCameraSamples.DataCollection
                 ["record_kind"] = "data_collection_robot_placement",
                 ["created_utc"] = DateTime.UtcNow.ToString("O"),
                 ["transform_convention"] = MarkerBoardCalibrationPoseUtility.TransformConvention,
-                ["T_Marker_Pelvis"] = MarkerBoardCalibrationPoseUtility.Write(markerFromPelvis)
+                ["T_Marker_Pelvis"] = MarkerBoardCalibrationPoseUtility.Write(markerFromPelvis),
+                ["pelvis_height_trim_meters"] = pelvisHeightTrimMeters
             };
             SceneArtifactSelection.SaveLatest(root, FileName, data.ToString());
         }

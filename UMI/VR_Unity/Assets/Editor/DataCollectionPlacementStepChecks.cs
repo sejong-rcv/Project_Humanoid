@@ -81,8 +81,21 @@ public static class DataCollectionPlacementStepChecks
         Poll(service, touch, OVRInput.RawButton.X);
         Poll(service, touch, OVRInput.RawButton.None);
         Poll(service, touch, OVRInput.RawButton.A | OVRInput.RawButton.RHandTrigger);
-        Check(Vector3.Distance(Position(service), InitialPosition + Vector3.right * 0.03f) < 0.000001f,
-            "Left X selects robot Z; squeeze step stays horizontal and follows robot yaw");
+        Check(Vector3.Distance(Position(service), InitialPosition + Vector3.up * 0.03f) < 0.000001f,
+            "Left X selects translation Y; squeeze raises the robot exactly 30 mm");
+        Poll(service, touch, OVRInput.RawButton.A | OVRInput.RawButton.RHandTrigger);
+        Check(Vector3.Distance(Position(service), InitialPosition + Vector3.up * 0.03f) < 0.000001f,
+            "Holding A on Y does not repeat a translation step");
+        Poll(service, touch, OVRInput.RawButton.None);
+        Poll(service, touch, OVRInput.RawButton.B);
+        Check(Vector3.Distance(Position(service), InitialPosition + Vector3.up * 0.029f) < 0.000001f,
+            "B without squeeze lowers the robot exactly 1 mm");
+        Poll(service, touch, OVRInput.RawButton.None);
+        Poll(service, touch, OVRInput.RawButton.X);
+        Poll(service, touch, OVRInput.RawButton.None);
+        Poll(service, touch, OVRInput.RawButton.A | OVRInput.RawButton.RHandTrigger);
+        Check(Vector3.Distance(Position(service), InitialPosition + Vector3.up * 0.029f + Vector3.right * 0.03f) < 0.000001f,
+            "Next X selects robot Z; horizontal trim preserves the Y trim");
         var update = Poll(service, touch, OVRInput.RawButton.A | OVRInput.RawButton.B);
         Check(Flag(update, "resetRequested") && Vector3.Distance(Position(service), InitialPosition) < 0.000001f,
             "A+B still resets placement");
@@ -111,6 +124,10 @@ public static class DataCollectionPlacementStepChecks
         service = CreateService();
         touch.previousState = default;
         touch.currentState = default;
+        Poll(service, touch, OVRInput.RawButton.X);
+        Check((string)Service.GetProperty("AxisName").GetValue(service) == "Y",
+            "Rotation stays on vertical Y when cycling axes");
+        Poll(service, touch, OVRInput.RawButton.None);
         Poll(service, touch, OVRInput.RawButton.A);
         Check(Flag(Poll(service, touch, OVRInput.RawButton.A), "poseChanged"),
             "Rotation retains held-button continuous adjustment");

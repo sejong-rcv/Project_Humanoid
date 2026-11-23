@@ -43,6 +43,8 @@ namespace PassthroughCameraSamples.DataCollection
         private bool m_hideLogsAndButtons;
 
         private Transform m_head;
+        private Transform m_trackingSpace;
+        private float m_pelvisHeightTrimMeters;
         private Transform m_leftController;
         private Transform m_rightController;
         private Transform m_leftRaySource;
@@ -106,6 +108,8 @@ namespace PassthroughCameraSamples.DataCollection
         private LineRenderer[] m_targetLeftEeAxes;
         private LineRenderer[] m_targetRightEeAxes;
         private LineRenderer[] m_worldOriginAxes;
+        private LineRenderer[] m_vrOriginAxes;
+        private TextMesh m_vrOriginLabel;
         private LineRenderer[] m_robotLeftWristAxes;
         private LineRenderer[] m_robotRightWristAxes;
         private LineRenderer[] m_robotCurrentLeftEeAxes;
@@ -220,7 +224,7 @@ namespace PassthroughCameraSamples.DataCollection
             }
             m_robotPlacementAdjustment = new RobotPlacementAdjustmentService(true,
                 m_robotRotationAdjustDegreesPerSecond, m_robotTranslationAdjustMetersPerSecond,
-                groundPlaneOnly: true, discreteTranslation: true);
+                yawOnlyRotation: true, discreteTranslation: true);
             m_robotReplace = new DataCollectionRobotReplace(RobotPlacementRoot);
             PlaceRobotFromCalibration();
             CreateRobotVisualization();
@@ -268,6 +272,7 @@ namespace PassthroughCameraSamples.DataCollection
 
         private void LateUpdate()
         {
+            UpdateVrOriginVisualization();
             UpdateViveTracking();
             if (!m_ready || !m_robotPlaced)
             {
@@ -300,6 +305,13 @@ namespace PassthroughCameraSamples.DataCollection
         }
         private void OnDestroy()
         {
+            if (m_vrOriginAxes != null)
+                foreach (var axis in m_vrOriginAxes)
+                {
+                    if (axis == null) continue;
+                    if (Application.isPlaying) Destroy(axis.sharedMaterial);
+                    else DestroyImmediate(axis.sharedMaterial);
+                }
             if (Application.isPlaying) Destroy(m_healthMaterial);
             else DestroyImmediate(m_healthMaterial);
             m_artifacts?.Dispose();
@@ -584,6 +596,7 @@ namespace PassthroughCameraSamples.DataCollection
 
         private void ResolveRigTransforms()
         {
+            m_trackingSpace = FindFirstObjectByType<OVRCameraRig>()?.trackingSpace;
             m_head = GameObject.Find("CenterEyeAnchor")?.transform;
             m_leftController = GameObject.Find("LeftControllerAnchor")?.transform;
             m_rightController = GameObject.Find("RightControllerAnchor")?.transform;
@@ -607,11 +620,13 @@ namespace PassthroughCameraSamples.DataCollection
                 return;
             }
             m_currentWorldMarker = alignment.WorldMarker;
+            m_pelvisHeightTrimMeters = 0f;
             m_defaultWorldPelvis = new PoseValue(pelvis.position, pelvis.rotation);
             var worldPelvis = m_defaultWorldPelvis;
             if (DataCollectionRobotPlacementStore.TryLoad(RobotPlacementRoot, out var markerFromPelvis,
-                    out m_robotPlacementStatus))
+                    out var heightTrim, out m_robotPlacementStatus))
             {
+                m_pelvisHeightTrimMeters = heightTrim;
                 var saved = HmdViveHandEyeSolver.Compose(m_currentWorldMarker, markerFromPelvis);
                 worldPelvis = new PoseValue(saved.position, saved.rotation);
             }
@@ -659,7 +674,7 @@ namespace PassthroughCameraSamples.DataCollection
         private PoseValue ApplyPelvisPose(PoseValue worldPelvis)
         {
             var grounded = DataCollectionRobotGroundPlacement.Constrain(
-                new Pose(worldPelvis.position, worldPelvis.rotation), m_pelvisWorldHeightMeters);
+                new Pose(worldPelvis.position, worldPelvis.rotation), m_pelvisWorldHeightMeters + m_pelvisHeightTrimMeters);
             worldPelvis = new PoseValue(grounded.position, grounded.rotation);
             var worldRoot = PoseValue.Compose(worldPelvis, PoseValue.Inverse(m_rootToPelvis));
             if (m_hasRobotHomeEePoses)
@@ -696,14 +711,18 @@ namespace PassthroughCameraSamples.DataCollection
                 return;
             }
             var adjustedPose = new PoseValue(update.pose.position, update.pose.rotation);
-            if (update.poseChanged) ApplyPelvisPose(adjustedPose);
+            if (update.poseChanged)
+            {
+                m_pelvisHeightTrimMeters = adjustedPose.position.y - m_defaultWorldPelvis.position.y;
+                ApplyPelvisPose(adjustedPose);
+            }
             if (!update.saveRequested) return;
             try
             {
                 var markerFromPelvis = HmdViveHandEyeSolver.Compose(
                     HmdViveHandEyeSolver.Inverse(m_currentWorldMarker),
                     new Pose(m_robotPelvis.position, m_robotPelvis.rotation));
-                DataCollectionRobotPlacementStore.Save(RobotPlacementRoot, markerFromPelvis);
+                DataCollectionRobotPlacementStore.Save(RobotPlacementRoot, markerFromPelvis, m_pelvisHeightTrimMeters);
                 m_robotPlacementStatus = "robot placement: adjusted marker offset SAVED";
             }
             catch (Exception error) when (error is IOException || error is UnauthorizedAccessException ||
@@ -900,6 +919,7 @@ namespace PassthroughCameraSamples.DataCollection
             m_targetRightEeAxes = CreatePoseAxes("TargetRightUmiEe", RobotPreviewLayer);
             m_worldOriginAxes = CreatePoseAxes("WorldOrigin", RobotPreviewLayer);
             UpdatePoseAxes(m_worldOriginAxes, true, PoseValue.Identity);
+            CreateVrOriginVisualization();
             m_robotLeftWristAxes = CreatePoseAxes("RobotLeftEndEffector", RobotPreviewLayer);
             m_robotRightWristAxes = CreatePoseAxes("RobotRightEndEffector", RobotPreviewLayer);
             m_robotCurrentLeftEeAxes = CreatePoseAxes("RobotCurrentLeftEndEffector", RobotPreviewLayer);
@@ -980,6 +1000,35 @@ namespace PassthroughCameraSamples.DataCollection
                 mountedTrackers, "Robot EE-mounted UMI tracker");
         }
 
+        private void CreateVrOriginVisualization()
+        {
+            m_vrOriginAxes = CreatePoseAxes("VR Origin", RobotPreviewLayer);
+            foreach (var axis in m_vrOriginAxes) axis.transform.SetParent(transform, false);
+            m_vrOriginLabel = new GameObject("VR Origin Label").AddComponent<TextMesh>();
+            m_vrOriginLabel.gameObject.layer = RobotPreviewLayer;
+            m_vrOriginLabel.transform.SetParent(transform, false);
+            m_vrOriginLabel.transform.localScale = Vector3.one * 0.018f;
+            m_vrOriginLabel.fontSize = 32;
+            m_vrOriginLabel.fontStyle = FontStyle.Bold;
+            m_vrOriginLabel.anchor = TextAnchor.LowerLeft;
+            m_vrOriginLabel.color = Color.white;
+            m_vrOriginLabel.text = "VR Origin";
+            UpdateVrOriginVisualization();
+        }
+
+        private void UpdateVrOriginVisualization()
+        {
+            var valid = m_trackingSpace != null;
+            UpdatePoseAxes(m_vrOriginAxes, valid, valid
+                ? new PoseValue(m_trackingSpace.position, m_trackingSpace.rotation) : PoseValue.Identity, 0.3f);
+            if (m_vrOriginLabel == null) return;
+            m_vrOriginLabel.gameObject.SetActive(valid);
+            if (!valid) return;
+            m_vrOriginLabel.transform.position = m_trackingSpace.position + Vector3.up * 0.04f +
+                (m_head != null ? m_head.right : Vector3.right) * 0.03f;
+            if (m_head != null) m_vrOriginLabel.transform.rotation = m_head.rotation;
+        }
+
         private static LineRenderer[] CreatePoseAxes(string name, int layer)
         {
             return new[]
@@ -1015,7 +1064,8 @@ namespace PassthroughCameraSamples.DataCollection
                 ee != null ? new PoseValue(ee.position, ee.rotation) : PoseValue.Identity);
         }
 
-        private static void UpdatePoseAxes(LineRenderer[] axes, bool valid, PoseValue pose)
+        private static void UpdatePoseAxes(LineRenderer[] axes, bool valid, PoseValue pose,
+            float lengthMeters = EeAxisLengthMeters)
         {
             if (axes == null)
             {
@@ -1033,11 +1083,11 @@ namespace PassthroughCameraSamples.DataCollection
             }
 
             axes[0].SetPosition(0, pose.position);
-            axes[0].SetPosition(1, pose.position + pose.rotation * Vector3.right * EeAxisLengthMeters);
+            axes[0].SetPosition(1, pose.position + pose.rotation * Vector3.right * lengthMeters);
             axes[1].SetPosition(0, pose.position);
-            axes[1].SetPosition(1, pose.position + pose.rotation * Vector3.up * EeAxisLengthMeters);
+            axes[1].SetPosition(1, pose.position + pose.rotation * Vector3.up * lengthMeters);
             axes[2].SetPosition(0, pose.position);
-            axes[2].SetPosition(1, pose.position + pose.rotation * Vector3.forward * EeAxisLengthMeters);
+            axes[2].SetPosition(1, pose.position + pose.rotation * Vector3.forward * lengthMeters);
         }
 
         private void UpdateHover()

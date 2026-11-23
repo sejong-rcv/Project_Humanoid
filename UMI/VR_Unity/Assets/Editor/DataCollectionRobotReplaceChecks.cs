@@ -38,9 +38,10 @@ public static class DataCollectionRobotReplaceChecks
             var relative = typeof(DataCollectionManager).GetMethod("RelativePose", BindingFlags.Static | BindingFlags.NonPublic);
             Set(manager, "m_rootToPelvis", relative.Invoke(null, new object[] { robot, pelvis }));
             Set(manager, "m_pelvisWorldHeightMeters", 1.06f);
+            Set(manager, "m_pelvisHeightTrimMeters", 0.025f);
             Set(manager, "m_ready", true);
-            var initial = PoseValue(new Pose(new Vector3(-1f, 1.06f, 2f), Quaternion.identity));
-            Set(manager, "m_defaultWorldPelvis", initial);
+            var initial = PoseValue(new Pose(new Vector3(-1f, 1.085f, 2f), Quaternion.identity));
+            Set(manager, "m_defaultWorldPelvis", PoseValue(new Pose(new Vector3(-1f, 1.06f, 2f), Quaternion.identity)));
             Call(manager, "ApplyPelvisPose", initial);
             var type = typeof(DataCollectionManager).Assembly.GetType("PassthroughCameraSamples.DataCollection.DataCollectionRobotReplace");
             var replace = Activator.CreateInstance(type, root);
@@ -51,11 +52,11 @@ public static class DataCollectionRobotReplaceChecks
             Require(CoordinateCalibrationRuntimeAlignment.Publish(WorldFromSteamVr, Marker, "replace-test", "standing"), "Fixture alignment accepted");
             var frame = Frame(Tracker("GOAL", "Goal", new Pose(new Vector3(0.3f, 2f, 0.7f), Quaternion.identity)));
             Call(manager, "ApplyCalibrationFrame", frame, true);
-            Near(pelvis, new Pose(new Vector3(-1f, 1.06f, 2f), Quaternion.identity), "OFF ignores Goal");
+            Near(pelvis, new Pose(new Vector3(-1f, 1.085f, 2f), Quaternion.identity), "OFF ignores Goal");
             Call(manager, "ToggleRobotReplace");
             Call(manager, "ApplyCalibrationFrame", frame, true);
-            var expected = new Pose(new Vector3(1.3f, 1.06f, -1.3f), Quaternion.Euler(0f, 90f, 0f));
-            Near(pelvis, expected, "ON follows converted Goal XZ and yaw at fixed ground height despite tilted marker");
+            var expected = new Pose(new Vector3(1.3f, 1.085f, -1.3f), Quaternion.Euler(0f, 90f, 0f));
+            Near(pelvis, expected, "ON follows Goal XZ/yaw while retaining ground height plus Y trim despite tilted marker");
             var home = Get(manager, "m_robotHomeLeftEePose");
             Require(Vector3.Distance((Vector3)home.GetType().GetField("position").GetValue(home), pelvis.position) < 0.0001f,
                 "HOME EE visualization moves with robot placement");
@@ -64,7 +65,8 @@ public static class DataCollectionRobotReplaceChecks
             Require(!(bool)type.GetProperty("HasGoal").GetValue(replace), "Missing Goal is reported unavailable");
             Call(manager, "ToggleRobotReplace");
             Require(!(bool)type.GetProperty("IsEnabled").GetValue(replace), "Successful OFF stops following");
-            Require(DataCollectionRobotPlacementStore.TryLoad(root, out var saved, out _), "OFF writes the existing placement artifact");
+            Require(DataCollectionRobotPlacementStore.TryLoad(root, out var saved, out var savedTrim, out _) &&
+                    Mathf.Abs(savedTrim - 0.025f) < 0.000001f, "OFF saves the placement and its Y height trim");
             var restored = new Pose(Marker.position + Marker.rotation * saved.position, Marker.rotation * saved.rotation);
             Require(Vector3.Distance(restored.position, expected.position) < 0.0001f &&
                     Quaternion.Angle(restored.rotation, expected.rotation) < 0.02f, "Saved marker-relative pose reconstructs the stopped robot");
@@ -78,16 +80,18 @@ public static class DataCollectionRobotReplaceChecks
             Call(manager, "ToggleRobotReplace");
             var tiltedRaw = new Pose(new Vector3(-0.2f, -3f, 0.6f), Quaternion.Euler(32f, -40f, 17f));
             Call(manager, "ApplyCalibrationFrame", Frame(Tracker("GOAL", "Goal", tiltedRaw)), true);
-            Require(Mathf.Abs(pelvis.position.y - 1.06f) < 0.0001f && Vector3.Distance(pelvis.up, Vector3.up) < 0.0001f &&
+            Require(Mathf.Abs(pelvis.position.y - 1.085f) < 0.0001f && Vector3.Distance(pelvis.up, Vector3.up) < 0.0001f &&
                     Vector2.Distance(new Vector2(pelvis.position.x, pelvis.position.z), new Vector2(1.4f, -0.8f)) < 0.0001f,
                 "Goal height/pitch/roll never tilt robot or change pelvis ground clearance");
             CheckUnavailableGoals(type, replace);
+            CheckHeightTrimPersistence(Path.Combine(root, "height-trim"));
             CheckFailedSave(type, root);
             Directory.CreateDirectory("RobotReplaceEvidence");
             File.WriteAllText("RobotReplaceEvidence/results.txt",
                 "PASS synthetic Editor integration\nOFF ignores Goal; ON converted XZ/yaw; ground height and upright pose\n" +
                 "Missing/invalid/duplicate Goal and wrong stream/origin rejected\nOFF saves marker-relative pose; manual adjustment has no snap; OFF remains stationary\n" +
-                "Failed save retains ON; HOME EE axes follow placement\n");
+                "Failed save retains ON; HOME EE axes follow placement\n" +
+                "Y trim persists independently of marker Y/tilt; legacy files use zero trim; invalid trim rejected\n");
         }
         finally
         {
@@ -95,6 +99,27 @@ public static class DataCollectionRobotReplaceChecks
             EditorSceneManager.ClosePreviewScene(scene);
             if (Directory.Exists(root)) Directory.Delete(root, true);
         }
+    }
+
+    private static void CheckHeightTrimPersistence(string root)
+    {
+        var pose = new Pose(new Vector3(0.2f, -2f, 0.4f), Quaternion.Euler(20f, 40f, 12f));
+        foreach (var trim in new[] { 0.025f, -0.017f })
+        {
+            DataCollectionRobotPlacementStore.Save(root, pose, trim);
+            Require(DataCollectionRobotPlacementStore.TryLoad(root, out _, out var restored, out _) &&
+                    Mathf.Abs(restored - trim) < 0.000001f, "Saved positive/negative height trim survives selection and reload");
+        }
+        var path = Path.Combine(root, DataCollectionRobotPlacementStore.FileName);
+        var data = JObject.Parse(File.ReadAllText(path));
+        data.Remove("pelvis_height_trim_meters");
+        File.WriteAllText(path, data.ToString());
+        Require(DataCollectionRobotPlacementStore.TryLoad(root, out _, out var legacyTrim, out _, path) &&
+                legacyTrim == 0f, "Legacy placement without height trim keeps ground clearance instead of restoring marker Y");
+        data["pelvis_height_trim_meters"] = "invalid";
+        File.WriteAllText(path, data.ToString());
+        Require(!DataCollectionRobotPlacementStore.TryLoad(root, out _, out _, out _, path),
+            "A placement with invalid height trim cannot be applied");
     }
 
     private static void CheckUnavailableGoals(Type type, object replace)
@@ -124,7 +149,7 @@ public static class DataCollectionRobotReplaceChecks
         type.GetMethod("Start").Invoke(replace, null);
         try
         {
-            type.GetMethod("SaveAndStop").Invoke(replace, new object[] { Marker, Pose.identity });
+            type.GetMethod("SaveAndStop").Invoke(replace, new object[] { Marker, Pose.identity, 0.025f });
             throw new InvalidOperationException("Save to a file path unexpectedly succeeded");
         }
         catch (TargetInvocationException error) when (error.InnerException is IOException)

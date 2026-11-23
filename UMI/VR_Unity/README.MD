@@ -39,16 +39,18 @@ Coordinate Calibration을 적용한 뒤 Data Collection을 열면 고정 마커 
 
 `Saved results... → Robot placement → Use default → Load selected`를 누르면 불러오는 순간의 HMD 바로 아래 X/Z 위치와 HMD의 수평 방향으로 로봇을 배치한다. 골반의 Y는 지면 기준 HOME 발 메시로 계산한 높이로 고정한다. HMD 높이·pitch·roll이나 패키지 overlay는 이 default 배치에 적용하지 않으며, 배치 후 HMD를 움직여도 로봇이 따라 움직이지 않는다. A+B 리셋도 현재 HMD를 기준으로 default를 다시 계산한다. 저장한 배치 파일은 기존 마커 상대변환으로 계속 불러온다.
 
-로봇은 Quest에서 설정한 Floor Level 기준으로 똑바로 선다. HOME 자세의 양발 메시 경계 최저점으로 골반 높이를 계산하며, 저장값·패키지 보정·수동 조절을 적용할 때도 높이와 기울기를 고정한다. 마커가 기울어져 있거나 예전 파일에 높이·기울기 보정이 있어도 수평 위치와 방향만 적용한다. 기존 관절 HOME 자세는 유지한다.
+로봇은 Quest에서 설정한 Floor Level 기준으로 똑바로 선다. HOME 자세의 양발 메시 경계 최저점으로 기본 골반 높이를 계산한다. 현재 모델에서는 바닥에서 약 88.1004 cm이며, 실제 월드 Y는 `TrackingSpace.position.y + 기본 높이 + Y trim`이다. 마커나 Goal의 높이·기울기를 따라가지 않으며, 사용자가 조절한 Y trim만 기본 높이에 더한다. 높이 trim이 없는 예전 파일은 trim 0으로 읽고, `Use default`와 A+B 리셋은 높이 trim도 0으로 되돌린다. 기존 관절 HOME 자세는 유지한다.
+
+VR 추적 기준인 `TrackingSpace` 원점에는 `VR Origin` 라벨과 길이 30 cm의 3축을 표시한다. 빨강은 +X, 초록은 +Y, 파랑은 +Z다. Coordinate Calibration이나 로봇 배치가 아직 적용되지 않아도 이 축은 표시한다.
 
 | 컨트롤러 | 동작 |
 | --- | --- |
 | Y | Rotation / Translation 전환 |
-| X | Translation에서 로봇의 수평 X / Z 축 전환. Rotation은 수직 Y축 회전만 허용 |
-| A / B 길게 누르기 | 선택 축의 + / - 방향 조절. 회전 2도/초, 이동 5 mm/초 |
+| X | Translation에서 X → Y → Z 축 전환. Rotation은 수직 Y축 회전만 허용 |
+| A / B | 선택 축의 + / - 방향 조절. 이동은 누를 때마다 1 mm, squeeze를 누른 상태에서는 3 cm. 회전은 길게 누르면 2도/초 |
 | A+B | 저장 배치를 기본값으로 리셋. 과거 이력은 보존 |
 
-조절 중 0.25초 간격과 버튼을 놓을 때 자동 저장한다. 결과는 `DataCollection/data_collection_robot_placement.json`의 `T_Marker_Pelvis`이며, 현재 마커에 대한 상대변환이다. 저장된 파일의 수치가 바뀌는 것은 조절·저장했을 때이고, 예전 파일을 불러오기만 해서는 원본을 덮어쓰지 않는다. `Saved results... → Robot placement`에서 이전 배치를 선택할 수 있다. 목록이 열려 있는 동안에는 배치 조절 입력을 막는다.
+이동은 각 스텝마다, 회전은 조절 중 0.25초 간격과 버튼을 놓을 때 자동 저장한다. 결과는 `DataCollection/data_collection_robot_placement.json`의 마커 상대변환 `T_Marker_Pelvis`와 지면 기준 높이 보정 `pelvis_height_trim_meters`다. Robot Replace를 끌 때도 현재 높이 trim을 함께 저장한다. 저장된 파일의 수치가 바뀌는 것은 조절·저장했을 때이고, 예전 파일을 불러오기만 해서는 원본을 덮어쓰지 않는다. `Saved results... → Robot placement`에서 이전 배치를 선택할 수 있다. 목록이 열려 있는 동안에는 배치 조절 입력을 막는다.
 
 # 코드 구조
 
