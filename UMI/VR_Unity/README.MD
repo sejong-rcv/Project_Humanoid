@@ -37,6 +37,8 @@ Data Collection
 
 Coordinate Calibration을 적용한 뒤 Data Collection을 열면 고정 마커 기준으로 로봇을 배치한다. 기본 수평 오프셋은 마커의 수평 방향 기준 X -0.5 m, Z +0.5 m이다. 저장한 Robot placement가 있으면 그 수평 위치·방향을 우선 사용한다.
 
+`Saved results... → Robot placement → Use default → Load selected`를 누르면 불러오는 순간의 HMD 바로 아래 X/Z 위치와 HMD의 수평 방향으로 로봇을 배치한다. 골반의 Y는 지면 기준 HOME 발 메시로 계산한 높이로 고정한다. HMD 높이·pitch·roll이나 패키지 overlay는 이 default 배치에 적용하지 않으며, 배치 후 HMD를 움직여도 로봇이 따라 움직이지 않는다. A+B 리셋도 현재 HMD를 기준으로 default를 다시 계산한다. 저장한 배치 파일은 기존 마커 상대변환으로 계속 불러온다.
+
 로봇은 Quest에서 설정한 Floor Level 기준으로 똑바로 선다. HOME 자세의 양발 메시 경계 최저점으로 골반 높이를 계산하며, 저장값·패키지 보정·수동 조절을 적용할 때도 높이와 기울기를 고정한다. 마커가 기울어져 있거나 예전 파일에 높이·기울기 보정이 있어도 수평 위치와 방향만 적용한다. 기존 관절 HOME 자세는 유지한다.
 
 | 컨트롤러 | 동작 |

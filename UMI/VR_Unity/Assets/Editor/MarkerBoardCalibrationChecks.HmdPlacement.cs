@@ -9,7 +9,7 @@ public static partial class MarkerBoardCalibrationChecks
     {
         var method = typeof(DataCollectionManager).GetMethod("TryGetMarkerPelvisPose",
             BindingFlags.NonPublic | BindingFlags.Static);
-        Require(method != null, "HMD supports marker-relative pelvis placement instead of HMD-relative placement");
+        Require(method != null, "Saved and legacy placement retains its marker-relative baseline");
         var marker = new Pose(new Vector3(1f, 2f, 3f), Quaternion.Euler(0f, 90f, 0f));
         var pose = MarkerPelvis(method, marker);
         Require(PoseNear(pose, new Pose(new Vector3(1.5f, 0.86f, 3.5f), marker.rotation)),
@@ -27,6 +27,36 @@ public static partial class MarkerBoardCalibrationChecks
         var args = new object[] { new Pose(new Vector3(float.NaN, 0f, 0f), Quaternion.identity), 0.86f, null };
         Require(!(bool)method.Invoke(null, args), "Malformed marker cannot place robot");
         CheckHmdGroundedPlacement();
+    }
+
+    private static void CheckHmdDefaultPlacement()
+    {
+        var method = typeof(DataCollectionManager).GetMethod("TryGetHmdPelvisPose",
+            BindingFlags.NonPublic | BindingFlags.Static);
+        Require(method != null, "Default placement resolves the current HMD pose");
+        foreach (var item in new[]
+        {
+            (head: new Pose(new Vector3(1f, 1.7f, 3f), Quaternion.Euler(24f, 90f, 17f)), yaw: 90f, height: 0.86f),
+            (head: new Pose(new Vector3(1f, 0.9f, 3f), Quaternion.Euler(24f, 90f, 17f)), yaw: 90f, height: 0.86f),
+            (head: new Pose(new Vector3(-2f, 2.2f, 4f), Quaternion.Euler(-50f, -35f, 8f)), yaw: -35f, height: 1.06f),
+            (head: new Pose(new Vector3(3f, 1.6f, -1f), Quaternion.Euler(90f, 0f, 0f)), yaw: 0f, height: 0.86f)
+        })
+        {
+            var args = new object[] { item.head, item.height, null };
+            Require((bool)method.Invoke(null, args), "Finite HMD default placement accepted");
+            var pelvis = (Pose)args[2];
+            var expected = new Pose(new Vector3(item.head.position.x, item.height, item.head.position.z),
+                Quaternion.Euler(0f, item.yaw, 0f));
+            Require(PoseNear(pelvis, expected),
+                "Default uses the HMD X/Z and yaw with fixed pelvis ground height, ignoring head height, pitch and roll");
+        }
+        foreach (var args in new[]
+        {
+            new object[] { new Pose(new Vector3(float.NaN, 0f, 0f), Quaternion.identity), 0.86f, null },
+            new object[] { Pose.identity, float.NaN, null },
+            new object[] { Pose.identity, float.PositiveInfinity, null }
+        })
+            Require(!(bool)method.Invoke(null, args), "Invalid HMD or height cannot place the default robot");
     }
 
     private static void CheckHmdGroundedPlacement()

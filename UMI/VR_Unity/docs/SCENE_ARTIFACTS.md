@@ -47,11 +47,11 @@ DataCollection/
 | Coordinate Calibration | Board, Registration, Rotation trim | 보드 호환성 검사 후 원본 교체. 현재 정렬을 해제하고 원점 확인·새 마커로 재적용 필요 |
 | UMI Calibration Trim | UMI trim | 좌우 저장값을 함께 읽어 현재 미리보기 갱신 |
 | UMI Marker Calibration | Right UMI, Left UMI | 해당 손의 마커 강체변환과 EE 미리보기 갱신 |
-| Data Collection | UMI trim, Robot placement | Trim 씬과 같은 선택을 공유. 배치는 현재 마커에 대한 상대변환으로 적용 |
+| Data Collection | UMI trim, Robot placement | Trim 씬과 같은 선택을 공유. 저장 배치는 마커 상대변환, Use default는 현재 HMD 기준 지면 배치 |
 
 목록 안에서는 트리거·핀치로 항목과 버튼을 선택한다. `A` 불러오기, `B` 닫기, `X/Y` 이전·다음 페이지, 오른쪽 스틱 위·아래 항목 선택을 제공한다. 패널을 닫은 뒤에도 메뉴에서 쓴 버튼을 모두 뗄 때까지 씬의 입력을 막는다. 버튼 해제 프레임까지 소비해 촬영·저장·배치 조정이 이어서 실행되지 않게 한다. `Latest saved`는 최신 저장 결과를 따르며 `Use default`는 보정 없는 기본값을 사용한다. 저장 후에는 새 결과를 선택한다. 최신 루트 파일을 직접 선택하는 경우에는 변경되지 않는 버전 사본을 만든다.
 
-잘못된 JSON, 다른 손의 보정, 다른 보드의 좌표 등록·회전 trim은 이유를 표시하고 적용을 막는다. Data Collection의 좌표 정렬은 Coordinate Calibration에서 적용된 현재 앱 세션 값을 사용한다. 따라서 Data Collection에서 과거 등록 파일만 골라 좌표 정렬을 생략하는 기능은 제공하지 않는다. 로봇 배치의 기본값은 패키지 overlay를 포함한 기존 기본 배치다.
+잘못된 JSON, 다른 손의 보정, 다른 보드의 좌표 등록·회전 trim은 이유를 표시하고 적용을 막는다. Data Collection의 좌표 정렬은 Coordinate Calibration에서 적용된 현재 앱 세션 값을 사용한다. 따라서 Data Collection에서 과거 등록 파일만 골라 좌표 정렬을 생략하는 기능은 제공하지 않는다. Robot placement에서 `Use default`를 선택하거나 Reset하면 현재 HMD의 X/Z와 수평 방향을 사용하고, pelvis 높이는 지면 기준 HOME 발 메시 높이로 고정한다. 이때 저장 배치와 패키지 overlay는 적용하지 않는다. HMD 자세는 불러오는 순간에만 읽으며 이후 따라가지 않는다. 선택 기록이 없는 기존 자동 배치는 마커 기준 오프셋과 패키지 overlay를 계속 사용한다.
 
 ## 입력·출력 연결
 

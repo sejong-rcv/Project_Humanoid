@@ -621,6 +621,19 @@ namespace PassthroughCameraSamples.DataCollection
                 m_robotRoot.gameObject.SetActive(false);
                 return;
             }
+            else if (SceneArtifactSelection.IsExplicit(RobotPlacementRoot, DataCollectionRobotPlacementStore.FileName))
+            {
+                if (m_head == null || !TryGetHmdPelvisPose(new Pose(m_head.position, m_head.rotation),
+                        m_pelvisWorldHeightMeters, out var hmdPelvis))
+                {
+                    m_robotPlacementStatus = "robot placement: waiting for a valid HMD pose";
+                    m_robotRoot.gameObject.SetActive(false);
+                    return;
+                }
+                m_defaultWorldPelvis = new PoseValue(hmdPelvis.position, hmdPelvis.rotation);
+                worldPelvis = m_defaultWorldPelvis;
+                m_robotPlacementStatus = "robot placement: DEFAULT at current HMD, grounded";
+            }
             else if (DataCollectionRobotPlacementOverlay.TryLoad(
                          Resources.Load<TextAsset>(DataCollectionRobotPlacementOverlay.ResourcePath),
                          out var originalBaseFromAdjustedBase, out m_robotPlacementStatus))
@@ -674,10 +687,7 @@ namespace PassthroughCameraSamples.DataCollection
                 try
                 {
                     DataCollectionRobotPlacementStore.Delete(RobotPlacementRoot);
-                    ApplyPelvisPose(m_defaultWorldPelvis);
-                    m_robotPlacementAdjustment.Initialize(PlacementPose(m_defaultWorldPelvis),
-                        PlacementPose(m_defaultWorldPelvis));
-                    m_robotPlacementStatus = "robot placement: RESET to default marker offset";
+                    PlaceRobotFromCalibration();
                 }
                 catch (Exception error) when (error is IOException || error is UnauthorizedAccessException)
                 {
@@ -717,6 +727,14 @@ namespace PassthroughCameraSamples.DataCollection
             var position = marker.position + rotation * new Vector3(-0.5f, 0f, 0.5f);
             position.y = height;
             pelvis = new Pose(position, rotation);
+            return true;
+        }
+
+        private static bool TryGetHmdPelvisPose(Pose hmd, float height, out Pose pelvis)
+        {
+            pelvis = default;
+            if (!MarkerBoardCalibrationPoseUtility.Finite(hmd) || float.IsNaN(height) || float.IsInfinity(height)) return false;
+            pelvis = DataCollectionRobotGroundPlacement.Constrain(hmd, height);
             return true;
         }
 

@@ -79,6 +79,7 @@ public static partial class MarkerBoardCalibrationChecks
         Section("marker reapply delayed camera results", () => CheckAsyncAlignment(4, 8, true));
         Section("alignment safety under repeated polling", CheckAsyncAlignmentSafety);
         Section("HMD marker-relative pelvis placement", CheckHmdMarkerPlacement);
+        Section("HMD default grounded pelvis placement", CheckHmdDefaultPlacement);
         Section("Data Collection placement translation steps", DataCollectionPlacementStepChecks.Verify);
         Section("CoordinateCalibration runtime handoff", CheckRuntimeHandoff);
         Section("HMD trajectory ZMQ publisher lifecycle", CheckHmdPosePublisherLifecycle);
